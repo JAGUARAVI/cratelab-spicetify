@@ -1,4 +1,4 @@
-import type { ProjectAsset } from "../library/types";
+import type { ProjectAsset } from "../samples/assetContract";
 import {
   DawTrack,
   FxBus,
