@@ -7,12 +7,15 @@
  *  - AI Listening & DSP Ears: analyze_slices, listen_and_analyze (6-band spectrum, loudness, pitch, stereo width, mix notes + saved WAV path)
  *  - Sampling & Slicing: capture_spotify_audio, load_demo_sample, auto_slice, edit_slice, batch_edit_slices, trigger_slice, play_sequence
  *  - Full Multi-Track DAW: set_arrangement, set_drum_pattern, set_synth_pattern, bounce_beat_wav
+ *  - Arrangement / MIDI / Automation: import_midi, export_midi, set_automation, add_marker,
+ *    remove_marker, set_time_signature, set_count_in, set_clip_fades, apply_template
  *  - Fusion Node FX & Live FX: apply_fx_preset, add_fx_node, update_fx_node, remove_fx_node, connect_fx_nodes, toggle_live_fx
  *  - MCP Resources & Prompts: cratelab://state, cratelab://fx-catalog, flip-spotify-track, live-fx-remix
  */
 
 import readline from "node:readline";
 import { spawn } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -436,6 +439,9 @@ const TOOLS = [
               durationBeats: { type: "number" },
               chromaticOffset: { type: "integer" },
               velocity: { type: "number", minimum: 0.1, maximum: 1 },
+              gain: { type: "number", minimum: 0, maximum: 4 },
+              fadeInBeats: { type: "number", minimum: 0, maximum: 64 },
+              fadeOutBeats: { type: "number", minimum: 0, maximum: 64 },
             },
           },
         },
@@ -732,6 +738,154 @@ const TOOLS = [
     },
   },
   {
+    name: "import_midi",
+    description:
+      "Import a Standard MIDI File (format 0/1, PPQ-based) into the arrangement. Melodic tracks become NovaSynth tracks (auto voice by register), channel-10/GM percussion becomes a 6-lane drum grid, tempo/meter/markers are applied, and the arrangement grows to cover the file (max 32 bars). Reads a local .mid file when filePath is given, or accepts dataBase64.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        filePath: { type: "string", description: "Absolute path to a .mid/.midi file readable by the MCP process" },
+        dataBase64: { type: "string", description: "Base64 Standard MIDI File bytes (alternative to filePath)" },
+        mode: {
+          type: "string",
+          enum: ["replace", "merge"],
+          description: "replace (default) swaps the synth tracks for the imported ones; merge appends",
+        },
+        trackId: {
+          type: "string",
+          description: "Optional existing synth/drum track to receive the imported material",
+        },
+        useFileTempo: { type: "boolean", description: "Apply the MIDI tempo (default true)" },
+        maxBars: { type: "integer", minimum: 1, maximum: 32 },
+      },
+    },
+  },
+  {
+    name: "export_midi",
+    description:
+      "Export the whole arrangement as a Standard MIDI File (format 1: conductor track with tempo/meter/markers + sampler/drum/synth tracks). Returns the file as base64, downloads it in the UI, saves it to the local Hub renders folder, and writes it to outputPath when provided.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        filename: { type: "string", description: "e.g. MyBeat_94bpm.mid" },
+        outputPath: {
+          type: "string",
+          description: "Absolute path for the MCP process to write the .mid file",
+        },
+        includeData: { type: "boolean", description: "Include base64 bytes in the response (default true)" },
+      },
+    },
+  },
+  {
+    name: "set_automation",
+    description:
+      "Create/edit a drawn automation lane for a track parameter ('volume' | 'pan' | 'filterCutoff' | 'send'). Points are {beat, value, curve?} with curve linear|ease|hold. Replaces the lane's points unless clear:true. Values are raw parameter units (volume 0-1.4, pan -1..1, cutoff Hz 40-18000, send 0-1). Automation is heard live and in the WAV bounce.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        trackId: { type: "string" },
+        param: { type: "string", enum: ["volume", "pan", "filterCutoff", "send"] },
+        points: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["beat", "value"],
+            properties: {
+              beat: { type: "number", minimum: 0 },
+              value: { type: "number" },
+              curve: { type: "string", enum: ["linear", "ease", "hold"] },
+            },
+          },
+        },
+        beat: { type: "number", minimum: 0, description: "Single-point shorthand" },
+        value: { type: "number", description: "Single-point shorthand" },
+        curve: { type: "string", enum: ["linear", "ease", "hold"] },
+        enabled: { type: "boolean" },
+        clear: { type: "boolean", description: "Delete this lane instead of editing it" },
+      },
+      required: ["param"],
+    },
+  },
+  {
+    name: "add_marker",
+    description:
+      "Add an arrangement marker or section (kind 'section' shows as a colored band). Beat defaults to the playhead.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        kind: { type: "string", enum: ["marker", "section"] },
+        beat: { type: "number", minimum: 0 },
+        endBeat: { type: "number", minimum: 0, description: "Sections only (defaults to 4 bars)" },
+        color: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "remove_marker",
+    description: "Remove a marker/section by id, exact name, or beat.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        name: { type: "string" },
+        beat: { type: "number", minimum: 0 },
+      },
+    },
+  },
+  {
+    name: "set_time_signature",
+    description: "Set the project meter (e.g. 4/4, 3/4, 6/8, 7/8). Bar length and the drum/synth grids follow the meter.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        numerator: { type: "integer", minimum: 1, maximum: 16 },
+        denominator: { type: "integer", enum: [4, 8, 16] },
+      },
+      required: ["numerator"],
+    },
+  },
+  {
+    name: "set_count_in",
+    description: "Set metronome count-in bars before playback starts (0, 1 or 2).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        bars: { type: "integer", minimum: 0, maximum: 2 },
+      },
+      required: ["bars"],
+    },
+  },
+  {
+    name: "set_clip_fades",
+    description:
+      "Set per-clip gain and fade in/out (in beats) for sampler clips, on one track and optional eventIds or beat range. Affects live playback and the WAV bounce.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        trackId: { type: "string" },
+        eventIds: { type: "array", items: { type: "string" } },
+        fromBeat: { type: "number", minimum: 0 },
+        toBeat: { type: "number", minimum: 0 },
+        gain: { type: "number", minimum: 0, maximum: 4 },
+        fadeInBeats: { type: "number", minimum: 0, maximum: 64 },
+        fadeOutBeats: { type: "number", minimum: 0, maximum: 64 },
+      },
+    },
+  },
+  {
+    name: "apply_template",
+    description:
+      "Replace the arrangement with a complete starter template (boombap-90, trap-808-140, lofi-82, empty-8, waltz-3-4). Undoable.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        templateId: { type: "string" },
+      },
+      required: ["templateId"],
+    },
+  },
+  {
     name: "set_tab",
     description: "Switch CrateLab's visible UI tab (sampler, sequencer, fusion, or split).",
     inputSchema: {
@@ -825,7 +979,7 @@ async function handleRequest(req) {
       },
       serverInfo: SERVER_INFO,
       instructions:
-        "CrateLab MCP Rules: (1) ALWAYS pass explicit seekSeconds to play_spotify_track and capture_spotify_audio — Spotify resumes from the last pause/end timestamp if omitted. (2) Run isolate_stems(mode:'vocals') on any non-acapella sample so original drums never clash. (3) In set_arrangement events, ALWAYS use 'beatStart' (NOT 'startBeat'). (4) Lock BPM to varispeed phrase length and transpose 808/synth keys by 12*log2(playbackSpeed). (5) The hub routes each command to a single UI surface (Spotify Desktop preferred), so you do not need to close standalone windows. (6) Read resource cratelab://agent-guide for full workflow & pitfalls.",
+        "CrateLab MCP Rules: (1) ALWAYS pass explicit seekSeconds to play_spotify_track and capture_spotify_audio — Spotify resumes from the last pause/end timestamp if omitted. (2) Run isolate_stems(mode:'vocals') on any non-acapella sample so original drums never clash. (3) In set_arrangement events, ALWAYS use 'beatStart' (NOT 'startBeat'). (4) Lock BPM to varispeed phrase length and transpose 808/synth keys by 12*log2(playbackSpeed). (5) The hub routes each command to a single UI surface (Spotify Desktop preferred), so you do not need to close standalone windows. (6) MIDI: import_midi(filePath|dataBase64) maps GM percussion to drums and melodic tracks to NovaSynth; export_midi(outputPath) writes a format-1 file with tempo/meter/markers. (7) set_automation creates drawn envelopes (volume/pan/filterCutoff/send) that play live and in bounce_beat_wav. (8) Read resource cratelab://agent-guide for full workflow & pitfalls.",
     });
   }
 
@@ -923,6 +1077,9 @@ async function handleRequest(req) {
         "5. Exact Varispeed Math: `speed = 2^(semitones/12)`, `newKey = origKey + semitones`, `BPM = 240 / ((sliceEnd - sliceStart) / speed)`.",
         "6. Build 16-20 bar songs using `mutedBars` on Drums/808 for Intro -> Drop 1 -> Drop 2 -> Outro dynamics, and use multi-bar `synthSteps` (`step: 0..63+`) & 32-step `drumGrid`.",
         "7. High-pass vocal FX around 240-290Hz, keep sub-808 tracks mono (`stereoWidth: 0`), widen pads (`stereoWidth: 1.5-1.8`), and ALWAYS listen to `bounce_beat_wav` / `listen_and_analyze` before finishing.",
+        "8. MIDI: `import_midi` reads a local `.mid` via `filePath` (format 0/1, any PPQ), maps channel 10 / GM drum notes onto the 6 drum lanes, creates a NovaSynth track per melodic channel (voice picked by register), applies tempo/meter/markers and grows the arrangement to fit (max 32 bars). `export_midi` writes a format-1 file with a conductor track (tempo, time signature, markers) and one track per arrangement track; sampler chops export as C1+sliceIndex notes.",
+        "9. Automation: `set_automation` with `{trackId, param, points:[{beat,value,curve}]}` creates a drawn envelope for volume/pan/filterCutoff/send. Points use raw units (volume 0-1.4, pan -1..1, cutoff 40-18000 Hz, send 0-1). Drawn automation overrides LFO controllers for that parameter and is rendered identically in `bounce_beat_wav`.",
+        "10. Structure: `add_marker` (`kind: 'section'` for colored bands), `set_time_signature`, `set_count_in`, `set_clip_fades` (gain + fadeInBeats/fadeOutBeats per clip), and `apply_template` for complete starter arrangements.",
       ].join("\n");
       return reply(id, {
         contents: [{ uri, mimeType: "text/markdown", text: guideText }],
@@ -933,7 +1090,34 @@ async function handleRequest(req) {
 
   if (method === "tools/call") {
     const name = params?.name;
-    const args = params?.arguments || {};
+    const args = { ...(params?.arguments || {}) };
+
+    // Node-side file bridging for MIDI: the browser UI cannot read local paths,
+    // so the MCP process reads the file and forwards base64.
+    if (name === "import_midi" && args.filePath) {
+      try {
+        args.dataBase64 = fs.readFileSync(String(args.filePath)).toString("base64");
+      } catch (err) {
+        return reply(id, {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                ok: false,
+                error: `Cannot read MIDI file '${args.filePath}': ${err.message}`,
+              }),
+            },
+          ],
+          isError: true,
+        });
+      }
+      delete args.filePath;
+    }
+    if (name === "export_midi" && args.outputPath && args.includeData === false) {
+      // The UI has to send the bytes back for us to write them to disk.
+      delete args.includeData;
+    }
+
     const timeoutMs =
       name === "capture_spotify_audio"
         ? Math.max(15000, (Number(args.durationSeconds || 8) + 8) * 1000)
@@ -944,6 +1128,17 @@ async function handleRequest(req) {
         : 15000;
 
     const result = await callHubCommand(name, args, timeoutMs);
+
+    if (name === "export_midi" && result.ok !== false && args.outputPath && result.dataBase64) {
+      try {
+        fs.writeFileSync(String(args.outputPath), Buffer.from(result.dataBase64, "base64"));
+        result.outputPath = args.outputPath;
+      } catch (err) {
+        result.outputWriteError = String(err);
+      }
+      if (args.includeData === false) delete result.dataBase64;
+    }
+
     return reply(id, {
       content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
       isError: result.ok === false,

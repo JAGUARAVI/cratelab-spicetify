@@ -116,3 +116,35 @@ Never guess tempo or key after speeding up or slowing down a sample:
   - Inserting inside a slice splits it; the new right-hand slice gets the next ordinal and a free key, existing slices keep their numbers/keys.
   - DAW events reference slices by array `sliceIndex`; the UI remaps them on insert/delete, but MCP clients editing slices directly should re-check event indices.
   - In dense slices, only selected/hovered slices show badges; use the Slice list in the inspector for precise select/edit/delete.
+
+---
+
+## 8. MIDI Import / Export (new)
+
+- **Import** with `import_midi({ filePath })` (the MCP process reads the file and forwards base64) or `import_midi({ dataBase64 })`.
+  - Supports SMF format 0/1 (format 2 is imported as parallel tracks) and any PPQ.
+  - Channel 10 / GM percussion maps to the 6 drum lanes (kick 36, sub 35, snare 38/40, closed hat 42, open hat 46, everything else perc).
+  - Each melodic channel becomes a NovaSynth track named after the MIDI track; the role is chosen by register (bass / keys / pad / bell).
+  - Tempo, time signature, markers and arrangement length are applied. `mode: "merge"` appends melodic tracks and ORs drum grids; `mode: "replace"` swaps them.
+  - Notes are imported on the 16th grid; off-grid notes are quantized and reported in `warnings`. Notes beyond 32 bars or outside MIDI 12–108 are dropped and counted.
+  - Multiple tempo events are preserved in the returned `tempoMap`, but playback uses the first tempo (the arrangement is single-tempo).
+- **Export** with `export_midi({ outputPath })` for a format-1 file:
+  - Track 0 = conductor (tempo, meter, markers/sections), then one track per audible arrangement track.
+  - Sampler chops export as notes `C1 (36) + sliceIndex + chromaticOffset`; audio itself is not embedded.
+  - Muted tracks, solo filtering and per-bar `mutedBars` are respected. Clip gain is folded into velocity.
+  - `outputPath` writes the file from the MCP process; the response also includes `dataBase64` unless `includeData: false`.
+
+## 9. Drawn Automation, Markers & Structure (new)
+
+- **Automation** — `set_automation({ trackId, param, points: [{ beat, value, curve }] })`
+  - Params: `volume` (0–1.4), `pan` (−1..1), `send` (0–1 dry/wet to the track's FX bus), `filterCutoff` (40–18000 Hz, synth tracks only).
+  - `curve` per point shapes the segment that starts at it: `linear`, `ease` (smoothstep), `hold` (step).
+  - Replaces the lane's points unless `clear: true`. Values are raw units, not normalized.
+  - Drawn automation overrides LFO/pump controllers for the same parameter, and renders identically in `bounce_beat_wav` (32 samples per beat).
+- **Structure**
+  - `add_marker({ name, kind: "section" | "marker", beat?, endBeat? })` — omit `beat` to use the playhead.
+  - `remove_marker({ id | name | beat })`.
+  - `set_time_signature({ numerator, denominator })` — bar length and the drum/synth grid follow the meter; existing beat positions remain valid.
+  - `set_count_in({ bars: 0|1|2 })` — metronome count-in when starting from the top.
+  - `set_clip_fades({ gain, fadeInBeats, fadeOutBeats, eventIds? , fromBeat?, toBeat? })`.
+  - `apply_template({ templateId })` — `boombap-90`, `trap-808-140`, `lofi-82`, `waltz-3-4`, `empty-8`.
