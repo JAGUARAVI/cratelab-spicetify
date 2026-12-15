@@ -1,0 +1,143 @@
+import React from "react";
+
+interface IconProps {
+  size?: number;
+  className?: string;
+}
+
+const base = (size = 14) => ({
+  width: size,
+  height: size,
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: 1.8,
+  strokeLinecap: "round" as const,
+  strokeLinejoin: "round" as const,
+  style: { flexShrink: 0 },
+});
+
+export const IconWave: React.FC<IconProps> = ({ size = 15 }) => (
+  <svg {...base(size)}>
+    <path d="M2 12h2M6 8v8M10 4v16M14 7v10M18 10v4M22 12h0" />
+  </svg>
+);
+
+export const IconRecord: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <circle cx="12" cy="12" r="6" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+export const IconStop: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+export const IconPlay: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <polygon points="7 5 19 12 7 19 7 5" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+export const IconUpload: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+    <polyline points="17 8 12 3 7 8" />
+    <line x1="12" y1="3" x2="12" y2="15" />
+  </svg>
+);
+
+export const IconDownload: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+    <polyline points="7 10 12 15 17 10" />
+    <line x1="12" y1="15" x2="12" y2="3" />
+  </svg>
+);
+
+export const IconRefresh: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <path d="M3 12a9 9 0 0 1 15.5-6.3L21 8" />
+    <path d="M21 3v5h-5" />
+    <path d="M21 12a9 9 0 0 1-15.5 6.3L3 16" />
+    <path d="M3 21v-5h5" />
+  </svg>
+);
+
+export const IconLock: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <rect x="5" y="11" width="14" height="10" rx="2" />
+    <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+  </svg>
+);
+
+export const IconUnlock: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <rect x="5" y="11" width="14" height="10" rx="2" />
+    <path d="M8 11V7a4 4 0 0 1 7.4-2" />
+  </svg>
+);
+
+export const IconGrid: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <rect x="3" y="3" width="7" height="7" rx="1.5" />
+    <rect x="14" y="3" width="7" height="7" rx="1.5" />
+    <rect x="3" y="14" width="7" height="7" rx="1.5" />
+    <rect x="14" y="14" width="7" height="7" rx="1.5" />
+  </svg>
+);
+
+export const IconNodes: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <rect x="2" y="9" width="6" height="6" rx="1.5" />
+    <rect x="16" y="4" width="6" height="6" rx="1.5" />
+    <rect x="16" y="14" width="6" height="6" rx="1.5" />
+    <path d="M8 12h4l4-5M12 12l4 5" />
+  </svg>
+);
+
+export const IconSplit: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <rect x="3" y="3" width="18" height="18" rx="2" />
+    <line x1="3" y1="12" x2="21" y2="12" />
+  </svg>
+);
+
+export const IconReverse: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <polyline points="17 2 21 6 17 10" />
+    <path d="M3 11V9a4 4 0 0 1 4-4h14" />
+    <polyline points="7 22 3 18 7 14" />
+    <path d="M21 13v2a4 4 0 0 1-4 4H3" />
+  </svg>
+);
+
+export const IconTrash: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <polyline points="3 6 5 6 21 6" />
+    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+    <path d="M10 11v6M14 11v6" />
+  </svg>
+);
+
+export const IconSequencer: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <line x1="4" y1="6" x2="10" y2="6" />
+    <line x1="14" y1="6" x2="20" y2="6" />
+    <line x1="4" y1="12" x2="14" y2="12" />
+    <line x1="18" y1="12" x2="20" y2="12" />
+    <line x1="8" y1="18" x2="18" y2="18" />
+  </svg>
+);
+
+export const IconRadio: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <circle cx="12" cy="12" r="2" fill="currentColor" stroke="none" />
+    <path d="M16.24 7.76a6 6 0 0 1 0 8.49" />
+    <path d="M7.76 16.24a6 6 0 0 1 0-8.49" />
+    <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+    <path d="M4.93 19.07a10 10 0 0 1 0-14.14" />
+  </svg>
+);

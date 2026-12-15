@@ -1,0 +1,795 @@
+#!/usr/bin/env node
+/**
+ * CrateLab MCP Server (Model Context Protocol — stdio JSON-RPC 2.0)
+ *
+ * Full-featured AI Beatmaker & Producer MCP Server for CrateLab inside Spotify Desktop:
+ *  - Spotify Crate-Digging: search_spotify, play_spotify_track, control_spotify_playback, get_spotify_track_sections
+ *  - AI Listening & DSP Ears: analyze_slices, listen_and_analyze (6-band spectrum, loudness, pitch, stereo width, mix notes + saved WAV path)
+ *  - Sampling & Slicing: capture_spotify_audio, load_demo_sample, auto_slice, edit_slice, batch_edit_slices, trigger_slice, play_sequence
+ *  - Full Multi-Track DAW: set_arrangement, set_drum_pattern, set_synth_pattern, bounce_beat_wav
+ *  - Fusion Node FX & Live FX: apply_fx_preset, add_fx_node, update_fx_node, remove_fx_node, connect_fx_nodes, toggle_live_fx
+ *  - MCP Resources & Prompts: cratelab://state, cratelab://fx-catalog, flip-spotify-track, live-fx-remix
+ */
+
+import readline from "node:readline";
+import { spawn } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const HUB_URL = process.env.CRATELAB_HUB_URL || "http://127.0.0.1:47891";
+const SERVER_INFO = { name: "cratelab-mcp", version: "2.0.0" };
+const PROTOCOL_VERSION = "2024-11-05";
+
+async function ensureHubRunning() {
+  try {
+    const res = await fetch(`${HUB_URL}/health`);
+    if (res.ok) return true;
+  } catch {}
+
+  // Try launching sibling audio-capture-server.mjs (works both in dist/cratelab/server/ and src/)
+  const candidates = [
+    path.join(__dirname, "audio-capture-server.mjs"),
+    path.resolve(__dirname, "../bridge/audio-capture-server.mjs"),
+  ];
+  for (const script of candidates) {
+    try {
+      const child = spawn(process.execPath, [script], {
+        detached: true,
+        stdio: "ignore",
+      });
+      child.unref();
+      // Wait briefly for hub to bind
+      for (let i = 0; i < 8; i++) {
+        await new Promise((r) => setTimeout(r, 150));
+        try {
+          const check = await fetch(`${HUB_URL}/health`);
+          if (check.ok) return true;
+        } catch {}
+      }
+    } catch {}
+  }
+  return false;
+}
+
+const FX_CATALOG = {
+  presets: [
+    "stadium_soul",
+    "midnight_haze",
+    "ethereal_halo",
+    "sp404_crate",
+    "ghost_drill",
+    "neon_tokyo",
+    "acid_swirl",
+    "dry",
+  ],
+  nodes: {
+    reverb: { params: { space: "hall|plate|dark|shimmer|spring", decay: "0.3..8", predelay: "0..0.15", damping: "0..1", mix: "0..1" } },
+    delay: { params: { division: "1/16|1/8|3/16|1/4|3/8|1/2", feedback: "0..0.88", tone: "600..14000", mix: "0..1" } },
+    chorus: { params: { rate: "0.1..6", depth: "0.0005..0.012", mix: "0..1" } },
+    flanger: { params: { rate: "0.05..4", depth: "0.0005..0.008", feedback: "0..0.85", mix: "0..1" } },
+    phaser: { params: { rate: "0.05..5", baseFreq: "200..3000", depth: "50..2000", mix: "0..1" } },
+    filter: { params: { mode: "lowpass|highpass|bandpass|notch", freq: "60..18000", q: "0.2..16" } },
+    autofilter: { params: { mode: "lowpass|bandpass|highpass", rate: "0.05..8", baseFreq: "120..6000", depth: "50..4000", q: "0.5..12" } },
+    eq3: { params: { low: "-18..18", mid: "-18..18", high: "-18..18" } },
+    midside: { params: { midGain: "0..2 (center vocals)", sideGain: "0..2 (stereo width)", vocalFocus: "40..800 (HP Hz)" } },
+    saturation: { params: { mode: "tape|tube|fuzz|clip", drive: "0.05..1", tone: "1000..18000", mix: "0..1" } },
+    lofi: { params: { bits: "3..16", tone: "800..12000", crackle: "0..0.5", wow: "0..0.008" } },
+    ringmod: { params: { freq: "20..1600", mix: "0..1" } },
+    tremolo: { params: { rate: "0.2..16", depth: "0..1", stereo: "boolean (true=AutoPan)" } },
+    compressor: { params: { threshold: "-50..0", ratio: "1..20", attack: "0.001..0.1", release: "0.02..0.6", makeup: "0.5..2.5" } },
+    sidechain: { params: { division: "1/4|1/2|1/8", depth: "0..0.95" } },
+    gain: { params: { gain: "0..2", pan: "-1..1" } },
+    mixer: { params: { balance: "0..1 (A vs B)", gain: "0..1.5" }, inputs: 2 },
+    meter: { params: { mode: "wave|fft" } },
+  },
+};
+
+const TOOLS = [
+  // --- Studio & Spotify Crate-Digging ---
+  {
+    name: "get_studio_state",
+    description:
+      "Get the full live state of CrateLab inside Spotify: current track, BPM, key, all slices, active Fusion FX node graph, and DAW arrangement status.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "search_spotify",
+    description:
+      "Search Spotify tracks directly inside Spotify Desktop for crate-digging (e.g. 'Minnie Riperton', 'Julee Cruise', 'Japanese city pop'). Returns URIs, artists, albums, and durations.",
+    inputSchema: {
+      type: "object",
+      required: ["query"],
+      properties: {
+        query: { type: "string", description: "Search query (song, artist, genre, mood)" },
+        limit: { type: "integer", minimum: 1, maximum: 20, description: "Max tracks (default 8)" },
+      },
+    },
+  },
+  {
+    name: "play_spotify_track",
+    description:
+      "Play a Spotify track URI directly in Spotify Desktop and optionally seek to a starting timestamp (seconds).",
+    inputSchema: {
+      type: "object",
+      required: ["uri"],
+      properties: {
+        uri: { type: "string", description: "Spotify track URI (e.g. spotify:track:...)" },
+        seekSeconds: { type: "number", description: "Optional timestamp in seconds to jump to" },
+      },
+    },
+  },
+  {
+    name: "control_spotify_playback",
+    description: "Control Spotify Desktop playback: play, pause, toggle, next, previous, seek, or volume.",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      properties: {
+        action: { type: "string", enum: ["play", "pause", "toggle", "next", "previous", "seek", "volume"] },
+        seekSeconds: { type: "number", description: "Used when action='seek'" },
+        volume: { type: "number", minimum: 0, maximum: 1, description: "Used when action='volume'" },
+      },
+    },
+  },
+  {
+    name: "get_spotify_track_sections",
+    description:
+      "Fetch Spotify's musical analysis map for a track (BPM, Key, Mode, and every Section's startSec, durationSec, loudnessDb, tempo) so you can intelligently choose the best vocal/melodic passage to capture.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        uri: { type: "string", description: "Optional Spotify track URI (defaults to currently playing track)" },
+      },
+    },
+  },
+  {
+    name: "sync_spotify_track",
+    description: "Sync CrateLab with the currently playing Spotify track's title, artist, BPM, and musical key.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "capture_spotify_audio",
+    description:
+      "Capture live lossless audio directly from Spotify playback for N seconds (optionally seeking first), load the waveform into CrateLab, and auto-slice it by BPM.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        durationSeconds: { type: "number", description: "Seconds to record (1 to 30, default 8)" },
+        seekSeconds: { type: "number", description: "Optional timestamp in seconds to seek Spotify to before recording" },
+      },
+    },
+  },
+  {
+    name: "load_demo_sample",
+    description: "Load the built-in lush Fm9 soul/vocal demo loop into CrateLab and auto-slice it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        bpm: { type: "number", description: "Optional BPM (default 94)" },
+      },
+    },
+  },
+
+  // --- AI Listening & Acoustic Analysis ("AI Ears") ---
+  {
+    name: "analyze_slices",
+    description:
+      "Inspect every slice acoustically: returns RMS loudness, silence flag, spectral brightness (Hz), estimated musical pitch/note (e.g. F4, Ab4), and character ('bright / vocal-air', 'dark / bass-heavy', 'warm / melodic', 'silent') so you can pick the best melodic chops to sequence.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "listen_and_analyze",
+    description:
+      "Render and LISTEN to what you are making! Computes a full DSP acoustic report (Peak/RMS dBFS, clipping check, crest factor, stereo width %, 6-band spectral energy balance from Sub to Air, spectral centroid, tonal summary, actionable mix notes) AND saves a real .wav file to /tmp/cratelab-renders/ (wavPath) so multimodal agents can directly inspect/listen to the audio.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        target: {
+          type: "string",
+          enum: ["arrangement", "sample", "slice"],
+          description: "What to listen to: 'arrangement' (full beat: chops + FX + drums + synth), 'sample' (full sample through FX), or 'slice' (single chop through FX). Default 'arrangement'.",
+        },
+        sliceIndex: { type: "integer", minimum: 0, description: "Used when target='slice'" },
+        saveWav: { type: "boolean", description: "Save rendered WAV file to /tmp/cratelab-renders/ (default true)" },
+      },
+    },
+  },
+
+  // --- Slicing & Sampler Performance ---
+  {
+    name: "auto_slice",
+    description: "Auto-slice the loaded audio buffer using transient detection, musical BPM grid, or equal divisions.",
+    inputSchema: {
+      type: "object",
+      required: ["mode"],
+      properties: {
+        mode: { type: "string", enum: ["transients", "bpm", "equal"] },
+        sensitivity: { type: "number", description: "For transients: 0.15 to 0.95" },
+        beatsPerSlice: { type: "number", description: "For bpm: 0.5, 1, 2, or 4" },
+        count: { type: "number", description: "For equal: 4, 8, 16, or 32" },
+        bpm: { type: "number" },
+      },
+    },
+  },
+  {
+    name: "edit_slice",
+    description: "Edit a specific chop by its 0-based sliceIndex (pitch, reverse, trim start/end, ADSR, gain, pan, choke group).",
+    inputSchema: {
+      type: "object",
+      required: ["sliceIndex"],
+      properties: {
+        sliceIndex: { type: "integer", minimum: 0 },
+        name: { type: "string" },
+        start: { type: "number" },
+        end: { type: "number" },
+        pitchSemitones: { type: "number", minimum: -24, maximum: 24 },
+        detuneCents: { type: "number", minimum: -100, maximum: 100 },
+        reverse: { type: "boolean" },
+        gain: { type: "number", minimum: 0, maximum: 2 },
+        pan: { type: "number", minimum: -1, maximum: 1 },
+        attack: { type: "number" },
+        decay: { type: "number" },
+        sustain: { type: "number" },
+        release: { type: "number" },
+        triggerMode: { type: "string", enum: ["oneshot", "gate", "loop"] },
+        chokeGroup: { type: "integer", minimum: 0, maximum: 4 },
+      },
+    },
+  },
+  {
+    name: "batch_edit_slices",
+    description: "Apply pitch shift, reverse, choke group, or ADSR across ALL slices at once (e.g. +2st Graduation or -2st Don Toliver).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        pitchSemitones: { type: "number", minimum: -24, maximum: 24 },
+        reverse: { type: "boolean" },
+        gain: { type: "number" },
+        triggerMode: { type: "string", enum: ["oneshot", "gate", "loop"] },
+        chokeGroup: { type: "integer", minimum: 0, maximum: 4 },
+      },
+    },
+  },
+  {
+    name: "set_playback_speed",
+    description: "Speed up or slow down the recorded sample & all slices globally (0.5x half-time to 1.5x sped-up/chipmunk, default 1.0x).",
+    inputSchema: {
+      type: "object",
+      required: ["speed"],
+      properties: {
+        speed: { type: "number", minimum: 0.5, maximum: 1.5 },
+      },
+    },
+  },
+  {
+    name: "trigger_slice",
+    description: "Audition a single chop immediately through the Fusion FX graph.",
+    inputSchema: {
+      type: "object",
+      required: ["sliceIndex"],
+      properties: {
+        sliceIndex: { type: "integer", minimum: 0 },
+        chromaticOffset: { type: "integer" },
+        velocity: { type: "number", minimum: 0.1, maximum: 1 },
+      },
+    },
+  },
+  {
+    name: "play_sequence",
+    description: "Quickly audition a live chop sequence (steps with sliceIndex & beatOffset) without overwriting the DAW arrangement.",
+    inputSchema: {
+      type: "object",
+      required: ["steps"],
+      properties: {
+        steps: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["sliceIndex", "beatOffset"],
+            properties: {
+              sliceIndex: { type: "integer", minimum: 0 },
+              beatOffset: { type: "number", minimum: 0 },
+              chromaticOffset: { type: "integer" },
+              velocity: { type: "number", minimum: 0.1, maximum: 1 },
+            },
+          },
+        },
+        bpm: { type: "number" },
+        lengthBeats: { type: "number" },
+        loop: { type: "boolean" },
+      },
+    },
+  },
+  {
+    name: "stop_audio",
+    description: "Stop all playing slices, sequences, preview playback, and optionally backing drums.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        stopDrums: { type: "boolean" },
+      },
+    },
+  },
+
+  // --- Full Unlimited Multi-Track DAW Arrangement ---
+  {
+    name: "add_daw_track",
+    description:
+      "Add a new track to the multi-track DAW (unlimited Sampler, Drums, or Synth tracks). Returns trackId.",
+    inputSchema: {
+      type: "object",
+      required: ["type"],
+      properties: {
+        type: { type: "string", enum: ["sampler", "drums", "synth"] },
+        name: { type: "string" },
+        volume: { type: "number", minimum: 0, maximum: 1.5 },
+        pan: { type: "number", minimum: -1, maximum: 1 },
+        sendToFx: { type: "boolean", description: "Route this track through the Fusion Node FX graph" },
+        synthVoice: { type: "string", enum: ["moog808", "junoPad", "rhodes", "pluck", "brass"] },
+        preset: { type: "string", enum: ["graduation", "dontoliver", "boombap", "empty"] },
+      },
+    },
+  },
+  {
+    name: "update_daw_track",
+    description:
+      "Update any track in the multi-track DAW by trackId (volume, pan, muted, solo, sendToFx, synthVoice, synthSteps, drum preset, or sampler chop events).",
+    inputSchema: {
+      type: "object",
+      required: ["trackId"],
+      properties: {
+        trackId: { type: "string" },
+        name: { type: "string" },
+        volume: { type: "number", minimum: 0, maximum: 1.5 },
+        pan: { type: "number", minimum: -1, maximum: 1 },
+        muted: { type: "boolean" },
+        solo: { type: "boolean" },
+        sendToFx: { type: "boolean" },
+        synthVoice: { type: "string", enum: ["moog808", "junoPad", "rhodes", "pluck", "brass"] },
+        preset: { type: "string", enum: ["graduation", "dontoliver", "boombap", "empty"] },
+        events: { type: "array", items: { type: "object" } },
+        synthSteps: { type: "array", items: { type: "object" } },
+      },
+    },
+  },
+  {
+    name: "remove_daw_track",
+    description: "Remove a track from the multi-track DAW by trackId.",
+    inputSchema: {
+      type: "object",
+      required: ["trackId"],
+      properties: {
+        trackId: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "set_arrangement",
+    description:
+      "Program a Sampler track's chop timeline (defaults to first Sampler track or specified trackId), set bar length/BPM/quantize, and start or stop full multi-track arrangement playback.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        trackId: { type: "string" },
+        bars: { type: "integer", enum: [1, 2, 4, 8] },
+        bpm: { type: "number", minimum: 40, maximum: 240 },
+        quantize: { type: "string", enum: ["off", "1/16", "1/8", "1/4"] },
+        play: { type: "boolean", description: "Start (true) or stop (false) full DAW beat playback" },
+        events: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["sliceIndex", "beatStart"],
+            properties: {
+              sliceIndex: { type: "integer", minimum: 0 },
+              beatStart: { type: "number", minimum: 0 },
+              durationBeats: { type: "number" },
+              chromaticOffset: { type: "integer" },
+              velocity: { type: "number", minimum: 0.1, maximum: 1 },
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    name: "set_drum_pattern",
+    description:
+      "Program a Drum track (defaults to first Drum track or specified trackId) with a preset or custom 16-step grids across 6 lanes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        trackId: { type: "string" },
+        preset: { type: "string", enum: ["graduation", "dontoliver", "boombap", "empty"] },
+        grid: { type: "object" },
+        mutedLanes: { type: "array", items: { type: "string" } },
+        volume: { type: "number", minimum: 0, maximum: 1.5 },
+      },
+    },
+  },
+  {
+    name: "set_synth_pattern",
+    description:
+      "Program a Synth track (moog808, junoPad, rhodes, pluck, brass) with 16th-note MIDI steps.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        trackId: { type: "string" },
+        voice: { type: "string", enum: ["moog808", "junoPad", "rhodes", "pluck", "brass"] },
+        steps: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["step", "midi"],
+            properties: {
+              step: { type: "integer", minimum: 0, maximum: 15 },
+              midi: { type: "integer", minimum: 28, maximum: 84 },
+              velocity: { type: "number", minimum: 0.1, maximum: 1 },
+            },
+          },
+        },
+        muted: { type: "boolean" },
+        volume: { type: "number", minimum: 0, maximum: 1.5 },
+      },
+    },
+  },
+  {
+    name: "set_groove",
+    description: "Quickly toggle the simple top-strip backing groove (off, metronome, graduation, dontoliver, boombap).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        pattern: { type: "string", enum: ["off", "metronome", "graduation", "dontoliver", "boombap"] },
+        bpm: { type: "number", minimum: 40, maximum: 240 },
+        volume: { type: "number", minimum: 0, maximum: 1 },
+      },
+    },
+  },
+  {
+    name: "bounce_beat_wav",
+    description:
+      "Render the ENTIRE multi-track DAW arrangement (Chops through Fusion FX + 6-lane Drums + Bass/Synth) offline to a 16-bit WAV file, save it to disk, and optionally trigger browser download.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        filename: { type: "string" },
+        download: { type: "boolean", description: "Default true" },
+      },
+    },
+  },
+  {
+    name: "export_slice_wav",
+    description: "Render a single slice offline through the Fusion FX graph and save/download as WAV.",
+    inputSchema: {
+      type: "object",
+      required: ["sliceIndex"],
+      properties: {
+        sliceIndex: { type: "integer", minimum: 0 },
+        download: { type: "boolean" },
+      },
+    },
+  },
+
+  // --- Fusion Node FX & Real-Time Live FX ---
+  {
+    name: "isolate_stems",
+    description:
+      "Run frontier GPU AI stem separation (BS-RoFormer 12.97 dB SDR on RTX 4060) on the currently loaded sample to cleanly isolate pure Vocals (removing all original drums/instruments) or Instrumental.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        mode: { type: "string", enum: ["vocals", "instrumental"], description: "Default 'vocals'" },
+      },
+    },
+  },
+  {
+    name: "load_drum_kit",
+    description:
+      "Load a real studio WAV drum kit (trap-808, graduation-stadium, boombap-mpc) or switch back to 'synth' drums.",
+    inputSchema: {
+      type: "object",
+      required: ["kitName"],
+      properties: {
+        kitName: { type: "string", enum: ["trap-808", "graduation-stadium", "boombap-mpc", "synth"] },
+      },
+    },
+  },
+  {
+    name: "toggle_live_fx",
+    description:
+      "Enable or disable feedback-free Real-Time Live FX on the unrecorded Spotify song currently playing (routes Spotify's native playback through the isolated PipeWire null-sink into your Fusion Node FX graph).",
+    inputSchema: {
+      type: "object",
+      required: ["enabled"],
+      properties: {
+        enabled: { type: "boolean" },
+        gain: { type: "number", minimum: 0, maximum: 1.4 },
+      },
+    },
+  },
+  {
+    name: "apply_fx_preset",
+    description:
+      "Load a 1-click Fusion Node FX preset: graduation, dontoliver, cactusjack, soulchipmunk, vocalshimmer, lofi, ukdrill, citypop, psychedelic, dubspace, darkindustrial, or dry.",
+    inputSchema: {
+      type: "object",
+      required: ["presetId"],
+      properties: {
+        presetId: {
+          type: "string",
+          enum: FX_CATALOG.presets,
+        },
+      },
+    },
+  },
+  {
+    name: "add_fx_node",
+    description:
+      "Add any Fusion FX node (reverb, delay, chorus, flanger, phaser, filter, autofilter, eq3, midside, saturation, lofi, ringmod, tremolo, compressor, sidechain, gain, mixer, meter). Auto-positions and splices inline before Master Out by default.",
+    inputSchema: {
+      type: "object",
+      required: ["type"],
+      properties: {
+        type: { type: "string", enum: Object.keys(FX_CATALOG.nodes) },
+        label: { type: "string" },
+        params: { type: "object" },
+        insertBeforeNodeId: { type: "string" },
+        autoWire: { type: "boolean" },
+      },
+    },
+  },
+  {
+    name: "update_fx_node",
+    description: "Update live parameters or toggle bypass on an existing Fusion FX node by nodeId.",
+    inputSchema: {
+      type: "object",
+      required: ["nodeId"],
+      properties: {
+        nodeId: { type: "string" },
+        bypassed: { type: "boolean" },
+        params: { type: "object" },
+      },
+    },
+  },
+  {
+    name: "remove_fx_node",
+    description: "Delete a Fusion FX node and heal the cable between its neighbors.",
+    inputSchema: {
+      type: "object",
+      required: ["nodeId"],
+      properties: {
+        nodeId: { type: "string" },
+        reconnectNeighbors: { type: "boolean" },
+      },
+    },
+  },
+  {
+    name: "connect_fx_nodes",
+    description: "Connect an output of one Fusion FX node to an input port (0 or 1 for Wet/Dry Merge) of another node.",
+    inputSchema: {
+      type: "object",
+      required: ["fromNodeId", "toNodeId"],
+      properties: {
+        fromNodeId: { type: "string" },
+        toNodeId: { type: "string" },
+        toPort: { type: "integer", enum: [0, 1] },
+      },
+    },
+  },
+  {
+    name: "set_tab",
+    description: "Switch CrateLab's visible UI tab (sampler, sequencer, fusion, or split).",
+    inputSchema: {
+      type: "object",
+      required: ["tab"],
+      properties: {
+        tab: { type: "string", enum: ["sampler", "sequencer", "fusion", "split"] },
+      },
+    },
+  },
+];
+
+const PROMPTS = [
+  {
+    name: "flip-spotify-track",
+    description:
+      "End-to-end AI producer workflow: crate-dig a track on Spotify, inspect sections, capture the best melodic hook, analyze slices acoustically, build a custom Fusion FX chain + drums + bass, listen & refine the mix, and play the finished beat.",
+    arguments: [
+      { name: "query", description: "Artist, song, or vibe to search on Spotify", required: true },
+      { name: "style", description: "Target beat style (e.g. Graduation, Don Toliver, Lo-Fi Boom-Bap)", required: false },
+    ],
+  },
+  {
+    name: "live-fx-remix",
+    description:
+      "Search and play a Spotify track, enable feedback-free Live FX, and sculpt a custom Fusion Node FX chain in real time.",
+    arguments: [
+      { name: "query", description: "Track to search and remix live", required: true },
+      { name: "vibe", description: "FX vibe (e.g. slowed dark reverb, vocal shimmer, dusty vinyl)", required: false },
+    ],
+  },
+];
+
+async function callHubCommand(action, args = {}, timeoutMs = 20000) {
+  await ensureHubRunning();
+  try {
+    const res = await fetch(`${HUB_URL}/agent/command`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, args, timeoutMs }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) {
+      return { ok: false, error: data.error || `Hub returned HTTP ${res.status}` };
+    }
+    return data;
+  } catch (err) {
+    return {
+      ok: false,
+      error: `Cannot reach CrateLab Hub at ${HUB_URL}. Open CrateLab in Spotify Desktop and ensure cratelab-hub.service is running. Details: ${err.message}`,
+    };
+  }
+}
+
+async function fetchHubState() {
+  await ensureHubRunning();
+  try {
+    const res = await fetch(`${HUB_URL}/agent/state`);
+    return await res.json();
+  } catch (err) {
+    return { uiConnected: false, error: `Hub unreachable at ${HUB_URL}: ${err.message}` };
+  }
+}
+
+function send(msg) {
+  process.stdout.write(`${JSON.stringify(msg)}\n`);
+}
+
+function reply(id, result) {
+  send({ jsonrpc: "2.0", id, result });
+}
+
+function replyError(id, code, message) {
+  send({ jsonrpc: "2.0", id, error: { code, message } });
+}
+
+async function handleRequest(req) {
+  const { id, method, params } = req;
+
+  if (method === "notifications/initialized" || method === "notifications/cancelled") {
+    return;
+  }
+
+  if (method === "initialize") {
+    return reply(id, {
+      protocolVersion: PROTOCOL_VERSION,
+      capabilities: {
+        tools: {},
+        resources: {},
+        prompts: {},
+      },
+      serverInfo: SERVER_INFO,
+    });
+  }
+
+  if (method === "ping") {
+    return reply(id, {});
+  }
+
+  if (method === "tools/list") {
+    return reply(id, { tools: TOOLS });
+  }
+
+  if (method === "prompts/list") {
+    return reply(id, { prompts: PROMPTS });
+  }
+
+  if (method === "prompts/get") {
+    const name = params?.name;
+    const args = params?.arguments || {};
+    if (name === "flip-spotify-track") {
+      return reply(id, {
+        description: "End-to-end Spotify sample flip workflow",
+        messages: [
+          {
+            role: "user",
+            content: {
+              type: "text",
+              text: `Search Spotify for "${args.query || "beautiful female soul melody"}" using search_spotify, pick a great track, play it with play_spotify_track, inspect its sections with get_spotify_track_sections, capture an 8-second melodic section with capture_spotify_audio, call analyze_slices to find the best non-silent melodic chops, design a ${args.style || "Don Toliver / Graduation"} Fusion FX chain, program a 4-bar arrangement (set_arrangement + set_drum_pattern + set_synth_pattern), call listen_and_analyze to check loudness/spectrum/mixNotes, refine the FX if needed, and play the beat!`,
+            },
+          },
+        ],
+      });
+    }
+    if (name === "live-fx-remix") {
+      return reply(id, {
+        description: "Live unrecorded Spotify FX remix workflow",
+        messages: [
+          {
+            role: "user",
+            content: {
+              type: "text",
+              text: `Search Spotify for "${args.query || "Julee Cruise"}" with search_spotify, play it with play_spotify_track, enable toggle_live_fx(enabled: true), switch to set_tab("fusion"), and craft a "${args.vibe || "midnight cavernous reverb + warm tape saturation"}" FX graph live.`,
+            },
+          },
+        ],
+      });
+    }
+    return replyError(id, -32602, `Unknown prompt: ${name}`);
+  }
+
+  if (method === "resources/list") {
+    return reply(id, {
+      resources: [
+        {
+          uri: "cratelab://state",
+          name: "Live CrateLab Studio State",
+          description: "Current track, slices, Fusion FX graph, and DAW arrangement snapshot",
+          mimeType: "application/json",
+        },
+        {
+          uri: "cratelab://fx-catalog",
+          name: "Fusion FX Node & Preset Catalog",
+          description: "All 18 DSP FX node types, parameter ranges, and 1-click presets",
+          mimeType: "application/json",
+        },
+      ],
+    });
+  }
+
+  if (method === "resources/read") {
+    const uri = params?.uri;
+    if (uri === "cratelab://fx-catalog") {
+      return reply(id, {
+        contents: [{ uri, mimeType: "application/json", text: JSON.stringify(FX_CATALOG, null, 2) }],
+      });
+    }
+    if (uri === "cratelab://state") {
+      const state = await fetchHubState();
+      return reply(id, {
+        contents: [{ uri, mimeType: "application/json", text: JSON.stringify(state, null, 2) }],
+      });
+    }
+    return replyError(id, -32602, `Unknown resource URI: ${uri}`);
+  }
+
+  if (method === "tools/call") {
+    const name = params?.name;
+    const args = params?.arguments || {};
+    const timeoutMs =
+      name === "capture_spotify_audio"
+        ? Math.max(15000, (Number(args.durationSeconds || 8) + 8) * 1000)
+        : name === "isolate_stems"
+        ? 120000
+        : name === "listen_and_analyze" || name === "bounce_beat_wav"
+        ? 90000
+        : 15000;
+
+    const result = await callHubCommand(name, args, timeoutMs);
+    return reply(id, {
+      content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+      isError: result.ok === false,
+    });
+  }
+
+  return replyError(id, -32601, `Method not found: ${method}`);
+}
+
+const rl = readline.createInterface({
+  input: process.stdin,
+  crlfDelay: Infinity,
+});
+
+rl.on("line", async (line) => {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  try {
+    const req = JSON.parse(trimmed);
+    await handleRequest(req);
+  } catch (err) {
+    process.stderr.write(`[CrateLab MCP] Parse error: ${err.message}\n`);
+  }
+});
+
+process.stderr.write("[CrateLab MCP] Server v2.0 started on stdio.\n");

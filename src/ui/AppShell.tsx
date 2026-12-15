@@ -1,0 +1,2690 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { analyzeAudioBuffer, analyzeSlicesAcoustic } from "../audio/AudioAnalyzer";
+import { audioEngine } from "../audio/AudioEngine";
+import {
+  bounceArrangementToWav,
+  createDefaultDawTracks,
+  createNewDawTrack,
+  DawTransport,
+  quantizeBeat,
+} from "../audio/DawTransport";
+import {
+  getDrumPresetGrid,
+  importCustomDrumKitFiles,
+  loadCustomDrumSample,
+  loadDrumKitFromHub,
+} from "../audio/DrumSynth";
+import { createDefaultParams, FX_PRESETS, NODE_DEFINITIONS } from "../audio/NodeDefinitions";
+import {
+  CHROMATIC_KEY_MAP,
+  createSlice,
+  generateDemoSampleBuffer,
+  reassignKeyBindings,
+  sliceByBpm,
+  sliceByTransients,
+  sliceEqual,
+} from "../audio/SlicerEngine";
+import { encodeWav, renderSliceToWav, triggerDownload } from "../audio/WavExporter";
+import { AgentBridgeClient } from "../bridge/agentBridge";
+import {
+  BRIDGE_URL,
+  checkCaptureBridge,
+  controlSpotifyPlayback,
+  getCurrentSpotifyTrack,
+  getSpotifyProgressSec,
+  getSpotifyTrackSections,
+  isSpicetifyAvailable,
+  isolateStemsViaBridge,
+  playSpotifyUri,
+  saveWavViaBridge,
+  searchSpotifyTracks,
+  seekSpotify,
+  startBridgeCapture,
+  stopBridgeCapture,
+} from "../bridge/spotifyBridge";
+import {
+  AUTOSAVE_SESSION_ID,
+  deleteSessionRecord,
+  FullDawSession,
+  listSavedSessions,
+  loadProject,
+  loadSessionRecord,
+  SavedSessionMeta,
+  saveProject,
+  saveSessionRecord,
+} from "../store/persistence";
+import {
+  DawTrack,
+  DawTrackType,
+  DrumLaneId,
+  DrumPattern,
+  FxBus,
+  FxGraphState,
+  FxNodeData,
+  KeyboardLayout,
+  LoopRegion,
+  ModController,
+  NodeType,
+  PlayMode,
+  QuantizeGrid,
+  SequencerEvent,
+  Slice,
+  SynthPatch,
+  SynthVoiceType,
+  TrackMetadata,
+} from "../types";
+import { DawSequencer } from "./DawSequencer";
+import {
+  IconGrid,
+  IconLock,
+  IconNodes,
+  IconPlay,
+  IconRadio,
+  IconRecord,
+  IconRefresh,
+  IconSequencer,
+  IconSplit,
+  IconStop,
+  IconUnlock,
+  IconUpload,
+  IconWave,
+} from "./Icons";
+import { NodeEditor } from "./NodeEditor";
+import { PadKeyboard } from "./PadKeyboard";
+import { SliceInspector } from "./SliceInspector";
+import { WaveformCanvas } from "./WaveformCanvas";
+
+type WorkspaceTab = "sampler" | "sequencer" | "fusion" | "split";
+
+export const AppShell: React.FC = () => {
+  const [track, setTrack] = useState<TrackMetadata>({
+    uri: "cratelab:demo",
+    name: "Demo — Lush Fm9 Vocal Soul Loop",
+    artist: "CrateLab Studio",
+    bpm: 94,
+    key: "F Minor",
+    durationSec: 0,
+    beats: [],
+    bars: [],
+  });
+  const [buffer, setBuffer] = useState<AudioBuffer | null>(null);
+  const [slices, setSlices] = useState<Slice[]>([]);
+  const [selectedSliceId, setSelectedSliceId] = useState<string | null>(null);
+  const [activeSliceIds, setActiveSliceIds] = useState<Set<string>>(new Set());
+  const [activeChromatic, setActiveChromatic] = useState<Set<number>>(new Set());
+
+  const [fxGraph, setFxGraph] = useState<FxGraphState>(() =>
+    JSON.parse(JSON.stringify(FX_PRESETS[0].graph))
+  );
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>("sampler");
+  const [playMode, setPlayMode] = useState<PlayMode>("slice");
+  const [layout, setLayout] = useState<KeyboardLayout>("qwerty32");
+  const [octaveShift, setOctaveShift] = useState(0);
+  const [sensitivity, setSensitivity] = useState(0.55);
+  const [drumPattern, setDrumPattern] = useState<DrumPattern>("off");
+  const [drumVol, setDrumVol] = useState(0.55);
+  const [isPreviewing, setIsPreviewing] = useState(false);
+  const [isRecordingJam, setIsRecordingJam] = useState(false);
+  const [isCapturingSpotify, setIsCapturingSpotify] = useState(false);
+  const [bridgeOnline, setBridgeOnline] = useState(false);
+  const [agentConnected, setAgentConnected] = useState(false);
+  const [lockSpotifyKeys, setLockSpotifyKeys] = useState(true);
+  const [cuePoints, setCuePoints] = useState<number[]>([]);
+  const [statusMsg, setStatusMsg] = useState<string>("Ready — press keyboard keys to play slices");
+
+  // Real-time Live FX on unrecorded Spotify playback
+  const [isLiveFx, setIsLiveFx] = useState(false);
+  const [liveFxGain, setLiveFxGain] = useState(0.85);
+  const [playbackSpeed, setPlaybackSpeed] = useState(1.0);
+
+  // Unlimited Multi-Track DAW Sequencer state
+  const [dawBars, setDawBars] = useState(4);
+  const [quantize, setQuantize] = useState<QuantizeGrid>("1/16");
+  const [isDawPlaying, setIsDawPlaying] = useState(false);
+  const [isRecordingPattern, setIsRecordingPattern] = useState(false);
+  const [dawBeat, setDawBeat] = useState(0);
+  const [dawStep16, setDawStep16] = useState(0);
+  const [dawTracks, setDawTracks] = useState<DawTrack[]>(() => createDefaultDawTracks());
+  const [selectedTrackId, setSelectedTrackId] = useState<string>("trk-sampler-1");
+  const [drumKit, setDrumKit] = useState<string>("trap-808");
+  const [isIsolating, setIsIsolating] = useState(false);
+  const [loopRegion, setLoopRegion] = useState<LoopRegion>({ enabled: false, startBeat: 0, endBeat: 16 });
+  const [swing, setSwing] = useState<number>(0);
+  const [metronome, setMetronome] = useState<boolean>(false);
+  const [fxBuses, setFxBuses] = useState<FxBus[]>(() => [
+    {
+      id: "fx-1",
+      name: "Main FX Bus",
+      color: "#38bdf8",
+      volume: 1.0,
+      muted: false,
+      graph: JSON.parse(JSON.stringify(FX_PRESETS[0].graph)),
+    },
+    {
+      id: "fx-2",
+      name: "Drum / Synth Glue",
+      color: "#a78bfa",
+      volume: 0.9,
+      muted: false,
+      graph: JSON.parse(JSON.stringify((FX_PRESETS.find((p) => p.id === "sp404_crate") || FX_PRESETS[0]).graph)),
+    },
+  ]);
+  const [activeFxBusId, setActiveFxBusId] = useState<string>("fx-1");
+  const [controllers, setControllers] = useState<ModController[]>([]);
+  const [savedSessions, setSavedSessions] = useState<SavedSessionMeta[]>([]);
+  const hasRestoredAutosaveRef = useRef(false);
+
+  // 60-step DAW Undo / Redo History Stack
+  type HistorySnapshot = {
+    dawTracks: DawTrack[];
+    dawBars: number;
+    loopRegion: LoopRegion;
+    swing: number;
+    bpm: number;
+  };
+  const [undoStack, setUndoStack] = useState<HistorySnapshot[]>([]);
+  const [redoStack, setRedoStack] = useState<HistorySnapshot[]>([]);
+  const tapTimesRef = useRef<number[]>([]);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const heldKeysRef = useRef<Map<string, { voiceKey: string; triggerMode: Slice["triggerMode"] }>>(
+    new Map()
+  );
+  const agentClientRef = useRef<AgentBridgeClient | null>(null);
+  const seqTimersRef = useRef<number[]>([]);
+  const dawTransportRef = useRef<DawTransport | null>(null);
+
+  const flashStatus = useCallback((msg: string) => {
+    setStatusMsg(msg);
+  }, []);
+
+  // Compile initial FX graph & wire active voice listener
+  useEffect(() => {
+    audioEngine.onActiveSlicesChange = (set) => setActiveSliceIds(new Set(set));
+    audioEngine.compileGraph(fxGraph, track.bpm);
+
+    // Check local capture bridge health & preload real WAV drum kit
+    checkCaptureBridge().then((info) => {
+      setBridgeOnline(info.online);
+      if (info.online) {
+        const ctx = audioEngine.ensureContext();
+        loadDrumKitFromHub(ctx, BRIDGE_URL, "trap-808").catch(() => {});
+      }
+    });
+
+    // If inside Spotify, auto-sync current track metadata
+    if (isSpicetifyAvailable()) {
+      getCurrentSpotifyTrack().then((meta) => {
+        if (meta) {
+          setTrack(meta);
+          const saved = loadProject(meta.uri);
+          if (saved) {
+            setFxGraph(saved.fxGraph);
+            audioEngine.compileGraph(saved.fxGraph, saved.bpm);
+          }
+        }
+      });
+    }
+
+    return () => {
+      audioEngine.setDrumPattern("off");
+      audioEngine.stopAllVoices();
+      audioEngine.stopPreview();
+    };
+  }, []);
+
+  // Sync BPM changes into NodeGraphEngine & DrumMachine
+  useEffect(() => {
+    audioEngine.setBpm(track.bpm, fxGraph);
+  }, [track.bpm]);
+
+  // Auto-save project per track URI
+  useEffect(() => {
+    if (!track.uri || slices.length === 0) return;
+    const timer = window.setTimeout(() => {
+      saveProject({
+        trackUri: track.uri,
+        trackName: track.name,
+        artist: track.artist,
+        bpm: track.bpm,
+        key: track.key,
+        slices,
+        fxGraph,
+        savedAt: Date.now(),
+      });
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [track, slices, fxGraph]);
+
+  // Load Demo Sample
+  const handleLoadDemo = useCallback(() => {
+    const ctx = audioEngine.ensureContext();
+    const demoBuf = generateDemoSampleBuffer(ctx, 94);
+    audioEngine.setBuffer(demoBuf);
+    audioEngine.compileGraph(fxGraph, 94);
+    setBuffer(demoBuf);
+    setTrack({
+      uri: "cratelab:demo",
+      name: "Demo — Lush Fm9 Vocal Soul Loop",
+      artist: "CrateLab Studio",
+      bpm: 94,
+      key: "F Minor",
+      durationSec: demoBuf.duration,
+      beats: [],
+      bars: [],
+    });
+    const newSlices = sliceByBpm(demoBuf.duration, 94, 1, layout);
+    setSlices(newSlices);
+    setSelectedSliceId(newSlices[0]?.id || null);
+    flashStatus("Loaded Fm9 Soul Demo (16 beat chops) — tap 1–8 / Q–I on your keyboard!");
+  }, [fxGraph, layout, flashStatus]);
+
+  // Load Audio File (File picker or drag-and-drop)
+  const handleLoadFile = useCallback(
+    async (file: File) => {
+      try {
+        flashStatus(`Decoding ${file.name}...`);
+        const decoded = await audioEngine.decodeAudioFile(file);
+        audioEngine.compileGraph(fxGraph, track.bpm);
+        setBuffer(decoded);
+        const cleanName = file.name.replace(/\.[^/.]+$/, "");
+        setTrack((prev) => ({
+          ...prev,
+          uri: `file:${file.name}`,
+          name: cleanName,
+          artist: "Local Audio File",
+          durationSec: decoded.duration,
+        }));
+        const auto = sliceByTransients(decoded, sensitivity, layout);
+        setSlices(auto);
+        setSelectedSliceId(auto[0]?.id || null);
+        flashStatus(`Loaded "${cleanName}" (${decoded.duration.toFixed(1)}s) — ${auto.length} slices ready!`);
+      } catch (err) {
+        flashStatus(`Failed to decode audio file: ${String(err)}`);
+      }
+    },
+    [fxGraph, track.bpm, sensitivity, layout, flashStatus]
+  );
+
+  // Sync current Spotify Track metadata
+  const handleSyncSpotifyTrack = useCallback(async () => {
+    if (!isSpicetifyAvailable()) {
+      flashStatus("Not running inside Spotify Desktop — use Drag & Drop or Demo Sample.");
+      return;
+    }
+    const meta = await getCurrentSpotifyTrack();
+    if (!meta) {
+      flashStatus("Play a track in Spotify first to sync BPM & Key.");
+      return;
+    }
+    setTrack(meta);
+    flashStatus(`Synced "${meta.name}" — ${meta.bpm} BPM • ${meta.key}`);
+  }, [flashStatus]);
+
+  // Live Spotify Audio Capture via local Linux Bridge
+  const handleToggleSpotifyCapture = useCallback(async () => {
+    if (!isCapturingSpotify) {
+      const health = await checkCaptureBridge();
+      setBridgeOnline(health.online);
+      if (!health.online) {
+        flashStatus("Bridge offline — run `npm run bridge` in terminal to capture live Spotify audio.");
+        return;
+      }
+      await handleSyncSpotifyTrack();
+      const ok = await startBridgeCapture();
+      if (ok) {
+        setIsCapturingSpotify(true);
+        if (isSpicetifyAvailable() && !window.Spicetify?.Player.isPlaying()) {
+          window.Spicetify?.Player.play();
+        }
+        flashStatus("● Capturing Spotify audio... Play the section you want, then click Stop Capture.");
+      }
+    } else {
+      setIsCapturingSpotify(false);
+      flashStatus("Processing captured Spotify audio...");
+      const wavBuf = await stopBridgeCapture();
+      if (!wavBuf || wavBuf.byteLength < 100) {
+        flashStatus("Captured buffer was empty — make sure Spotify is playing audio.");
+        return;
+      }
+      try {
+        const decoded = await audioEngine.decodeAudioFile(wavBuf);
+        audioEngine.compileGraph(fxGraph, track.bpm);
+        setBuffer(decoded);
+        const auto = sliceByBpm(decoded.duration, track.bpm, 1, layout);
+        setSlices(auto);
+        setSelectedSliceId(auto[0]?.id || null);
+        flashStatus(`Captured ${decoded.duration.toFixed(1)}s from Spotify! ${auto.length} slices ready.`);
+      } catch (err) {
+        flashStatus(`Capture decode error: ${String(err)}`);
+      }
+    }
+  }, [isCapturingSpotify, fxGraph, track.bpm, layout, handleSyncSpotifyTrack, flashStatus]);
+
+  // Keep freshest unlimited multi-track DAW arrangement state accessible to DawTransport
+  const dawRef = useRef({
+    bpm: track.bpm,
+    bars: dawBars,
+    quantize,
+    isRecordingPattern,
+    slices,
+    tracks: dawTracks,
+    selectedTrackId,
+    playbackSpeed,
+    loopRegion,
+    swing,
+    metronome,
+    fxBuses,
+    controllers,
+  });
+  dawRef.current = {
+    bpm: track.bpm,
+    bars: dawBars,
+    quantize,
+    isRecordingPattern,
+    slices,
+    tracks: dawTracks,
+    selectedTrackId,
+    playbackSpeed,
+    loopRegion,
+    swing,
+    metronome,
+    fxBuses,
+    controllers,
+  };
+
+  // Sync edits in Fusion Node Editor back into the active FX Return Bus
+  useEffect(() => {
+    setFxBuses((prev) => prev.map((b) => (b.id === activeFxBusId ? { ...b, graph: fxGraph } : b)));
+  }, [fxGraph, activeFxBusId]);
+
+  const pushUndoSnapshot = useCallback(() => {
+    const d = dawRef.current;
+    const snap = {
+      dawTracks: JSON.parse(JSON.stringify(d.tracks)) as DawTrack[],
+      dawBars: d.bars,
+      loopRegion: { ...d.loopRegion },
+      swing: d.swing,
+      bpm: d.bpm,
+    };
+    setUndoStack((prev) => [...prev.slice(-59), snap]);
+    setRedoStack([]);
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      const d = dawRef.current;
+      const currentSnap = {
+        dawTracks: JSON.parse(JSON.stringify(d.tracks)) as DawTrack[],
+        dawBars: d.bars,
+        loopRegion: { ...d.loopRegion },
+        swing: d.swing,
+        bpm: d.bpm,
+      };
+      setRedoStack((r) => [...r.slice(-59), currentSnap]);
+      setDawTracks(last.dawTracks);
+      setDawBars(last.dawBars);
+      setLoopRegion(last.loopRegion);
+      setSwing(last.swing);
+      setTrack((t) => ({ ...t, bpm: last.bpm }));
+      flashStatus("Undo");
+      return prev.slice(0, -1);
+    });
+  }, [flashStatus]);
+
+  const handleRedo = useCallback(() => {
+    setRedoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const next = prev[prev.length - 1];
+      const d = dawRef.current;
+      const currentSnap = {
+        dawTracks: JSON.parse(JSON.stringify(d.tracks)) as DawTrack[],
+        dawBars: d.bars,
+        loopRegion: { ...d.loopRegion },
+        swing: d.swing,
+        bpm: d.bpm,
+      };
+      setUndoStack((u) => [...u.slice(-59), currentSnap]);
+      setDawTracks(next.dawTracks);
+      setDawBars(next.dawBars);
+      setLoopRegion(next.loopRegion);
+      setSwing(next.swing);
+      setTrack((t) => ({ ...t, bpm: next.bpm }));
+      flashStatus("Redo");
+      return prev.slice(0, -1);
+    });
+  }, [flashStatus]);
+
+  useEffect(() => {
+    const transport = new DawTransport(
+      () => dawRef.current,
+      (beat, step16) => {
+        setDawBeat(beat);
+        setDawStep16(step16);
+      }
+    );
+    dawTransportRef.current = transport;
+    return () => {
+      transport.stop();
+      audioEngine.stopLiveFx();
+      dawTransportRef.current = null;
+    };
+  }, []);
+
+  const recordSliceHit = useCallback((sliceIndex: number, chromaticOffset = 0, velocity = 1) => {
+    const d = dawRef.current;
+    if (!d.isRecordingPattern || !dawTransportRef.current?.isRunning()) return;
+    const rawBeat = dawTransportRef.current.getCurrentBeat();
+    const snapped = quantizeBeat(rawBeat, d.quantize, d.bars * 4);
+    const ev: SequencerEvent = {
+      id: `ev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+      sliceIndex,
+      beatStart: snapped,
+      durationBeats: 0.5,
+      chromaticOffset,
+      velocity,
+    };
+    setDawTracks((prev) => {
+      const target =
+        prev.find((t) => t.id === d.selectedTrackId && t.type === "sampler") ||
+        prev.find((t) => t.type === "sampler");
+      if (!target) return prev;
+      return prev.map((t) =>
+        t.id === target.id ? { ...t, events: [...(t.events || []), ev] } : t
+      );
+    });
+  }, []);
+
+  const handleToggleDawPlay = useCallback(() => {
+    const t = dawTransportRef.current;
+    if (!t) return;
+    if (t.isRunning()) {
+      t.pause();
+      setIsDawPlaying(false);
+      setIsRecordingPattern(false);
+      audioEngine.stopAllVoices();
+      flashStatus("Paused");
+    } else {
+      t.start();
+      setIsDawPlaying(true);
+      flashStatus("Playing arrangement");
+    }
+  }, [flashStatus]);
+
+  const handleStopRewind = useCallback(() => {
+    const t = dawTransportRef.current;
+    if (!t) return;
+    t.stop();
+    setIsDawPlaying(false);
+    setIsRecordingPattern(false);
+    audioEngine.stopAllVoices();
+    flashStatus("Stopped & rewound");
+  }, [flashStatus]);
+
+  const handleSeekBeat = useCallback((beat: number) => {
+    dawTransportRef.current?.seekToBeat(beat);
+    setDawBeat(beat);
+    setDawStep16(Math.floor((beat % 4) * 4) % 16);
+  }, []);
+
+  const handleTapTempo = useCallback(() => {
+    const now = performance.now();
+    const arr = tapTimesRef.current.filter((t) => now - t < 2500);
+    arr.push(now);
+    tapTimesRef.current = arr.slice(-6);
+    if (arr.length >= 2) {
+      let sum = 0;
+      for (let i = 1; i < arr.length; i++) sum += arr[i] - arr[i - 1];
+      const avgMs = sum / (arr.length - 1);
+      const bpm = Math.max(50, Math.min(200, Math.round(60000 / avgMs)));
+      setTrack((t) => ({ ...t, bpm }));
+      audioEngine.setBpm(bpm, fxGraph);
+      flashStatus(`Tap Tempo: ${bpm} BPM`);
+    }
+  }, [fxGraph, flashStatus]);
+
+  const handleSaveProjectJson = useCallback(() => {
+    const d = dawRef.current;
+    const payload = {
+      version: 2,
+      savedAt: Date.now(),
+      track,
+      playbackSpeed: d.playbackSpeed,
+      bars: d.bars,
+      loopRegion: d.loopRegion,
+      swing: d.swing,
+      slices: d.slices,
+      tracks: d.tracks,
+      fxGraph,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
+    triggerDownload(blob, `${safeName}.cratelab.json`);
+    flashStatus(`Saved project ${safeName}.cratelab.json`);
+  }, [track, fxGraph, flashStatus]);
+
+  const handleLoadProjectJson = useCallback(
+    async (file: File) => {
+      try {
+        const text = await file.text();
+        const data = JSON.parse(text);
+        pushUndoSnapshot();
+        if (data.track) setTrack((prev) => ({ ...prev, ...data.track }));
+        if (typeof data.bars === "number") setDawBars(data.bars);
+        if (data.loopRegion) setLoopRegion(data.loopRegion);
+        if (typeof data.swing === "number") setSwing(data.swing);
+        if (typeof data.playbackSpeed === "number") {
+          setPlaybackSpeed(data.playbackSpeed);
+          audioEngine.setPlaybackSpeed(data.playbackSpeed);
+        }
+        if (Array.isArray(data.slices)) setSlices(data.slices);
+        if (Array.isArray(data.tracks)) setDawTracks(data.tracks);
+        if (data.fxGraph) {
+          setFxGraph(data.fxGraph);
+          audioEngine.compileGraph(data.fxGraph, data.track?.bpm || track.bpm);
+        }
+        flashStatus(`Loaded project: ${file.name}`);
+      } catch (err: any) {
+        flashStatus(`Failed to load project: ${err?.message || err}`);
+      }
+    },
+    [pushUndoSnapshot, track.bpm, flashStatus]
+  );
+
+  // --- Full Session Auto-Save & Named Session Persistence (IndexedDB with Audio Recording) ---
+  const buildFullSession = useCallback(
+    async (id: string, name: string): Promise<FullDawSession> => {
+      const d = dawRef.current;
+      let audioWav: ArrayBuffer | null = null;
+      if (buffer && buffer.length > 0) {
+        try {
+          audioWav = await encodeWav(buffer).arrayBuffer();
+        } catch {}
+      }
+      return {
+        id,
+        name,
+        savedAt: Date.now(),
+        track,
+        playbackSpeed: d.playbackSpeed,
+        bars: d.bars,
+        loopRegion: d.loopRegion,
+        swing: d.swing,
+        drumKit,
+        slices: d.slices,
+        tracks: d.tracks,
+        fxGraph,
+        fxBuses: d.fxBuses,
+        activeFxBusId,
+        controllers: d.controllers,
+        audioWav,
+      };
+    },
+    [buffer, track, drumKit, fxGraph, activeFxBusId]
+  );
+
+  const applyFullSession = useCallback(
+    async (sess: FullDawSession, label: string) => {
+      if (sess.track) setTrack(sess.track);
+      if (typeof sess.bars === "number") setDawBars(sess.bars);
+      if (sess.loopRegion) setLoopRegion(sess.loopRegion);
+      if (typeof sess.swing === "number") setSwing(sess.swing);
+      if (typeof sess.playbackSpeed === "number") {
+        setPlaybackSpeed(sess.playbackSpeed);
+        audioEngine.setPlaybackSpeed(sess.playbackSpeed);
+      }
+      if (Array.isArray(sess.slices)) setSlices(sess.slices);
+      if (Array.isArray(sess.tracks) && sess.tracks.length > 0) {
+        setDawTracks(sess.tracks);
+        setSelectedTrackId(sess.tracks[0].id);
+      }
+      if (Array.isArray(sess.fxBuses) && sess.fxBuses.length > 0) setFxBuses(sess.fxBuses);
+      if (sess.activeFxBusId) setActiveFxBusId(sess.activeFxBusId);
+      if (Array.isArray(sess.controllers)) setControllers(sess.controllers);
+      if (sess.fxGraph) {
+        setFxGraph(sess.fxGraph);
+        audioEngine.compileGraph(sess.fxGraph, sess.track?.bpm || 94);
+      }
+      if (sess.drumKit) {
+        setDrumKit(sess.drumKit);
+        const ctx = audioEngine.ensureContext();
+        loadDrumKitFromHub(ctx, BRIDGE_URL, sess.drumKit).catch(() => {});
+      }
+      if (sess.audioWav && sess.audioWav.byteLength > 44) {
+        try {
+          const ctx = audioEngine.ensureContext();
+          const decoded = await ctx.decodeAudioData(sess.audioWav.slice(0));
+          audioEngine.setBuffer(decoded);
+          setBuffer(decoded);
+        } catch {}
+      }
+      flashStatus(label);
+    },
+    [flashStatus]
+  );
+
+  // Restore last Auto-Saved session (including audio recording!) + load saved session list on startup
+  useEffect(() => {
+    listSavedSessions().then(setSavedSessions).catch(() => {});
+    loadSessionRecord(AUTOSAVE_SESSION_ID)
+      .then(async (saved) => {
+        if (saved && saved.tracks && saved.tracks.length > 0) {
+          await applyFullSession(
+            saved,
+            `Restored auto-saved session (${saved.track?.name || "Untitled"}${saved.audioWav ? " + audio" : ""})`
+          );
+        }
+      })
+      .finally(() => {
+        hasRestoredAutosaveRef.current = true;
+      });
+  }, [applyFullSession]);
+
+  // Debounced Auto-Save whenever session state or audio recording changes
+  useEffect(() => {
+    if (!hasRestoredAutosaveRef.current) return;
+    const timer = window.setTimeout(async () => {
+      const snap = await buildFullSession(AUTOSAVE_SESSION_ID, "Auto-Save");
+      await saveSessionRecord(snap);
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [track, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, buildFullSession]);
+
+  const handleSaveNamedSession = useCallback(async () => {
+    const defaultName = `${track.name} (${track.bpm} BPM)`;
+    const name = window.prompt("Save session name (includes audio recording, tracks, FX & synths):", defaultName);
+    if (!name || !name.trim()) return;
+    const id = `sess-${Date.now().toString(36)}`;
+    const snap = await buildFullSession(id, name.trim());
+    await saveSessionRecord(snap);
+    setSavedSessions(await listSavedSessions());
+    flashStatus(`Saved session "${name.trim()}"`);
+  }, [track.name, track.bpm, buildFullSession, flashStatus]);
+
+  const handleLoadNamedSession = useCallback(
+    async (id: string) => {
+      if (!id) return;
+      const sess = await loadSessionRecord(id);
+      if (!sess) return;
+      pushUndoSnapshot();
+      await applyFullSession(sess, `Loaded session "${sess.name}"`);
+    },
+    [pushUndoSnapshot, applyFullSession]
+  );
+
+  const handleDeleteNamedSession = useCallback(
+    async (id: string) => {
+      await deleteSessionRecord(id);
+      setSavedSessions(await listSavedSessions());
+      flashStatus("Deleted saved session");
+    },
+    [flashStatus]
+  );
+
+  const handleImportDrumKitFiles = useCallback(
+    async (files: FileList) => {
+      const ctx = audioEngine.ensureContext();
+      const res = await importCustomDrumKitFiles(ctx, files);
+      if (res.loaded > 0) {
+        setDrumKit(res.kitName);
+        flashStatus(`Imported custom kit "${res.kitName}" (${res.loaded}/6 lanes mapped)`);
+      } else {
+        flashStatus("No decodable audio files found in selection");
+      }
+    },
+    [flashStatus]
+  );
+
+  const handleToggleRecordPattern = useCallback(() => {
+    const t = dawTransportRef.current;
+    if (!t) return;
+    if (!isRecordingPattern) {
+      if (!t.isRunning()) {
+        t.start();
+        setIsDawPlaying(true);
+      }
+      setIsRecordingPattern(true);
+      flashStatus("Recording keys — play slices on your keyboard to record onto the active Sampler track");
+    } else {
+      setIsRecordingPattern(false);
+      const count = dawRef.current.tracks
+        .filter((tr) => tr.type === "sampler")
+        .reduce((acc, tr) => acc + (tr.events?.length || 0), 0);
+      flashStatus(`Recorded ${count} chop notes`);
+    }
+  }, [isRecordingPattern, flashStatus]);
+
+  const handleBounceBeatWav = useCallback(async () => {
+    flashStatus("Bouncing full multi-track arrangement to WAV...");
+    const wav = await bounceArrangementToWav(buffer, fxGraph, dawRef.current);
+    const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
+    triggerDownload(wav, `${safeName}_Beat_${track.bpm}bpm.wav`);
+    flashStatus("Exported full arrangement WAV");
+  }, [buffer, fxGraph, track.name, track.bpm, flashStatus]);
+
+  // Real-time Live FX on unrecorded live Spotify playback
+  const handleToggleLiveFx = useCallback(async () => {
+    if (isLiveFx) {
+      audioEngine.stopLiveFx();
+      setIsLiveFx(false);
+      flashStatus("Live FX stopped");
+      return;
+    }
+    audioEngine.compileGraph(fxGraph, track.bpm);
+    audioEngine.setLiveFxGain(liveFxGain);
+    const health = await checkCaptureBridge();
+    setBridgeOnline(health.online);
+
+    if (health.online) {
+      const ok = await audioEngine.startLiveFxFromBridge(BRIDGE_URL, () => {
+        setIsLiveFx(false);
+      });
+      if (ok) {
+        setIsLiveFx(true);
+        flashStatus("Live FX active — routing live Spotify audio through Node FX graph");
+        return;
+      }
+    }
+
+    // Fallback to browser audio input (virtual cable / monitor device)
+    const micOk = await audioEngine.startLiveFxFromMic();
+    if (micOk) {
+      setIsLiveFx(true);
+      flashStatus("Live FX active via audio input — tweak Node FX in real time");
+    } else {
+      flashStatus("Start `npm run bridge` (or allow audio input) to apply Live FX to playing Spotify songs");
+    }
+  }, [isLiveFx, fxGraph, track.bpm, liveFxGain, flashStatus]);
+
+  // Trigger / Release helpers (also records into DAW pattern when Rec Keys is armed)
+  const triggerSlice = useCallback(
+    (slice: Slice, chromaticOffset = 0, velocity = 1) => {
+      setSelectedSliceId(slice.id);
+      recordSliceHit(slice.index, chromaticOffset, velocity);
+      return audioEngine.triggerSlice(slice, { chromaticOffset, velocity });
+    },
+    [recordSliceHit]
+  );
+
+  const selectedSlice = slices.find((s) => s.id === selectedSliceId) || slices[0] || null;
+
+  // Suspend Spotify's built-in Mousetrap keyboard shortcuts while CrateLab is mounted
+  useEffect(() => {
+    if (!lockSpotifyKeys) return;
+    const mt = window.Spicetify?.Mousetrap;
+    if (!mt) return;
+
+    const origProtoStop = mt.prototype?.stopCallback;
+    const origStaticStop = mt.stopCallback;
+
+    if (mt.prototype) {
+      mt.prototype.stopCallback = () => true;
+    }
+    mt.stopCallback = () => true;
+
+    return () => {
+      if (mt.prototype && origProtoStop) {
+        mt.prototype.stopCallback = origProtoStop;
+      }
+      if (origStaticStop) {
+        mt.stopCallback = origStaticStop;
+      }
+    };
+  }, [lockSpotifyKeys]);
+
+  // Global Laptop Keyboard Handler (Capture Phase — intercepts before Spotify Desktop handles keys)
+  useEffect(() => {
+    const isTypingInInput = (target: EventTarget | null) => {
+      const el = target as HTMLElement | null;
+      if (!el) return false;
+      const tag = el.tagName;
+      return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
+    };
+
+    const shouldBlockSpotifyKey = (e: KeyboardEvent) => {
+      if (!lockSpotifyKeys) return false;
+      // Allow browser/OS modifier shortcuts (Ctrl/Cmd/Alt) and function keys
+      if (e.ctrlKey || e.metaKey || e.altKey) return false;
+      if (e.key.length > 1 && !["Space", " ", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key) && e.code !== "Space") {
+        return false;
+      }
+      return true;
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isTypingInInput(e.target)) return;
+
+      const key = e.key.toLowerCase();
+
+      // Pro DAW Modifier Keybinds (Undo / Redo / Save Project)
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        if (key === "z" && !e.shiftKey) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          handleUndo();
+          return;
+        }
+        if (key === "y" || (key === "z" && e.shiftKey)) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          handleRedo();
+          return;
+        }
+        if (key === "s") {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          handleSaveProjectJson();
+          return;
+        }
+      }
+
+      // Immediately swallow default Spotify shortcuts before they reach Spotify's handlers
+      if (shouldBlockSpotifyKey(e)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+
+      if (e.repeat) return;
+
+      if (e.key === "Escape") {
+        audioEngine.stopAllVoices();
+        audioEngine.stopPreview();
+        setIsPreviewing(false);
+        return;
+      }
+
+      // Lazy Chop while previewing (Shift + Space)
+      if (e.code === "Space" && e.shiftKey && audioEngine.isPreviewing()) {
+        const t = audioEngine.getCurrentPlayheadSec();
+        if (t !== null && buffer) {
+          insertSliceAt(t);
+          flashStatus(`Lazy Chopped at ${t.toFixed(2)}s!`);
+        }
+        return;
+      }
+
+      // Transport Space = Play/Pause from Playhead, Shift+Space = Stop & Rewind
+      if (e.code === "Space" && !audioEngine.isPreviewing()) {
+        if (e.shiftKey) {
+          handleStopRewind();
+        } else {
+          handleToggleDawPlay();
+        }
+        return;
+      }
+
+      // Sequencer tab quick toggles: L = Loop Region, M = Metronome
+      if (activeTab === "sequencer" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (key === "l") {
+          setLoopRegion((lr) => ({ ...lr, enabled: !lr.enabled }));
+          flashStatus("Toggled Loop Region");
+          return;
+        }
+        if (key === "m") {
+          setMetronome((m) => !m);
+          flashStatus("Toggled Metronome");
+          return;
+        }
+      }
+
+      if (playMode === "cue") {
+        const cueKeys = ["1", "2", "3", "4", "5", "6", "7", "8", "q", "w", "e", "r", "t", "y", "u", "i"];
+        const idx = cueKeys.indexOf(key);
+        if (idx >= 0 && cuePoints[idx] !== undefined) {
+          seekSpotify(cuePoints[idx]);
+        }
+        return;
+      }
+
+      if (playMode === "chromatic") {
+        if (key in CHROMATIC_KEY_MAP && selectedSlice) {
+          const semi = CHROMATIC_KEY_MAP[key] + octaveShift * 12;
+          recordSliceHit(selectedSlice.index, semi, 1);
+          const vk = audioEngine.triggerSlice(selectedSlice, {
+            chromaticOffset: semi,
+            voiceKey: `chrom:${semi}`,
+          });
+          if (vk) {
+            heldKeysRef.current.set(key, { voiceKey: vk, triggerMode: selectedSlice.triggerMode });
+            setActiveChromatic((prev) => new Set(prev).add(semi));
+          }
+        }
+        return;
+      }
+
+      // Default: Slice Pad mode
+      const match = slices.find((s) => s.keyBinding === key);
+      if (match) {
+        const vk = triggerSlice(match);
+        if (vk) {
+          heldKeysRef.current.set(key, { voiceKey: vk, triggerMode: match.triggerMode });
+        }
+      }
+    };
+
+    const onKeyPress = (e: KeyboardEvent) => {
+      if (isTypingInInput(e.target)) return;
+      if (shouldBlockSpotifyKey(e)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (isTypingInInput(e.target)) return;
+      if (shouldBlockSpotifyKey(e)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+
+      const key = e.key.toLowerCase();
+      const held = heldKeysRef.current.get(key);
+      if (held) {
+        audioEngine.releaseVoice(held.voiceKey, held.triggerMode);
+        heldKeysRef.current.delete(key);
+      }
+      if (playMode === "chromatic" && key in CHROMATIC_KEY_MAP) {
+        const semi = CHROMATIC_KEY_MAP[key] + octaveShift * 12;
+        setActiveChromatic((prev) => {
+          const next = new Set(prev);
+          next.delete(semi);
+          return next;
+        });
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keypress", onKeyPress, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keypress", onKeyPress, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+    };
+  }, [
+    lockSpotifyKeys,
+    playMode,
+    activeTab,
+    slices,
+    selectedSlice,
+    octaveShift,
+    cuePoints,
+    buffer,
+    triggerSlice,
+    flashStatus,
+    handleUndo,
+    handleRedo,
+    handleSaveProjectJson,
+    handleToggleDawPlay,
+    handleStopRewind,
+  ]);
+
+  // Web MIDI Support
+  useEffect(() => {
+    if (!navigator.requestMIDIAccess) return;
+    let midiAccess: MIDIAccess | null = null;
+
+    const onMessage = (ev: MIDIMessageEvent) => {
+      const data = ev.data;
+      if (!data || data.length < 3) return;
+      const [status, note, vel] = data;
+      const cmd = status & 0xf0;
+      if (cmd === 0x90 && vel > 0) {
+        if (playMode === "chromatic" && selectedSlice) {
+          audioEngine.triggerSlice(selectedSlice, {
+            chromaticOffset: note - 60,
+            velocity: vel / 127,
+            voiceKey: `midi:${note}`,
+          });
+        } else {
+          const idx = (note - 36 + 128) % Math.max(1, slices.length);
+          const s = slices[idx];
+          if (s) audioEngine.triggerSlice(s, { velocity: vel / 127, voiceKey: `midi:${note}` });
+        }
+      } else if (cmd === 0x80 || (cmd === 0x90 && vel === 0)) {
+        audioEngine.releaseVoice(`midi:${note}`, "gate");
+      }
+    };
+
+    navigator
+      .requestMIDIAccess()
+      .then((access) => {
+        midiAccess = access;
+        for (const input of access.inputs.values()) {
+          input.onmidimessage = onMessage;
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      if (midiAccess) {
+        for (const input of midiAccess.inputs.values()) {
+          input.onmidimessage = null;
+        }
+      }
+    };
+  }, [playMode, slices, selectedSlice]);
+
+  // Slice operations
+  const insertSliceAt = (timeSec: number) => {
+    if (!buffer) return;
+    setSlices((prev) => {
+      const targetIdx = prev.findIndex((s) => timeSec > s.start + 0.03 && timeSec < s.end - 0.03);
+      let next: Slice[];
+      if (targetIdx >= 0) {
+        const orig = prev[targetIdx];
+        const left = { ...orig, end: timeSec };
+        const right = createSlice(targetIdx + 1, timeSec, orig.end, layout);
+        next = [...prev.slice(0, targetIdx), left, right, ...prev.slice(targetIdx + 1)];
+      } else {
+        const newS = createSlice(prev.length, timeSec, Math.min(buffer.duration, timeSec + 1.0), layout);
+        next = [...prev, newS].sort((a, b) => a.start - b.start);
+      }
+      return reassignKeyBindings(next.slice(0, 32), layout);
+    });
+  };
+
+  const handleUpdateSlice = (id: string, patch: Partial<Slice>) => {
+    setSlices((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+  };
+
+  const handleDeleteSlice = (id: string) => {
+    setSlices((prev) => reassignKeyBindings(prev.filter((s) => s.id !== id), layout));
+  };
+
+  const handleLayoutChange = (nextLayout: KeyboardLayout) => {
+    setLayout(nextLayout);
+    setSlices((prev) => reassignKeyBindings(prev, nextLayout));
+  };
+
+  const handleBatchPitch = (deltaSemis: number) => {
+    setSlices((prev) =>
+      prev.map((s) => ({
+        ...s,
+        pitchSemitones: deltaSemis === 0 ? 0 : Math.max(-24, Math.min(24, s.pitchSemitones + deltaSemis)),
+      }))
+    );
+    flashStatus(deltaSemis === 0 ? "Reset all slice pitches to 0st" : `Shifted all slices by ${deltaSemis > 0 ? `+${deltaSemis}` : deltaSemis}st`);
+  };
+
+  const handleExportSlice = async (slice: Slice) => {
+    if (!buffer) return;
+    flashStatus(`Rendering "${slice.name}" through Fusion FX graph...`);
+    const wav = await renderSliceToWav(buffer, slice, fxGraph, track.bpm, 1.8);
+    const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
+    triggerDownload(wav, `${safeName}_${slice.name.replace(/\s+/g, "")}_${track.bpm}bpm.wav`);
+    flashStatus(`Exported ${slice.name} as WAV!`);
+  };
+
+  const handleToggleJamRecord = async () => {
+    if (!isRecordingJam) {
+      const ok = audioEngine.startRecording();
+      if (ok) {
+        setIsRecordingJam(true);
+        flashStatus("● Recording your live chop performance through the Fusion FX graph...");
+      }
+    } else {
+      setIsRecordingJam(false);
+      flashStatus("Encoding recorded jam to WAV...");
+      const wav = await audioEngine.stopRecordingToWav();
+      if (wav) {
+        const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
+        triggerDownload(wav, `${safeName}_CrateLab_Jam_${track.bpm}bpm.wav`);
+        flashStatus("Downloaded recorded jam WAV!");
+      }
+    }
+  };
+
+  const handleGraphChange = (next: FxGraphState, structural: boolean) => {
+    setFxGraph(next);
+    if (structural) {
+      audioEngine.compileGraph(next, track.bpm);
+    }
+  };
+
+  const handleGraphParamChange = (
+    nodeId: string,
+    params: Record<string, number | string | boolean>
+  ) => {
+    audioEngine.updateNodeParams(nodeId, params);
+  };
+
+  // --- AI Agent / MCP Live Control Bridge ---
+  const clearSequenceTimers = useCallback(() => {
+    for (const id of seqTimersRef.current) {
+      window.clearTimeout(id);
+      window.clearInterval(id);
+    }
+    seqTimersRef.current = [];
+  }, []);
+
+  const latestRef = useRef({
+    track,
+    buffer,
+    slices,
+    selectedSliceId,
+    fxGraph,
+    activeTab,
+    playMode,
+    layout,
+    drumPattern,
+    drumVol,
+    isCapturingSpotify,
+    isRecordingJam,
+  });
+  latestRef.current = {
+    track,
+    buffer,
+    slices,
+    selectedSliceId,
+    fxGraph,
+    activeTab,
+    playMode,
+    layout,
+    drumPattern,
+    drumVol,
+    isCapturingSpotify,
+    isRecordingJam,
+  };
+
+  const buildStateSnapshot = useCallback(() => {
+    const s = latestRef.current;
+    return {
+      track: {
+        uri: s.track.uri,
+        name: s.track.name,
+        artist: s.track.artist,
+        bpm: s.track.bpm,
+        key: s.track.key,
+        durationSec: s.buffer ? Number(s.buffer.duration.toFixed(3)) : s.track.durationSec,
+      },
+      audioLoaded: Boolean(s.buffer),
+      activeTab: s.activeTab,
+      playMode: s.playMode,
+      layout: s.layout,
+      drumPattern: s.drumPattern,
+      drumVolume: s.drumVol,
+      isCapturingSpotify: s.isCapturingSpotify,
+      isRecordingJam: s.isRecordingJam,
+      selectedSliceId: s.selectedSliceId,
+      sliceCount: s.slices.length,
+      slices: s.slices.map((sl) => ({
+        index: sl.index,
+        id: sl.id,
+        name: sl.name,
+        keyBinding: sl.keyBinding,
+        start: Number(sl.start.toFixed(3)),
+        end: Number(sl.end.toFixed(3)),
+        pitchSemitones: sl.pitchSemitones,
+        detuneCents: sl.detuneCents,
+        reverse: sl.reverse,
+        gain: sl.gain,
+        pan: sl.pan,
+        triggerMode: sl.triggerMode,
+        chokeGroup: sl.chokeGroup,
+      })),
+      fxGraph: s.fxGraph,
+    };
+  }, []);
+
+  // Push fresh state snapshots to Hub whenever studio state changes
+  useEffect(() => {
+    if (!agentConnected) return;
+    const t = window.setTimeout(() => {
+      agentClientRef.current?.pushState(buildStateSnapshot());
+    }, 150);
+    return () => window.clearTimeout(t);
+  }, [agentConnected, track, buffer, slices, fxGraph, activeTab, playMode, layout, drumPattern, drumVol, buildStateSnapshot]);
+
+  // Connect SSE AgentBridgeClient
+  useEffect(() => {
+    const client = new AgentBridgeClient(
+      async (action, args) => {
+        const cur = latestRef.current;
+
+        switch (action) {
+          case "get_studio_state":
+            return { state: buildStateSnapshot() };
+
+          case "load_demo_sample": {
+            const ctx = audioEngine.ensureContext();
+            const bpm = Number(args.bpm || 94);
+            const demoBuf = generateDemoSampleBuffer(ctx, bpm);
+            audioEngine.setBuffer(demoBuf);
+            audioEngine.compileGraph(cur.fxGraph, bpm);
+            setBuffer(demoBuf);
+            setTrack({
+              uri: "cratelab:demo",
+              name: "Demo — Lush Fm9 Vocal Soul Loop",
+              artist: "CrateLab Studio",
+              bpm,
+              key: "F Minor",
+              durationSec: demoBuf.duration,
+              beats: [],
+              bars: [],
+            });
+            const newSlices = sliceByBpm(demoBuf.duration, bpm, 1, cur.layout);
+            setSlices(newSlices);
+            setSelectedSliceId(newSlices[0]?.id || null);
+            flashStatus("MCP: loaded Fm9 Demo Sample");
+            return { message: `Loaded demo sample (${demoBuf.duration.toFixed(2)}s, ${bpm} BPM) with ${newSlices.length} slices.` };
+          }
+
+          case "sync_spotify_track": {
+            const meta = await getCurrentSpotifyTrack();
+            if (!meta) return { message: "No active Spotify track found (or running outside Spotify Desktop)." };
+            setTrack(meta);
+            flashStatus(`MCP: synced Spotify track: ${meta.name} (${meta.bpm} BPM)`);
+            return { track: meta };
+          }
+
+          case "capture_spotify_audio": {
+            const durationSec = Math.max(1, Math.min(30, Number(args.durationSeconds || 8)));
+            if (isSpicetifyAvailable()) {
+              const meta = await getCurrentSpotifyTrack();
+              if (meta) setTrack(meta);
+              if (typeof args.seekSeconds === "number") {
+                seekSpotify(args.seekSeconds);
+              } else if (!window.Spicetify?.Player.isPlaying()) {
+                window.Spicetify?.Player.play();
+              }
+            }
+            const started = await startBridgeCapture();
+            if (!started) throw new Error("Failed to start capture on local bridge.");
+            setIsCapturingSpotify(true);
+            flashStatus(`MCP: capturing ${durationSec}s of Spotify audio...`);
+            await new Promise((r) => setTimeout(r, durationSec * 1000));
+            setIsCapturingSpotify(false);
+            const wavBuf = await stopBridgeCapture();
+            if (!wavBuf || wavBuf.byteLength < 100) {
+              throw new Error("Captured audio was empty — make sure Spotify is playing.");
+            }
+            const decoded = await audioEngine.decodeAudioFile(wavBuf);
+            audioEngine.compileGraph(latestRef.current.fxGraph, latestRef.current.track.bpm);
+            setBuffer(decoded);
+            const auto = sliceByBpm(decoded.duration, latestRef.current.track.bpm, 1, latestRef.current.layout);
+            setSlices(auto);
+            setSelectedSliceId(auto[0]?.id || null);
+            flashStatus(`MCP: captured ${decoded.duration.toFixed(1)}s from Spotify (${auto.length} slices)`);
+            return { durationSec: decoded.duration, sliceCount: auto.length };
+          }
+
+          case "auto_slice": {
+            if (!cur.buffer) throw new Error("No audio loaded. Call load_demo_sample or capture_spotify_audio first.");
+            const mode = String(args.mode || "transients");
+            let next: Slice[];
+            if (mode === "equal") {
+              next = sliceEqual(cur.buffer.duration, Number(args.count || 16), cur.layout);
+            } else if (mode === "bpm") {
+              next = sliceByBpm(cur.buffer.duration, Number(args.bpm || cur.track.bpm), Number(args.beatsPerSlice || 1), cur.layout);
+            } else {
+              const sens = Number(args.sensitivity ?? 0.55);
+              setSensitivity(sens);
+              next = sliceByTransients(cur.buffer, sens, cur.layout);
+            }
+            setSlices(next);
+            setSelectedSliceId(next[0]?.id || null);
+            flashStatus(`MCP: auto-sliced (${mode}) into ${next.length} chops`);
+            return { sliceCount: next.length, slices: next.map((s) => ({ index: s.index, key: s.keyBinding, start: Number(s.start.toFixed(2)), end: Number(s.end.toFixed(2)) })) };
+          }
+
+          case "edit_slice": {
+            const idx = Number(args.sliceIndex);
+            const target = cur.slices[idx];
+            if (!target) throw new Error(`Slice index ${idx} not found (have ${cur.slices.length} slices).`);
+            const patch: Partial<Slice> = {};
+            const allowed: Array<keyof Slice> = [
+              "name", "start", "end", "pitchSemitones", "detuneCents",
+              "reverse", "gain", "pan", "attack", "decay", "sustain", "release",
+              "triggerMode", "chokeGroup",
+            ];
+            for (const k of allowed) {
+              if (args[k] !== undefined) (patch as any)[k] = args[k];
+            }
+            setSlices((prev) => prev.map((s) => (s.id === target.id ? { ...s, ...patch } : s)));
+            setSelectedSliceId(target.id);
+            flashStatus(`MCP: updated Chop ${idx + 1}`);
+            return { sliceIndex: idx, updated: patch };
+          }
+
+          case "batch_edit_slices": {
+            const patch: Partial<Slice> = {};
+            const allowed: Array<keyof Slice> = [
+              "pitchSemitones", "detuneCents", "reverse", "gain", "pan",
+              "attack", "decay", "sustain", "release", "triggerMode", "chokeGroup",
+            ];
+            for (const k of allowed) {
+              if (args[k] !== undefined) (patch as any)[k] = args[k];
+            }
+            setSlices((prev) => prev.map((s) => ({ ...s, ...patch })));
+            flashStatus(`MCP: updated all ${cur.slices.length} slices`);
+            return { count: cur.slices.length, updated: patch };
+          }
+
+          case "trigger_slice": {
+            const idx = Number(args.sliceIndex ?? 0);
+            const target = cur.slices[idx];
+            if (!target) throw new Error(`Slice index ${idx} not found.`);
+            setSelectedSliceId(target.id);
+            audioEngine.triggerSlice(target, {
+              chromaticOffset: Number(args.chromaticOffset || 0),
+              velocity: Number(args.velocity ?? 1),
+            });
+            return { played: target.name, sliceIndex: idx };
+          }
+
+          case "play_sequence": {
+            const steps: Array<{ sliceIndex: number; beatOffset: number; chromaticOffset?: number; velocity?: number }> =
+              Array.isArray(args.steps) ? args.steps : [];
+            if (steps.length === 0) throw new Error("steps array is required.");
+            const seqBpm = Number(args.bpm || cur.track.bpm || 94);
+            if (args.bpm) setTrack((t) => ({ ...t, bpm: seqBpm }));
+            const beatMs = (60 / seqBpm) * 1000;
+            const totalBeats = Number(
+              args.lengthBeats ||
+                Math.max(4, Math.ceil(Math.max(...steps.map((st) => st.beatOffset)) + 1))
+            );
+            const loop = Boolean(args.loop ?? false);
+
+            clearSequenceTimers();
+            const schedulePass = () => {
+              const latestSlices = latestRef.current.slices;
+              for (const step of steps) {
+                const delayMs = Math.max(0, Math.round(step.beatOffset * beatMs));
+                const tid = window.setTimeout(() => {
+                  const sl = latestSlices[step.sliceIndex];
+                  if (sl) {
+                    setSelectedSliceId(sl.id);
+                    audioEngine.triggerSlice(sl, {
+                      chromaticOffset: Number(step.chromaticOffset || 0),
+                      velocity: Number(step.velocity ?? 1),
+                    });
+                  }
+                }, delayMs);
+                seqTimersRef.current.push(tid);
+              }
+            };
+
+            schedulePass();
+            if (loop) {
+              const loopId = window.setInterval(schedulePass, Math.round(totalBeats * beatMs));
+              seqTimersRef.current.push(loopId);
+            }
+            flashStatus(`MCP: playing ${steps.length}-step chop sequence at ${seqBpm} BPM${loop ? " (looping)" : ""}`);
+            return { playingSteps: steps.length, bpm: seqBpm, totalBeats, loop };
+          }
+
+          case "stop_audio": {
+            clearSequenceTimers();
+            audioEngine.stopAllVoices();
+            audioEngine.stopPreview();
+            setIsPreviewing(false);
+            if (args.stopDrums !== false) {
+              audioEngine.setDrumPattern("off");
+              setDrumPattern("off");
+            }
+            flashStatus("MCP: stopped audio playback");
+            return { stopped: true };
+          }
+
+          case "set_groove": {
+            const pattern = (args.pattern || cur.drumPattern) as DrumPattern;
+            if (args.bpm) {
+              const b = Number(args.bpm);
+              setTrack((t) => ({ ...t, bpm: b }));
+              audioEngine.setBpm(b, cur.fxGraph);
+            }
+            if (typeof args.volume === "number") {
+              setDrumVol(args.volume);
+              audioEngine.setDrumVolume(args.volume);
+            }
+            setDrumPattern(pattern);
+            audioEngine.setDrumPattern(pattern);
+            flashStatus(`MCP: set groove: ${pattern} @ ${args.bpm || cur.track.bpm} BPM`);
+            return { pattern, bpm: args.bpm || cur.track.bpm };
+          }
+
+          case "apply_fx_preset": {
+            const presetId = String(args.presetId || "graduation");
+            const found = FX_PRESETS.find((p) => p.id === presetId);
+            if (!found) {
+              throw new Error(`Unknown preset '${presetId}'. Available: ${FX_PRESETS.map((p) => p.id).join(", ")}`);
+            }
+            const cloned: FxGraphState = JSON.parse(JSON.stringify(found.graph));
+            setFxGraph(cloned);
+            audioEngine.compileGraph(cloned, cur.track.bpm);
+            flashStatus(`MCP: loaded Fusion FX preset: ${found.name}`);
+            return { preset: found.name, nodeCount: cloned.nodes.length, nodes: cloned.nodes.map((n) => ({ id: n.id, type: n.type, label: n.label })) };
+          }
+
+          case "add_fx_node": {
+            const type = String(args.type) as NodeType;
+            const def = NODE_DEFINITIONS[type];
+            if (!def || !def.deletable) {
+              throw new Error(`Invalid FX node type '${type}'.`);
+            }
+            const id = `${type}-${Date.now().toString(36)}`;
+            const params = { ...createDefaultParams(type), ...(args.params || {}) };
+            const outNode = cur.fxGraph.nodes.find((n) => n.type === "output");
+            const targetBeforeId = String(args.insertBeforeNodeId || outNode?.id || "");
+
+            // Auto-position nicely before Master Out
+            const maxX = Math.max(200, ...cur.fxGraph.nodes.filter((n) => n.type !== "output").map((n) => n.x));
+            const newNode: FxNodeData = {
+              id,
+              type,
+              label: String(args.label || def.title),
+              x: maxX + 195,
+              y: 140,
+              bypassed: false,
+              params,
+            };
+
+            let nextNodes = [...cur.fxGraph.nodes, newNode];
+            // Push Master Out to the right if needed
+            if (outNode && outNode.x <= newNode.x + 170) {
+              nextNodes = nextNodes.map((n) =>
+                n.id === outNode.id ? { ...n, x: newNode.x + 210 } : n
+              );
+            }
+
+            let nextConns = [...cur.fxGraph.connections];
+            // Smart inline splice before targetBeforeId (default: Master Out)
+            if (args.autoWire !== false && targetBeforeId) {
+              const incoming = nextConns.filter((c) => c.toNodeId === targetBeforeId && c.toPort === 0);
+              if (incoming.length > 0) {
+                nextConns = nextConns.map((c) =>
+                  c.toNodeId === targetBeforeId && c.toPort === 0
+                    ? { ...c, toNodeId: id, toPort: 0 }
+                    : c
+                );
+              }
+              nextConns.push({
+                id: `conn-${Date.now().toString(36)}`,
+                fromNodeId: id,
+                fromPort: 0,
+                toNodeId: targetBeforeId,
+                toPort: 0,
+              });
+            }
+
+            const nextGraph: FxGraphState = { nodes: nextNodes, connections: nextConns };
+            setFxGraph(nextGraph);
+            audioEngine.compileGraph(nextGraph, cur.track.bpm);
+            flashStatus(`MCP: added ${newNode.label} node to Fusion FX graph`);
+            return { nodeId: id, type, label: newNode.label, params };
+          }
+
+          case "update_fx_node": {
+            const nodeId = String(args.nodeId);
+            const target = cur.fxGraph.nodes.find((n) => n.id === nodeId);
+            if (!target) throw new Error(`FX node '${nodeId}' not found.`);
+            const nextParams = { ...target.params, ...(args.params || {}) };
+            const nextBypassed = typeof args.bypassed === "boolean" ? args.bypassed : target.bypassed;
+            const structural = nextBypassed !== target.bypassed;
+            const nextNodes = cur.fxGraph.nodes.map((n) =>
+              n.id === nodeId ? { ...n, params: nextParams, bypassed: nextBypassed } : n
+            );
+            const nextGraph: FxGraphState = { nodes: nextNodes, connections: cur.fxGraph.connections };
+            setFxGraph(nextGraph);
+            if (structural) {
+              audioEngine.compileGraph(nextGraph, cur.track.bpm);
+            } else {
+              audioEngine.updateNodeParams(nodeId, nextParams);
+            }
+            flashStatus(`MCP: tweaked ${target.label}`);
+            return { nodeId, bypassed: nextBypassed, params: nextParams };
+          }
+
+          case "remove_fx_node": {
+            const nodeId = String(args.nodeId);
+            const target = cur.fxGraph.nodes.find((n) => n.id === nodeId);
+            if (!target || !NODE_DEFINITIONS[target.type].deletable) {
+              throw new Error(`Node '${nodeId}' cannot be deleted.`);
+            }
+            const incoming = cur.fxGraph.connections.filter((c) => c.toNodeId === nodeId);
+            const outgoing = cur.fxGraph.connections.filter((c) => c.fromNodeId === nodeId);
+            let nextConns = cur.fxGraph.connections.filter(
+              (c) => c.fromNodeId !== nodeId && c.toNodeId !== nodeId
+            );
+            if (args.reconnectNeighbors !== false && incoming.length > 0 && outgoing.length > 0) {
+              nextConns.push({
+                id: `conn-heal-${Date.now().toString(36)}`,
+                fromNodeId: incoming[0].fromNodeId,
+                fromPort: incoming[0].fromPort,
+                toNodeId: outgoing[0].toNodeId,
+                toPort: outgoing[0].toPort,
+              });
+            }
+            const nextGraph: FxGraphState = {
+              nodes: cur.fxGraph.nodes.filter((n) => n.id !== nodeId),
+              connections: nextConns,
+            };
+            setFxGraph(nextGraph);
+            audioEngine.compileGraph(nextGraph, cur.track.bpm);
+            flashStatus(`MCP: removed ${target.label} node`);
+            return { removed: nodeId };
+          }
+
+          case "connect_fx_nodes": {
+            const fromNodeId = String(args.fromNodeId);
+            const toNodeId = String(args.toNodeId);
+            const toPort = Number(args.toPort || 0);
+            const conn = {
+              id: `conn-${Date.now().toString(36)}`,
+              fromNodeId,
+              fromPort: 0,
+              toNodeId,
+              toPort,
+            };
+            const nextGraph: FxGraphState = {
+              nodes: cur.fxGraph.nodes,
+              connections: [...cur.fxGraph.connections, conn],
+            };
+            setFxGraph(nextGraph);
+            audioEngine.compileGraph(nextGraph, cur.track.bpm);
+            return { connected: conn };
+          }
+
+          case "set_tab": {
+            const tab = String(args.tab || "split") as WorkspaceTab;
+            setActiveTab(tab);
+            return { activeTab: tab };
+          }
+
+          case "export_slice_wav": {
+            const idx = Number(args.sliceIndex ?? 0);
+            const target = cur.slices[idx];
+            if (!target || !cur.buffer) throw new Error("No slice/buffer available to export.");
+            const wav = await renderSliceToWav(cur.buffer, target, cur.fxGraph, cur.track.bpm, 1.8);
+            const safeName = cur.track.name.replace(/[^a-z0-9]+/gi, "_");
+            const filename = `${safeName}_${target.name.replace(/\s+/g, "")}_${cur.track.bpm}bpm.wav`;
+            const savedPath = await saveWavViaBridge(wav, filename);
+            if (args.download !== false) triggerDownload(wav, filename);
+            flashStatus(`MCP: exported ${filename}`);
+            return { exported: filename, savedPath };
+          }
+
+          // --- Advanced Spotify Crate-Digging & Playback ---
+          case "search_spotify": {
+            const query = String(args.query || "").trim();
+            if (!query) throw new Error("query is required.");
+            const results = await searchSpotifyTracks(query, Number(args.limit || 8));
+            flashStatus(`MCP: searched Spotify for "${query}" (${results.length} results)`);
+            return { query, count: results.length, tracks: results };
+          }
+
+          case "play_spotify_track": {
+            const uri = String(args.uri || "");
+            if (!uri) throw new Error("Spotify track URI is required.");
+            await playSpotifyUri(uri, typeof args.seekSeconds === "number" ? args.seekSeconds : undefined);
+            await new Promise((r) => setTimeout(r, 350));
+            const meta = await getCurrentSpotifyTrack();
+            if (meta) setTrack(meta);
+            flashStatus(`MCP: playing ${meta?.name || uri}`);
+            return { playing: meta || { uri } };
+          }
+
+          case "control_spotify_playback": {
+            const act = String(args.action || "toggle") as
+              | "play"
+              | "pause"
+              | "toggle"
+              | "next"
+              | "previous"
+              | "seek"
+              | "volume";
+            const val = typeof args.seekSeconds === "number" ? args.seekSeconds : args.volume;
+            controlSpotifyPlayback(act, val);
+            return { action: act, ok: true };
+          }
+
+          case "get_spotify_track_sections": {
+            const info = await getSpotifyTrackSections(args.uri ? String(args.uri) : undefined);
+            return info;
+          }
+
+          // --- AI Acoustic Listening & Slice Inspection ---
+          case "analyze_slices": {
+            if (!cur.buffer || cur.slices.length === 0) {
+              throw new Error("No audio buffer or slices loaded.");
+            }
+            const report = analyzeSlicesAcoustic(cur.buffer, cur.slices);
+            return {
+              track: cur.track.name,
+              bpm: cur.track.bpm,
+              key: cur.track.key,
+              sliceCount: report.length,
+              slices: report,
+            };
+          }
+
+          case "listen_and_analyze": {
+            const target = String(args.target || "arrangement"); // "arrangement" | "sample" | "slice"
+            const ctx = audioEngine.ensureContext();
+            let wavBlob: Blob;
+            let decoded: AudioBuffer;
+            const filename = `listen_${target}_${Date.now()}.wav`;
+
+            if (target === "slice") {
+              const idx = Number(args.sliceIndex ?? 0);
+              const sl = cur.slices[idx];
+              if (!sl || !cur.buffer) throw new Error("Slice or buffer not available.");
+              wavBlob = await renderSliceToWav(cur.buffer, sl, cur.fxGraph, cur.track.bpm, 1.5);
+              decoded = await ctx.decodeAudioData(await wavBlob.arrayBuffer());
+            } else if (target === "sample") {
+              if (!cur.buffer) throw new Error("No sample buffer loaded.");
+              decoded = cur.buffer;
+              const fullSlice = createSlice(0, 0, Math.min(cur.buffer.duration, 12), cur.layout);
+              wavBlob = await renderSliceToWav(cur.buffer, fullSlice, cur.fxGraph, cur.track.bpm, 1.0);
+              decoded = await ctx.decodeAudioData(await wavBlob.arrayBuffer());
+            } else {
+              // Render full multi-track arrangement (Chops + Fusion FX + 6-lane Drums + Bass/Synth)
+              wavBlob = await bounceArrangementToWav(cur.buffer, cur.fxGraph, dawRef.current);
+              decoded = await ctx.decodeAudioData(await wavBlob.arrayBuffer());
+            }
+
+            const acoustic = analyzeAudioBuffer(decoded);
+            const wavPath = args.saveWav !== false ? await saveWavViaBridge(wavBlob, filename) : null;
+            flashStatus(`MCP: analyzed ${target} (${acoustic.tonalSummary})`);
+            return {
+              target,
+              wavPath,
+              acoustic,
+            };
+          }
+
+          // --- Full Unlimited Multi-Track DAW Control ---
+          case "add_daw_track": {
+            const type = String(args.type || "synth") as DawTrackType;
+            const newTrk = createNewDawTrack(type, dawRef.current.tracks.length, args.name ? String(args.name) : undefined);
+            if (typeof args.volume === "number") newTrk.volume = args.volume;
+            if (typeof args.pan === "number") newTrk.pan = args.pan;
+            if (typeof args.sendToFx === "boolean") newTrk.sendToFx = args.sendToFx;
+            if (type === "synth" && args.synthVoice) newTrk.synthVoice = args.synthVoice as SynthVoiceType;
+            if (type === "drums" && args.preset) newTrk.drumGrid = getDrumPresetGrid(args.preset);
+            setDawTracks((prev) => [...prev, newTrk]);
+            setSelectedTrackId(newTrk.id);
+            flashStatus(`MCP: added ${newTrk.name} (${type})`);
+            return { trackId: newTrk.id, name: newTrk.name, type };
+          }
+
+          case "update_daw_track": {
+            const tid = String(args.trackId);
+            const target = dawRef.current.tracks.find((t) => t.id === tid);
+            if (!target) throw new Error(`Track '${tid}' not found.`);
+            const patch: Partial<DawTrack> = {};
+            if (typeof args.name === "string") patch.name = args.name;
+            if (typeof args.volume === "number") patch.volume = args.volume;
+            if (typeof args.pan === "number") patch.pan = args.pan;
+            if (typeof args.stereoWidth === "number") patch.stereoWidth = args.stereoWidth;
+            if (typeof args.fxBusId === "string") patch.fxBusId = args.fxBusId;
+            if (typeof args.muted === "boolean") patch.muted = args.muted;
+            if (typeof args.solo === "boolean") patch.solo = args.solo;
+            if (typeof args.sendToFx === "boolean") patch.sendToFx = args.sendToFx;
+            if (Array.isArray(args.mutedBars)) patch.mutedBars = args.mutedBars.map(Number);
+            if (args.synthVoice) patch.synthVoice = args.synthVoice as SynthVoiceType;
+            if (args.synthPatch && typeof args.synthPatch === "object") {
+              patch.synthPatch = { ...(target.synthPatch || {}), ...(args.synthPatch as Partial<SynthPatch>) } as SynthPatch;
+            }
+            if (args.preset && target.type === "drums") patch.drumGrid = getDrumPresetGrid(args.preset);
+            if (Array.isArray(args.events) && target.type === "sampler") {
+              patch.events = args.events.map((ev: any, i: number) => ({
+                id: `mcp-ev-${Date.now().toString(36)}-${i}`,
+                sliceIndex: Number(ev.sliceIndex ?? 0),
+                beatStart: Number(ev.beatStart ?? 0),
+                durationBeats: Number(ev.durationBeats ?? 0.5),
+                chromaticOffset: Number(ev.chromaticOffset ?? 0),
+                velocity: Number(ev.velocity ?? 1),
+              }));
+            }
+            if (Array.isArray(args.synthSteps) && target.type === "synth") {
+              patch.synthSteps = args.synthSteps.map((s: any) => ({
+                step: Math.max(0, Math.floor(Number(s.step))),
+                midi: Number(s.midi),
+                velocity: Number(s.velocity ?? 0.85),
+                lengthSteps: typeof s.lengthSteps === "number" ? s.lengthSteps : undefined,
+              }));
+            }
+            setDawTracks((prev) => prev.map((t) => (t.id === tid ? { ...t, ...patch } : t)));
+            flashStatus(`MCP: updated track ${target.name}`);
+            return { trackId: tid, updated: true };
+          }
+
+          case "remove_daw_track": {
+            const tid = String(args.trackId);
+            setDawTracks((prev) => (prev.length > 1 ? prev.filter((t) => t.id !== tid) : prev));
+            return { removed: tid };
+          }
+
+          case "set_drum_pattern": {
+            const targetId = args.trackId
+              ? String(args.trackId)
+              : dawRef.current.tracks.find((t) => t.type === "drums")?.id;
+            if (!targetId) throw new Error("No drum track found.");
+            setDawTracks((prev) =>
+              prev.map((t) => {
+                if (t.id !== targetId) return t;
+                let nextGrid = t.drumGrid ? { ...t.drumGrid } : getDrumPresetGrid("empty");
+                if (args.preset) nextGrid = getDrumPresetGrid(args.preset);
+                if (args.grid && typeof args.grid === "object") {
+                  for (const [lane, steps] of Object.entries(args.grid)) {
+                    if (Array.isArray(steps) && lane in nextGrid) {
+                      const len = Math.max(16, Math.min(512, steps.length));
+                      (nextGrid as any)[lane] = Array.from({ length: len }, (_, i) => Boolean(steps[i]));
+                    }
+                  }
+                }
+                return {
+                  ...t,
+                  drumGrid: nextGrid,
+                  mutedDrums: Array.isArray(args.mutedLanes) ? (args.mutedLanes as DrumLaneId[]) : t.mutedDrums,
+                  mutedBars: Array.isArray(args.mutedBars) ? args.mutedBars.map(Number) : t.mutedBars,
+                  volume: typeof args.volume === "number" ? args.volume : t.volume,
+                };
+              })
+            );
+            flashStatus("MCP: updated Drum Sequencer");
+            return { updated: true, trackId: targetId };
+          }
+
+          case "set_synth_pattern": {
+            const targetId = args.trackId
+              ? String(args.trackId)
+              : dawRef.current.tracks.find((t) => t.type === "synth")?.id;
+            if (!targetId) throw new Error("No synth track found.");
+            setDawTracks((prev) =>
+              prev.map((t) => {
+                if (t.id !== targetId) return t;
+                return {
+                  ...t,
+                  synthVoice: args.voice ? (args.voice as SynthVoiceType) : t.synthVoice,
+                  synthPatch: args.synthPatch ? ({ ...(t.synthPatch || {}), ...args.synthPatch } as SynthPatch) : t.synthPatch,
+                  synthSteps: Array.isArray(args.steps)
+                    ? args.steps.map((s: any) => ({
+                        step: Math.max(0, Math.floor(Number(s.step))),
+                        midi: Number(s.midi),
+                        velocity: Number(s.velocity ?? 0.85),
+                        lengthSteps: typeof s.lengthSteps === "number" ? s.lengthSteps : undefined,
+                      }))
+                    : t.synthSteps,
+                  muted: typeof args.muted === "boolean" ? args.muted : t.muted,
+                  mutedBars: Array.isArray(args.mutedBars) ? args.mutedBars.map(Number) : t.mutedBars,
+                  volume: typeof args.volume === "number" ? args.volume : t.volume,
+                };
+              })
+            );
+            flashStatus("MCP: updated Synth Track");
+            return { updated: true, trackId: targetId };
+          }
+
+          case "set_arrangement": {
+            if (typeof args.bars === "number") setDawBars(Math.max(1, Math.min(32, args.bars)));
+            if (args.quantize) setQuantize(args.quantize as QuantizeGrid);
+            if (typeof args.swing === "number") setSwing(Math.max(0, Math.min(0.65, args.swing)));
+            if (args.loopRegion && typeof args.loopRegion === "object") {
+              setLoopRegion({
+                enabled: Boolean(args.loopRegion.enabled),
+                startBeat: Number(args.loopRegion.startBeat ?? 0),
+                endBeat: Number(args.loopRegion.endBeat ?? 16),
+              });
+            }
+            if (typeof args.seekBeat === "number") {
+              handleSeekBeat(args.seekBeat);
+            }
+            if (typeof args.bpm === "number") {
+              setTrack((t) => ({ ...t, bpm: args.bpm }));
+              audioEngine.setBpm(args.bpm, cur.fxGraph);
+            }
+            if (Array.isArray(args.events)) {
+              const targetId = args.trackId
+                ? String(args.trackId)
+                : dawRef.current.tracks.find((t) => t.type === "sampler")?.id;
+              if (targetId) {
+                const nextEvents = args.events.map((ev: any, i: number) => ({
+                  id: `mcp-ev-${Date.now().toString(36)}-${i}`,
+                  sliceIndex: Number(ev.sliceIndex ?? 0),
+                  beatStart: Number(ev.beatStart ?? 0),
+                  durationBeats: Number(ev.durationBeats ?? 0.5),
+                  chromaticOffset: Number(ev.chromaticOffset ?? 0),
+                  velocity: Number(ev.velocity ?? 1),
+                }));
+                setDawTracks((prev) =>
+                  prev.map((t) => (t.id === targetId ? { ...t, events: nextEvents } : t))
+                );
+              }
+            }
+            if (typeof args.play === "boolean") {
+              const t = dawTransportRef.current;
+              if (args.play && t && !t.isRunning()) {
+                t.start();
+                setIsDawPlaying(true);
+              } else if (!args.play && t && t.isRunning()) {
+                t.stop();
+                setIsDawPlaying(false);
+                setIsRecordingPattern(false);
+              }
+            }
+            flashStatus("MCP: updated DAW arrangement");
+            return { updated: true, trackCount: dawRef.current.tracks.length };
+          }
+
+          case "toggle_live_fx": {
+            const enable = Boolean(args.enabled);
+            if (typeof args.gain === "number") {
+              setLiveFxGain(args.gain);
+              audioEngine.setLiveFxGain(args.gain);
+            }
+            if (enable && !audioEngine.isLiveFxActive()) {
+              audioEngine.compileGraph(cur.fxGraph, cur.track.bpm);
+              const ok = await audioEngine.startLiveFxFromBridge(BRIDGE_URL, () => setIsLiveFx(false));
+              setIsLiveFx(ok);
+              if (!ok) throw new Error("Failed to start isolated Live FX stream on local Hub.");
+            } else if (!enable && audioEngine.isLiveFxActive()) {
+              audioEngine.stopLiveFx();
+              setIsLiveFx(false);
+            }
+            return { liveFxActive: audioEngine.isLiveFxActive() };
+          }
+
+          case "isolate_stems": {
+            if (!cur.buffer) throw new Error("No audio loaded to isolate stems from.");
+            const mode = (args.mode === "instrumental" ? "instrumental" : "vocals") as "vocals" | "instrumental";
+            setIsIsolating(true);
+            flashStatus(`MCP: isolating ${mode} with BS-RoFormer GPU...`);
+            try {
+              const wavBlob = encodeWav(cur.buffer);
+              const stemArr = await isolateStemsViaBridge(wavBlob, mode);
+              const decoded = await audioEngine.decodeAudioFile(stemArr);
+              audioEngine.compileGraph(cur.fxGraph, cur.track.bpm);
+              setBuffer(decoded);
+              flashStatus(`MCP: isolated ${mode} cleanly (${decoded.duration.toFixed(1)}s)`);
+              return { mode, durationSec: Number(decoded.duration.toFixed(2)) };
+            } finally {
+              setIsIsolating(false);
+            }
+          }
+
+          case "load_drum_kit": {
+            const kitName = String(args.kitName || "trap-808");
+            const ctx = audioEngine.ensureContext();
+            const count = await loadDrumKitFromHub(ctx, BRIDGE_URL, kitName);
+            setDrumKit(kitName);
+            flashStatus(kitName === "synth" ? "MCP: switched to synth drums" : `MCP: loaded ${kitName} WAV kit (${count} samples)`);
+            return { kitName, loadedSamples: count };
+          }
+
+          case "set_playback_speed": {
+            const spd = Math.max(0.5, Math.min(1.5, Number(args.speed || 1.0)));
+            setPlaybackSpeed(spd);
+            audioEngine.setPlaybackSpeed(spd);
+            flashStatus(`MCP: set sample speed to ${spd.toFixed(2)}x`);
+            return { playbackSpeed: spd };
+          }
+
+          case "bounce_beat_wav": {
+            const wav = await bounceArrangementToWav(cur.buffer, cur.fxGraph, dawRef.current);
+            const safeName = cur.track.name.replace(/[^a-z0-9]+/gi, "_");
+            const filename = String(args.filename || `${safeName}_Beat_${cur.track.bpm}bpm.wav`);
+            const savedPath = await saveWavViaBridge(wav, filename);
+            if (args.download !== false) triggerDownload(wav, filename);
+            flashStatus(`MCP: bounced full beat -> ${filename}`);
+            return { filename, savedPath };
+          }
+
+          default:
+            throw new Error(`Unknown action '${action}'`);
+        }
+      },
+      (connected) => {
+        setAgentConnected(connected);
+        if (connected) {
+          setBridgeOnline(true);
+          client.pushState(buildStateSnapshot());
+        }
+      }
+    );
+
+    agentClientRef.current = client;
+    client.start();
+    return () => {
+      clearSequenceTimers();
+      client.stop();
+      agentClientRef.current = null;
+    };
+  }, [buildStateSnapshot, clearSequenceTimers, flashStatus]);
+
+  return (
+    <div className="cl-root">
+      {/* Spicetify Lucid-style dynamic blurred cover-art / Mica ambient backdrop */}
+      <div
+        className="cl-lucid-backdrop"
+        style={
+          track.coverUrl
+            ? { backgroundImage: `url(${track.coverUrl})` }
+            : undefined
+        }
+      />
+      <div className="cl-lucid-scrim" />
+
+      {/* Top Studio Transport Header */}
+      <header className="cl-topbar">
+        <div className="cl-brand">
+          <div className="cl-logo">
+            <IconWave size={16} />
+          </div>
+          <div className="cl-brand-text">
+            <div className="cl-brand-name">
+              CrateLab
+              {agentConnected && (
+                <span
+                  className="cl-hub-dot"
+                  title="Local Hub connected (Audio Capture & MCP ready)"
+                />
+              )}
+            </div>
+            <div className="cl-brand-sub">Sampler</div>
+          </div>
+        </div>
+
+        <div className="cl-track-pill">
+          {track.coverUrl && <img src={track.coverUrl} alt="" className="cl-cover" />}
+          <div className="cl-track-meta">
+            <div className="cl-track-title" title={track.name}>{track.name}</div>
+            <div className="cl-track-artist">
+              {track.artist} · <span className="cl-key-tag">{track.key}</span>
+            </div>
+          </div>
+          <div className="cl-bpm-box">
+            <label>BPM</label>
+            <input
+              type="number"
+              min={40}
+              max={240}
+              value={track.bpm}
+              onChange={(e) => setTrack((t) => ({ ...t, bpm: Number(e.target.value) || 120 }))}
+            />
+          </div>
+        </div>
+
+        <div className="cl-capture-actions">
+          <button
+            className={`cl-btn ${isCapturingSpotify ? "cl-btn-rec-active" : "cl-btn-primary"}`}
+            onClick={handleToggleSpotifyCapture}
+            title={bridgeOnline ? "Capture live Spotify audio via local bridge" : "Run `npm run bridge` to enable live Spotify capture"}
+          >
+            {isCapturingSpotify ? (
+              <>
+                <IconStop size={12} /> Stop Capture
+              </>
+            ) : (
+              <>
+                <IconRecord size={11} /> Capture{bridgeOnline ? "" : " (Offline)"}
+              </>
+            )}
+          </button>
+
+          <button
+            className={`cl-btn ${isLiveFx ? "cl-btn-active" : ""}`}
+            onClick={handleToggleLiveFx}
+            title="Apply Node FX graph in real time to the live unrecorded Spotify song playing right now"
+          >
+            <IconRadio size={12} /> {isLiveFx ? "Live FX On" : "Live FX"}
+          </button>
+          {isLiveFx && (
+            <input
+              type="range"
+              className="cl-mini-slider"
+              min={0}
+              max={1.4}
+              step={0.05}
+              value={liveFxGain}
+              title="Live FX wet input level"
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setLiveFxGain(v);
+                audioEngine.setLiveFxGain(v);
+              }}
+            />
+          )}
+
+          {isSpicetifyAvailable() && (
+            <button className="cl-btn" onClick={handleSyncSpotifyTrack} title="Sync current Spotify track BPM & Key">
+              <IconRefresh size={12} /> Sync
+            </button>
+          )}
+
+          <button className="cl-btn" onClick={() => fileInputRef.current?.click()}>
+            <IconUpload size={12} /> Import
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="audio/*"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) handleLoadFile(f);
+            }}
+          />
+
+          <button className="cl-btn" onClick={handleLoadDemo}>
+            Demo Loop
+          </button>
+
+          <button
+            className={`cl-btn ${isRecordingJam ? "cl-btn-rec-active" : ""}`}
+            onClick={handleToggleJamRecord}
+            title="Record live keyboard performance through FX graph to WAV"
+          >
+            {isRecordingJam ? (
+              <>
+                <IconStop size={12} /> Save WAV
+              </>
+            ) : (
+              <>
+                <IconRecord size={11} /> Record
+              </>
+            )}
+          </button>
+        </div>
+      </header>
+
+      {/* Slicer & Groove Control Strip */}
+      <div className="cl-control-strip">
+        <div className="cl-strip-group">
+          <span className="cl-strip-label">Slice</span>
+          <button
+            className="cl-btn cl-btn-sm"
+            disabled={!buffer}
+            onClick={() => {
+              if (!buffer) return;
+              const s = sliceByTransients(buffer, sensitivity, layout);
+              setSlices(s);
+              setSelectedSliceId(s[0]?.id || null);
+              flashStatus(`Transient sliced into ${s.length} chops`);
+            }}
+          >
+            Transients
+          </button>
+          <input
+            type="range"
+            className="cl-mini-slider"
+            min={0.15}
+            max={0.95}
+            step={0.05}
+            value={sensitivity}
+            title="Transient sensitivity"
+            onChange={(e) => setSensitivity(Number(e.target.value))}
+          />
+          <button
+            className="cl-btn cl-btn-sm"
+            disabled={!buffer}
+            onClick={() => {
+              if (!buffer) return;
+              const s = sliceByBpm(buffer.duration, track.bpm, 1, layout);
+              setSlices(s);
+              setSelectedSliceId(s[0]?.id || null);
+            }}
+          >
+            1 Beat
+          </button>
+          <button
+            className="cl-btn cl-btn-sm"
+            disabled={!buffer}
+            onClick={() => {
+              if (!buffer) return;
+              const s = sliceByBpm(buffer.duration, track.bpm, 2, layout);
+              setSlices(s);
+              setSelectedSliceId(s[0]?.id || null);
+            }}
+          >
+            1/2 Bar
+          </button>
+          <button
+            className="cl-btn cl-btn-sm"
+            disabled={!buffer}
+            onClick={() => {
+              if (!buffer) return;
+              const s = sliceEqual(buffer.duration, 16, layout);
+              setSlices(s);
+              setSelectedSliceId(s[0]?.id || null);
+            }}
+          >
+            16
+          </button>
+          <button
+            className="cl-btn cl-btn-sm"
+            disabled={!buffer}
+            onClick={() => {
+              if (!buffer) return;
+              const s = sliceEqual(buffer.duration, 32, layout);
+              setSlices(s);
+              setSelectedSliceId(s[0]?.id || null);
+            }}
+          >
+            32
+          </button>
+          <button
+            className={`cl-btn cl-btn-sm ${isIsolating ? "cl-btn-active" : ""}`}
+            disabled={!buffer || isIsolating}
+            title="Isolate pure vocals using frontier BS-RoFormer GPU model (strips original drums & instruments)"
+            onClick={async () => {
+              if (!buffer) return;
+              setIsIsolating(true);
+              flashStatus("Isolating vocals with BS-RoFormer GPU...");
+              try {
+                const wavBlob = encodeWav(buffer);
+                const stemArr = await isolateStemsViaBridge(wavBlob, "vocals");
+                const decoded = await audioEngine.decodeAudioFile(stemArr);
+                audioEngine.compileGraph(fxGraph, track.bpm);
+                setBuffer(decoded);
+                flashStatus("Isolated pure vocals — ready to chop over your drums");
+              } catch (err) {
+                flashStatus(String(err));
+              } finally {
+                setIsIsolating(false);
+              }
+            }}
+          >
+            {isIsolating ? "Isolating..." : "Isolate Vocals"}
+          </button>
+        </div>
+
+        <div className="cl-strip-group">
+          <span className="cl-strip-label">Pitch</span>
+          <button className="cl-btn cl-btn-sm" onClick={() => handleBatchPitch(-2)} title="Shift all slices -2 semitones">
+            −2st
+          </button>
+          <button className="cl-btn cl-btn-sm" onClick={() => handleBatchPitch(0)}>
+            0
+          </button>
+          <button className="cl-btn cl-btn-sm" onClick={() => handleBatchPitch(2)} title="Shift all slices +2 semitones">
+            +2st
+          </button>
+          <span className="cl-strip-label" style={{ marginLeft: 4 }}>Speed {playbackSpeed.toFixed(2)}x</span>
+          <input
+            type="range"
+            className="cl-mini-slider"
+            min={0.5}
+            max={1.5}
+            step={0.05}
+            value={playbackSpeed}
+            title="Global sample playback speed (0.5x half-time to 1.5x sped-up)"
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              setPlaybackSpeed(v);
+              audioEngine.setPlaybackSpeed(v);
+            }}
+          />
+          <button
+            className={`cl-btn cl-btn-sm ${isPreviewing ? "cl-btn-active" : ""}`}
+            disabled={!buffer}
+            onClick={() => {
+              const playing = audioEngine.togglePreview(0);
+              setIsPreviewing(playing);
+              if (playing) flashStatus("Previewing — press Shift+Space to drop slice markers");
+            }}
+          >
+            {isPreviewing ? (
+              <>
+                <IconStop size={11} /> Stop
+              </>
+            ) : (
+              <>
+                <IconPlay size={11} /> Preview
+              </>
+            )}
+          </button>
+          <button
+            className="cl-btn cl-btn-sm"
+            onClick={() => {
+              audioEngine.stopAllVoices();
+              audioEngine.stopPreview();
+              setIsPreviewing(false);
+            }}
+            title="Stop all voices (Esc)"
+          >
+            Panic
+          </button>
+          <button
+            className={`cl-btn cl-btn-sm ${lockSpotifyKeys ? "cl-btn-active" : ""}`}
+            onClick={() => setLockSpotifyKeys((v) => !v)}
+            title="Disable default Spotify keyboard shortcuts while inside CrateLab"
+          >
+            {lockSpotifyKeys ? <IconLock size={12} /> : <IconUnlock size={12} />}
+            {lockSpotifyKeys ? "Keys Locked" : "Keys Free"}
+          </button>
+          <button
+            className="cl-btn cl-btn-sm"
+            onClick={() => {
+              const url = `${BRIDGE_URL}/app`;
+              window.open(url, "CrateLabStudio", "width=1460,height=920,menubar=no,toolbar=no");
+              flashStatus(`Opened standalone window (${url})`);
+            }}
+            title="Open CrateLab Studio in a standalone / popout window"
+          >
+            Popout ↗
+          </button>
+        </div>
+
+        <div className="cl-strip-group">
+          <span className="cl-strip-label">Groove</span>
+          <select
+            className="cl-select"
+            value={drumPattern}
+            onChange={(e) => {
+              const p = e.target.value as DrumPattern;
+              setDrumPattern(p);
+              audioEngine.setDrumPattern(p);
+            }}
+          >
+            <option value="off">Off</option>
+            <option value="graduation">Graduation Bounce</option>
+            <option value="dontoliver">Don Toliver 808</option>
+            <option value="boombap">Boom-Bap</option>
+            <option value="metronome">Metronome</option>
+          </select>
+          <input
+            type="range"
+            className="cl-mini-slider"
+            min={0}
+            max={1}
+            step={0.05}
+            value={drumVol}
+            title="Drum backing volume"
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              setDrumVol(v);
+              audioEngine.setDrumVolume(v);
+            }}
+          />
+        </div>
+      </div>
+
+      {/* Interactive Waveform Display */}
+      <WaveformCanvas
+        buffer={buffer}
+        slices={slices}
+        selectedSliceId={selectedSliceId}
+        activeSliceIds={activeSliceIds}
+        bpm={track.bpm}
+        onSelectSlice={setSelectedSliceId}
+        onTriggerSlice={(s) => triggerSlice(s)}
+        onUpdateSliceBounds={(id, start, end) => handleUpdateSlice(id, { start, end })}
+        onInsertSliceAt={insertSliceAt}
+        onFileDrop={handleLoadFile}
+      />
+
+      {/* Workspace Mode Switcher */}
+      <div className="cl-tabs-bar">
+        <div className="cl-tabs">
+          <button
+            className={`cl-tab ${activeTab === "sampler" ? "active" : ""}`}
+            onClick={() => setActiveTab("sampler")}
+          >
+            <IconGrid size={13} /> Sampler
+          </button>
+          <button
+            className={`cl-tab ${activeTab === "sequencer" ? "active" : ""}`}
+            onClick={() => setActiveTab("sequencer")}
+          >
+            <IconSequencer size={13} /> Sequencer
+          </button>
+          <button
+            className={`cl-tab ${activeTab === "fusion" ? "active" : ""}`}
+            onClick={() => setActiveTab("fusion")}
+          >
+            <IconNodes size={13} /> Node FX
+          </button>
+          <button
+            className={`cl-tab ${activeTab === "split" ? "active" : ""}`}
+            onClick={() => setActiveTab("split")}
+          >
+            <IconSplit size={13} /> Split
+          </button>
+        </div>
+
+        <div className="cl-strip-group">
+          <button
+            className={`cl-btn cl-btn-sm ${isDawPlaying ? "cl-btn-active" : ""}`}
+            onClick={handleToggleDawPlay}
+          >
+            {isDawPlaying ? <IconStop size={11} /> : <IconPlay size={11} />}
+            {isDawPlaying ? "Stop Beat" : "Play Beat"}
+          </button>
+          <button
+            className={`cl-btn cl-btn-sm ${isRecordingPattern ? "cl-btn-rec-active" : ""}`}
+            onClick={handleToggleRecordPattern}
+            title="Arm keystroke recording to capture your slice hits into the Sequencer"
+          >
+            <IconRecord size={11} /> {isRecordingPattern ? "Rec Keys..." : "Rec Keys"}
+          </button>
+          <div className="cl-status-text">{statusMsg}</div>
+        </div>
+      </div>
+
+      {/* Main Lower Workspace */}
+      <div className="cl-workspace">
+        {activeTab === "sequencer" && (
+          <DawSequencer
+            isPlaying={isDawPlaying}
+            isRecordingPattern={isRecordingPattern}
+            currentBeat={dawBeat}
+            currentStep16={dawStep16}
+            bars={dawBars}
+            quantize={quantize}
+            loopRegion={loopRegion}
+            swing={swing}
+            metronome={metronome}
+            canUndo={undoStack.length > 0}
+            canRedo={redoStack.length > 0}
+            savedSessions={savedSessions}
+            onSaveNamedSession={handleSaveNamedSession}
+            onLoadNamedSession={handleLoadNamedSession}
+            onDeleteNamedSession={handleDeleteNamedSession}
+            fxBuses={fxBuses}
+            activeFxBusId={activeFxBusId}
+            controllers={controllers}
+            onAddFxBus={() => {
+              const id = `fx-${Date.now().toString(36)}`;
+              const nextBus: FxBus = {
+                id,
+                name: `FX Bus ${fxBuses.length + 1}`,
+                color: "#34d399",
+                volume: 0.9,
+                muted: false,
+                graph: JSON.parse(JSON.stringify(FX_PRESETS[0].graph)),
+              };
+              setFxBuses((prev) => [...prev, nextBus]);
+              setActiveFxBusId(id);
+              setFxGraph(nextBus.graph);
+              flashStatus(`Added ${nextBus.name}`);
+            }}
+            onSelectFxBus={(busId, openNodesTab) => {
+              const found = fxBuses.find((b) => b.id === busId);
+              if (!found) return;
+              setActiveFxBusId(busId);
+              setFxGraph(found.graph);
+              audioEngine.compileGraph(found.graph, track.bpm);
+              if (openNodesTab) setActiveTab("fusion");
+              flashStatus(`Editing FX Bus: ${found.name}`);
+            }}
+            onUpdateFxBus={(busId, patch) => {
+              setFxBuses((prev) => prev.map((b) => (b.id === busId ? { ...b, ...patch } : b)));
+            }}
+            onRemoveFxBus={(busId) => {
+              setFxBuses((prev) => {
+                if (prev.length <= 1) return prev;
+                const next = prev.filter((b) => b.id !== busId);
+                if (activeFxBusId === busId && next[0]) {
+                  setActiveFxBusId(next[0].id);
+                  setFxGraph(next[0].graph);
+                }
+                return next;
+              });
+            }}
+            onAddController={() => {
+              const id = `ctrl-${Date.now().toString(36)}`;
+              const target = dawTracks.find((t) => t.id === selectedTrackId) || dawTracks[0];
+              setControllers((prev) => [
+                ...prev,
+                {
+                  id,
+                  name: `LFO ${prev.length + 1}`,
+                  enabled: true,
+                  wave: "pump",
+                  rateBeats: 1,
+                  depth: 0.45,
+                  targetTrackId: target?.id || "trk-synth-2",
+                  targetParam: "volume",
+                },
+              ]);
+            }}
+            onUpdateController={(id, patch) => {
+              setControllers((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+            }}
+            onRemoveController={(id) => {
+              setControllers((prev) => prev.filter((c) => c.id !== id));
+            }}
+            slices={slices}
+            selectedSliceIndex={selectedSlice?.index ?? 0}
+            tracks={dawTracks}
+            selectedTrackId={selectedTrackId}
+            onSelectTrack={setSelectedTrackId}
+            onAddTrack={(type) => {
+              pushUndoSnapshot();
+              const nt = createNewDawTrack(type, dawTracks.length);
+              setDawTracks((prev) => [...prev, nt]);
+              setSelectedTrackId(nt.id);
+              flashStatus(`Added track: ${nt.name}`);
+            }}
+            onDuplicateTrack={(id) => {
+              const orig = dawTracks.find((t) => t.id === id);
+              if (!orig) return;
+              pushUndoSnapshot();
+              const dup: DawTrack = {
+                ...JSON.parse(JSON.stringify(orig)),
+                id: `trk-${orig.type}-${Date.now().toString(36)}`,
+                name: `${orig.name} Copy`,
+              };
+              setDawTracks((prev) => [...prev, dup]);
+              setSelectedTrackId(dup.id);
+            }}
+            onRemoveTrack={(id) => {
+              pushUndoSnapshot();
+              setDawTracks((prev) => {
+                if (prev.length <= 1) return prev;
+                const next = prev.filter((t) => t.id !== id);
+                if (selectedTrackId === id && next[0]) setSelectedTrackId(next[0].id);
+                return next;
+              });
+            }}
+            onUpdateTrack={(id, patch) => {
+              if ("events" in patch || "synthSteps" in patch || "mutedBars" in patch || "drumGrid" in patch) {
+                pushUndoSnapshot();
+              }
+              setDawTracks((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+            }}
+            onTogglePlay={handleToggleDawPlay}
+            onStopRewind={handleStopRewind}
+            onSeekBeat={handleSeekBeat}
+            onLoopRegionChange={setLoopRegion}
+            onSwingChange={setSwing}
+            onToggleMetronome={() => setMetronome((m) => !m)}
+            onTapTempo={handleTapTempo}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+            onSaveProject={handleSaveProjectJson}
+            onLoadProject={handleLoadProjectJson}
+            onToggleRecordPattern={handleToggleRecordPattern}
+            onBarsChange={(nextBars) => {
+              pushUndoSnapshot();
+              setDawBars(nextBars);
+              setLoopRegion((lr) => ({
+                ...lr,
+                startBeat: Math.min(lr.startBeat, Math.max(0, nextBars * 4 - 4)),
+                endBeat: Math.min(lr.endBeat, nextBars * 4),
+              }));
+            }}
+            onQuantizeChange={setQuantize}
+            onAddSamplerEvent={(trackId, beatStart, sliceIndex) => {
+              pushUndoSnapshot();
+              const ev: SequencerEvent = {
+                id: `ev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+                sliceIndex,
+                beatStart,
+                durationBeats: 1.0,
+                chromaticOffset: 0,
+                velocity: 1,
+              };
+              setDawTracks((prev) =>
+                prev.map((t) => (t.id === trackId ? { ...t, events: [...(t.events || []), ev] } : t))
+              );
+            }}
+            onRemoveSamplerEvent={(trackId, eventId) => {
+              pushUndoSnapshot();
+              setDawTracks((prev) =>
+                prev.map((t) =>
+                  t.id === trackId ? { ...t, events: (t.events || []).filter((e) => e.id !== eventId) } : t
+                )
+              );
+            }}
+            onUndoSamplerEvent={(trackId) => {
+              pushUndoSnapshot();
+              setDawTracks((prev) =>
+                prev.map((t) =>
+                  t.id === trackId ? { ...t, events: (t.events || []).slice(0, -1) } : t
+                )
+              );
+            }}
+            onClearSamplerEvents={(trackId) => {
+              pushUndoSnapshot();
+              setDawTracks((prev) =>
+                prev.map((t) => (t.id === trackId ? { ...t, events: [] } : t))
+              );
+            }}
+            onToggleDrumStep={(trackId, lane, step) => {
+              pushUndoSnapshot();
+              setDawTracks((prev) =>
+                prev.map((t) => {
+                  if (t.id !== trackId || !t.drumGrid) return t;
+                  const row = [...(t.drumGrid[lane] || Array(16).fill(false))];
+                  row[step] = !row[step];
+                  return { ...t, drumGrid: { ...t.drumGrid, [lane]: row } };
+                })
+              );
+            }}
+            onToggleDrumMute={(trackId, lane) => {
+              setDawTracks((prev) =>
+                prev.map((t) => {
+                  if (t.id !== trackId) return t;
+                  const cur = new Set(t.mutedDrums || []);
+                  if (cur.has(lane)) cur.delete(lane);
+                  else cur.add(lane);
+                  return { ...t, mutedDrums: Array.from(cur) };
+                })
+              );
+            }}
+            onLoadDrumPreset={(trackId, preset) => {
+              pushUndoSnapshot();
+              setDawTracks((prev) =>
+                prev.map((t) => (t.id === trackId ? { ...t, drumGrid: getDrumPresetGrid(preset) } : t))
+              );
+            }}
+            drumKit={drumKit}
+            onLoadDrumKit={async (kitName) => {
+              const ctx = audioEngine.ensureContext();
+              const count = await loadDrumKitFromHub(ctx, BRIDGE_URL, kitName);
+              setDrumKit(kitName);
+              flashStatus(kitName === "synth" ? "Switched to built-in synth drums" : `Loaded ${kitName} WAV kit (${count} samples)`);
+            }}
+            onLoadCustomDrumSample={async (lane, file) => {
+              const ctx = audioEngine.ensureContext();
+              const name = await loadCustomDrumSample(ctx, lane, file);
+              setDrumKit("custom");
+              flashStatus(`Loaded ${name} onto ${lane}`);
+            }}
+            onImportDrumKitFiles={handleImportDrumKitFiles}
+            onToggleSynthStep={(trackId, step, midi) => {
+              pushUndoSnapshot();
+              setDawTracks((prev) =>
+                prev.map((t) => {
+                  if (t.id !== trackId) return t;
+                  const cur = t.synthSteps || [];
+                  const exists = cur.some((s) => s.step === step && s.midi === midi);
+                  return {
+                    ...t,
+                    synthSteps: exists
+                      ? cur.filter((s) => !(s.step === step && s.midi === midi))
+                      : [...cur, { step, midi, velocity: 0.85, lengthSteps: 2 }],
+                  };
+                })
+              );
+            }}
+            onClearSynthSteps={(trackId) => {
+              pushUndoSnapshot();
+              setDawTracks((prev) =>
+                prev.map((t) => (t.id === trackId ? { ...t, synthSteps: [] } : t))
+              );
+            }}
+            onBounceWav={handleBounceBeatWav}
+          />
+        )}
+
+        {(activeTab === "sampler" || activeTab === "split") && (
+          <div className={activeTab === "split" ? "cl-split-top" : "cl-sampler-pane"}>
+            <PadKeyboard
+              slices={slices}
+              selectedSliceId={selectedSliceId}
+              activeSliceIds={activeSliceIds}
+              activeChromaticNotes={activeChromatic}
+              playMode={playMode}
+              layout={layout}
+              octaveShift={octaveShift}
+              cuePoints={cuePoints}
+              onPlayModeChange={setPlayMode}
+              onLayoutChange={handleLayoutChange}
+              onOctaveShiftChange={setOctaveShift}
+              onPadDown={(s) => {
+                triggerSlice(s);
+              }}
+              onPadUp={(s) => {
+                audioEngine.releaseVoice(`${s.id}:0`, s.triggerMode);
+              }}
+              onChromaticDown={(semi) => {
+                if (!selectedSlice) return;
+                audioEngine.triggerSlice(selectedSlice, {
+                  chromaticOffset: semi,
+                  voiceKey: `mouse:${semi}`,
+                });
+                setActiveChromatic((prev) => new Set(prev).add(semi));
+              }}
+              onChromaticUp={(semi) => {
+                if (selectedSlice) {
+                  audioEngine.releaseVoice(`mouse:${semi}`, selectedSlice.triggerMode);
+                }
+                setActiveChromatic((prev) => {
+                  const next = new Set(prev);
+                  next.delete(semi);
+                  return next;
+                });
+              }}
+              onStampCue={() => {
+                const sec = getSpotifyProgressSec();
+                setCuePoints((prev) => [...prev, sec].slice(0, 16));
+                flashStatus(`Stamped Cue #${cuePoints.length + 1} at ${sec.toFixed(2)}s`);
+              }}
+              onTriggerCue={(sec) => seekSpotify(sec)}
+              onClearCues={() => setCuePoints([])}
+            />
+
+            {activeTab === "sampler" && (
+              <SliceInspector
+                slice={selectedSlice}
+                onUpdate={(patch) => {
+                  if (selectedSlice) handleUpdateSlice(selectedSlice.id, patch);
+                }}
+                onDelete={handleDeleteSlice}
+                onExportSlice={handleExportSlice}
+                onTrigger={(s) => triggerSlice(s)}
+              />
+            )}
+          </div>
+        )}
+
+        {(activeTab === "fusion" || activeTab === "split") && (
+          <div className={activeTab === "split" ? "cl-split-bottom" : "cl-fusion-pane"}>
+            <NodeEditor
+              graph={fxGraph}
+              onGraphChange={handleGraphChange}
+              onParamChange={handleGraphParamChange}
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

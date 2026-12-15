@@ -1,0 +1,613 @@
+import { FxGraphState, NodeCategory, NodeType } from "../types";
+
+export interface ParamSpec {
+  key: string;
+  label: string;
+  type: "range" | "select" | "toggle";
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+  options?: Array<{ value: string; label: string }>;
+  defaultValue: number | string | boolean;
+}
+
+export interface NodeDefinition {
+  type: NodeType;
+  title: string;
+  shortName: string;
+  category: NodeCategory;
+  color: string;
+  inputs: number;
+  outputs: number;
+  deletable: boolean;
+  params: ParamSpec[];
+}
+
+export const NODE_DEFINITIONS: Record<NodeType, NodeDefinition> = {
+  input: {
+    type: "input",
+    title: "Sampler In",
+    shortName: "IN",
+    category: "routing",
+    color: "#22c55e",
+    inputs: 0,
+    outputs: 1,
+    deletable: false,
+    params: [],
+  },
+  output: {
+    type: "output",
+    title: "Master Out",
+    shortName: "OUT",
+    category: "routing",
+    color: "#ef4444",
+    inputs: 1,
+    outputs: 0,
+    deletable: false,
+    params: [
+      { key: "volume", label: "Master", type: "range", min: 0, max: 1.5, step: 0.01, unit: "x", defaultValue: 0.9 },
+      { key: "limiter", label: "Soft Limiter", type: "toggle", defaultValue: true },
+    ],
+  },
+  gain: {
+    type: "gain",
+    title: "Gain / Pan",
+    shortName: "GAIN",
+    category: "routing",
+    color: "#94a3b8",
+    inputs: 1,
+    outputs: 1,
+    deletable: true,
+    params: [
+      { key: "gain", label: "Gain", type: "range", min: 0, max: 2, step: 0.01, unit: "x", defaultValue: 1 },
+      { key: "pan", label: "Pan", type: "range", min: -1, max: 1, step: 0.01, defaultValue: 0 },
+    ],
+  },
+  mixer: {
+    type: "mixer",
+    title: "Wet/Dry Merge",
+    shortName: "MRG",
+    category: "routing",
+    color: "#64748b",
+    inputs: 2,
+    outputs: 1,
+    deletable: true,
+    params: [
+      { key: "balance", label: "A ↔ B", type: "range", min: 0, max: 1, step: 0.01, defaultValue: 0.5 },
+      { key: "gain", label: "Out Gain", type: "range", min: 0, max: 1.5, step: 0.01, defaultValue: 1 },
+    ],
+  },
+  meter: {
+    type: "meter",
+    title: "Scope / FFT",
+    shortName: "VIS",
+    category: "routing",
+    color: "#38bdf8",
+    inputs: 1,
+    outputs: 1,
+    deletable: true,
+    params: [
+      {
+        key: "mode",
+        label: "View",
+        type: "select",
+        options: [
+          { value: "wave", label: "Oscilloscope" },
+          { value: "fft", label: "Spectrum FFT" },
+        ],
+        defaultValue: "fft",
+      },
+    ],
+  },
+  reverb: {
+    type: "reverb",
+    title: "Convolver Reverb",
+    shortName: "REV",
+    category: "space",
+    color: "#8b5cf6",
+    inputs: 1,
+    outputs: 1,
+    deletable: true,
+    params: [
+      {
+        key: "space",
+        label: "Space",
+        type: "select",
+        options: [
+          { value: "hall", label: "Stadium Hall" },
+          { value: "plate", label: "Vintage Plate" },
+          { value: "dark", label: "Midnight Cave" },
+          { value: "shimmer", label: "Ethereal Shimmer" },
+          { value: "spring", label: "Spring Tank" },
+        ],
+        defaultValue: "hall",
+      },
+      { key: "decay", label: "Decay", type: "range", min: 0.3, max: 8, step: 0.1, unit: "s", defaultValue: 2.8 },
+      { key: "predelay", label: "Pre-Delay", type: "range", min: 0, max: 0.15, step: 0.005, unit: "s", defaultValue: 0.02 },
+      { key: "damping", label: "Damping", type: "range", min: 0, max: 1, step: 0.01, defaultValue: 0.45 },
+      { key: "mix", label: "Wet Mix", type: "range", min: 0, max: 1, step: 0.01, defaultValue: 0.35 },
+    ],
+  },
+  delay: {
+    type: "delay",
+    title: "Ping-Pong Delay",
+    shortName: "DLY",
+    category: "space",
+    color: "#a855f7",
+    inputs: 1,
+    outputs: 1,
+    deletable: true,
+    params: [
+      {
+        key: "division",
+        label: "Sync",
+        type: "select",
+        options: [
+          { value: "1/16", label: "1/16" },
+          { value: "1/8", label: "1/8" },
+          { value: "3/16", label: "3/16 Dotted" },
+          { value: "1/4", label: "1/4" },
+          { value: "3/8", label: "3/8 Dotted" },
+          { value: "1/2", label: "1/2" },
+        ],
+        defaultValue: "3/16",
+      },
+      { key: "feedback", label: "Feedback", type: "range", min: 0, max: 0.88, step: 0.01, defaultValue: 0.42 },
+      { key: "tone", label: "Hi-Cut", type: "range", min: 600, max: 14000, step: 50, unit: "Hz", defaultValue: 4200 },
+      { key: "mix", label: "Wet Mix", type: "range", min: 0, max: 1, step: 0.01, defaultValue: 0.3 },
+    ],
+  },
+  chorus: {
+    type: "chorus",
+    title: "Juno Chorus",
+    shortName: "CHR",
+    category: "space",
+    color: "#c084fc",
+    inputs: 1,
+    outputs: 1,
+    deletable: true,
+    params: [
+      { key: "rate", label: "Rate", type: "range", min: 0.1, max: 6, step: 0.05, unit: "Hz", defaultValue: 0.8 },
+      { key: "depth", label: "Depth", type: "range", min: 0.0005, max: 0.012, step: 0.0005, defaultValue: 0.004 },
+      { key: "mix", label: "Wet Mix", type: "range", min: 0, max: 1, step: 0.01, defaultValue: 0.45 },
+    ],
+  },
+  flanger: {
+    type: "flanger",
+    title: "Jet Flanger",
+    shortName: "FLG",
+    category: "space",
+    color: "#e879f9",
+    inputs: 1,
+    outputs: 1,
+    deletable: true,
+    params: [
+      { key: "rate", label: "Rate", type: "range", min: 0.05, max: 4, step: 0.05, unit: "Hz", defaultValue: 0.35 },
+      { key: "depth", label: "Depth", type: "range", min: 0.0005, max: 0.008, step: 0.0002, defaultValue: 0.003 },
+      { key: "feedback", label: "Feedback", type: "range", min: 0, max: 0.85, step: 0.01, defaultValue: 0.55 },
+      { key: "mix", label: "Wet Mix", type: "range", min: 0, max: 1, step: 0.01, defaultValue: 0.45 },
+    ],
+  },
+  phaser: {
+    type: "phaser",
+    title: "Psychedelic Phaser",
+    shortName: "PHS",
+    category: "space",
+    color: "#d946ef",
+    inputs: 1,
+    outputs: 1,
+    deletable: true,
+    params: [
+      { key: "rate", label: "Rate", type: "range", min: 0.05, max: 5, step: 0.05, unit: "Hz", defaultValue: 0.45 },
+      { key: "baseFreq", label: "Center", type: "range", min: 200, max: 3000, step: 20, unit: "Hz", defaultValue: 850 },
+      { key: "depth", label: "Sweep", type: "range", min: 50, max: 2000, step: 25, unit: "Hz", defaultValue: 600 },
+      { key: "mix", label: "Wet Mix", type: "range", min: 0, max: 1, step: 0.01, defaultValue: 0.5 },
+    ],
+  },
+  filter: {
+    type: "filter",
+    title: "SVF Filter",
+    shortName: "FLT",
+    category: "tone",
+    color: "#06b6d4",
+    inputs: 1,
+    outputs: 1,
+    deletable: true,
+    params: [
+      {
+        key: "mode",
+        label: "Type",
+        type: "select",
+        options: [
+          { value: "lowpass", label: "Low-Pass" },
+          { value: "highpass", label: "High-Pass" },
+          { value: "bandpass", label: "Band-Pass" },
+          { value: "notch", label: "Notch" },
+        ],
+        defaultValue: "lowpass",
+      },
+      { key: "freq", label: "Cutoff", type: "range", min: 60, max: 18000, step: 10, unit: "Hz", defaultValue: 3200 },
+      { key: "q", label: "Resonance", type: "range", min: 0.2, max: 16, step: 0.1, defaultValue: 1.2 },
+    ],
+  },
+  autofilter: {
+    type: "autofilter",
+    title: "LFO Auto-Filter",
+    shortName: "AFL",
+    category: "tone",
+    color: "#0ea5e9",
+    inputs: 1,
+    outputs: 1,
+    deletable: true,
+    params: [
+      {
+        key: "mode",
+        label: "Type",
+        type: "select",
+        options: [
+          { value: "lowpass", label: "Low-Pass" },
+          { value: "bandpass", label: "Band-Pass" },
+          { value: "highpass", label: "High-Pass" },
+        ],
+        defaultValue: "lowpass",
+      },
+      { key: "rate", label: "LFO Rate", type: "range", min: 0.05, max: 8, step: 0.05, unit: "Hz", defaultValue: 0.5 },
+      { key: "baseFreq", label: "Base Hz", type: "range", min: 120, max: 6000, step: 20, unit: "Hz", defaultValue: 1200 },
+      { key: "depth", label: "Depth", type: "range", min: 50, max: 4000, step: 25, unit: "Hz", defaultValue: 900 },
+      { key: "q", label: "Resonance", type: "range", min: 0.5, max: 12, step: 0.1, defaultValue: 2.5 },
+    ],
+  },
+  eq3: {
+    type: "eq3",
+    title: "3-Band EQ",
+    shortName: "EQ3",
+    category: "tone",
+    color: "#14b8a6",
+    inputs: 1,
+    outputs: 1,
+    deletable: true,
+    params: [
+      { key: "low", label: "Low 120Hz", type: "range", min: -18, max: 18, step: 0.5, unit: "dB", defaultValue: 0 },
+      { key: "mid", label: "Mid 1.2kHz", type: "range", min: -18, max: 18, step: 0.5, unit: "dB", defaultValue: 0 },
+      { key: "high", label: "High 6.5kHz", type: "range", min: -18, max: 18, step: 0.5, unit: "dB", defaultValue: 2 },
+    ],
+  },
+  midside: {
+    type: "midside",
+    title: "Vocal / Mid-Side",
+    shortName: "M/S",
+    category: "tone",
+    color: "#2dd4bf",
+    inputs: 1,
+    outputs: 1,
+    deletable: true,
+    params: [
+      { key: "midGain", label: "Center (Vocals)", type: "range", min: 0, max: 2, step: 0.02, defaultValue: 1.2 },
+      { key: "sideGain", label: "Sides (Width)", type: "range", min: 0, max: 2, step: 0.02, defaultValue: 0.8 },
+      { key: "vocalFocus", label: "Vocal Air HP", type: "range", min: 40, max: 800, step: 10, unit: "Hz", defaultValue: 180 },
+    ],
+  },
+  saturation: {
+    type: "saturation",
+    title: "Tape / Tube Sat",
+    shortName: "SAT",
+    category: "character",
+    color: "#f97316",
+    inputs: 1,
+    outputs: 1,
+    deletable: true,
+    params: [
+      {
+        key: "mode",
+        label: "Circuit",
+        type: "select",
+        options: [
+          { value: "tape", label: "Warm Tape" },
+          { value: "tube", label: "Triode Tube" },
+          { value: "fuzz", label: "Analog Fuzz" },
+          { value: "clip", label: "Hard Clip" },
+        ],
+        defaultValue: "tape",
+      },
+      { key: "drive", label: "Drive", type: "range", min: 0.05, max: 1, step: 0.01, defaultValue: 0.35 },
+      { key: "tone", label: "Tone LP", type: "range", min: 1000, max: 18000, step: 100, unit: "Hz", defaultValue: 9500 },
+      { key: "mix", label: "Wet Mix", type: "range", min: 0, max: 1, step: 0.01, defaultValue: 0.65 },
+    ],
+  },
+  lofi: {
+    type: "lofi",
+    title: "Vinyl & Bitcrush",
+    shortName: "LOFI",
+    category: "character",
+    color: "#eab308",
+    inputs: 1,
+    outputs: 1,
+    deletable: true,
+    params: [
+      { key: "bits", label: "Bit Depth", type: "range", min: 3, max: 16, step: 1, unit: "bit", defaultValue: 9 },
+      { key: "tone", label: "Dust LP", type: "range", min: 800, max: 12000, step: 100, unit: "Hz", defaultValue: 3800 },
+      { key: "crackle", label: "Vinyl Noise", type: "range", min: 0, max: 0.5, step: 0.01, defaultValue: 0.14 },
+      { key: "wow", label: "Tape Wobble", type: "range", min: 0, max: 0.008, step: 0.0005, defaultValue: 0.0025 },
+    ],
+  },
+  ringmod: {
+    type: "ringmod",
+    title: "Ring Modulator",
+    shortName: "RING",
+    category: "character",
+    color: "#f43f5e",
+    inputs: 1,
+    outputs: 1,
+    deletable: true,
+    params: [
+      { key: "freq", label: "Carrier", type: "range", min: 20, max: 1600, step: 5, unit: "Hz", defaultValue: 220 },
+      { key: "mix", label: "Wet Mix", type: "range", min: 0, max: 1, step: 0.01, defaultValue: 0.35 },
+    ],
+  },
+  tremolo: {
+    type: "tremolo",
+    title: "Tremolo / AutoPan",
+    shortName: "TRM",
+    category: "character",
+    color: "#fb923c",
+    inputs: 1,
+    outputs: 1,
+    deletable: true,
+    params: [
+      { key: "rate", label: "Rate", type: "range", min: 0.2, max: 16, step: 0.1, unit: "Hz", defaultValue: 4 },
+      { key: "depth", label: "Depth", type: "range", min: 0, max: 1, step: 0.01, defaultValue: 0.55 },
+      { key: "stereo", label: "Auto-Pan", type: "toggle", defaultValue: true },
+    ],
+  },
+  compressor: {
+    type: "compressor",
+    title: "Punch Comp",
+    shortName: "CMP",
+    category: "dynamics",
+    color: "#3b82f6",
+    inputs: 1,
+    outputs: 1,
+    deletable: true,
+    params: [
+      { key: "threshold", label: "Threshold", type: "range", min: -50, max: 0, step: 1, unit: "dB", defaultValue: -18 },
+      { key: "ratio", label: "Ratio", type: "range", min: 1, max: 20, step: 0.5, unit: ":1", defaultValue: 5 },
+      { key: "attack", label: "Attack", type: "range", min: 0.001, max: 0.1, step: 0.001, unit: "s", defaultValue: 0.008 },
+      { key: "release", label: "Release", type: "range", min: 0.02, max: 0.6, step: 0.01, unit: "s", defaultValue: 0.15 },
+      { key: "makeup", label: "Makeup", type: "range", min: 0.5, max: 2.5, step: 0.05, unit: "x", defaultValue: 1.25 },
+    ],
+  },
+  sidechain: {
+    type: "sidechain",
+    title: "Sidechain Pump",
+    shortName: "PUMP",
+    category: "dynamics",
+    color: "#6366f1",
+    inputs: 1,
+    outputs: 1,
+    deletable: true,
+    params: [
+      {
+        key: "division",
+        label: "Rate",
+        type: "select",
+        options: [
+          { value: "1/4", label: "1/4 Beat" },
+          { value: "1/2", label: "1/2 Beat" },
+          { value: "1/8", label: "1/8 Beat" },
+        ],
+        defaultValue: "1/4",
+      },
+      { key: "depth", label: "Duck Depth", type: "range", min: 0, max: 0.95, step: 0.01, defaultValue: 0.65 },
+    ],
+  },
+};
+
+export function createDefaultParams(type: NodeType): Record<string, number | string | boolean> {
+  const params: Record<string, number | string | boolean> = {};
+  for (const spec of NODE_DEFINITIONS[type].params) {
+    params[spec.key] = spec.defaultValue;
+  }
+  return params;
+}
+
+export interface FxPreset {
+  id: string;
+  name: string;
+  vibe: string;
+  graph: FxGraphState;
+}
+
+export const FX_PRESETS: FxPreset[] = [
+  {
+    id: "stadium_soul",
+    name: "Stadium Soul (Graduation)",
+    vibe: "Parallel NY Punch + Vocal Air + Juno Chorus + Stadium Hall + 1/4 Bounce",
+    graph: {
+      nodes: [
+        { id: "in", type: "input", label: "Sampler In", x: 30, y: 165, bypassed: false, params: {} },
+        { id: "ms1", type: "midside", label: "Vocal Focus", x: 215, y: 70, bypassed: false, params: { midGain: 1.32, sideGain: 0.88, vocalFocus: 150 } },
+        { id: "eq1", type: "eq3", label: "Stadium Air", x: 410, y: 70, bypassed: false, params: { low: -3, mid: 1.5, high: 5.5 } },
+        { id: "chr1", type: "chorus", label: "Juno-106", x: 605, y: 70, bypassed: false, params: { rate: 0.72, depth: 0.0045, mix: 0.42 } },
+        { id: "sat1", type: "saturation", label: "Tube Preamp", x: 260, y: 250, bypassed: false, params: { mode: "tube", drive: 0.34, tone: 8500, mix: 0.65 } },
+        { id: "cmp1", type: "compressor", label: "NY Smash Comp", x: 510, y: 250, bypassed: false, params: { threshold: -24, ratio: 8, attack: 0.005, release: 0.12, makeup: 1.45 } },
+        { id: "mrg1", type: "mixer", label: "Parallel Bus", x: 805, y: 155, bypassed: false, params: { balance: 0.38, gain: 0.95 } },
+        { id: "rev1", type: "reverb", label: "Stadium Hall", x: 995, y: 155, bypassed: false, params: { space: "hall", decay: 2.7, predelay: 0.025, damping: 0.32, mix: 0.28 } },
+        { id: "sc1", type: "sidechain", label: "1/4 Bounce", x: 1185, y: 155, bypassed: false, params: { division: "1/4", depth: 0.26 } },
+        { id: "vis1", type: "meter", label: "Spectrum", x: 1375, y: 145, bypassed: false, params: { mode: "fft" } },
+        { id: "out", type: "output", label: "Master Out", x: 1565, y: 165, bypassed: false, params: { volume: 0.9, limiter: true } },
+      ],
+      connections: [
+        { id: "c1", fromNodeId: "in", fromPort: 0, toNodeId: "ms1", toPort: 0 },
+        { id: "c2", fromNodeId: "ms1", fromPort: 0, toNodeId: "eq1", toPort: 0 },
+        { id: "c3", fromNodeId: "eq1", fromPort: 0, toNodeId: "chr1", toPort: 0 },
+        { id: "c4", fromNodeId: "chr1", fromPort: 0, toNodeId: "mrg1", toPort: 0 },
+        { id: "c5", fromNodeId: "in", fromPort: 0, toNodeId: "sat1", toPort: 0 },
+        { id: "c6", fromNodeId: "sat1", fromPort: 0, toNodeId: "cmp1", toPort: 0 },
+        { id: "c7", fromNodeId: "cmp1", fromPort: 0, toNodeId: "mrg1", toPort: 1 },
+        { id: "c8", fromNodeId: "mrg1", fromPort: 0, toNodeId: "rev1", toPort: 0 },
+        { id: "c9", fromNodeId: "rev1", fromPort: 0, toNodeId: "sc1", toPort: 0 },
+        { id: "c10", fromNodeId: "sc1", fromPort: 0, toNodeId: "vis1", toPort: 0 },
+        { id: "c11", fromNodeId: "vis1", fromPort: 0, toNodeId: "out", toPort: 0 },
+      ],
+    },
+  },
+  {
+    id: "midnight_haze",
+    name: "Midnight Haze (Don Toliver)",
+    vibe: "Hazy LP + Mike Dean Tape + Parallel 3/16 Ping-Pong & Dark Cave + Trap Pump",
+    graph: {
+      nodes: [
+        { id: "in", type: "input", label: "Sampler In", x: 30, y: 165, bypassed: false, params: {} },
+        { id: "flt1", type: "filter", label: "Hazy LP", x: 210, y: 155, bypassed: false, params: { mode: "lowpass", freq: 2150, q: 1.6 } },
+        { id: "sat1", type: "saturation", label: "Mike Dean Tape", x: 400, y: 155, bypassed: false, params: { mode: "tape", drive: 0.45, tone: 6800, mix: 0.72 } },
+        { id: "dly1", type: "delay", label: "3/16 Ping-Pong", x: 605, y: 60, bypassed: false, params: { division: "3/16", feedback: 0.5, tone: 2700, mix: 0.55 } },
+        { id: "rev1", type: "reverb", label: "Midnight Cave", x: 605, y: 250, bypassed: false, params: { space: "dark", decay: 5.2, predelay: 0.03, damping: 0.75, mix: 0.65 } },
+        { id: "mrg1", type: "mixer", label: "Space Merge", x: 820, y: 155, bypassed: false, params: { balance: 0.54, gain: 1.05 } },
+        { id: "sc1", type: "sidechain", label: "Half-Time Pump", x: 1010, y: 155, bypassed: false, params: { division: "1/2", depth: 0.34 } },
+        { id: "vis1", type: "meter", label: "Scope", x: 1200, y: 145, bypassed: false, params: { mode: "wave" } },
+        { id: "out", type: "output", label: "Master Out", x: 1390, y: 165, bypassed: false, params: { volume: 0.9, limiter: true } },
+      ],
+      connections: [
+        { id: "c1", fromNodeId: "in", fromPort: 0, toNodeId: "flt1", toPort: 0 },
+        { id: "c2", fromNodeId: "flt1", fromPort: 0, toNodeId: "sat1", toPort: 0 },
+        { id: "c3", fromNodeId: "sat1", fromPort: 0, toNodeId: "dly1", toPort: 0 },
+        { id: "c4", fromNodeId: "sat1", fromPort: 0, toNodeId: "rev1", toPort: 0 },
+        { id: "c5", fromNodeId: "dly1", fromPort: 0, toNodeId: "mrg1", toPort: 0 },
+        { id: "c6", fromNodeId: "rev1", fromPort: 0, toNodeId: "mrg1", toPort: 1 },
+        { id: "c7", fromNodeId: "mrg1", fromPort: 0, toNodeId: "sc1", toPort: 0 },
+        { id: "c8", fromNodeId: "sc1", fromPort: 0, toNodeId: "vis1", toPort: 0 },
+        { id: "c9", fromNodeId: "vis1", fromPort: 0, toNodeId: "out", toPort: 0 },
+      ],
+    },
+  },
+  {
+    id: "ethereal_halo",
+    name: "Ethereal Vocal Halo",
+    vibe: "Center Vocal Isolation + Parallel Angel Shimmer & Silk Auto-Pan Delay",
+    graph: {
+      nodes: [
+        { id: "in", type: "input", label: "Sampler In", x: 30, y: 165, bypassed: false, params: {} },
+        { id: "ms1", type: "midside", label: "Center Vocal", x: 220, y: 155, bypassed: false, params: { midGain: 1.45, sideGain: 0.35, vocalFocus: 220 } },
+        { id: "rev1", type: "reverb", label: "Angel Shimmer", x: 435, y: 65, bypassed: false, params: { space: "shimmer", decay: 4.6, predelay: 0.025, damping: 0.25, mix: 0.58 } },
+        { id: "trm1", type: "tremolo", label: "Silk Auto-Pan", x: 425, y: 245, bypassed: false, params: { rate: 1.2, depth: 0.42, stereo: true } },
+        { id: "dly1", type: "delay", label: "Air 3/16", x: 625, y: 245, bypassed: false, params: { division: "3/16", feedback: 0.42, tone: 6200, mix: 0.45 } },
+        { id: "mrg1", type: "mixer", label: "Halo Merge", x: 830, y: 155, bypassed: false, params: { balance: 0.45, gain: 1.0 } },
+        { id: "eq1", type: "eq3", label: "Vocal Air", x: 1020, y: 155, bypassed: false, params: { low: -4, mid: 1.5, high: 4 } },
+        { id: "out", type: "output", label: "Master Out", x: 1215, y: 165, bypassed: false, params: { volume: 0.9, limiter: true } },
+      ],
+      connections: [
+        { id: "c1", fromNodeId: "in", fromPort: 0, toNodeId: "ms1", toPort: 0 },
+        { id: "c2", fromNodeId: "ms1", fromPort: 0, toNodeId: "rev1", toPort: 0 },
+        { id: "c3", fromNodeId: "ms1", fromPort: 0, toNodeId: "trm1", toPort: 0 },
+        { id: "c4", fromNodeId: "trm1", fromPort: 0, toNodeId: "dly1", toPort: 0 },
+        { id: "c5", fromNodeId: "rev1", fromPort: 0, toNodeId: "mrg1", toPort: 0 },
+        { id: "c6", fromNodeId: "dly1", fromPort: 0, toNodeId: "mrg1", toPort: 1 },
+        { id: "c7", fromNodeId: "mrg1", fromPort: 0, toNodeId: "eq1", toPort: 0 },
+        { id: "c8", fromNodeId: "eq1", fromPort: 0, toNodeId: "out", toPort: 0 },
+      ],
+    },
+  },
+  {
+    id: "sp404_crate",
+    name: "SP-404 Vinyl Crate",
+    vibe: "8-Bit Vinyl Crackle & Wobble + Warm Tube + Dusty EQ + MPC Glue",
+    graph: {
+      nodes: [
+        { id: "in", type: "input", label: "Sampler In", x: 30, y: 150, bypassed: false, params: {} },
+        { id: "lofi1", type: "lofi", label: "SP-404 Vinyl", x: 225, y: 135, bypassed: false, params: { bits: 8, tone: 3100, crackle: 0.14, wow: 0.0032 } },
+        { id: "sat1", type: "saturation", label: "Tube Warmth", x: 425, y: 135, bypassed: false, params: { mode: "tube", drive: 0.36, tone: 5800, mix: 0.58 } },
+        { id: "eq1", type: "eq3", label: "Dusty Tone", x: 625, y: 135, bypassed: false, params: { low: 2, mid: -1.5, high: -3 } },
+        { id: "cmp1", type: "compressor", label: "MPC Glue", x: 825, y: 135, bypassed: false, params: { threshold: -22, ratio: 6, attack: 0.012, release: 0.18, makeup: 1.35 } },
+        { id: "out", type: "output", label: "Master Out", x: 1030, y: 150, bypassed: false, params: { volume: 0.9, limiter: true } },
+      ],
+      connections: [
+        { id: "c1", fromNodeId: "in", fromPort: 0, toNodeId: "lofi1", toPort: 0 },
+        { id: "c2", fromNodeId: "lofi1", fromPort: 0, toNodeId: "sat1", toPort: 0 },
+        { id: "c3", fromNodeId: "sat1", fromPort: 0, toNodeId: "eq1", toPort: 0 },
+        { id: "c4", fromNodeId: "eq1", fromPort: 0, toNodeId: "cmp1", toPort: 0 },
+        { id: "c5", fromNodeId: "cmp1", fromPort: 0, toNodeId: "out", toPort: 0 },
+      ],
+    },
+  },
+  {
+    id: "ghost_drill",
+    name: "Ghost Vocal Drill",
+    vibe: "Haunting Band-Pass + Center Vocal Focus + Dark Cave + 3/16 Echo",
+    graph: {
+      nodes: [
+        { id: "in", type: "input", label: "Sampler In", x: 30, y: 150, bypassed: false, params: {} },
+        { id: "flt1", type: "filter", label: "Radio BP", x: 220, y: 135, bypassed: false, params: { mode: "bandpass", freq: 1380, q: 1.05 } },
+        { id: "ms1", type: "midside", label: "Vocal Center", x: 415, y: 135, bypassed: false, params: { midGain: 1.4, sideGain: 0.4, vocalFocus: 260 } },
+        { id: "rev1", type: "reverb", label: "Ghost Cavern", x: 610, y: 135, bypassed: false, params: { space: "dark", decay: 4.8, predelay: 0.03, damping: 0.55, mix: 0.56 } },
+        { id: "dly1", type: "delay", label: "3/16 Echo", x: 805, y: 135, bypassed: false, params: { division: "3/16", feedback: 0.44, tone: 2800, mix: 0.32 } },
+        { id: "out", type: "output", label: "Master Out", x: 1005, y: 150, bypassed: false, params: { volume: 0.92, limiter: true } },
+      ],
+      connections: [
+        { id: "c1", fromNodeId: "in", fromPort: 0, toNodeId: "flt1", toPort: 0 },
+        { id: "c2", fromNodeId: "flt1", fromPort: 0, toNodeId: "ms1", toPort: 0 },
+        { id: "c3", fromNodeId: "ms1", fromPort: 0, toNodeId: "rev1", toPort: 0 },
+        { id: "c4", fromNodeId: "rev1", fromPort: 0, toNodeId: "dly1", toPort: 0 },
+        { id: "c5", fromNodeId: "dly1", fromPort: 0, toNodeId: "out", toPort: 0 },
+      ],
+    },
+  },
+  {
+    id: "neon_tokyo",
+    name: "Neon Tokyo 1984",
+    vibe: "80s High-Shelf Gloss + Lush Juno Chorus + Vintage Plate + Silk Pan",
+    graph: {
+      nodes: [
+        { id: "in", type: "input", label: "Sampler In", x: 30, y: 150, bypassed: false, params: {} },
+        { id: "eq1", type: "eq3", label: "80s Gloss", x: 220, y: 135, bypassed: false, params: { low: -1.5, mid: 0.5, high: 6 } },
+        { id: "chr1", type: "chorus", label: "Juno-106", x: 415, y: 135, bypassed: false, params: { rate: 0.9, depth: 0.0055, mix: 0.5 } },
+        { id: "rev1", type: "reverb", label: "Studio Plate", x: 610, y: 135, bypassed: false, params: { space: "plate", decay: 2.3, predelay: 0.02, damping: 0.25, mix: 0.34 } },
+        { id: "trm1", type: "tremolo", label: "Silk Pan", x: 805, y: 135, bypassed: false, params: { rate: 1.4, depth: 0.3, stereo: true } },
+        { id: "out", type: "output", label: "Master Out", x: 1005, y: 150, bypassed: false, params: { volume: 0.9, limiter: true } },
+      ],
+      connections: [
+        { id: "c1", fromNodeId: "in", fromPort: 0, toNodeId: "eq1", toPort: 0 },
+        { id: "c2", fromNodeId: "eq1", fromPort: 0, toNodeId: "chr1", toPort: 0 },
+        { id: "c3", fromNodeId: "chr1", fromPort: 0, toNodeId: "rev1", toPort: 0 },
+        { id: "c4", fromNodeId: "rev1", fromPort: 0, toNodeId: "trm1", toPort: 0 },
+        { id: "c5", fromNodeId: "trm1", fromPort: 0, toNodeId: "out", toPort: 0 },
+      ],
+    },
+  },
+  {
+    id: "acid_swirl",
+    name: "Psychedelic Acid Swirl",
+    vibe: "4-Stage Phaser + LFO Swirl Filter + Spring Tank + 3/8 Dub Tape Echo",
+    graph: {
+      nodes: [
+        { id: "in", type: "input", label: "Sampler In", x: 30, y: 150, bypassed: false, params: {} },
+        { id: "phs1", type: "phaser", label: "4-Stage Phaser", x: 215, y: 135, bypassed: false, params: { rate: 0.32, baseFreq: 720, depth: 620, mix: 0.52 } },
+        { id: "afl1", type: "autofilter", label: "LFO Swirl", x: 410, y: 135, bypassed: false, params: { mode: "lowpass", rate: 0.38, baseFreq: 1500, depth: 1050, q: 3.0 } },
+        { id: "rev1", type: "reverb", label: "Spring Tank", x: 605, y: 135, bypassed: false, params: { space: "spring", decay: 2.6, predelay: 0.012, damping: 0.45, mix: 0.38 } },
+        { id: "dly1", type: "delay", label: "3/8 Dub Tape", x: 800, y: 135, bypassed: false, params: { division: "3/8", feedback: 0.6, tone: 2500, mix: 0.42 } },
+        { id: "out", type: "output", label: "Master Out", x: 1000, y: 150, bypassed: false, params: { volume: 0.9, limiter: true } },
+      ],
+      connections: [
+        { id: "c1", fromNodeId: "in", fromPort: 0, toNodeId: "phs1", toPort: 0 },
+        { id: "c2", fromNodeId: "phs1", fromPort: 0, toNodeId: "afl1", toPort: 0 },
+        { id: "c3", fromNodeId: "afl1", fromPort: 0, toNodeId: "rev1", toPort: 0 },
+        { id: "c4", fromNodeId: "rev1", fromPort: 0, toNodeId: "dly1", toPort: 0 },
+        { id: "c5", fromNodeId: "dly1", fromPort: 0, toNodeId: "out", toPort: 0 },
+      ],
+    },
+  },
+  {
+    id: "dry",
+    name: "Clean Dry",
+    vibe: "Direct signal path — build your own custom chain from scratch",
+    graph: {
+      nodes: [
+        { id: "in", type: "input", label: "Sampler In", x: 80, y: 150, bypassed: false, params: {} },
+        { id: "out", type: "output", label: "Master Out", x: 540, y: 150, bypassed: false, params: { volume: 0.95, limiter: true } },
+      ],
+      connections: [
+        { id: "c1", fromNodeId: "in", fromPort: 0, toNodeId: "out", toPort: 0 },
+      ],
+    },
+  },
+];

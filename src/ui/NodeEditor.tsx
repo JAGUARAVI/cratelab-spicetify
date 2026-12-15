@@ -1,0 +1,709 @@
+import React, { useEffect, useRef, useState } from "react";
+import { audioEngine } from "../audio/AudioEngine";
+import {
+  createDefaultParams,
+  FX_PRESETS,
+  NODE_DEFINITIONS,
+} from "../audio/NodeDefinitions";
+import {
+  deleteUserFxChain,
+  loadUserFxChains,
+  SavedFxChain,
+  saveUserFxChain,
+} from "../store/persistence";
+import { FxConnection, FxGraphState, FxNodeData, NodeCategory, NodeType } from "../types";
+
+interface NodeEditorProps {
+  graph: FxGraphState;
+  onGraphChange: (next: FxGraphState, structural: boolean) => void;
+  onParamChange: (nodeId: string, params: Record<string, number | string | boolean>) => void;
+}
+
+const NODE_WIDTH = 164;
+const NODE_HEIGHT = 76;
+
+const CATEGORY_ORDER: Array<{ id: NodeCategory; label: string }> = [
+  { id: "space", label: "Space & Mod" },
+  { id: "tone", label: "Filters & Tone" },
+  { id: "character", label: "Character & Grit" },
+  { id: "dynamics", label: "Dynamics" },
+  { id: "routing", label: "Routing & Scope" },
+];
+
+const InlineMeterCanvas: React.FC<{ nodeId: string; mode: string }> = ({ nodeId, mode }) => {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    let raf = 0;
+    const draw = () => {
+      const canvas = ref.current;
+      const analyser = audioEngine.getNodeAnalyser(nodeId);
+      if (canvas) {
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.fillStyle = "#080a0f";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          if (analyser) {
+            if (mode === "wave") {
+              const data = new Uint8Array(analyser.fftSize);
+              analyser.getByteTimeDomainData(data);
+              ctx.strokeStyle = "#38bdf8";
+              ctx.lineWidth = 1.5;
+              ctx.beginPath();
+              for (let i = 0; i < data.length; i++) {
+                const x = (i / data.length) * canvas.width;
+                const y = (data[i] / 255) * canvas.height;
+                if (i === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+              }
+              ctx.stroke();
+            } else {
+              const data = new Uint8Array(analyser.frequencyBinCount);
+              analyser.getByteFrequencyData(data);
+              const bars = 28;
+              const bw = canvas.width / bars;
+              for (let i = 0; i < bars; i++) {
+                const val = data[Math.floor((i / bars) * (data.length * 0.7))] / 255;
+                const h = val * canvas.height;
+                ctx.fillStyle = `hsl(${195 + i * 3}, 90%, 60%)`;
+                ctx.fillRect(i * bw + 1, canvas.height - h, Math.max(1, bw - 2), h);
+              }
+            }
+          }
+        }
+      }
+      raf = requestAnimationFrame(draw);
+    };
+    raf = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(raf);
+  }, [nodeId, mode]);
+
+  return <canvas ref={ref} width={144} height={36} className="cl-node-meter-canvas" />;
+};
+
+function getPortPos(node: FxNodeData, kind: "in" | "out", portIndex: number) {
+  const def = NODE_DEFINITIONS[node.type];
+  const h = node.type === "meter" ? 96 : NODE_HEIGHT;
+  if (kind === "out") {
+    return { x: node.x + NODE_WIDTH, y: node.y + h / 2 };
+  }
+  if (def.inputs === 2) {
+    return { x: node.x, y: node.y + (portIndex === 0 ? h * 0.34 : h * 0.72) };
+  }
+  return { x: node.x, y: node.y + h / 2 };
+}
+
+function makeBezier(x1: number, y1: number, x2: number, y2: number): string {
+  const dx = Math.max(45, Math.abs(x2 - x1) * 0.55);
+  return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+}
+
+export const NodeEditor: React.FC<NodeEditorProps> = ({
+  graph,
+  onGraphChange,
+  onParamChange,
+}) => {
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(
+    graph.nodes[1]?.id || graph.nodes[0]?.id || null
+  );
+  const [userChains, setUserChains] = useState<SavedFxChain[]>(() => loadUserFxChains());
+  const [activePresetId, setActivePresetId] = useState<string>(FX_PRESETS[0]?.id || "stadium_soul");
+  const [isSavingChain, setIsSavingChain] = useState(false);
+  const [chainNameInput, setChainNameInput] = useState("");
+  const [pan, setPan] = useState({ x: 20, y: 20 });
+  const [zoom, setZoom] = useState(0.95);
+  const [draggingNode, setDraggingNode] = useState<{
+    id: string;
+    startMouseX: number;
+    startMouseY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+  const [panning, setPanning] = useState<{
+    startX: number;
+    startY: number;
+    origPanX: number;
+    origPanY: number;
+  } | null>(null);
+  const [wiring, setWiring] = useState<{
+    fromNodeId: string;
+    fromPort: number;
+    mouseX: number;
+    mouseY: number;
+  } | null>(null);
+
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const selectedNode = graph.nodes.find((n) => n.id === selectedNodeId) || null;
+
+  const clientToWorld = (clientX: number, clientY: number) => {
+    const rect = stageRef.current?.getBoundingClientRect();
+    if (!rect) return { x: 0, y: 0 };
+    return {
+      x: (clientX - rect.left - pan.x) / zoom,
+      y: (clientY - rect.top - pan.y) / zoom,
+    };
+  };
+
+  const addNode = (type: NodeType) => {
+    const def = NODE_DEFINITIONS[type];
+    const id = `${type}-${Date.now().toString(36)}`;
+    const anchor = selectedNode || graph.nodes[0];
+    const newNode: FxNodeData = {
+      id,
+      type,
+      label: def.title,
+      x: (anchor ? anchor.x + 190 : 300) + Math.round(Math.random() * 25),
+      y: (anchor ? anchor.y + 40 : 140) + Math.round(Math.random() * 35),
+      bypassed: false,
+      params: createDefaultParams(type),
+    };
+    onGraphChange(
+      {
+        nodes: [...graph.nodes, newNode],
+        connections: graph.connections,
+      },
+      true
+    );
+    setSelectedNodeId(id);
+  };
+
+  const deleteNode = (id: string) => {
+    const node = graph.nodes.find((n) => n.id === id);
+    if (!node || !NODE_DEFINITIONS[node.type].deletable) return;
+    onGraphChange(
+      {
+        nodes: graph.nodes.filter((n) => n.id !== id),
+        connections: graph.connections.filter(
+          (c) => c.fromNodeId !== id && c.toNodeId !== id
+        ),
+      },
+      true
+    );
+    if (selectedNodeId === id) setSelectedNodeId(null);
+  };
+
+  const toggleBypass = (id: string) => {
+    const nextNodes = graph.nodes.map((n) =>
+      n.id === id ? { ...n, bypassed: !n.bypassed } : n
+    );
+    onGraphChange({ nodes: nextNodes, connections: graph.connections }, true);
+  };
+
+  const removeConnection = (connId: string) => {
+    onGraphChange(
+      {
+        nodes: graph.nodes,
+        connections: graph.connections.filter((c) => c.id !== connId),
+      },
+      true
+    );
+  };
+
+  const completeWire = (toNodeId: string, toPort: number) => {
+    if (!wiring) return;
+    if (wiring.fromNodeId === toNodeId) {
+      setWiring(null);
+      return;
+    }
+    const exists = graph.connections.some(
+      (c) =>
+        c.fromNodeId === wiring.fromNodeId &&
+        c.toNodeId === toNodeId &&
+        c.toPort === toPort
+    );
+    if (!exists) {
+      const conn: FxConnection = {
+        id: `conn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        fromNodeId: wiring.fromNodeId,
+        fromPort: wiring.fromPort,
+        toNodeId,
+        toPort,
+      };
+      onGraphChange(
+        {
+          nodes: graph.nodes,
+          connections: [...graph.connections, conn],
+        },
+        true
+      );
+    }
+    setWiring(null);
+  };
+
+  const handleStageMouseMove = (e: React.MouseEvent) => {
+    if (draggingNode) {
+      const dx = (e.clientX - draggingNode.startMouseX) / zoom;
+      const dy = (e.clientY - draggingNode.startMouseY) / zoom;
+      const nextNodes = graph.nodes.map((n) =>
+        n.id === draggingNode.id
+          ? { ...n, x: Math.round(draggingNode.origX + dx), y: Math.round(draggingNode.origY + dy) }
+          : n
+      );
+      onGraphChange({ nodes: nextNodes, connections: graph.connections }, false);
+    } else if (panning) {
+      setPan({
+        x: panning.origPanX + (e.clientX - panning.startX),
+        y: panning.origPanY + (e.clientY - panning.startY),
+      });
+    } else if (wiring) {
+      const world = clientToWorld(e.clientX, e.clientY);
+      setWiring({ ...wiring, mouseX: world.x, mouseY: world.y });
+    }
+  };
+
+  const handleStageMouseUp = () => {
+    setDraggingNode(null);
+    setPanning(null);
+    setWiring(null);
+  };
+
+  const handleParamEdit = (key: string, value: number | string | boolean) => {
+    if (!selectedNode) return;
+    const nextParams = { ...selectedNode.params, [key]: value };
+    const nextNodes = graph.nodes.map((n) =>
+      n.id === selectedNode.id ? { ...n, params: nextParams } : n
+    );
+    onGraphChange({ nodes: nextNodes, connections: graph.connections }, false);
+    onParamChange(selectedNode.id, nextParams);
+  };
+
+  return (
+    <div className="cl-fusion-layout">
+      {/* Left Node Library Palette */}
+      <div className="cl-node-palette">
+        <div className="cl-palette-title">FX NODE LIBRARY</div>
+        {CATEGORY_ORDER.map((cat) => {
+          const defs = Object.values(NODE_DEFINITIONS).filter(
+            (d) => d.category === cat.id && d.deletable
+          );
+          return (
+            <div key={cat.id} className="cl-palette-group">
+              <div className="cl-palette-cat">{cat.label}</div>
+              <div className="cl-palette-items">
+                {defs.map((d) => (
+                  <button
+                    key={d.type}
+                    className="cl-palette-btn"
+                    onClick={() => addNode(d.type)}
+                    title={`Add ${d.title} node`}
+                  >
+                    <span className="cl-dot" style={{ background: d.color }} />
+                    <span>{d.title}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Center Fusion Infinite Canvas */}
+      <div className="cl-fusion-center">
+        <div className="cl-fusion-topbar">
+          <div className="cl-preset-strip">
+            <span className="cl-preset-label">Chain</span>
+            <select
+              className="cl-select"
+              value={activePresetId}
+              onChange={(e) => {
+                const val = e.target.value;
+                setActivePresetId(val);
+                const factory = FX_PRESETS.find((p) => p.id === val);
+                const custom = userChains.find((c) => c.id === val);
+                const targetGraph = factory?.graph || custom?.graph;
+                if (targetGraph) {
+                  const cloned: FxGraphState = JSON.parse(JSON.stringify(targetGraph));
+                  onGraphChange(cloned, true);
+                  setSelectedNodeId(cloned.nodes[1]?.id || cloned.nodes[0]?.id || null);
+                }
+              }}
+            >
+              <optgroup label="Studio Chains">
+                {FX_PRESETS.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.name}
+                  </option>
+                ))}
+              </optgroup>
+              {userChains.length > 0 && (
+                <optgroup label="Saved Chains">
+                  {userChains.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+
+            {!isSavingChain ? (
+              <button
+                className="cl-btn cl-btn-sm"
+                onClick={() => {
+                  setChainNameInput("");
+                  setIsSavingChain(true);
+                }}
+              >
+                Save Chain
+              </button>
+            ) : (
+              <div className="cl-strip-group">
+                <input
+                  type="text"
+                  className="cl-select"
+                  style={{ width: 135 }}
+                  placeholder="Chain name..."
+                  autoFocus
+                  value={chainNameInput}
+                  onChange={(e) => setChainNameInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && chainNameInput.trim()) {
+                      const saved = saveUserFxChain(chainNameInput, graph);
+                      setUserChains(loadUserFxChains());
+                      setActivePresetId(saved.id);
+                      setIsSavingChain(false);
+                    } else if (e.key === "Escape") {
+                      setIsSavingChain(false);
+                    }
+                  }}
+                />
+                <button
+                  className="cl-btn cl-btn-sm cl-btn-primary"
+                  onClick={() => {
+                    if (!chainNameInput.trim()) return;
+                    const saved = saveUserFxChain(chainNameInput, graph);
+                    setUserChains(loadUserFxChains());
+                    setActivePresetId(saved.id);
+                    setIsSavingChain(false);
+                  }}
+                >
+                  Save
+                </button>
+                <button
+                  className="cl-btn cl-btn-sm"
+                  onClick={() => setIsSavingChain(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+
+            {userChains.some((c) => c.id === activePresetId) && (
+              <button
+                className="cl-btn cl-btn-sm cl-btn-ghost-danger"
+                onClick={() => {
+                  const next = deleteUserFxChain(activePresetId);
+                  setUserChains(next);
+                  setActivePresetId(FX_PRESETS[0].id);
+                }}
+              >
+                Delete
+              </button>
+            )}
+          </div>
+          <div className="cl-canvas-tools">
+            <button className="cl-btn cl-btn-sm" onClick={() => setZoom((z) => Math.max(0.45, z - 0.1))}>
+              −
+            </button>
+            <span className="cl-zoom-readout">{Math.round(zoom * 100)}%</span>
+            <button className="cl-btn cl-btn-sm" onClick={() => setZoom((z) => Math.min(1.6, z + 0.1))}>
+              +
+            </button>
+            <button
+              className="cl-btn cl-btn-sm"
+              onClick={() => {
+                setPan({ x: 20, y: 20 });
+                setZoom(0.95);
+              }}
+            >
+              Reset View
+            </button>
+          </div>
+        </div>
+
+        <div
+          ref={stageRef}
+          className="cl-fusion-stage"
+          onMouseDown={(e) => {
+            if (e.target === stageRef.current || (e.target as HTMLElement).classList.contains("cl-fusion-svg")) {
+              setPanning({
+                startX: e.clientX,
+                startY: e.clientY,
+                origPanX: pan.x,
+                origPanY: pan.y,
+              });
+            }
+          }}
+          onMouseMove={handleStageMouseMove}
+          onMouseUp={handleStageMouseUp}
+          onMouseLeave={handleStageMouseUp}
+          onWheel={(e) => {
+            e.preventDefault();
+            setZoom((z) => Math.max(0.45, Math.min(1.6, z * (e.deltaY < 0 ? 1.08 : 0.92))));
+          }}
+        >
+          <div
+            className="cl-fusion-world"
+            style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
+          >
+            {/* SVG Patch Cables */}
+            <svg className="cl-fusion-svg" width={3000} height={2000}>
+              {graph.connections.map((conn) => {
+                const src = graph.nodes.find((n) => n.id === conn.fromNodeId);
+                const dst = graph.nodes.find((n) => n.id === conn.toNodeId);
+                if (!src || !dst) return null;
+                const p1 = getPortPos(src, "out", conn.fromPort);
+                const p2 = getPortPos(dst, "in", conn.toPort);
+                const color = NODE_DEFINITIONS[src.type].color;
+                return (
+                  <g key={conn.id} className="cl-cable-group" onClick={() => removeConnection(conn.id)}>
+                    <path
+                      d={makeBezier(p1.x, p1.y, p2.x, p2.y)}
+                      stroke="transparent"
+                      strokeWidth={14}
+                      fill="none"
+                    />
+                    <path
+                      className="cl-cable-path"
+                      d={makeBezier(p1.x, p1.y, p2.x, p2.y)}
+                      stroke={color}
+                      strokeWidth={2.8}
+                      fill="none"
+                    />
+                  </g>
+                );
+              })}
+
+              {wiring && (() => {
+                const src = graph.nodes.find((n) => n.id === wiring.fromNodeId);
+                if (!src) return null;
+                const p1 = getPortPos(src, "out", wiring.fromPort);
+                return (
+                  <path
+                    d={makeBezier(p1.x, p1.y, wiring.mouseX, wiring.mouseY)}
+                    stroke="#facc15"
+                    strokeWidth={2.5}
+                    strokeDasharray="6 4"
+                    fill="none"
+                  />
+                );
+              })()}
+            </svg>
+
+            {/* Nodes */}
+            {graph.nodes.map((node) => {
+              const def = NODE_DEFINITIONS[node.type];
+              const isSelected = node.id === selectedNodeId;
+              const h = node.type === "meter" ? 96 : NODE_HEIGHT;
+              return (
+                <div
+                  key={node.id}
+                  className={`cl-fx-node ${isSelected ? "selected" : ""} ${node.bypassed ? "bypassed" : ""}`}
+                  style={{
+                    left: node.x,
+                    top: node.y,
+                    width: NODE_WIDTH,
+                    height: h,
+                    borderColor: isSelected ? "#fff" : def.color,
+                  }}
+                  onMouseDown={(e) => {
+                    e.stopPropagation();
+                    setSelectedNodeId(node.id);
+                    setDraggingNode({
+                      id: node.id,
+                      startMouseX: e.clientX,
+                      startMouseY: e.clientY,
+                      origX: node.x,
+                      origY: node.y,
+                    });
+                  }}
+                >
+                  <div className="cl-fx-node-hdr" style={{ background: `${def.color}33`, borderBottomColor: `${def.color}66` }}>
+                    <span className="cl-fx-badge" style={{ background: def.color }}>
+                      {def.shortName}
+                    </span>
+                    <span className="cl-fx-title">{node.label}</span>
+                    {def.deletable && (
+                      <div className="cl-fx-node-btns">
+                        <button
+                          className={`cl-node-led ${node.bypassed ? "off" : "on"}`}
+                          title="Bypass node"
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleBypass(node.id);
+                          }}
+                        />
+                        <button
+                          className="cl-node-del"
+                          title="Delete node"
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteNode(node.id);
+                          }}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="cl-fx-node-body">
+                    {node.type === "meter" ? (
+                      <InlineMeterCanvas nodeId={node.id} mode={String(node.params.mode || "fft")} />
+                    ) : (
+                      <div className="cl-fx-summary">
+                        {def.params.slice(0, 2).map((spec) => {
+                          const val = node.params[spec.key];
+                          return (
+                            <div key={spec.key} className="cl-fx-mini-row">
+                              <span>{spec.label}</span>
+                              <strong>
+                                {typeof val === "number"
+                                  ? `${val}${spec.unit || ""}`
+                                  : String(val)}
+                              </strong>
+                            </div>
+                          );
+                        })}
+                        {def.params.length === 0 && (
+                          <span className="cl-fx-io-note">Audio Source →</span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Input Ports */}
+                  {Array.from({ length: def.inputs }, (_, portIdx) => {
+                    const topPct = def.inputs === 2 ? (portIdx === 0 ? "34%" : "72%") : "50%";
+                    return (
+                      <div
+                        key={`in-${portIdx}`}
+                        className="cl-port cl-port-in"
+                        style={{ top: topPct }}
+                        title={def.inputs === 2 ? (portIdx === 0 ? "Input A" : "Input B") : "Audio In"}
+                        onMouseUp={(e) => {
+                          e.stopPropagation();
+                          completeWire(node.id, portIdx);
+                        }}
+                      />
+                    );
+                  })}
+
+                  {/* Output Port */}
+                  {def.outputs > 0 && (
+                    <div
+                      className="cl-port cl-port-out"
+                      style={{ top: "50%", borderColor: def.color }}
+                      title="Drag to connect cable"
+                      onMouseDown={(e) => {
+                        e.stopPropagation();
+                        const world = clientToWorld(e.clientX, e.clientY);
+                        setWiring({
+                          fromNodeId: node.id,
+                          fromPort: 0,
+                          mouseX: world.x,
+                          mouseY: world.y,
+                        });
+                      }}
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <div className="cl-fusion-hint">
+            Drag output dot → input dot to patch • Click cable to disconnect • Drag background to pan • Scroll to zoom
+          </div>
+        </div>
+      </div>
+
+      {/* Right Node Parameter Inspector */}
+      <div className="cl-node-inspector">
+        <div className="cl-palette-title">NODE INSPECTOR</div>
+        {!selectedNode ? (
+          <div className="cl-inspector-empty">Click any node to tweak its parameters.</div>
+        ) : (
+          <div className="cl-node-params-list">
+            <div className="cl-node-insp-hdr">
+              <span
+                className="cl-fx-badge"
+                style={{ background: NODE_DEFINITIONS[selectedNode.type].color }}
+              >
+                {NODE_DEFINITIONS[selectedNode.type].shortName}
+              </span>
+              <strong>{selectedNode.label}</strong>
+            </div>
+
+            {NODE_DEFINITIONS[selectedNode.type].deletable && (
+              <div className="cl-node-insp-actions">
+                <button
+                  className={`cl-btn cl-btn-sm ${selectedNode.bypassed ? "" : "cl-btn-active"}`}
+                  onClick={() => toggleBypass(selectedNode.id)}
+                >
+                  {selectedNode.bypassed ? "Bypassed (OFF)" : "Active (ON)"}
+                </button>
+                <button
+                  className="cl-btn cl-btn-sm cl-btn-danger"
+                  onClick={() => deleteNode(selectedNode.id)}
+                >
+                  Delete
+                </button>
+              </div>
+            )}
+
+            {NODE_DEFINITIONS[selectedNode.type].params.map((spec) => {
+              const val = selectedNode.params[spec.key] ?? spec.defaultValue;
+              if (spec.type === "select") {
+                return (
+                  <div key={spec.key} className="cl-param-row">
+                    <label>{spec.label}</label>
+                    <select
+                      className="cl-select"
+                      value={String(val)}
+                      onChange={(e) => handleParamEdit(spec.key, e.target.value)}
+                    >
+                      {spec.options?.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                );
+              }
+              if (spec.type === "toggle") {
+                return (
+                  <div key={spec.key} className="cl-param-toggle">
+                    <label>{spec.label}</label>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(val)}
+                      onChange={(e) => handleParamEdit(spec.key, e.target.checked)}
+                    />
+                  </div>
+                );
+              }
+              return (
+                <div key={spec.key} className="cl-param-row">
+                  <label>
+                    {spec.label}: <strong>{Number(val).toFixed(spec.step && spec.step < 0.01 ? 4 : spec.step && spec.step < 1 ? 2 : 0)}{spec.unit || ""}</strong>
+                  </label>
+                  <input
+                    type="range"
+                    min={spec.min}
+                    max={spec.max}
+                    step={spec.step}
+                    value={Number(val)}
+                    onChange={(e) => handleParamEdit(spec.key, Number(e.target.value))}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

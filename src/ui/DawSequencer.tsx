@@ -1,0 +1,1224 @@
+import React, { useEffect, useRef, useState } from "react";
+import { DRUM_LANES, drumSampleNames, getCustomDrumKitNames } from "../audio/DrumSynth";
+import {
+  DawTrack,
+  DawTrackType,
+  DrumLaneId,
+  FxBus,
+  LoopRegion,
+  ModController,
+  ModControllerParam,
+  ModControllerWave,
+  QuantizeGrid,
+  SequencerEvent,
+  Slice,
+} from "../types";
+import { SavedSessionMeta } from "../store/persistence";
+import { IconDownload, IconPlay, IconRecord, IconStop, IconTrash } from "./Icons";
+import { SynthStudio } from "./SynthStudio";
+
+interface DawSequencerProps {
+  isPlaying: boolean;
+  isRecordingPattern: boolean;
+  currentBeat: number;
+  currentStep16: number;
+  bars: number;
+  quantize: QuantizeGrid;
+  loopRegion: LoopRegion;
+  swing: number;
+  metronome: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  savedSessions: SavedSessionMeta[];
+  onSaveNamedSession: () => void;
+  onLoadNamedSession: (id: string) => void;
+  onDeleteNamedSession: (id: string) => void;
+  fxBuses: FxBus[];
+  activeFxBusId: string;
+  controllers: ModController[];
+  onAddFxBus: () => void;
+  onSelectFxBus: (busId: string, openNodesTab?: boolean) => void;
+  onUpdateFxBus: (busId: string, patch: Partial<FxBus>) => void;
+  onRemoveFxBus: (busId: string) => void;
+  onAddController: () => void;
+  onUpdateController: (id: string, patch: Partial<ModController>) => void;
+  onRemoveController: (id: string) => void;
+  slices: Slice[];
+  selectedSliceIndex: number;
+  tracks: DawTrack[];
+  selectedTrackId: string;
+  onSelectTrack: (id: string) => void;
+  onAddTrack: (type: DawTrackType) => void;
+  onDuplicateTrack: (id: string) => void;
+  onRemoveTrack: (id: string) => void;
+  onUpdateTrack: (id: string, patch: Partial<DawTrack>) => void;
+  onTogglePlay: () => void;
+  onStopRewind: () => void;
+  onSeekBeat: (beat: number) => void;
+  onLoopRegionChange: (lr: LoopRegion) => void;
+  onSwingChange: (swing: number) => void;
+  onToggleMetronome: () => void;
+  onTapTempo: () => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onSaveProject: () => void;
+  onLoadProject: (file: File) => void;
+  onToggleRecordPattern: () => void;
+  onBarsChange: (bars: number) => void;
+  onQuantizeChange: (q: QuantizeGrid) => void;
+  onAddSamplerEvent: (trackId: string, beatStart: number, sliceIndex: number) => void;
+  onRemoveSamplerEvent: (trackId: string, eventId: string) => void;
+  onUndoSamplerEvent: (trackId: string) => void;
+  onClearSamplerEvents: (trackId: string) => void;
+  onToggleDrumStep: (trackId: string, lane: DrumLaneId, step: number) => void;
+  onToggleDrumMute: (trackId: string, lane: DrumLaneId) => void;
+  onLoadDrumPreset: (trackId: string, preset: "graduation" | "dontoliver" | "boombap" | "empty") => void;
+  drumKit: string;
+  onLoadDrumKit: (kitName: string) => void;
+  onLoadCustomDrumSample: (lane: DrumLaneId, file: File) => void;
+  onImportDrumKitFiles: (files: FileList) => void;
+  onToggleSynthStep: (trackId: string, step: number, midi: number) => void;
+  onClearSynthSteps: (trackId: string) => void;
+  onBounceWav: () => void;
+}
+
+export const DawSequencer: React.FC<DawSequencerProps> = ({
+  isPlaying,
+  isRecordingPattern,
+  currentBeat,
+  currentStep16,
+  bars,
+  quantize,
+  loopRegion,
+  swing,
+  metronome,
+  canUndo,
+  canRedo,
+  savedSessions,
+  onSaveNamedSession,
+  onLoadNamedSession,
+  onDeleteNamedSession,
+  fxBuses,
+  activeFxBusId,
+  controllers,
+  onAddFxBus,
+  onSelectFxBus,
+  onUpdateFxBus,
+  onRemoveFxBus,
+  onAddController,
+  onUpdateController,
+  onRemoveController,
+  slices,
+  selectedSliceIndex,
+  tracks,
+  selectedTrackId,
+  onSelectTrack,
+  onAddTrack,
+  onDuplicateTrack,
+  onRemoveTrack,
+  onUpdateTrack,
+  onTogglePlay,
+  onStopRewind,
+  onSeekBeat,
+  onLoopRegionChange,
+  onSwingChange,
+  onToggleMetronome,
+  onTapTempo,
+  onUndo,
+  onRedo,
+  onSaveProject,
+  onLoadProject,
+  onToggleRecordPattern,
+  onBarsChange,
+  onQuantizeChange,
+  onAddSamplerEvent,
+  onRemoveSamplerEvent,
+  onUndoSamplerEvent,
+  onClearSamplerEvents,
+  onToggleDrumStep,
+  onToggleDrumMute,
+  onLoadDrumPreset,
+  drumKit,
+  onLoadDrumKit,
+  onLoadCustomDrumSample,
+  onImportDrumKitFiles,
+  onBounceWav,
+}) => {
+  const totalBeats = bars * 4;
+  const playheadPct = totalBeats > 0 ? Math.max(0, Math.min(100, (currentBeat / totalBeats) * 100)) : 0;
+  const selectedTrack = tracks.find((t) => t.id === selectedTrackId) || tracks[0] || null;
+
+  const rulerRef = useRef<HTMLDivElement | null>(null);
+  const dragModeRef = useRef<"none" | "playhead" | "loopStart" | "loopEnd" | "loopMove">("none");
+  const loopMoveOffsetRef = useRef<{ offsetBeats: number; spanBeats: number }>({ offsetBeats: 0, spanBeats: 4 });
+
+  // Interactive Chop Timeline Selection, Copy/Paste/Duplicate/Delete, Drag-Move & Drag-Resize
+  const timelineRef = useRef<HTMLDivElement | null>(null);
+  const [selectedClipIds, setSelectedClipIds] = useState<Set<string>>(new Set());
+  const [clipboardClips, setClipboardClips] = useState<SequencerEvent[]>([]);
+  const clipDragHappenedRef = useRef(false);
+
+  const snapStepBeats = quantize === "off" ? 0.125 : quantize === "1/16" ? 0.25 : quantize === "1/8" ? 0.5 : 1.0;
+
+  const copySelectedClips = () => {
+    if (!selectedTrack || selectedTrack.type !== "sampler" || selectedClipIds.size === 0) return;
+    const picked = (selectedTrack.events || []).filter((e) => selectedClipIds.has(e.id));
+    if (picked.length > 0) setClipboardClips(picked.map((e) => ({ ...e })));
+  };
+
+  const pasteClipsAtPlayhead = () => {
+    if (!selectedTrack || selectedTrack.type !== "sampler" || clipboardClips.length === 0) return;
+    const minBeat = Math.min(...clipboardClips.map((c) => c.beatStart));
+    const pasteOrigin = Math.round(currentBeat / snapStepBeats) * snapStepBeats;
+    const pasted: SequencerEvent[] = clipboardClips.map((c, i) => ({
+      ...c,
+      id: `ev-${Date.now().toString(36)}-${i}-${Math.random().toString(36).slice(2, 4)}`,
+      beatStart: Math.max(0, Math.min(totalBeats - 0.25, pasteOrigin + (c.beatStart - minBeat))),
+    }));
+    onUpdateTrack(selectedTrack.id, { events: [...(selectedTrack.events || []), ...pasted] });
+    setSelectedClipIds(new Set(pasted.map((p) => p.id)));
+  };
+
+  const duplicateSelectedClips = () => {
+    if (!selectedTrack || selectedTrack.type !== "sampler" || selectedClipIds.size === 0) return;
+    const picked = (selectedTrack.events || []).filter((e) => selectedClipIds.has(e.id));
+    if (picked.length === 0) return;
+    const minStart = Math.min(...picked.map((c) => c.beatStart));
+    const maxEnd = Math.max(...picked.map((c) => c.beatStart + c.durationBeats));
+    const span = Math.max(snapStepBeats, maxEnd - minStart);
+    const duped: SequencerEvent[] = picked.map((c, i) => ({
+      ...c,
+      id: `ev-${Date.now().toString(36)}-d${i}-${Math.random().toString(36).slice(2, 4)}`,
+      beatStart: Math.min(totalBeats - 0.25, c.beatStart + span),
+    }));
+    onUpdateTrack(selectedTrack.id, { events: [...(selectedTrack.events || []), ...duped] });
+    setSelectedClipIds(new Set(duped.map((p) => p.id)));
+  };
+
+  const deleteSelectedClips = () => {
+    if (!selectedTrack || selectedTrack.type !== "sampler" || selectedClipIds.size === 0) return;
+    onUpdateTrack(selectedTrack.id, {
+      events: (selectedTrack.events || []).filter((e) => !selectedClipIds.has(e.id)),
+    });
+    setSelectedClipIds(new Set());
+  };
+
+  // Timeline keyboard shortcuts: Ctrl+C / Ctrl+V / Ctrl+D / Ctrl+A / Delete
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT")) return;
+      if (!selectedTrack || selectedTrack.type !== "sampler") return;
+      const k = e.key.toLowerCase();
+      if (e.ctrlKey || e.metaKey) {
+        if (k === "c" && selectedClipIds.size > 0) {
+          e.preventDefault();
+          copySelectedClips();
+        } else if (k === "v" && clipboardClips.length > 0) {
+          e.preventDefault();
+          pasteClipsAtPlayhead();
+        } else if (k === "d" && selectedClipIds.size > 0) {
+          e.preventDefault();
+          duplicateSelectedClips();
+        } else if (k === "a") {
+          e.preventDefault();
+          setSelectedClipIds(new Set((selectedTrack.events || []).map((ev) => ev.id)));
+        }
+      } else if ((e.key === "Delete" || e.key === "Backspace") && selectedClipIds.size > 0) {
+        e.preventDefault();
+        deleteSelectedClips();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  const startClipDrag = (
+    e: React.MouseEvent,
+    ev: SequencerEvent,
+    mode: "move" | "resize"
+  ) => {
+    if (!selectedTrack || selectedTrack.type !== "sampler" || !timelineRef.current) return;
+    e.stopPropagation();
+    const rect = timelineRef.current.getBoundingClientRect();
+    const startX = e.clientX;
+    const origEvents = (selectedTrack.events || []).map((item) => ({ ...item }));
+    const activeIds = selectedClipIds.has(ev.id) ? new Set(selectedClipIds) : new Set([ev.id]);
+    if (!selectedClipIds.has(ev.id) && !e.shiftKey) {
+      setSelectedClipIds(new Set([ev.id]));
+    }
+    clipDragHappenedRef.current = false;
+
+    const onMove = (me: MouseEvent) => {
+      const dx = me.clientX - startX;
+      if (Math.abs(dx) > 3) clipDragHappenedRef.current = true;
+      if (!clipDragHappenedRef.current) return;
+      const deltaBeatsRaw = (dx / rect.width) * totalBeats;
+      const deltaBeats = Math.round(deltaBeatsRaw / snapStepBeats) * snapStepBeats;
+
+      const updated = origEvents.map((item) => {
+        if (mode === "move" && activeIds.has(item.id)) {
+          const nextStart = Math.max(0, Math.min(totalBeats - 0.25, item.beatStart + deltaBeats));
+          return { ...item, beatStart: nextStart };
+        }
+        if (mode === "resize" && item.id === ev.id) {
+          const nextDur = Math.max(0.25, Math.min(totalBeats - item.beatStart, item.durationBeats + deltaBeats));
+          return { ...item, durationBeats: nextDur };
+        }
+        return item;
+      });
+      onUpdateTrack(selectedTrack.id, { events: updated });
+    };
+
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const beatFromClientX = (clientX: number, snapStep = 0.5) => {
+    const el = rulerRef.current;
+    if (!el) return 0;
+    const rect = el.getBoundingClientRect();
+    const rel = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const raw = rel * totalBeats;
+    return Math.round(raw / snapStep) * snapStep;
+  };
+
+  const attachRulerWindowDrag = () => {
+    const onMove = (ev: MouseEvent) => {
+      const mode = dragModeRef.current;
+      if (mode === "none") return;
+      if (mode === "playhead") {
+        const b = beatFromClientX(ev.clientX, 0.25);
+        onSeekBeat(Math.min(totalBeats - 0.25, b));
+      } else if (mode === "loopStart") {
+        const b = Math.max(0, Math.min(loopRegion.endBeat - 1, beatFromClientX(ev.clientX, 1)));
+        onLoopRegionChange({ ...loopRegion, enabled: true, startBeat: b });
+      } else if (mode === "loopEnd") {
+        const b = Math.max(loopRegion.startBeat + 1, Math.min(totalBeats, beatFromClientX(ev.clientX, 1)));
+        onLoopRegionChange({ ...loopRegion, enabled: true, endBeat: b });
+      } else if (mode === "loopMove") {
+        const { offsetBeats, spanBeats } = loopMoveOffsetRef.current;
+        const b = beatFromClientX(ev.clientX, 1) - offsetBeats;
+        const clampedStart = Math.max(0, Math.min(totalBeats - spanBeats, Math.round(b)));
+        onLoopRegionChange({
+          enabled: true,
+          startBeat: clampedStart,
+          endBeat: Math.min(totalBeats, clampedStart + spanBeats),
+        });
+      }
+    };
+    const onUp = () => {
+      dragModeRef.current = "none";
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const toggleTrackBarMute = (trk: DawTrack, barIdx: number) => {
+    const cur = new Set(trk.mutedBars || []);
+    if (cur.has(barIdx)) cur.delete(barIdx);
+    else cur.add(barIdx);
+    onUpdateTrack(trk.id, { mutedBars: Array.from(cur).sort((a, b) => a - b) });
+  };
+
+  const loopLeftPct = (Math.max(0, loopRegion.startBeat) / totalBeats) * 100;
+  const loopWidthPct = (Math.max(0.5, Math.min(totalBeats, loopRegion.endBeat) - Math.max(0, loopRegion.startBeat)) / totalBeats) * 100;
+  const curBarDisplay = Math.floor(currentBeat / 4) + 1;
+  const curBeatInBar = Math.floor(currentBeat % 4) + 1;
+  const customKits = getCustomDrumKitNames();
+
+  return (
+    <div className="cl-daw-wrap">
+      {/* Master DAW Transport & Pro Workflow Toolbar */}
+      <div className="cl-daw-transport">
+        <div className="cl-strip-group">
+          <button
+            className={`cl-btn cl-btn-sm ${isPlaying ? "cl-btn-active" : "cl-btn-primary"}`}
+            onClick={onTogglePlay}
+            title="Play / Pause from Playhead (Space)"
+          >
+            {isPlaying ? <IconStop size={11} /> : <IconPlay size={11} />}
+            {isPlaying ? "Pause" : "Play"}
+          </button>
+          <button
+            className="cl-btn cl-btn-sm"
+            onClick={onStopRewind}
+            title="Stop & return to Loop Start (Shift+Space)"
+          >
+            ⏮
+          </button>
+          <span className="cl-pos-readout" title="Current Bar : Beat">
+            {curBarDisplay}:{curBeatInBar}
+          </span>
+          <button
+            className={`cl-btn cl-btn-sm ${isRecordingPattern ? "cl-btn-rec-active" : ""}`}
+            onClick={onToggleRecordPattern}
+            title="Arm keystroke recording onto the active Sampler track"
+          >
+            <IconRecord size={11} /> {isRecordingPattern ? "Rec..." : "Rec"}
+          </button>
+
+          <button
+            className={`cl-btn cl-btn-sm ${loopRegion.enabled ? "cl-btn-active" : ""}`}
+            onClick={() => onLoopRegionChange({ ...loopRegion, enabled: !loopRegion.enabled })}
+            title="Toggle Loop Region (L)"
+          >
+            Loop
+          </button>
+          <button
+            className={`cl-btn cl-btn-sm ${metronome ? "cl-btn-active" : ""}`}
+            onClick={onToggleMetronome}
+            title="Toggle Metronome Click (M)"
+          >
+            Click
+          </button>
+          <button className="cl-btn cl-btn-sm" onClick={onTapTempo} title="Tap repeatedly to set BPM">
+            Tap
+          </button>
+
+          <span className="cl-strip-label" style={{ marginLeft: 4 }}>Swing</span>
+          <input
+            type="range"
+            className="cl-mini-slider"
+            min={0}
+            max={0.65}
+            step={0.05}
+            value={swing}
+            title={`MPC Swing: ${Math.round(swing * 100)}%`}
+            onChange={(e) => onSwingChange(Number(e.target.value))}
+          />
+
+          <span className="cl-strip-label" style={{ marginLeft: 4 }}>Bars</span>
+          <select
+            className="cl-select"
+            value={bars}
+            onChange={(e) => onBarsChange(Number(e.target.value))}
+          >
+            <option value={1}>1</option>
+            <option value={2}>2</option>
+            <option value={4}>4</option>
+            <option value={8}>8</option>
+            <option value={12}>12</option>
+            <option value={16}>16</option>
+            <option value={20}>20</option>
+            <option value={24}>24</option>
+            <option value={32}>32</option>
+          </select>
+
+          <span className="cl-strip-label" style={{ marginLeft: 4 }}>Snap</span>
+          <select
+            className="cl-select"
+            value={quantize}
+            onChange={(e) => onQuantizeChange(e.target.value as QuantizeGrid)}
+          >
+            <option value="off">Off</option>
+            <option value="1/16">1/16</option>
+            <option value="1/8">1/8</option>
+            <option value="1/4">1/4</option>
+          </select>
+        </div>
+
+        <div className="cl-strip-group">
+          <button
+            className="cl-btn cl-btn-sm"
+            onClick={onUndo}
+            disabled={!canUndo}
+            title="Undo (Ctrl+Z)"
+          >
+            Undo
+          </button>
+          <button
+            className="cl-btn cl-btn-sm"
+            onClick={onRedo}
+            disabled={!canRedo}
+            title="Redo (Ctrl+Y)"
+          >
+            Redo
+          </button>
+          <button
+            className="cl-btn cl-btn-sm"
+            onClick={onSaveNamedSession}
+            title="Save full session (including audio recording) to CrateLab Studio"
+          >
+            Save Session
+          </button>
+          {savedSessions.length > 0 && (
+            <select
+              className="cl-select"
+              style={{ maxWidth: 130 }}
+              value=""
+              title="Load a saved session (with its audio recording)"
+              onChange={(e) => {
+                if (e.target.value) onLoadNamedSession(e.target.value);
+              }}
+            >
+              <option value="">Sessions ({savedSessions.length})</option>
+              {savedSessions.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({s.bars}b{s.hasAudio ? " · WAV" : ""})
+                </option>
+              ))}
+            </select>
+          )}
+          <button className="cl-btn cl-btn-sm" onClick={onSaveProject} title="Export project JSON file (Ctrl+S)">
+            Export
+          </button>
+          <label className="cl-btn cl-btn-sm" style={{ cursor: "pointer" }} title="Import saved .cratelab.json project">
+            Import
+            <input
+              type="file"
+              accept=".json,application/json"
+              style={{ display: "none" }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) onLoadProject(f);
+                e.target.value = "";
+              }}
+            />
+          </label>
+          <button className="cl-btn cl-btn-sm" onClick={() => onAddTrack("sampler")}>+ Sampler</button>
+          <button className="cl-btn cl-btn-sm" onClick={() => onAddTrack("drums")}>+ Drums</button>
+          <button className="cl-btn cl-btn-sm" onClick={() => onAddTrack("synth")}>+ Synth</button>
+          <button className="cl-btn cl-btn-sm cl-btn-primary" onClick={onBounceWav} style={{ marginLeft: 4 }}>
+            <IconDownload size={12} /> Bounce WAV
+          </button>
+        </div>
+      </div>
+
+      {/* Multi-Track Arrangement & Mixer Stack */}
+      <div className="cl-daw-section">
+        <div className="cl-daw-sec-hdr">
+          <span className="cl-daw-sec-title">Arrangement &amp; Playlist ({tracks.length} tracks · {bars} bars)</span>
+          <span className="cl-daw-sec-hint">
+            Drag ruler to scrub playhead · Drag loop handles to loop section · Click bar blocks to mute/unmute clips
+          </span>
+        </div>
+
+        {/* Interactive Timeline Ruler with Draggable Playhead & Loop Region Handles */}
+        <div className="cl-ruler-row">
+          <div className="cl-ruler-spacer">
+            <span className="cl-mini-label">TIMELINE</span>
+          </div>
+          <div
+            ref={rulerRef}
+            className="cl-timeline-ruler"
+            onMouseDown={(e) => {
+              if ((e.target as HTMLElement).closest(".cl-loop-brace")) return;
+              dragModeRef.current = "playhead";
+              onSeekBeat(Math.min(totalBeats - 0.25, beatFromClientX(e.clientX, 0.25)));
+              attachRulerWindowDrag();
+            }}
+            onDoubleClick={() => onLoopRegionChange({ ...loopRegion, enabled: !loopRegion.enabled })}
+          >
+            {/* Bar Numbers */}
+            {Array.from({ length: bars }, (_, b) => (
+              <div
+                key={b}
+                className="cl-ruler-bar"
+                style={{ left: `${(b / bars) * 100}%`, width: `${(1 / bars) * 100}%` }}
+              >
+                <span className="cl-ruler-barnum">{b + 1}</span>
+              </div>
+            ))}
+
+            {/* Draggable Loop Brace with Left & Right Handles */}
+            <div
+              className={`cl-loop-brace ${loopRegion.enabled ? "enabled" : "disabled"}`}
+              style={{ left: `${loopLeftPct}%`, width: `${Math.min(100 - loopLeftPct, loopWidthPct)}%` }}
+              title="Drag to move loop region · Drag left/right handles to resize · Double-click ruler to toggle"
+              onMouseDown={(e) => {
+                e.stopPropagation();
+                if ((e.target as HTMLElement).dataset.handle) return;
+                dragModeRef.current = "loopMove";
+                const clickBeat = beatFromClientX(e.clientX, 1);
+                loopMoveOffsetRef.current = {
+                  offsetBeats: clickBeat - loopRegion.startBeat,
+                  spanBeats: Math.max(1, loopRegion.endBeat - loopRegion.startBeat),
+                };
+                attachRulerWindowDrag();
+              }}
+            >
+              <div
+                className="cl-loop-handle left"
+                data-handle="left"
+                title="Drag loop start"
+                onMouseDown={(e) => {
+                  e.stopPropagation();
+                  dragModeRef.current = "loopStart";
+                  attachRulerWindowDrag();
+                }}
+              />
+              <div
+                className="cl-loop-handle right"
+                data-handle="right"
+                title="Drag loop end"
+                onMouseDown={(e) => {
+                  e.stopPropagation();
+                  dragModeRef.current = "loopEnd";
+                  attachRulerWindowDrag();
+                }}
+              />
+            </div>
+
+            {/* Draggable Playhead Cap */}
+            <div
+              className="cl-ruler-playhead"
+              style={{ left: `${playheadPct}%` }}
+              title="Drag playhead to scrub"
+            />
+          </div>
+        </div>
+
+        <div className="cl-track-stack">
+          {tracks.map((trk) => {
+            const isSel = trk.id === selectedTrack?.id;
+            const mutedBarsSet = new Set(trk.mutedBars || []);
+            return (
+              <div
+                key={trk.id}
+                className={`cl-track-row ${isSel ? "selected" : ""} ${trk.muted ? "muted" : ""}`}
+                onClick={() => onSelectTrack(trk.id)}
+              >
+                {/* Mixer Strip Header */}
+                <div className="cl-track-hdr">
+                  <span className="cl-track-color" style={{ background: trk.color }} />
+                  <div className="cl-track-info">
+                    <input
+                      className="cl-track-name-input"
+                      value={trk.name}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => onUpdateTrack(trk.id, { name: e.target.value })}
+                    />
+                    <span className="cl-track-type-lbl">
+                      {trk.type === "synth" ? trk.synthVoice : trk.type}
+                    </span>
+                  </div>
+
+                  <div className="cl-mixer-btns" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      className={`cl-mute-btn ${trk.muted ? "active" : ""}`}
+                      onClick={() => onUpdateTrack(trk.id, { muted: !trk.muted })}
+                      title="Mute track"
+                    >
+                      M
+                    </button>
+                    <button
+                      className={`cl-solo-btn ${trk.solo ? "active" : ""}`}
+                      onClick={() => onUpdateTrack(trk.id, { solo: !trk.solo })}
+                      title="Solo track"
+                    >
+                      S
+                    </button>
+                    <select
+                      className="cl-select cl-select-xs"
+                      style={{ width: 52, padding: "1px 3px" }}
+                      value={trk.fxBusId || (trk.sendToFx ? fxBuses[0]?.id || "fx-1" : "dry")}
+                      title="Route track to Dry Master or any FX Bus"
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        onUpdateTrack(trk.id, { fxBusId: v, sendToFx: v !== "dry" });
+                      }}
+                    >
+                      <option value="dry">Dry</option>
+                      {fxBuses.map((b, i) => (
+                        <option key={b.id} value={b.id}>
+                          FX {i + 1}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="cl-mixer-sliders" onClick={(e) => e.stopPropagation()}>
+                    <input
+                      type="range"
+                      className="cl-vol-slider"
+                      min={0}
+                      max={1.4}
+                      step={0.05}
+                      value={trk.volume}
+                      title={`Volume: ${Math.round(trk.volume * 100)}%`}
+                      onChange={(e) => onUpdateTrack(trk.id, { volume: Number(e.target.value) })}
+                    />
+                    <input
+                      type="range"
+                      className="cl-pan-slider"
+                      min={-1}
+                      max={1}
+                      step={0.1}
+                      value={trk.pan}
+                      title={`Pan: ${trk.pan === 0 ? "C" : trk.pan < 0 ? `L${Math.round(Math.abs(trk.pan) * 100)}` : `R${Math.round(trk.pan * 100)}`}`}
+                      onChange={(e) => onUpdateTrack(trk.id, { pan: Number(e.target.value) })}
+                    />
+                    <input
+                      type="range"
+                      className="cl-pan-slider"
+                      min={0}
+                      max={2}
+                      step={0.1}
+                      value={trk.stereoWidth ?? 1}
+                      title={`Stereo Width: ${Math.round((trk.stereoWidth ?? 1) * 100)}% (0% Mono · 100% Natural · 200% Ultra-Wide)`}
+                      onChange={(e) => onUpdateTrack(trk.id, { stereoWidth: Number(e.target.value) })}
+                    />
+                  </div>
+
+                  <div className="cl-track-row-actions" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      className="cl-icon-mini"
+                      title="Duplicate track"
+                      onClick={() => onDuplicateTrack(trk.id)}
+                    >
+                      +
+                    </button>
+                    {tracks.length > 1 && (
+                      <button
+                        className="cl-icon-mini danger"
+                        title="Delete track"
+                        onClick={() => onRemoveTrack(trk.id)}
+                      >
+                        <IconTrash size={11} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Arrangement Overview Lane + Clickable Per-Bar Playlist Clips */}
+                <div className="cl-track-lane">
+                  {/* Shaded Loop Region Overlay */}
+                  {loopRegion.enabled && (
+                    <div
+                      className="cl-lane-loop-shade"
+                      style={{ left: `${loopLeftPct}%`, width: `${Math.min(100 - loopLeftPct, loopWidthPct)}%` }}
+                    />
+                  )}
+
+                  {/* Per-Bar Active/Muted Playlist Clip Cells */}
+                  {Array.from({ length: bars }, (_, b) => {
+                    const isBarMuted = mutedBarsSet.has(b);
+                    return (
+                      <div
+                        key={b}
+                        className={`cl-lane-bar-clip ${isBarMuted ? "bar-muted" : "bar-active"}`}
+                        style={{ left: `${(b / bars) * 100}%`, width: `${(1 / bars) * 100}%` }}
+                        title={`Bar ${b + 1}: Click to ${isBarMuted ? "enable" : "mute"} ${trk.name} on this bar`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectTrack(trk.id);
+                          toggleTrackBarMute(trk, b);
+                        }}
+                      />
+                    );
+                  })}
+
+                  {trk.type === "sampler" &&
+                    (trk.events || []).map((ev) => (
+                      <div
+                        key={ev.id}
+                        className="cl-lane-block"
+                        style={{
+                          left: `${(ev.beatStart / totalBeats) * 100}%`,
+                          width: `${Math.max(1.2, (ev.durationBeats / totalBeats) * 100)}%`,
+                          background: slices[ev.sliceIndex]?.color || trk.color,
+                          opacity: mutedBarsSet.has(Math.floor(ev.beatStart / 4)) ? 0.18 : 0.85,
+                        }}
+                      />
+                    ))}
+
+                  {trk.type === "drums" &&
+                    trk.drumGrid &&
+                    Array.from({ length: bars }, (_, b) => {
+                      if (mutedBarsSet.has(b)) return null;
+                      return Array.from({ length: 16 }, (_, s) => {
+                        const anyHit = DRUM_LANES.some((l) => {
+                          const arr = trk.drumGrid?.[l.id];
+                          if (!arr || arr.length === 0 || (trk.mutedDrums || []).includes(l.id)) return false;
+                          return arr[(b * 16 + s) % arr.length];
+                        });
+                        if (!anyHit) return null;
+                        const beat = b * 4 + s * 0.25;
+                        return (
+                          <div
+                            key={`${b}-${s}`}
+                            className="cl-lane-tick"
+                            style={{
+                              left: `${(beat / totalBeats) * 100}%`,
+                              background: trk.color,
+                            }}
+                          />
+                        );
+                      });
+                    })}
+
+                  {trk.type === "synth" &&
+                    (trk.synthSteps || []).length > 0 &&
+                    (() => {
+                      let maxSt = 15;
+                      for (const st of trk.synthSteps || []) if (st.step > maxSt) maxSt = st.step;
+                      const patBars = Math.ceil((maxSt + 1) / 16);
+                      const els: React.ReactNode[] = [];
+                      for (let b = 0; b < bars; b++) {
+                        if (mutedBarsSet.has(b)) continue;
+                        const patBar = b % patBars;
+                        for (const st of trk.synthSteps || []) {
+                          if (Math.floor(st.step / 16) !== patBar) continue;
+                          const beat = b * 4 + (st.step % 16) * 0.25;
+                          const yPct = Math.max(8, Math.min(84, ((76 - st.midi) / 48) * 78));
+                          els.push(
+                            <div
+                              key={`${b}-${st.step}-${st.midi}`}
+                              className="cl-lane-note"
+                              style={{
+                                left: `${(beat / totalBeats) * 100}%`,
+                                top: `${yPct}%`,
+                                background: trk.color,
+                              }}
+                            />
+                          );
+                        }
+                      }
+                      return els;
+                    })()}
+
+                  {/* Playhead Line (Always visible so scrubbing is clear) */}
+                  <div className="cl-tl-playhead" style={{ left: `${playheadPct}%` }} />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Multi-FX Buses & LMMS-Style Modulation Controllers Rack */}
+      <div className="cl-synth-grid-2">
+        <div className="cl-daw-section">
+          <div className="cl-daw-sec-hdr">
+            <span className="cl-daw-sec-title">FX Return Buses ({fxBuses.length})</span>
+            <button className="cl-btn cl-btn-xs" onClick={onAddFxBus}>
+              + FX Bus
+            </button>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+            {fxBuses.map((bus, idx) => (
+              <div
+                key={bus.id}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  padding: "4px 8px",
+                  borderRadius: 6,
+                  background: bus.id === activeFxBusId ? "rgba(56,189,248,0.12)" : "rgba(255,255,255,0.03)",
+                  border: "1px solid var(--cl-border)",
+                }}
+              >
+                <span className="cl-mini-label" style={{ minWidth: 32 }}>FX {idx + 1}</span>
+                <input
+                  className="cl-track-name-input"
+                  style={{ flex: 1 }}
+                  value={bus.name}
+                  onChange={(e) => onUpdateFxBus(bus.id, { name: e.target.value })}
+                />
+                <input
+                  type="range"
+                  className="cl-vol-slider"
+                  min={0}
+                  max={1.4}
+                  step={0.05}
+                  value={bus.volume}
+                  title={`Bus Volume: ${Math.round(bus.volume * 100)}%`}
+                  onChange={(e) => onUpdateFxBus(bus.id, { volume: Number(e.target.value) })}
+                />
+                <button
+                  className={`cl-mute-btn ${bus.muted ? "active" : ""}`}
+                  onClick={() => onUpdateFxBus(bus.id, { muted: !bus.muted })}
+                >
+                  M
+                </button>
+                <button
+                  className="cl-btn cl-btn-xs"
+                  onClick={() => onSelectFxBus(bus.id, true)}
+                  title="Edit this FX Bus's Fusion Node Graph"
+                >
+                  Edit Nodes
+                </button>
+                {fxBuses.length > 1 && (
+                  <button className="cl-icon-mini danger" onClick={() => onRemoveFxBus(bus.id)}>
+                    <IconTrash size={10} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="cl-daw-section">
+          <div className="cl-daw-sec-hdr">
+            <span className="cl-daw-sec-title">Mod Controllers ({controllers.length})</span>
+            <button className="cl-btn cl-btn-xs" onClick={onAddController}>
+              + LFO / Pump
+            </button>
+          </div>
+          {controllers.length === 0 ? (
+            <div className="cl-daw-sec-hint" style={{ padding: "6px 0" }}>
+              Add LMMS-style LFO or Sidechain Pump controllers to automate any track&apos;s Volume, Pan, or Filter live.
+            </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+              {controllers.map((ctrl) => (
+                <div
+                  key={ctrl.id}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 5,
+                    flexWrap: "wrap",
+                    padding: "4px 8px",
+                    borderRadius: 6,
+                    background: "rgba(255,255,255,0.03)",
+                    border: "1px solid var(--cl-border)",
+                  }}
+                >
+                  <button
+                    className={`cl-btn cl-btn-xs ${ctrl.enabled ? "cl-btn-active" : ""}`}
+                    onClick={() => onUpdateController(ctrl.id, { enabled: !ctrl.enabled })}
+                  >
+                    {ctrl.enabled ? "On" : "Off"}
+                  </button>
+                  <select
+                    className="cl-select cl-select-xs"
+                    value={ctrl.wave}
+                    onChange={(e) => onUpdateController(ctrl.id, { wave: e.target.value as ModControllerWave })}
+                  >
+                    <option value="pump">Sidechain Pump</option>
+                    <option value="sine">Sine LFO</option>
+                    <option value="triangle">Triangle LFO</option>
+                    <option value="saw">Saw Ramp</option>
+                    <option value="square">Gate Square</option>
+                  </select>
+                  <select
+                    className="cl-select cl-select-xs"
+                    value={ctrl.rateBeats}
+                    onChange={(e) => onUpdateController(ctrl.id, { rateBeats: Number(e.target.value) })}
+                  >
+                    <option value={0.5}>1/8</option>
+                    <option value={1}>1/4</option>
+                    <option value={2}>1/2</option>
+                    <option value={4}>1 Bar</option>
+                    <option value={8}>2 Bars</option>
+                    <option value={16}>4 Bars</option>
+                  </select>
+                  <select
+                    className="cl-select cl-select-xs"
+                    value={ctrl.targetTrackId}
+                    onChange={(e) => onUpdateController(ctrl.id, { targetTrackId: e.target.value })}
+                  >
+                    {tracks.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    className="cl-select cl-select-xs"
+                    value={ctrl.targetParam}
+                    onChange={(e) => onUpdateController(ctrl.id, { targetParam: e.target.value as ModControllerParam })}
+                  >
+                    <option value="volume">Vol</option>
+                    <option value="pan">Pan</option>
+                    <option value="filterCutoff">Filter</option>
+                  </select>
+                  <input
+                    type="range"
+                    className="cl-pan-slider"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={ctrl.depth}
+                    title={`Depth: ${Math.round(ctrl.depth * 100)}%`}
+                    onChange={(e) => onUpdateController(ctrl.id, { depth: Number(e.target.value) })}
+                  />
+                  <button className="cl-icon-mini danger" onClick={() => onRemoveController(ctrl.id)}>
+                    <IconTrash size={10} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Selected Track Detail Editor: SAMPLER */}
+      {selectedTrack && selectedTrack.type === "sampler" && (
+        <div className="cl-daw-section">
+          <div className="cl-daw-sec-hdr">
+            <span className="cl-daw-sec-title">
+              {selectedTrack.name} — Chop Timeline ({(selectedTrack.events || []).length} clips
+              {selectedClipIds.size > 0 ? ` · ${selectedClipIds.size} selected` : ""})
+            </span>
+            <div className="cl-strip-group">
+              <span className="cl-daw-sec-hint">
+                Click empty to add · Drag clip to move · Drag right edge to resize · Shift+Click multi-select
+              </span>
+              <button
+                className="cl-btn cl-btn-sm"
+                onClick={copySelectedClips}
+                disabled={selectedClipIds.size === 0}
+                title="Copy selected clips (Ctrl+C)"
+              >
+                Copy
+              </button>
+              <button
+                className="cl-btn cl-btn-sm"
+                onClick={pasteClipsAtPlayhead}
+                disabled={clipboardClips.length === 0}
+                title="Paste copied clips at Playhead (Ctrl+V)"
+              >
+                Paste
+              </button>
+              <button
+                className="cl-btn cl-btn-sm"
+                onClick={duplicateSelectedClips}
+                disabled={selectedClipIds.size === 0}
+                title="Duplicate selected clips (Ctrl+D)"
+              >
+                Dup
+              </button>
+              <button
+                className="cl-btn cl-btn-sm"
+                onClick={deleteSelectedClips}
+                disabled={selectedClipIds.size === 0}
+                title="Delete selected clips (Delete)"
+              >
+                Del
+              </button>
+              <button
+                className="cl-btn cl-btn-sm"
+                onClick={() => onUndoSamplerEvent(selectedTrack.id)}
+                disabled={(selectedTrack.events || []).length === 0}
+              >
+                Undo Note
+              </button>
+              <button
+                className="cl-btn cl-btn-sm"
+                onClick={() => {
+                  setSelectedClipIds(new Set());
+                  onClearSamplerEvents(selectedTrack.id);
+                }}
+                disabled={(selectedTrack.events || []).length === 0}
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+
+          <div
+            ref={timelineRef}
+            className="cl-chop-timeline"
+            onClick={(e) => {
+              if ((e.target as HTMLElement).closest(".cl-chop-clip")) return;
+              if (selectedClipIds.size > 0) {
+                setSelectedClipIds(new Set());
+                return;
+              }
+              const rect = e.currentTarget.getBoundingClientRect();
+              const rel = Math.max(0, Math.min(0.999, (e.clientX - rect.left) / rect.width));
+              const snapped = Math.floor((rel * totalBeats) / snapStepBeats) * snapStepBeats;
+              onAddSamplerEvent(selectedTrack.id, snapped, selectedSliceIndex);
+            }}
+          >
+            {Array.from({ length: totalBeats }, (_, beat) => {
+              const isBar = beat % 4 === 0;
+              return (
+                <div
+                  key={beat}
+                  className={`cl-tl-gridline ${isBar ? "bar" : "beat"}`}
+                  style={{ left: `${(beat / totalBeats) * 100}%` }}
+                >
+                  {isBar && <span className="cl-tl-barnum">{Math.floor(beat / 4) + 1}</span>}
+                </div>
+              );
+            })}
+
+            {(selectedTrack.events || []).map((ev) => {
+              const slice = slices[ev.sliceIndex];
+              const leftPct = (ev.beatStart / totalBeats) * 100;
+              const widthPct = Math.max(1.8, (ev.durationBeats / totalBeats) * 100);
+              const row = ev.sliceIndex % 4;
+              const isSelected = selectedClipIds.has(ev.id);
+              return (
+                <div
+                  key={ev.id}
+                  className={`cl-chop-clip ${isSelected ? "selected" : ""}`}
+                  style={{
+                    left: `${leftPct}%`,
+                    width: `${Math.min(100 - leftPct, widthPct)}%`,
+                    top: `${18 + row * 22}px`,
+                    borderLeftColor: slice?.color || selectedTrack.color,
+                  }}
+                  title="Drag to move · Drag right edge to resize · Shift+Click to multi-select · Double-click to delete"
+                  onMouseDown={(e) => startClipDrag(e, ev, "move")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (clipDragHappenedRef.current) return;
+                    if (e.shiftKey) {
+                      setSelectedClipIds((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(ev.id)) next.delete(ev.id);
+                        else next.add(ev.id);
+                        return next;
+                      });
+                    } else {
+                      setSelectedClipIds(new Set([ev.id]));
+                    }
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    onRemoveSamplerEvent(selectedTrack.id, ev.id);
+                  }}
+                >
+                  <span className="cl-clip-key">{slice?.keyBinding?.toUpperCase() || ev.sliceIndex + 1}</span>
+                  <span className="cl-clip-label">
+                    {slice?.name || `Chop ${ev.sliceIndex + 1}`}
+                    {ev.chromaticOffset !== 0 ? ` (${ev.chromaticOffset > 0 ? `+${ev.chromaticOffset}` : ev.chromaticOffset})` : ""}
+                  </span>
+                  <div
+                    className="cl-clip-resize"
+                    title="Drag to stretch or trim clip length"
+                    onMouseDown={(e) => startClipDrag(e, ev, "resize")}
+                    onClick={(e) => e.stopPropagation()}
+                  />
+                </div>
+              );
+            })}
+
+            <div className="cl-tl-playhead" style={{ left: `${playheadPct}%` }} />
+          </div>
+        </div>
+      )}
+
+      {/* Selected Track Detail Editor: DRUMS */}
+      {selectedTrack && selectedTrack.type === "drums" && (
+        <div className="cl-daw-section">
+          <div className="cl-daw-sec-hdr">
+            <span className="cl-daw-sec-title">{selectedTrack.name} — 6-Lane Studio Drum Sequencer</span>
+            <div className="cl-strip-group">
+              <span className="cl-strip-label">Kit</span>
+              <select
+                className="cl-select"
+                value={drumKit}
+                onChange={(e) => onLoadDrumKit(e.target.value)}
+                title="Switch studio WAV drum kit or imported user kit"
+              >
+                <option value="trap-808">TR-808 Trap (WAV)</option>
+                <option value="graduation-stadium">Graduation Stadium (WAV)</option>
+                <option value="boombap-mpc">Boom-Bap MPC (WAV)</option>
+                <option value="synth">Built-in Synth Drums</option>
+                {customKits.map((k) => (
+                  <option key={k} value={k}>
+                    {k} (Imported)
+                  </option>
+                ))}
+              </select>
+              <label
+                className="cl-btn cl-btn-sm cl-btn-primary"
+                style={{ cursor: "pointer" }}
+                title="Import multiple WAV/MP3/OGG drum samples at once — auto-maps Kick, 808, Snare, Hats, Perc"
+              >
+                Import Kit Samples
+                <input
+                  type="file"
+                  accept="audio/*"
+                  multiple
+                  style={{ display: "none" }}
+                  onChange={(e) => {
+                    if (e.target.files && e.target.files.length > 0) {
+                      onImportDrumKitFiles(e.target.files);
+                    }
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+              <button className="cl-btn cl-btn-sm" onClick={() => onLoadDrumPreset(selectedTrack.id, "graduation")}>Graduation</button>
+              <button className="cl-btn cl-btn-sm" onClick={() => onLoadDrumPreset(selectedTrack.id, "dontoliver")}>Don Toliver</button>
+              <button className="cl-btn cl-btn-sm" onClick={() => onLoadDrumPreset(selectedTrack.id, "boombap")}>Boom-Bap</button>
+              <button className="cl-btn cl-btn-sm" onClick={() => onLoadDrumPreset(selectedTrack.id, "empty")}>Clear</button>
+            </div>
+          </div>
+
+          <div className="cl-drum-matrix">
+            {DRUM_LANES.map((lane) => {
+              const muted = (selectedTrack.mutedDrums || []).includes(lane.id);
+              const steps = selectedTrack.drumGrid?.[lane.id] || [];
+              const loadedFile = drumSampleNames[lane.id];
+              return (
+                <div key={lane.id} className={`cl-drum-row ${muted ? "muted" : ""}`}>
+                  <div className="cl-drum-label">
+                    <label
+                      style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: 4, overflow: "hidden" }}
+                      title={
+                        loadedFile
+                          ? `Loaded: ${loadedFile} — Click to replace with any custom WAV/MP3`
+                          : `Click to load any custom WAV/MP3 one-shot for ${lane.label}`
+                      }
+                    >
+                      <span>{lane.label}</span>
+                      <input
+                        type="file"
+                        accept="audio/*"
+                        style={{ display: "none" }}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) onLoadCustomDrumSample(lane.id, f);
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                    <button
+                      className={`cl-mute-btn ${muted ? "active" : ""}`}
+                      onClick={() => onToggleDrumMute(selectedTrack.id, lane.id)}
+                    >
+                      M
+                    </button>
+                  </div>
+                  <div className="cl-step-cells">
+                    {Array.from({ length: 16 }, (_, stepIdx) => {
+                      const on = Boolean(steps[stepIdx]);
+                      const isPlayStep = isPlaying && currentStep16 === stepIdx;
+                      const isBeatHead = stepIdx % 4 === 0;
+                      return (
+                        <button
+                          key={stepIdx}
+                          className={`cl-step-cell ${on ? "on" : ""} ${isPlayStep ? "now" : ""} ${isBeatHead ? "head" : ""}`}
+                          onClick={() => onToggleDrumStep(selectedTrack.id, lane.id, stepIdx)}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Selected Track Detail Editor: NOVASYNTH STUDIO */}
+      {selectedTrack && selectedTrack.type === "synth" && (
+        <div className="cl-daw-section">
+          <SynthStudio
+            track={selectedTrack}
+            bars={bars}
+            currentStep16={currentStep16}
+            currentBeat={currentBeat}
+            isPlaying={isPlaying}
+            onUpdateTrack={(patch) => onUpdateTrack(selectedTrack.id, patch)}
+          />
+        </div>
+      )}
+    </div>
+  );
+};

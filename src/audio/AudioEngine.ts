@@ -1,0 +1,569 @@
+import { DrumPattern, FxGraphState, Slice } from "../types";
+import { DrumMachine } from "./DrumMachine";
+import { NodeGraphEngine } from "./NodeGraphEngine";
+import { encodeWav } from "./WavExporter";
+
+interface ActiveVoice {
+  id: string;
+  sliceId: string;
+  chokeGroup: number;
+  source: AudioBufferSourceNode;
+  envGain: GainNode;
+  panner: StereoPannerNode;
+  startedAt: number;
+  sliceStart: number;
+  sliceEnd: number;
+  playbackRate: number;
+  reverse: boolean;
+  release: number;
+}
+
+export class AudioEngine {
+  private ctx: AudioContext | null = null;
+  private graph: NodeGraphEngine | null = null;
+  private drums: DrumMachine | null = null;
+  private masterOut: GainNode | null = null;
+  private masterAnalyser: AnalyserNode | null = null;
+
+  private buffer: AudioBuffer | null = null;
+  private reversedBuffer: AudioBuffer | null = null;
+  private activeVoices = new Map<string, ActiveVoice>();
+  private previewSource: AudioBufferSourceNode | null = null;
+  private previewStartCtxTime = 0;
+  private previewStartOffset = 0;
+
+  // Live performance recorder
+  private recordStreamDest: MediaStreamAudioDestinationNode | null = null;
+  private mediaRecorder: MediaRecorder | null = null;
+  private recordedChunks: Blob[] = [];
+  private isRecording = false;
+
+  // Callbacks
+  public onPlayheadUpdate?: (sec: number | null) => void;
+  public onActiveSlicesChange?: (sliceIds: Set<string>) => void;
+
+  ensureContext(): AudioContext {
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      this.ctx = new AudioCtx({ latencyHint: "interactive" });
+      this.graph = new NodeGraphEngine(this.ctx);
+      this.masterOut = this.ctx.createGain();
+      this.masterAnalyser = this.ctx.createAnalyser();
+      this.masterAnalyser.fftSize = 256;
+      this.recordStreamDest = this.ctx.createMediaStreamDestination();
+
+      this.graph.output.connect(this.masterOut);
+      this.masterOut.connect(this.masterAnalyser);
+      this.masterAnalyser.connect(this.ctx.destination);
+      this.masterOut.connect(this.recordStreamDest);
+
+      this.drums = new DrumMachine(this.ctx, this.masterOut);
+      this.liveFxGainNode = this.ctx.createGain();
+      this.liveFxGainNode.gain.value = 0.85;
+      this.liveFxGainNode.connect(this.graph.input);
+    }
+    if (this.ctx.state === "suspended") {
+      this.ctx.resume().catch(() => {});
+    }
+    return this.ctx;
+  }
+
+  private liveFxGainNode: GainNode | null = null;
+  private liveFxAbort: AbortController | null = null;
+  private liveFxMicStream: MediaStream | null = null;
+  private liveFxMicSource: MediaStreamAudioSourceNode | null = null;
+  private liveFxActive = false;
+
+  getContext(): AudioContext | null {
+    return this.ctx;
+  }
+
+  getMasterOutput(): GainNode | null {
+    return this.masterOut;
+  }
+
+  getFxInput(): AudioNode | null {
+    return this.graph?.input ?? this.masterOut;
+  }
+
+  getMasterAnalyser(): AnalyserNode | null {
+    return this.masterAnalyser;
+  }
+
+  getNodeAnalyser(nodeId: string): AnalyserNode | undefined {
+    return this.graph?.getAnalyser(nodeId);
+  }
+
+  getBuffer(): AudioBuffer | null {
+    return this.buffer;
+  }
+
+  setBuffer(buffer: AudioBuffer) {
+    this.stopAllVoices();
+    this.stopPreview();
+    this.buffer = buffer;
+    this.reversedBuffer = null; // lazily generated when a reversed slice plays
+  }
+
+  async decodeAudioFile(file: File | ArrayBuffer): Promise<AudioBuffer> {
+    const ctx = this.ensureContext();
+    const arrayBuf = file instanceof File ? await file.arrayBuffer() : file;
+    const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+    this.setBuffer(decoded);
+    return decoded;
+  }
+
+  private getReversedBuffer(): AudioBuffer | null {
+    if (!this.buffer || !this.ctx) return null;
+    if (this.reversedBuffer) return this.reversedBuffer;
+    const rev = this.ctx.createBuffer(
+      this.buffer.numberOfChannels,
+      this.buffer.length,
+      this.buffer.sampleRate
+    );
+    for (let ch = 0; ch < this.buffer.numberOfChannels; ch++) {
+      const src = this.buffer.getChannelData(ch);
+      const dst = rev.getChannelData(ch);
+      for (let i = 0, len = src.length; i < len; i++) {
+        dst[i] = src[len - 1 - i];
+      }
+    }
+    this.reversedBuffer = rev;
+    return rev;
+  }
+
+  compileGraph(fxGraph: FxGraphState, bpm: number) {
+    this.ensureContext();
+    this.graph?.compile(fxGraph, bpm);
+  }
+
+  updateNodeParams(nodeId: string, params: Record<string, number | string | boolean>) {
+    this.graph?.updateNodeParams(nodeId, params);
+  }
+
+  setBpm(bpm: number, fxGraph: FxGraphState) {
+    this.graph?.setBpm(bpm, fxGraph);
+    this.drums?.setBpm(bpm);
+  }
+
+  setDrumPattern(pattern: DrumPattern, onStep?: (step: number) => void) {
+    this.ensureContext();
+    this.drums?.setPattern(pattern, onStep);
+  }
+
+  setDrumVolume(vol: number) {
+    this.drums?.setVolume(vol);
+  }
+
+  /**
+   * Triggers a slice with optional chromatic pitch offset and velocity.
+   * Returns a voiceKey so keyup can release Gate/Loop voices.
+   */
+  triggerSlice(
+    slice: Slice,
+    options?: {
+      chromaticOffset?: number;
+      velocity?: number;
+      voiceKey?: string;
+    }
+  ): string | null {
+    if (!this.buffer) return null;
+    const ctx = this.ensureContext();
+    if (!this.graph) return null;
+
+    const now = ctx.currentTime;
+    const chromatic = options?.chromaticOffset ?? 0;
+    const velocity = Math.max(0.1, Math.min(1, options?.velocity ?? 1));
+    const voiceKey = options?.voiceKey || `${slice.id}:${chromatic}`;
+
+    // Choke group handling: smoothly cut any playing voices in the same group
+    if (slice.chokeGroup > 0) {
+      for (const [k, v] of this.activeVoices.entries()) {
+        if (v.chokeGroup === slice.chokeGroup) {
+          this.stopVoiceInternal(k, 0.008);
+        }
+      }
+    } else if (this.activeVoices.has(voiceKey)) {
+      this.stopVoiceInternal(voiceKey, 0.008);
+    }
+
+    const useBuf = slice.reverse ? this.getReversedBuffer() : this.buffer;
+    if (!useBuf) return null;
+
+    const src = ctx.createBufferSource();
+    src.buffer = useBuf;
+    const totalSemis = slice.pitchSemitones + chromatic + slice.detuneCents / 100;
+    const rate = Math.pow(2, totalSemis / 12) * this.playbackSpeed;
+    src.playbackRate.setValueAtTime(rate, now);
+
+    const startOffset = slice.reverse
+      ? Math.max(0, this.buffer.duration - slice.end)
+      : Math.max(0, slice.start);
+    const sliceDur = Math.max(0.02, slice.end - slice.start);
+
+    if (slice.triggerMode === "loop") {
+      src.loop = true;
+      src.loopStart = startOffset;
+      src.loopEnd = Math.min(useBuf.duration, startOffset + sliceDur);
+    }
+
+    const env = ctx.createGain();
+    const peakGain = Math.max(0.001, slice.gain * velocity);
+    const sustainGain = Math.max(0.0001, peakGain * slice.sustain);
+    const attack = Math.max(0.002, slice.attack);
+    const decay = Math.max(0.005, slice.decay);
+
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(peakGain, now + attack);
+    env.gain.exponentialRampToValueAtTime(sustainGain, now + attack + decay);
+
+    const panner = ctx.createStereoPanner();
+    panner.pan.setValueAtTime(slice.pan, now);
+
+    src.connect(env).connect(panner).connect(this.graph.input);
+
+    if (slice.triggerMode === "loop") {
+      src.start(now, startOffset);
+    } else {
+      src.start(now, startOffset, sliceDur);
+      // Anti-click release ramp near end of oneshot
+      const playSec = sliceDur / rate;
+      const rel = Math.min(slice.release, playSec * 0.5);
+      const fadeStart = now + Math.max(attack, playSec - rel);
+      env.gain.setValueAtTime(sustainGain, fadeStart);
+      env.gain.linearRampToValueAtTime(0.0001, now + playSec);
+    }
+
+    const voice: ActiveVoice = {
+      id: voiceKey,
+      sliceId: slice.id,
+      chokeGroup: slice.chokeGroup,
+      source: src,
+      envGain: env,
+      panner,
+      startedAt: now,
+      sliceStart: slice.start,
+      sliceEnd: slice.end,
+      playbackRate: rate,
+      reverse: slice.reverse,
+      release: slice.release,
+    };
+
+    this.activeVoices.set(voiceKey, voice);
+    this.notifyActiveSlices();
+
+    src.onended = () => {
+      if (this.activeVoices.get(voiceKey) === voice) {
+        this.activeVoices.delete(voiceKey);
+        this.notifyActiveSlices();
+      }
+      try {
+        src.disconnect();
+        env.disconnect();
+        panner.disconnect();
+      } catch {}
+    };
+
+    return voiceKey;
+  }
+
+  releaseVoice(voiceKey: string, triggerMode: Slice["triggerMode"]) {
+    if (triggerMode === "oneshot") return;
+    const v = this.activeVoices.get(voiceKey);
+    if (!v) return;
+    this.stopVoiceInternal(voiceKey, Math.max(0.01, v.release));
+  }
+
+  private stopVoiceInternal(voiceKey: string, fadeSec: number) {
+    const v = this.activeVoices.get(voiceKey);
+    if (!v || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    try {
+      v.envGain.gain.cancelScheduledValues(now);
+      v.envGain.gain.setValueAtTime(Math.max(0.0001, v.envGain.gain.value), now);
+      v.envGain.gain.linearRampToValueAtTime(0.0001, now + fadeSec);
+      v.source.stop(now + fadeSec + 0.005);
+    } catch {}
+    this.activeVoices.delete(voiceKey);
+    this.notifyActiveSlices();
+  }
+
+  stopAllVoices() {
+    for (const k of Array.from(this.activeVoices.keys())) {
+      this.stopVoiceInternal(k, 0.01);
+    }
+  }
+
+  private playbackSpeed = 1.0;
+
+  setPlaybackSpeed(speed: number) {
+    this.playbackSpeed = Math.max(0.5, Math.min(1.5, speed || 1.0));
+    if (this.previewSource && this.ctx) {
+      this.previewSource.playbackRate.setTargetAtTime(this.playbackSpeed, this.ctx.currentTime, 0.02);
+    }
+  }
+
+  getPlaybackSpeed(): number {
+    return this.playbackSpeed;
+  }
+
+  /**
+   * Full buffer preview playback (used for listening and MPC-style Lazy Chopping).
+   */
+  togglePreview(startSec = 0): boolean {
+    if (this.previewSource) {
+      this.stopPreview();
+      return false;
+    }
+    if (!this.buffer) return false;
+    const ctx = this.ensureContext();
+    if (!this.graph) return false;
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.buffer;
+    src.playbackRate.setValueAtTime(this.playbackSpeed, ctx.currentTime);
+    src.connect(this.graph.input);
+    const offset = Math.max(0, Math.min(this.buffer.duration - 0.05, startSec));
+    src.start(ctx.currentTime, offset);
+    this.previewSource = src;
+    this.previewStartCtxTime = ctx.currentTime;
+    this.previewStartOffset = offset;
+
+    src.onended = () => {
+      if (this.previewSource === src) {
+        this.previewSource = null;
+      }
+    };
+    return true;
+  }
+
+  stopPreview() {
+    if (this.previewSource) {
+      try {
+        this.previewSource.stop();
+        this.previewSource.disconnect();
+      } catch {}
+      this.previewSource = null;
+    }
+  }
+
+  isPreviewing(): boolean {
+    return this.previewSource !== null;
+  }
+
+  /**
+   * Returns current playhead position in seconds (either from preview or most recent active slice).
+   */
+  getCurrentPlayheadSec(): number | null {
+    if (!this.ctx || !this.buffer) return null;
+    if (this.previewSource) {
+      const elapsed = (this.ctx.currentTime - this.previewStartCtxTime) * this.playbackSpeed;
+      const pos = this.previewStartOffset + elapsed;
+      return pos <= this.buffer.duration ? pos : null;
+    }
+    // Otherwise return latest active voice playhead
+    let latest: ActiveVoice | null = null;
+    for (const v of this.activeVoices.values()) {
+      if (!latest || v.startedAt > latest.startedAt) latest = v;
+    }
+    if (!latest) return null;
+    const elapsed = (this.ctx.currentTime - latest.startedAt) * latest.playbackRate;
+    const sliceLen = Math.max(0.01, latest.sliceEnd - latest.sliceStart);
+    const modElapsed = elapsed % sliceLen;
+    return latest.reverse
+      ? Math.max(latest.sliceStart, latest.sliceEnd - modElapsed)
+      : Math.min(latest.sliceEnd, latest.sliceStart + modElapsed);
+  }
+
+  /**
+   * Live performance recording through the full Fusion FX graph.
+   */
+  startRecording(): boolean {
+    this.ensureContext();
+    if (!this.recordStreamDest || this.isRecording) return false;
+    try {
+      this.recordedChunks = [];
+      this.mediaRecorder = new MediaRecorder(this.recordStreamDest.stream);
+      this.mediaRecorder.ondataavailable = (e) => {
+        if (e.data.size > 0) this.recordedChunks.push(e.data);
+      };
+      this.mediaRecorder.start(100);
+      this.isRecording = true;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async stopRecordingToWav(): Promise<Blob | null> {
+    if (!this.mediaRecorder || !this.isRecording) return null;
+    return new Promise((resolve) => {
+      const mr = this.mediaRecorder!;
+      mr.onstop = async () => {
+        this.isRecording = false;
+        const webmBlob = new Blob(this.recordedChunks, { type: mr.mimeType || "audio/webm" });
+        try {
+          const ctx = this.ensureContext();
+          const arr = await webmBlob.arrayBuffer();
+          const decoded = await ctx.decodeAudioData(arr);
+          resolve(encodeWav(decoded));
+        } catch {
+          // Fallback to raw recorded blob if codec decode fails
+          resolve(webmBlob);
+        }
+      };
+      mr.stop();
+    });
+  }
+
+  getRecordingState(): boolean {
+    return this.isRecording;
+  }
+
+  /**
+   * Real-time Live FX Passthrough: streams live unrecorded Spotify playback
+   * from the local Linux bridge (/stream/live) straight into the Fusion Node FX Graph.
+   */
+  async startLiveFxFromBridge(bridgeUrl: string, onStop?: () => void): Promise<boolean> {
+    this.stopLiveFx();
+    const ctx = this.ensureContext();
+    if (!this.liveFxGainNode) return false;
+
+    const controller = new AbortController();
+    this.liveFxAbort = controller;
+
+    try {
+      const res = await fetch(`${bridgeUrl}/stream/live`, { signal: controller.signal });
+      if (!res.ok || !res.body) {
+        this.liveFxAbort = null;
+        return false;
+      }
+
+      const sampleRate = Number(res.headers.get("X-Sample-Rate") || 48000);
+      const channels = Number(res.headers.get("X-Channels") || 2);
+      const bytesPerFrame = channels * 2; // 16-bit PCM
+      const reader = res.body.getReader();
+
+      this.liveFxActive = true;
+      let nextPlayTime = ctx.currentTime + 0.06;
+      let leftover = new Uint8Array(0);
+
+      (async () => {
+        try {
+          while (this.liveFxActive) {
+            const { value, done } = await reader.read();
+            if (done || !value) break;
+
+            // Combine with any partial-frame leftover bytes
+            const merged = new Uint8Array(leftover.length + value.length);
+            merged.set(leftover, 0);
+            merged.set(value, leftover.length);
+
+            const usableFrames = Math.floor(merged.length / bytesPerFrame);
+            const usableBytes = usableFrames * bytesPerFrame;
+            leftover = merged.slice(usableBytes);
+
+            if (usableFrames === 0) continue;
+
+            const audioBuf = ctx.createBuffer(channels, usableFrames, sampleRate);
+            const view = new DataView(merged.buffer, merged.byteOffset, usableBytes);
+            const chData = Array.from({ length: channels }, (_, c) => audioBuf.getChannelData(c));
+
+            let offset = 0;
+            for (let i = 0; i < usableFrames; i++) {
+              for (let c = 0; c < channels; c++) {
+                chData[c][i] = view.getInt16(offset, true) / 32768;
+                offset += 2;
+              }
+            }
+
+            const src = ctx.createBufferSource();
+            src.buffer = audioBuf;
+            src.connect(this.liveFxGainNode!);
+
+            // Keep latency tight and prevent drift
+            if (nextPlayTime < ctx.currentTime + 0.015) {
+              nextPlayTime = ctx.currentTime + 0.035;
+            } else if (nextPlayTime > ctx.currentTime + 0.25) {
+              nextPlayTime = ctx.currentTime + 0.06;
+            }
+            src.start(nextPlayTime);
+            nextPlayTime += audioBuf.duration;
+          }
+        } catch {
+          // Stream aborted cleanly
+        } finally {
+          this.liveFxActive = false;
+          onStop?.();
+        }
+      })();
+
+      return true;
+    } catch {
+      this.liveFxAbort = null;
+      this.liveFxActive = false;
+      return false;
+    }
+  }
+
+  /**
+   * Fallback Live FX Passthrough using browser audio input (loopback / virtual cable).
+   */
+  async startLiveFxFromMic(): Promise<boolean> {
+    this.stopLiveFx();
+    const ctx = this.ensureContext();
+    if (!this.liveFxGainNode || !navigator.mediaDevices?.getUserMedia) return false;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+      });
+      const src = ctx.createMediaStreamSource(stream);
+      src.connect(this.liveFxGainNode);
+      this.liveFxMicStream = stream;
+      this.liveFxMicSource = src;
+      this.liveFxActive = true;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  stopLiveFx() {
+    this.liveFxActive = false;
+    if (this.liveFxAbort) {
+      try { this.liveFxAbort.abort(); } catch {}
+      this.liveFxAbort = null;
+    }
+    if (this.liveFxMicSource) {
+      try { this.liveFxMicSource.disconnect(); } catch {}
+      this.liveFxMicSource = null;
+    }
+    if (this.liveFxMicStream) {
+      this.liveFxMicStream.getTracks().forEach((t) => t.stop());
+      this.liveFxMicStream = null;
+    }
+  }
+
+  setLiveFxGain(gain: number) {
+    if (this.liveFxGainNode && this.ctx) {
+      this.liveFxGainNode.gain.setTargetAtTime(Math.max(0, Math.min(1.5, gain)), this.ctx.currentTime, 0.02);
+    }
+  }
+
+  isLiveFxActive(): boolean {
+    return this.liveFxActive;
+  }
+
+  private notifyActiveSlices() {
+    if (!this.onActiveSlicesChange) return;
+    const set = new Set<string>();
+    for (const v of this.activeVoices.values()) set.add(v.sliceId);
+    this.onActiveSlicesChange(set);
+  }
+}
+
+export const audioEngine = new AudioEngine();

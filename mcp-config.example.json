@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "cratelab": {
+      "command": "node",
+      "args": [
+        "/home/jaguar/.config/spicetify/CustomApps/cratelab/server/cratelab-mcp-server.mjs"
+      ]
+    }
+  }
+}

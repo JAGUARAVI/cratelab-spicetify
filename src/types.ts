@@ -1,0 +1,244 @@
+export type TriggerMode = "oneshot" | "gate" | "loop";
+
+export interface Slice {
+  id: string;
+  index: number;
+  name: string;
+  start: number; // seconds
+  end: number; // seconds
+  color: string;
+  pitchSemitones: number; // -24 to +24
+  detuneCents: number; // -100 to +100
+  reverse: boolean;
+  gain: number; // 0 to 2
+  pan: number; // -1 to 1
+  attack: number; // seconds (0.001 - 1)
+  decay: number; // seconds (0.01 - 2)
+  sustain: number; // 0 to 1
+  release: number; // seconds (0.005 - 3)
+  triggerMode: TriggerMode;
+  chokeGroup: number; // 0 = polyphonic/none, 1-4 = choke group
+  keyBinding: string; // e.g. '1', 'q', 'a', 'z'
+}
+
+export type NodeType =
+  | "input"
+  | "output"
+  | "gain"
+  | "mixer"
+  | "meter"
+  | "reverb"
+  | "delay"
+  | "chorus"
+  | "flanger"
+  | "phaser"
+  | "filter"
+  | "autofilter"
+  | "eq3"
+  | "midside"
+  | "saturation"
+  | "lofi"
+  | "ringmod"
+  | "tremolo"
+  | "compressor"
+  | "sidechain";
+
+export type NodeCategory = "routing" | "space" | "tone" | "character" | "dynamics";
+
+export interface FxNodeData {
+  id: string;
+  type: NodeType;
+  label: string;
+  x: number;
+  y: number;
+  bypassed: boolean;
+  params: Record<string, number | string | boolean>;
+}
+
+export interface FxConnection {
+  id: string;
+  fromNodeId: string;
+  fromPort: number; // 0 = main out
+  toNodeId: string;
+  toPort: number; // 0 = main in, 1 = secondary in (for mixer)
+}
+
+export interface FxGraphState {
+  nodes: FxNodeData[];
+  connections: FxConnection[];
+}
+
+export interface TrackMetadata {
+  uri: string;
+  name: string;
+  artist: string;
+  coverUrl?: string;
+  bpm: number;
+  key: string;
+  durationSec: number;
+  beats: number[]; // beat timestamps in seconds
+  bars: number[]; // bar timestamps in seconds
+}
+
+export type PlayMode = "slice" | "chromatic" | "cue";
+export type KeyboardLayout = "qwerty32" | "mpc16";
+export type DrumPattern = "off" | "metronome" | "graduation" | "dontoliver" | "boombap";
+
+// --- Full DAW Sequencer Types ---
+export type QuantizeGrid = "off" | "1/16" | "1/8" | "1/4";
+
+export interface SequencerEvent {
+  id: string;
+  sliceIndex: number;
+  beatStart: number; // 0 .. bars*4
+  durationBeats: number;
+  chromaticOffset: number;
+  velocity: number;
+}
+
+export type DrumLaneId = "kick" | "sub808" | "snare" | "hatClosed" | "hatOpen" | "perc";
+
+export type DrumStepGrid = Record<DrumLaneId, boolean[]>; // 16 steps per bar (or bars*16)
+
+export type SynthVoiceType =
+  | "moog808"
+  | "junoPad"
+  | "rhodes"
+  | "pluck"
+  | "brass"
+  | "travisLead"
+  | "angelChoir"
+  | "bladeRunner"
+  | "donSub"
+  | "crystalBell"
+  | "acidBass"
+  | "lofiKeys";
+
+export type SynthOscWave =
+  | "sine"
+  | "triangle"
+  | "sawtooth"
+  | "square"
+  | "supersaw"
+  | "fmBell";
+
+export type SynthLfoTarget = "filter" | "pitch" | "amp" | "pan";
+
+export interface SynthPatch {
+  // Oscillator A
+  oscAWave: SynthOscWave;
+  oscAOctave: number; // -2 .. +2
+  oscASemi: number; // -12 .. +12
+  oscADetune: number; // -50 .. +50 cents
+  oscALevel: number; // 0 .. 1
+  unisonVoices: number; // 1 .. 7
+  unisonDetune: number; // 0 .. 45 cents
+  stereoSpread: number; // 0 .. 1
+
+  // Oscillator B + Sub + Noise
+  oscBWave: SynthOscWave;
+  oscBOctave: number; // -2 .. +2
+  oscBSemi: number; // -12 .. +12
+  oscBDetune: number; // -50 .. +50 cents
+  oscBLevel: number; // 0 .. 1
+  fmAmount: number; // 0 .. 400 Hz (2-op FM modulation index from B -> A)
+  subLevel: number; // 0 .. 1 (-1 octave sine)
+  noiseLevel: number; // 0 .. 0.4
+
+  // Analog Filter + Filter Envelope
+  filterType: BiquadFilterType;
+  filterCutoff: number; // 40 .. 18000 Hz
+  filterRes: number; // 0.1 .. 18
+  filterDrive: number; // 0 .. 1
+  filterEnvAmount: number; // -8000 .. +8000 Hz
+  filterAttack: number; // 0.002 .. 2.0 s
+  filterDecay: number; // 0.02 .. 3.0 s
+  filterSustain: number; // 0 .. 1
+  filterRelease: number; // 0.02 .. 3.0 s
+
+  // Amp ADSR
+  ampAttack: number; // 0.002 .. 2.5 s
+  ampDecay: number; // 0.02 .. 3.0 s
+  ampSustain: number; // 0 .. 1
+  ampRelease: number; // 0.02 .. 4.0 s
+
+  // Modulation LFO & Performance
+  lfoRate: number; // 0.05 .. 16 Hz
+  lfoDepth: number; // 0 .. 1
+  lfoTarget: SynthLfoTarget;
+  glideMs: number; // 0 .. 350 ms
+  chorusMix: number; // 0 .. 1
+  shimmerMix: number; // 0 .. 1
+}
+
+export interface SynthStep {
+  step: number; // 0 .. (bars*16 - 1)
+  midi: number; // e.g. 42 = F#2
+  velocity: number;
+  lengthSteps?: number; // duration in 16th-note steps (default 2)
+}
+
+export interface LoopRegion {
+  enabled: boolean;
+  startBeat: number; // inclusive
+  endBeat: number; // exclusive
+}
+
+export interface FxBus {
+  id: string;
+  name: string;
+  color: string;
+  volume: number; // 0 .. 1.4
+  muted: boolean;
+  graph: FxGraphState;
+}
+
+export type ModControllerWave = "sine" | "triangle" | "saw" | "square" | "pump";
+export type ModControllerParam = "volume" | "pan" | "filterCutoff";
+
+export interface ModController {
+  id: string;
+  name: string;
+  enabled: boolean;
+  wave: ModControllerWave;
+  rateBeats: number; // e.g. 1 (1/4), 2 (1/2), 4 (1 bar), 8 (2 bars), 16 (4 bars)
+  depth: number; // 0 .. 1
+  targetTrackId: string;
+  targetParam: ModControllerParam;
+}
+
+export type DawTrackType = "sampler" | "drums" | "synth";
+
+export interface DawTrack {
+  id: string;
+  name: string;
+  type: DawTrackType;
+  color: string;
+  volume: number; // 0 .. 1.5
+  pan: number; // -1 .. 1
+  stereoWidth?: number; // 0 (mono) .. 1 (normal) .. 2 (ultra-wide Mid-Side)
+  muted: boolean;
+  solo: boolean;
+  sendToFx: boolean; // route track through Fusion Node FX graph
+  fxBusId?: string; // "dry" | "fx-1" | "fx-2" | ...
+  mutedBars?: number[]; // 0-indexed bars where this track is muted (FL Studio playlist clips)
+  // Type-specific track content
+  events?: SequencerEvent[];
+  drumGrid?: DrumStepGrid;
+  mutedDrums?: DrumLaneId[];
+  drumKitId?: string;
+  synthVoice?: SynthVoiceType;
+  synthPatch?: SynthPatch;
+  synthSteps?: SynthStep[];
+}
+
+export interface SamplerProject {
+  trackUri: string;
+  trackName: string;
+  artist: string;
+  bpm: number;
+  key: string;
+  slices: Slice[];
+  fxGraph: FxGraphState;
+  savedAt: number;
+}

@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.ai-venv/
+.ai-models/
+.uv-cache/
+*.log
+.DS_Store
+*.wav
+*.cratelab.json
