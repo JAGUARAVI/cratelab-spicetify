@@ -4,6 +4,7 @@ import {
   FxGraphState,
   LoopRegion,
   ModController,
+  ProjectMarker,
   SamplerProject,
   Slice,
   TrackMetadata,
@@ -42,6 +43,8 @@ export interface FullDawSession {
   fxBuses: FxBus[];
   activeFxBusId: string;
   controllers: ModController[];
+  /** Named arrangement markers (optional for older sessions). */
+  markers?: ProjectMarker[];
   audioWav?: ArrayBuffer | null; // Full captured / AI-isolated WAV recording!
 }
 

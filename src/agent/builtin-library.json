@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-16",
+  "packs": [
+    {
+      "id": "cratelab-originals",
+      "name": "CrateLab Originals",
+      "version": "1.0.0",
+      "description": "Content generated procedurally inside CrateLab. Safe to redistribute with the app.",
+      "author": "CrateLab",
+      "license": "original",
+      "sourceUrl": "local://generated",
+      "assets": [
+        {
+          "id": "demo-fm9-loop",
+          "name": "Lush Fm9 Vocal Soul Loop",
+          "type": "loop",
+          "tags": ["demo", "soul", "fm9", "vocal", "94bpm", "melodic"],
+          "license": "original",
+          "source": "procedural",
+          "author": "CrateLab",
+          "bpm": 94,
+          "key": "F Minor",
+          "durationSec": 8,
+          "generated": true,
+          "loadable": true
+        }
+      ]
+    },
+    {
+      "id": "cratelab-drums",
+      "name": "CrateLab Drum Kits",
+      "version": "1.0.0",
+      "description": "Studio WAV kits served by the local Hub. Provenance and licence live on the user's install, not in the app bundle.",
+      "author": "CrateLab / local install",
+      "license": "user-import",
+      "sourceUrl": "http://127.0.0.1:47891/kits",
+      "assets": [
+        {
+          "id": "kit:trap-808",
+          "name": "TR-808 Trap",
+          "type": "drumkit",
+          "tags": ["kit", "trap", "808", "drums"],
+          "license": "user-import",
+          "source": "local hub /kits/trap-808",
+          "author": "local install",
+          "kitId": "trap-808",
+          "loadable": true
+        },
+        {
+          "id": "kit:graduation-stadium",
+          "name": "Graduation Stadium",
+          "type": "drumkit",
+          "tags": ["kit", "stadium", "soul", "drums"],
+          "license": "user-import",
+          "source": "local hub /kits/graduation-stadium",
+          "author": "local install",
+          "kitId": "graduation-stadium",
+          "loadable": true
+        },
+        {
+          "id": "kit:boombap-mpc",
+          "name": "Boom-Bap MPC",
+          "type": "drumkit",
+          "tags": ["kit", "boombap", "mpc", "drums"],
+          "license": "user-import",
+          "source": "local hub /kits/boombap-mpc",
+          "author": "local install",
+          "kitId": "boombap-mpc",
+          "loadable": true
+        },
+        { "id": "kit:trap-808:kick", "name": "TR-808 Trap Kick", "type": "kick", "tags": ["kit", "trap", "kick"], "license": "user-import", "source": "local hub /kits/trap-808/kick.wav", "author": "local install", "kitId": "trap-808", "drumLane": "kick" },
+        { "id": "kit:trap-808:sub808", "name": "TR-808 Trap 808 Sub", "type": "808", "tags": ["kit", "trap", "808"], "license": "user-import", "source": "local hub /kits/trap-808/sub808.wav", "author": "local install", "kitId": "trap-808", "drumLane": "sub808" },
+        { "id": "kit:trap-808:snare", "name": "TR-808 Trap Snare", "type": "snare", "tags": ["kit", "trap", "snare"], "license": "user-import", "source": "local hub /kits/trap-808/snare.wav", "author": "local install", "kitId": "trap-808", "drumLane": "snare" },
+        { "id": "kit:trap-808:hatClosed", "name": "TR-808 Trap Closed Hat", "type": "hat", "tags": ["kit", "trap", "hat"], "license": "user-import", "source": "local hub /kits/trap-808/hatClosed.wav", "author": "local install", "kitId": "trap-808", "drumLane": "hatClosed" },
+        { "id": "kit:trap-808:hatOpen", "name": "TR-808 Trap Open Hat", "type": "hat", "tags": ["kit", "trap", "hat"], "license": "user-import", "source": "local hub /kits/trap-808/hatOpen.wav", "author": "local install", "kitId": "trap-808", "drumLane": "hatOpen" },
+        { "id": "kit:trap-808:perc", "name": "TR-808 Trap Perc", "type": "perc", "tags": ["kit", "trap", "perc"], "license": "user-import", "source": "local hub /kits/trap-808/perc.wav", "author": "local install", "kitId": "trap-808", "drumLane": "perc" },
+        { "id": "kit:graduation-stadium:kick", "name": "Graduation Stadium Kick", "type": "kick", "tags": ["kit", "stadium", "kick"], "license": "user-import", "source": "local hub /kits/graduation-stadium/kick.wav", "author": "local install", "kitId": "graduation-stadium", "drumLane": "kick" },
+        { "id": "kit:graduation-stadium:sub808", "name": "Graduation Stadium 808 Sub", "type": "808", "tags": ["kit", "stadium", "808"], "license": "user-import", "source": "local hub /kits/graduation-stadium/sub808.wav", "author": "local install", "kitId": "graduation-stadium", "drumLane": "sub808" },
+        { "id": "kit:graduation-stadium:snare", "name": "Graduation Stadium Snare", "type": "snare", "tags": ["kit", "stadium", "snare"], "license": "user-import", "source": "local hub /kits/graduation-stadium/snare.wav", "author": "local install", "kitId": "graduation-stadium", "drumLane": "snare" },
+        { "id": "kit:graduation-stadium:hatClosed", "name": "Graduation Stadium Closed Hat", "type": "hat", "tags": ["kit", "stadium", "hat"], "license": "user-import", "source": "local hub /kits/graduation-stadium/hatClosed.wav", "author": "local install", "kitId": "graduation-stadium", "drumLane": "hatClosed" },
+        { "id": "kit:graduation-stadium:hatOpen", "name": "Graduation Stadium Open Hat", "type": "hat", "tags": ["kit", "stadium", "hat"], "license": "user-import", "source": "local hub /kits/graduation-stadium/hatOpen.wav", "author": "local install", "kitId": "graduation-stadium", "drumLane": "hatOpen" },
+        { "id": "kit:graduation-stadium:perc", "name": "Graduation Stadium Perc", "type": "perc", "tags": ["kit", "stadium", "perc"], "license": "user-import", "source": "local hub /kits/graduation-stadium/perc.wav", "author": "local install", "kitId": "graduation-stadium", "drumLane": "perc" },
+        { "id": "kit:boombap-mpc:kick", "name": "Boom-Bap MPC Kick", "type": "kick", "tags": ["kit", "boombap", "kick"], "license": "user-import", "source": "local hub /kits/boombap-mpc/kick.wav", "author": "local install", "kitId": "boombap-mpc", "drumLane": "kick" },
+        { "id": "kit:boombap-mpc:sub808", "name": "Boom-Bap MPC 808 Sub", "type": "808", "tags": ["kit", "boombap", "808"], "license": "user-import", "source": "local hub /kits/boombap-mpc/sub808.wav", "author": "local install", "kitId": "boombap-mpc", "drumLane": "sub808" },
+        { "id": "kit:boombap-mpc:snare", "name": "Boom-Bap MPC Snare", "type": "snare", "tags": ["kit", "boombap", "snare"], "license": "user-import", "source": "local hub /kits/boombap-mpc/snare.wav", "author": "local install", "kitId": "boombap-mpc", "drumLane": "snare" },
+        { "id": "kit:boombap-mpc:hatClosed", "name": "Boom-Bap MPC Closed Hat", "type": "hat", "tags": ["kit", "boombap", "hat"], "license": "user-import", "source": "local hub /kits/boombap-mpc/hatClosed.wav", "author": "local install", "kitId": "boombap-mpc", "drumLane": "hatClosed" },
+        { "id": "kit:boombap-mpc:hatOpen", "name": "Boom-Bap MPC Open Hat", "type": "hat", "tags": ["kit", "boombap", "hat"], "license": "user-import", "source": "local hub /kits/boombap-mpc/hatOpen.wav", "author": "local install", "kitId": "boombap-mpc", "drumLane": "hatOpen" },
+        { "id": "kit:boombap-mpc:perc", "name": "Boom-Bap MPC Perc", "type": "perc", "tags": ["kit", "boombap", "perc"], "license": "user-import", "source": "local hub /kits/boombap-mpc/perc.wav", "author": "local install", "kitId": "boombap-mpc", "drumLane": "perc" }
+      ]
+    }
+  ],
+  "files": [
+    {
+      "path": "docs/demo/les_fleurs_graduation_cratelab_demo.mp3",
+      "license": "documentation-demo",
+      "author": "CrateLab (contains Spotify-captured audio)",
+      "source": "Produced in CrateLab from a captured Spotify track",
+      "redistributable": false,
+      "note": "Documentation demo only. NOT a sample pack asset and not covered by the app licence."
+    }
+  ]
+}

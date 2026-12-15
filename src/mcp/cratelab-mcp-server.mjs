@@ -18,8 +18,11 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const HUB_URL = process.env.CRATELAB_HUB_URL || "http://127.0.0.1:47891";
-const SERVER_INFO = { name: "cratelab-mcp", version: "2.0.0" };
+const SERVER_INFO = { name: "cratelab-mcp", version: "2.1.0" };
 const PROTOCOL_VERSION = "2024-11-05";
+// Test/ops escape hatch: caps the per-command timeout so a wedged hub cannot
+// hold an agent call for the full two-minute audio-render window.
+const MAX_COMMAND_TIMEOUT_MS = Math.max(500, Number(process.env.CRATELAB_MCP_TIMEOUT_MS) || 120000);
 
 let hubSpawnAttempted = false;
 
@@ -742,6 +745,262 @@ const TOOLS = [
       },
     },
   },
+  // --- Library & Sample Catalog ---
+  {
+    name: "get_capabilities",
+    description:
+      "Return this build's feature flags (library browser, multi-sample clips, MIDI, automation lanes, markers, mixer strips, stems, templates) plus the built-in catalog summary. Call this before planning: unavailable features return code=FEATURE_UNAVAILABLE instead of mutating state.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "get_runtime_stats",
+    description:
+      "Runtime census for QA: AudioContext state/sample rate/latency, active voices, FX-bus graph node counts, master graph nodes, heap usage (Chromium), plus arrangement step/note counts. Call after stop_audio to verify voices and graph nodes return to baseline.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "get_project_summary",
+    description:
+      "Compact project overview: BPM, bars, audio duration, slice count, tracks (type/volume/mute/solo/bus/note counts), FX buses, controller and marker counts, drum kit.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "validate_project",
+    description:
+      "Run structural QA on the current project and return { ok, errors, warnings, stats }: stale slice indices, events past the song end, dangling FX buses, invalid loop regions, empty tracks, bad MIDI notes and controller targets.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "list_sample_packs",
+    description:
+      "List built-in sample packs with licence metadata and asset counts (CrateLab Originals procedural loop, installed drum kits). The full IndexedDB sample browser is not merged in this build; get_capabilities reports that flag.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "search_samples",
+    description:
+      "Search the built-in sample catalogue by name, tag or type (kick, snare, hat, perc, 808, loop, drumkit, ...). Returns asset ids usable with load_sample/get_sample_info.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Name/tag/type text (empty returns the catalogue)" },
+        type: { type: "string", description: "Filter by asset type" },
+        packId: { type: "string", description: "Filter by pack id (e.g. cratelab-drums)" },
+        license: { type: "string", description: "Filter by licence string" },
+        limit: { type: "integer", minimum: 1, maximum: 200, description: "Max results (default 25)" },
+      },
+    },
+  },
+  {
+    name: "get_sample_info",
+    description:
+      "Get full metadata for a catalog asset id: name, type, tags, licence, source, BPM/key, kit/lane, and load hint.",
+    inputSchema: {
+      type: "object",
+      required: ["assetId"],
+      properties: {
+        assetId: { type: "string", description: "e.g. demo-fm9-loop, kit:trap-808, kit:trap-808:kick" },
+      },
+    },
+  },
+  {
+    name: "load_sample",
+    description:
+      "Load a built-in sample: the procedural Fm9 demo loop (assetId 'demo-fm9-loop', optional bpm) or an installed drum kit (e.g. 'kit:trap-808'). Other catalog entries return FEATURE_UNAVAILABLE until the library workstream lands. Does not change the arrangement.",
+    inputSchema: {
+      type: "object",
+      required: ["assetId"],
+      properties: {
+        assetId: { type: "string" },
+        bpm: { type: "number", minimum: 40, maximum: 240, description: "Only for generated loops (default 94)" },
+      },
+    },
+  },
+
+  // --- Multi-sample clips (capability-gated) ---
+  {
+    name: "assign_sample_to_track",
+    description:
+      "Assign a catalog sample to a sampler track. Requires the multi-sample engine; in this build it validates the track/asset then returns code=FEATURE_UNAVAILABLE without changing state. Use load_sample/load_demo_sample + set_arrangement instead.",
+    inputSchema: {
+      type: "object",
+      required: ["trackId", "assetId"],
+      properties: {
+        trackId: { type: "string" },
+        assetId: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "add_sample_clip",
+    description:
+      "Add a timeline clip referencing a sample asset. Requires the multi-sample clip engine; returns code=FEATURE_UNAVAILABLE in this build. Use set_arrangement/update_daw_track events for the global sampler buffer.",
+    inputSchema: {
+      type: "object",
+      required: ["trackId", "assetId"],
+      properties: {
+        trackId: { type: "string" },
+        assetId: { type: "string" },
+        beatStart: { type: "number", minimum: 0 },
+        durationBeats: { type: "number", minimum: 0 },
+        offsetSec: { type: "number", minimum: 0 },
+        gain: { type: "number", minimum: 0, maximum: 2 },
+        fadeIn: { type: "number", minimum: 0 },
+        fadeOut: { type: "number", minimum: 0 },
+      },
+    },
+  },
+
+  // --- MIDI import / export ---
+  {
+    name: "export_midi",
+    description:
+      "Export the arrangement as a Standard MIDI File (format 1, PPQ 480): sampler events (rhythm + chromatic offset), synth steps as notes, drum grids as GM percussion on channel 10. Returns base64 bytes plus filename; set download:true to also save via the browser.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        filename: { type: "string", description: "Optional .mid filename" },
+        ppq: { type: "integer", minimum: 24, maximum: 9600, description: "Ticks per quarter note (default 480)" },
+        download: { type: "boolean", description: "Trigger a browser download (default false)" },
+      },
+    },
+  },
+  {
+    name: "import_midi",
+    description:
+      "Import a Standard MIDI File from base64 or a byte array into a synth track (melodic notes) or drum track (GM percussion). Applies the file tempo unless applyTempo:false. Sampler-track import requires the piano-roll workstream and returns FEATURE_UNAVAILABLE.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        base64: { type: "string", description: "Base64 SMF bytes (data: URI prefix allowed)" },
+        data: { type: "array", items: { type: "integer", minimum: 0, maximum: 255 }, description: "Alternative raw byte array" },
+        trackId: { type: "string", description: "Target track id (defaults to first track of the chosen type)" },
+        target: { type: "string", enum: ["auto", "synth", "drums", "sampler"], description: "Default auto (melodic -> synth, channel 10 -> drums)" },
+        applyTempo: { type: "boolean", description: "Apply the file tempo to the project (default true)" },
+      },
+    },
+  },
+
+  // --- Automation & markers ---
+  {
+    name: "set_automation",
+    description:
+      "Create or update MOD-controller automation on a track (param: volume | pan | filterCutoff). Supports wave pump/sine/triangle/saw/square or a custom 2-64 point curve. Drawn automation lanes (points[]) are not merged and return FEATURE_UNAVAILABLE.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        trackId: { type: "string" },
+        controllerId: { type: "string", description: "Update this controller instead of matching track+param" },
+        param: { type: "string", enum: ["volume", "pan", "filterCutoff"] },
+        wave: { type: "string", enum: ["pump", "sine", "triangle", "saw", "square", "custom"] },
+        curve: { type: "array", items: { type: "number", minimum: 0, maximum: 1 }, description: "Custom 0..1 cycle points (forces wave=custom)" },
+        rateBeats: { type: "number", minimum: 0.25, description: "Cycle length in beats (4 = one bar)" },
+        depth: { type: "number", minimum: 0, maximum: 1 },
+        enabled: { type: "boolean" },
+        name: { type: "string" },
+        points: { type: "array", items: { type: "object" }, description: "Drawn lane points — unsupported in this build" },
+      },
+    },
+  },
+  {
+    name: "get_automation",
+    description: "List MOD-controller automation (track, param, wave, rate, depth, curve) and report whether drawn automation lanes are available.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "add_marker",
+    description: "Add a named arrangement marker at an absolute beat (bar 1 beat 0 = 0). Markers are saved in the session and project JSON.",
+    inputSchema: {
+      type: "object",
+      required: ["name", "beat"],
+      properties: {
+        name: { type: "string" },
+        beat: { type: "number", minimum: 0 },
+        color: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "list_markers",
+    description: "List arrangement markers sorted by beat, plus the arrangement length in beats.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "remove_marker",
+    description: "Remove an arrangement marker by markerId.",
+    inputSchema: {
+      type: "object",
+      required: ["markerId"],
+      properties: { markerId: { type: "string" } },
+    },
+  },
+
+  // --- Mixer / stems ---
+  {
+    name: "set_channel_strip",
+    description:
+      "Set channel-strip values on a track: name, volume, pan, stereoWidth/width, muted, solo, sendToFx, fxBusId. EQ3/compressor/sends are not merged; those keys are reported in `unsupported` and never silently applied.",
+    inputSchema: {
+      type: "object",
+      required: ["trackId"],
+      properties: {
+        trackId: { type: "string" },
+        name: { type: "string" },
+        volume: { type: "number", minimum: 0, maximum: 1.5 },
+        pan: { type: "number", minimum: -1, maximum: 1 },
+        stereoWidth: { type: "number", minimum: 0, maximum: 2 },
+        width: { type: "number", minimum: 0, maximum: 2, description: "Alias for stereoWidth" },
+        muted: { type: "boolean" },
+        solo: { type: "boolean" },
+        sendToFx: { type: "boolean" },
+        fxBusId: { type: "string", description: "'dry' or an existing bus id" },
+        eq3: { type: "object", description: "Unsupported in this build (reported, not applied)" },
+        compressor: { type: "object", description: "Unsupported in this build (reported, not applied)" },
+      },
+    },
+  },
+  {
+    name: "get_mix_report",
+    description:
+      "Return per-track mix state (effective gain dB, pan, width, mute/solo audibility, FX bus) and the master chain spec. Metring is state-based: LUFS/true peak require a bounce.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "export_stems",
+    description:
+      "Export per-track/bus stems. Requires the mixer workstream; this build returns code=FEATURE_UNAVAILABLE. Use bounce_beat_wav for the master, or mute/solo tracks and bounce separately.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        trackIds: { type: "array", items: { type: "string" } },
+        format: { type: "string", enum: ["wav"] },
+        normalize: { type: "boolean" },
+      },
+    },
+  },
+
+  // --- Templates ---
+  {
+    name: "list_templates",
+    description: "List built-in arrangement templates (empty, boom-bap, graduation, drill, synth beat) with BPM, bars, swing and track summaries.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "apply_template",
+    description:
+      "Replace the arrangement with a template (tracks, patterns, BPM, swing, FX preset) while keeping the loaded audio. Undo restores the previous arrangement.",
+    inputSchema: {
+      type: "object",
+      required: ["templateId"],
+      properties: {
+        templateId: { type: "string" },
+        bpm: { type: "number", minimum: 40, maximum: 240 },
+        bars: { type: "integer", minimum: 1, maximum: 32 },
+        keepAutomation: { type: "boolean", description: "Keep MOD controllers that targeted the previous tracks (default false)" },
+        keepMarkers: { type: "boolean", description: "Keep arrangement markers (default false)" },
+      },
+    },
+  },
 ];
 
 const PROMPTS = [
@@ -767,23 +1026,97 @@ const PROMPTS = [
 
 async function callHubCommand(action, args = {}, timeoutMs = 20000) {
   await ensureHubRunning();
+  // The Hub can route a command to one UI surface. Accept the routing hint as a
+  // top-level control field instead of forwarding it into the feature handler.
+  const target =
+    args && (args.target === "spotify" || args.target === "web" || args.target === "all")
+      ? args.target
+      : undefined;
+  const forwardedArgs = { ...(args || {}) };
+  delete forwardedArgs.target;
+
+  const controller = new AbortController();
+  const abortTimer = setTimeout(() => controller.abort(), Math.max(2500, timeoutMs + 1500));
   try {
     const res = await fetch(`${HUB_URL}/agent/command`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, args, timeoutMs }),
+      body: JSON.stringify({ action, args: forwardedArgs, timeoutMs, ...(target ? { target } : {}) }),
+      signal: controller.signal,
     });
     const data = await res.json();
     if (!res.ok || data.ok === false) {
-      return { ok: false, error: data.error || `Hub returned HTTP ${res.status}` };
+      // Preserve structured details (code/feature/hint/details) so MCP clients can
+      // distinguish FEATURE_UNAVAILABLE from a genuine command failure.
+      if (data && typeof data === "object") {
+        return { ...data, ok: false, error: data.error || `Hub returned HTTP ${res.status}` };
+      }
+      return { ok: false, error: `Hub returned HTTP ${res.status}` };
     }
     return data;
   } catch (err) {
+    if (err?.name === "AbortError") {
+      return {
+        ok: false,
+        code: "TIMEOUT",
+        error: `Command '${action}' timed out after ${timeoutMs}ms (Hub did not respond).`,
+      };
+    }
     return {
       ok: false,
       error: `Cannot reach CrateLab Hub at ${HUB_URL}. Open CrateLab in Spotify Desktop and ensure cratelab-hub.service is running. Details: ${err.message}`,
     };
+  } finally {
+    clearTimeout(abortTimer);
   }
+}
+
+/**
+ * Minimal JSON-Schema guard so malformed calls fail fast with INVALID_ARGUMENT
+ * instead of relying on the UI. Covers required/type/enum/min/max: enough to
+ * catch agent mistakes without shipping a schema validator dependency.
+ */
+function validateToolArguments(tool, args) {
+  const schema = tool?.inputSchema;
+  if (!schema || schema.type !== "object") return null;
+  const value = args && typeof args === "object" && !Array.isArray(args) ? args : {};
+  if (args !== undefined && (typeof args !== "object" || Array.isArray(args))) {
+    return "arguments must be an object";
+  }
+  const props = schema.properties || {};
+  for (const required of schema.required || []) {
+    if (value[required] === undefined || value[required] === null) {
+      return `missing required argument '${required}'`;
+    }
+  }
+  for (const [key, raw] of Object.entries(value)) {
+    const prop = props[key];
+    if (!prop) continue; // forward-compatible: unknown keys are ignored
+    if (raw === undefined || raw === null) continue;
+    const type = prop.type;
+    if (type === "string" && typeof raw !== "string") return `'${key}' must be a string`;
+    if (type === "boolean" && typeof raw !== "boolean") return `'${key}' must be a boolean`;
+    if (type === "number" && (typeof raw !== "number" || !Number.isFinite(raw))) {
+      return `'${key}' must be a finite number`;
+    }
+    if (type === "integer" && (!Number.isInteger(raw))) return `'${key}' must be an integer`;
+    if (type === "array" && !Array.isArray(raw)) return `'${key}' must be an array`;
+    if (type === "object" && (typeof raw !== "object" || Array.isArray(raw))) {
+      return `'${key}' must be an object`;
+    }
+    if (Array.isArray(prop.enum) && !prop.enum.includes(raw)) {
+      return `'${key}' must be one of: ${prop.enum.join(", ")}`;
+    }
+    if (typeof raw === "number") {
+      if (typeof prop.minimum === "number" && raw < prop.minimum) {
+        return `'${key}' must be >= ${prop.minimum}`;
+      }
+      if (typeof prop.maximum === "number" && raw > prop.maximum) {
+        return `'${key}' must be <= ${prop.maximum}`;
+      }
+    }
+  }
+  return null;
 }
 
 async function fetchHubState() {
@@ -825,7 +1158,7 @@ async function handleRequest(req) {
       },
       serverInfo: SERVER_INFO,
       instructions:
-        "CrateLab MCP Rules: (1) ALWAYS pass explicit seekSeconds to play_spotify_track and capture_spotify_audio — Spotify resumes from the last pause/end timestamp if omitted. (2) Run isolate_stems(mode:'vocals') on any non-acapella sample so original drums never clash. (3) In set_arrangement events, ALWAYS use 'beatStart' (NOT 'startBeat'). (4) Lock BPM to varispeed phrase length and transpose 808/synth keys by 12*log2(playbackSpeed). (5) The hub routes each command to a single UI surface (Spotify Desktop preferred), so you do not need to close standalone windows. (6) Read resource cratelab://agent-guide for full workflow & pitfalls.",
+        "CrateLab MCP Rules: (1) Call get_capabilities before planning — features not merged in this build return code=FEATURE_UNAVAILABLE and never mutate state. (2) ALWAYS pass explicit seekSeconds to play_spotify_track and capture_spotify_audio — Spotify resumes from the last pause/end timestamp if omitted. (3) Run isolate_stems(mode:'vocals') on any non-acapella sample so original drums never clash. (4) In set_arrangement events, ALWAYS use 'beatStart' (NOT 'startBeat'). (5) Lock BPM to varispeed phrase length and transpose 808/synth keys by 12*log2(playbackSpeed). (6) The hub routes each command to a single UI surface (Spotify Desktop preferred), so you do not need to close standalone windows; use target:'web' only to deliberately drive the popout. (7) Read cratelab://agent-guide for workflows and cratelab://tool-catalog for the live tool list.",
     });
   }
 
@@ -893,8 +1226,14 @@ async function handleRequest(req) {
         {
           uri: "cratelab://agent-guide",
           name: "CrateLab Producer Agent Guide & Common Pitfalls",
-          description: "Essential MCP usage rules, seekSeconds discipline, AI vocal isolation, varispeed/BPM/key math, beatStart schema, and mixing tips",
+          description: "Essential MCP usage rules, seekSeconds discipline, AI vocal isolation, varispeed/BPM/key math, beatStart schema, capability errors, MIDI/automation/mixer workflows and mixing tips",
           mimeType: "text/markdown",
+        },
+        {
+          uri: "cratelab://tool-catalog",
+          name: "Live MCP Tool Catalog",
+          description: "Generated from the running server: every tool name and description, grouped by domain",
+          mimeType: "application/json",
         },
       ],
     });
@@ -913,6 +1252,24 @@ async function handleRequest(req) {
         contents: [{ uri, mimeType: "application/json", text: JSON.stringify(state, null, 2) }],
       });
     }
+    if (uri === "cratelab://tool-catalog") {
+      return reply(id, {
+        contents: [
+          {
+            uri,
+            mimeType: "application/json",
+            text: JSON.stringify(
+              {
+                count: TOOLS.length,
+                tools: TOOLS.map((t) => ({ name: t.name, description: t.description })),
+              },
+              null,
+              2
+            ),
+          },
+        ],
+      });
+    }
     if (uri === "cratelab://agent-guide") {
       const guideText = [
         "# CrateLab MCP Agent Guide & Common Pitfalls",
@@ -923,6 +1280,13 @@ async function handleRequest(req) {
         "5. Exact Varispeed Math: `speed = 2^(semitones/12)`, `newKey = origKey + semitones`, `BPM = 240 / ((sliceEnd - sliceStart) / speed)`.",
         "6. Build 16-20 bar songs using `mutedBars` on Drums/808 for Intro -> Drop 1 -> Drop 2 -> Outro dynamics, and use multi-bar `synthSteps` (`step: 0..63+`) & 32-step `drumGrid`.",
         "7. High-pass vocal FX around 240-290Hz, keep sub-808 tracks mono (`stereoWidth: 0`), widen pads (`stereoWidth: 1.5-1.8`), and ALWAYS listen to `bounce_beat_wav` / `listen_and_analyze` before finishing.",
+        "8. Capability checks: call `get_capabilities` first. `code: \"FEATURE_UNAVAILABLE\"` means the feature is not merged in this build and project state was NOT changed. Fall back to the documented alternative instead of retrying.",
+        "9. Library: `list_sample_packs` / `search_samples` / `get_sample_info` use the built-in catalogue. `load_sample` currently loads `demo-fm9-loop` and installed drum kits (`kit:trap-808`, ...). `assign_sample_to_track` / `add_sample_clip` are capability-gated until the multi-sample engine lands.",
+        "10. MIDI: `export_midi` returns base64 SMF (sampler rhythms, synth notes, GM drums on channel 10). `import_midi` accepts base64/data into a synth or drum track and applies tempo unless `applyTempo:false`. Sampler import is unavailable in this build.",
+        "11. Automation & markers: `set_automation` manages MOD controllers (volume/pan/filterCutoff, wave or custom curve); drawn `points[]` lanes are unavailable. `add_marker` / `list_markers` / `remove_marker` persist in the session.",
+        "12. Mixer & templates: `set_channel_strip` applies volume/pan/width/mute/solo/FX bus (EQ/comp/sends are reported as unsupported). `get_mix_report` is state-based, not a meter. `export_stems` is unavailable; use `bounce_beat_wav`. `list_templates` / `apply_template` swap the arrangement while keeping loaded audio.",
+        "13. QA: run `validate_project` after big edits; it flags stale slice indices, events past the song end, dangling FX buses, bad automation targets and empty tracks. Use `get_runtime_stats` to check active voices/FX graph nodes return to baseline after `stop_audio`.",
+        "14. Offline QA in the repo: `npm test` (unit + MCP parity + build smoke), `npm run bench`, `npm run audit:licenses`.",
       ].join("\n");
       return reply(id, {
         contents: [{ uri, mimeType: "text/markdown", text: guideText }],
@@ -934,7 +1298,39 @@ async function handleRequest(req) {
   if (method === "tools/call") {
     const name = params?.name;
     const args = params?.arguments || {};
-    const timeoutMs =
+    const tool = TOOLS.find((t) => t.name === name);
+    if (!tool) {
+      return reply(id, {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              ok: false,
+              code: "UNKNOWN_TOOL",
+              error: `Unknown tool '${name}'. Read cratelab://tool-catalog for the live list.`,
+            }),
+          },
+        ],
+        isError: true,
+      });
+    }
+    const argError = validateToolArguments(tool, args);
+    if (argError) {
+      return reply(id, {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              ok: false,
+              code: "INVALID_ARGUMENT",
+              error: `${name}: ${argError}`,
+            }),
+          },
+        ],
+        isError: true,
+      });
+    }
+    const requestedTimeout =
       name === "capture_spotify_audio"
         ? Math.max(15000, (Number(args.durationSeconds || 8) + 8) * 1000)
         : name === "isolate_stems"
@@ -942,6 +1338,7 @@ async function handleRequest(req) {
         : name === "listen_and_analyze" || name === "bounce_beat_wav"
         ? 90000
         : 15000;
+    const timeoutMs = Math.min(MAX_COMMAND_TIMEOUT_MS, requestedTimeout);
 
     const result = await callHubCommand(name, args, timeoutMs);
     return reply(id, {
@@ -969,4 +1366,4 @@ rl.on("line", async (line) => {
   }
 });
 
-process.stderr.write("[CrateLab MCP] Server v2.0 started on stdio.\n");
+process.stderr.write("[CrateLab MCP] Server v2.1 started on stdio.\n");

@@ -83,7 +83,15 @@ export class AgentBridgeClient {
             const out = await this.handler(cmd.action, cmd.args || {});
             result = { ok: true, ...out };
           } catch (err) {
-            result = { ok: false, error: String(err) };
+            const e = err as any;
+            result = {
+              ok: false,
+              error: e?.message ? String(e.message) : String(err),
+              ...(e?.code ? { code: String(e.code) } : {}),
+              ...(e?.feature ? { feature: String(e.feature) } : {}),
+              ...(e?.hint ? { hint: String(e.hint) } : {}),
+              ...(e?.details && typeof e.details === "object" ? { details: e.details } : {}),
+            };
           }
           await fetch(`${BRIDGE_URL}/agent/result/${cmd.id}`, {
             method: "POST",

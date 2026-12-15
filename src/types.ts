@@ -186,6 +186,14 @@ export interface LoopRegion {
   endBeat: number; // exclusive
 }
 
+export interface ProjectMarker {
+  id: string;
+  name: string;
+  /** Absolute song beat (bar 1 beat 0 = 0). */
+  beat: number;
+  color?: string;
+}
+
 export interface FxBus {
   id: string;
   name: string;
