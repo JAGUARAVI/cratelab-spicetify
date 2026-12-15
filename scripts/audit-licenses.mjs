@@ -103,6 +103,8 @@ for (const file of catalog.files || []) {
   if (!file.source || !file.author) errors.push(`file '${normalized}' needs source and author`);
   if (file.redistributable !== false) {
     warnings.push(`file '${normalized}' is declared redistributable; documentation demos should set redistributable:false`);
+  } else {
+    info.push(`file '${normalized}' (${file.license}) is documentation-only and must not be redistributed as sample content.`);
   }
   if (!fs.existsSync(path.join(root, normalized))) {
     errors.push(`declared file '${normalized}' does not exist`);
@@ -152,6 +154,9 @@ const summary = {
   declaredFiles: declaredFiles.size,
   undeclaredFiles: undeclared.length,
   licenses: Array.from(new Set(assets.map((a) => a.license))).sort(),
+  fileLicenses: Array.from(
+    new Set((catalog.files || []).map((f) => f.license).filter(Boolean))
+  ).sort(),
   errors,
   warnings,
   info,
@@ -164,7 +169,8 @@ if (asJson) {
   console.log(`\nCrateLab audio licence audit (catalog ${catalog.updatedAt || "?"})\n`);
   console.log(`  packs: ${summary.packs}   assets: ${summary.assets}   kits: ${summary.kits}`);
   console.log(`  audio files in repo: ${summary.audioFilesInRepo}   declared: ${summary.declaredFiles}`);
-  console.log(`  licences: ${summary.licenses.join(", ")}`);
+  console.log(`  asset licences: ${summary.licenses.join(", ")}`);
+  console.log(`  file licences:  ${summary.fileLicenses.join(", ") || "none"}`);
   for (const line of info) console.log(`  note: ${line}`);
   for (const w of warnings) console.log(`  WARN: ${w}`);
   for (const e of errors) console.log(`  FAIL: ${e}`);
