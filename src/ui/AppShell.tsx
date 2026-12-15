@@ -19,7 +19,9 @@ import {
   CHROMATIC_KEY_MAP,
   createSlice,
   generateDemoSampleBuffer,
+  getKeysForLayout,
   reassignKeyBindings,
+  SLICE_COLORS,
   sliceByBpm,
   sliceByTransients,
   sliceEqual,
@@ -812,7 +814,11 @@ export const AppShell: React.FC = () => {
         setPlaybackSpeed(sess.playbackSpeed);
         audioEngine.setPlaybackSpeed(sess.playbackSpeed);
       }
-      if (Array.isArray(sess.slices)) setSlices(sess.slices);
+      if (Array.isArray(sess.slices)) {
+        setSlices(
+          sess.slices.map((s, i) => ({ ...s, ordinal: s.ordinal ?? i + 1, index: i }))
+        );
+      }
       if (Array.isArray(sess.tracks) && sess.tracks.length > 0) {
         const tracks = sess.tracks;
         setDawTracks(tracks);
@@ -1346,20 +1352,61 @@ export const AppShell: React.FC = () => {
   // Slice operations
   const insertSliceAt = (timeSec: number) => {
     if (!buffer) return;
-    setSlices((prev) => {
-      const targetIdx = prev.findIndex((s) => timeSec > s.start + 0.03 && timeSec < s.end - 0.03);
-      let next: Slice[];
-      if (targetIdx >= 0) {
-        const orig = prev[targetIdx];
-        const left = { ...orig, end: timeSec };
-        const right = createSlice(targetIdx + 1, timeSec, orig.end, layout);
-        next = [...prev.slice(0, targetIdx), left, right, ...prev.slice(targetIdx + 1)];
-      } else {
-        const newS = createSlice(prev.length, timeSec, Math.min(buffer.duration, timeSec + 1.0), layout);
-        next = [...prev, newS].sort((a, b) => a.start - b.start);
-      }
-      return reassignKeyBindings(next.slice(0, 32), layout);
+    if (slices.length >= 32) {
+      flashStatus("Slice limit reached (32). Delete or merge a slice first.");
+      return;
+    }
+    // Backfill stable ordinals for slices loaded from older sessions.
+    const prev = slices.map((s, i) => ({ ...s, ordinal: s.ordinal ?? i + 1 }));
+    const nextOrdinal =
+      prev.reduce((max, s) => Math.max(max, s.ordinal ?? s.index + 1), 0) + 1;
+    const keys = getKeysForLayout(layout);
+    const freeKey = keys.find((k) => !prev.some((s) => s.keyBinding === k)) || "";
+    const stampNew = (slice: Slice): Slice => ({
+      ...slice,
+      ordinal: nextOrdinal,
+      name: `Chop ${nextOrdinal}`,
+      keyBinding: freeKey,
+      color: SLICE_COLORS[(nextOrdinal - 1) % SLICE_COLORS.length],
     });
+
+    const targetIdx = prev.findIndex(
+      (s) => timeSec > s.start + 0.03 && timeSec < s.end - 0.03
+    );
+    let next: Slice[];
+    let shiftFrom: number;
+    if (targetIdx >= 0) {
+      const orig = prev[targetIdx];
+      // Left keeps its id, stable ordinal and key. The new right-hand slice
+      // gets the next ordinal; existing slices after it are NOT renumbered.
+      const left = { ...orig, end: timeSec };
+      const right = stampNew(createSlice(prev.length, timeSec, orig.end, layout));
+      next = [...prev.slice(0, targetIdx), left, right, ...prev.slice(targetIdx + 1)];
+      shiftFrom = targetIdx + 1;
+    } else {
+      const newS = stampNew(
+        createSlice(prev.length, timeSec, Math.min(buffer.duration, timeSec + 1.0), layout)
+      );
+      next = [...prev, newS].sort((a, b) => a.start - b.start);
+      shiftFrom = next.findIndex((s) => s.id === newS.id);
+    }
+    // Reindex only the internal array position for event/slice-index lookups.
+    const reindexed = next.slice(0, 32).map((s, i) => ({ ...s, index: i }));
+    setSlices(reindexed);
+    // DAW events reference slices by array index; keep them pointing at the
+    // same audio after the insertion.
+    setDawTracks((tracks) =>
+      tracks.map((t) =>
+        t.type === "sampler" && t.events
+          ? {
+              ...t,
+              events: t.events.map((e) =>
+                e.sliceIndex >= shiftFrom ? { ...e, sliceIndex: e.sliceIndex + 1 } : e
+              ),
+            }
+          : t
+      )
+    );
   };
 
   const handleUpdateSlice = (id: string, patch: Partial<Slice>) => {
@@ -1378,7 +1425,28 @@ export const AppShell: React.FC = () => {
   };
 
   const handleDeleteSlice = (id: string) => {
-    setSlices((prev) => reassignKeyBindings(prev.filter((s) => s.id !== id), layout));
+    const base = slices.map((s, i) => ({ ...s, ordinal: s.ordinal ?? i + 1 }));
+    const idx = base.findIndex((s) => s.id === id);
+    // Deleting never renumbers or re-keys the remaining slices.
+    setSlices(base.filter((s) => s.id !== id).map((s, i) => ({ ...s, index: i })));
+    setSelectedSliceId((prev) => (prev === id ? null : prev));
+    if (idx >= 0) {
+      // Keep DAW clip events pointing at the same audio slices.
+      setDawTracks((tracks) =>
+        tracks.map((t) =>
+          t.type === "sampler" && t.events
+            ? {
+                ...t,
+                events: t.events
+                  .filter((e) => e.sliceIndex !== idx)
+                  .map((e) =>
+                    e.sliceIndex > idx ? { ...e, sliceIndex: e.sliceIndex - 1 } : e
+                  ),
+              }
+            : t
+        )
+      );
+    }
   };
 
   const handleLayoutChange = (nextLayout: KeyboardLayout) => {
@@ -1520,6 +1588,7 @@ export const AppShell: React.FC = () => {
       sliceCount: s.slices.length,
       slices: s.slices.map((sl) => ({
         index: sl.index,
+        ordinal: sl.ordinal ?? sl.index + 1,
         id: sl.id,
         name: sl.name,
         keyBinding: sl.keyBinding,
@@ -3177,6 +3246,8 @@ export const AppShell: React.FC = () => {
               <SliceInspector
                 slice={selectedSlice}
                 maxTime={buffer?.duration}
+                slices={slices}
+                onSelectSlice={setSelectedSliceId}
                 onUpdate={(patch) => {
                   if (selectedSlice) handleUpdateSlice(selectedSlice.id, patch);
                 }}

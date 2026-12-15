@@ -43,6 +43,7 @@ export function createSlice(
   return {
     id: `slice-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`,
     index,
+    ordinal: index + 1,
     name: `Chop ${index + 1}`,
     start: Math.max(0, start),
     end: Math.max(start + 0.02, end),
@@ -67,7 +68,9 @@ export function reassignKeyBindings(slices: Slice[], layout: KeyboardLayout): Sl
   return slices.map((s, i) => ({
     ...s,
     index: i,
-    color: SLICE_COLORS[i % SLICE_COLORS.length],
+    // Keep the stable display number; only auto-generated slices get a new one.
+    ordinal: s.ordinal ?? i + 1,
+    color: SLICE_COLORS[(s.ordinal ? s.ordinal - 1 : i) % SLICE_COLORS.length],
     keyBinding: keys[i] || "",
   }));
 }

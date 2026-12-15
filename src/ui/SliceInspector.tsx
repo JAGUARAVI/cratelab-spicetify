@@ -5,6 +5,8 @@ import { IconDownload, IconPlay, IconReverse, IconTrash } from "./Icons";
 interface SliceInspectorProps {
   slice: Slice | null;
   maxTime?: number;
+  slices?: Slice[];
+  onSelectSlice?: (id: string) => void;
   onUpdate: (patch: Partial<Slice>) => void;
   onDelete: (id: string) => void;
   onExportSlice: (slice: Slice) => void;
@@ -45,14 +47,52 @@ const TimeField: React.FC<{
 export const SliceInspector: React.FC<SliceInspectorProps> = ({
   slice,
   maxTime,
+  slices,
+  onSelectSlice,
   onUpdate,
   onDelete,
   onExportSlice,
   onTrigger,
 }) => {
+  const sliceList =
+    slices && slices.length > 0 ? (
+      <div className="cl-slice-list">
+        <div className="cl-slice-list-hdr">
+          <span>Slices ({slices.length})</span>
+          <span>stable numbers</span>
+        </div>
+        <div className="cl-slice-list-body">
+          {slices.map((s) => (
+            <div
+              key={s.id}
+              className={`cl-slice-list-row ${slice?.id === s.id ? "active" : ""}`}
+              onClick={() => onSelectSlice?.(s.id)}
+            >
+              <span className="cl-slice-list-num">#{s.ordinal ?? s.index + 1}</span>
+              <span className="cl-slice-list-name">{s.name}</span>
+              <span className="cl-slice-list-time">
+                {s.start.toFixed(2)}–{s.end.toFixed(2)}s
+              </span>
+              <button
+                className="cl-icon-mini danger"
+                title={`Delete ${s.name}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDelete(s.id);
+                }}
+              >
+                <IconTrash size={10} />
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+    ) : null;
+
   if (!slice) {
     return (
       <div className="cl-inspector cl-inspector-empty">
+        {sliceList}
         <p>Select a slice to edit pitch, envelope, reverse, and choke settings.</p>
       </div>
     );
@@ -66,7 +106,7 @@ export const SliceInspector: React.FC<SliceInspectorProps> = ({
           <strong>{slice.name}</strong>
           {slice.keyBinding && <kbd className="cl-kbd">{slice.keyBinding.toUpperCase()}</kbd>}
           <span className="cl-time-badge">
-            {slice.start.toFixed(2)}s – {slice.end.toFixed(2)}s
+            #{slice.ordinal ?? slice.index + 1} · {slice.start.toFixed(2)}s – {slice.end.toFixed(2)}s
           </span>
         </div>
         <div className="cl-inspector-actions">
@@ -300,6 +340,7 @@ export const SliceInspector: React.FC<SliceInspectorProps> = ({
           </div>
         </div>
       </div>
+      {sliceList}
     </div>
   );
 };

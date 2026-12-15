@@ -2361,3 +2361,64 @@
   gap: 4px;
   margin-top: 4px;
 }
+
+/* Slice list: precise editing/deleting when markers are dense */
+.cl-slice-list {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--cl-border);
+}
+
+.cl-slice-list-hdr {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 5px;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--cl-text-dim);
+}
+
+.cl-slice-list-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 170px;
+  overflow-y: auto;
+}
+
+.cl-slice-list-row {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto 18px;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.cl-slice-list-row:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.cl-slice-list-row.active {
+  background: rgba(56, 189, 248, 0.14);
+}
+
+.cl-slice-list-num {
+  color: var(--cl-text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.cl-slice-list-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cl-slice-list-time {
+  color: var(--cl-text-dim);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}

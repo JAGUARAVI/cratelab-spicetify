@@ -47,6 +47,7 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
   const [zoom, setZoom] = useState(1);
   const [scrollOffset, setScrollOffset] = useState(0); // 0 to 1
   const [isDragOver, setIsDragOver] = useState(false);
+  const [hoverSliceId, setHoverSliceId] = useState<string | null>(null);
 
   const dragRef = useRef<{
     sliceId: string;
@@ -119,16 +120,30 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
         sctx.lineTo(x1, height);
         sctx.stroke();
 
-        // Subtle minimal top key tag
-        const badgeText = s.keyBinding ? s.keyBinding.toUpperCase() : `${s.index + 1}`;
-        sctx.fillStyle = isSelected ? "rgba(255,255,255,0.85)" : "rgba(255,255,255,0.14)";
-        sctx.beginPath();
-        sctx.roundRect(x1 + 3, 4, 19, 16, 4);
-        sctx.fill();
-        sctx.fillStyle = isSelected ? "#0b0d12" : "rgba(255,255,255,0.78)";
-        sctx.font = "600 10px 'Inter', monospace";
-        sctx.textAlign = "center";
-        sctx.fillText(badgeText, x1 + 12.5, 15.5);
+        // With many slices, badges overlap into noise. Only show the key/badge
+        // for the selected, active, or hovered slice unless the lane is sparse.
+        const showBadge = slices.length <= 14 || isSelected || s.id === hoverSliceId;
+        if (showBadge) {
+          const badgeText = s.keyBinding ? s.keyBinding.toUpperCase() : `${s.ordinal ?? s.index + 1}`;
+          sctx.fillStyle = isSelected ? "rgba(255,255,255,0.85)" : "rgba(255,255,255,0.14)";
+          sctx.beginPath();
+          sctx.roundRect(x1 + 3, 4, 19, 16, 4);
+          sctx.fill();
+          sctx.fillStyle = isSelected ? "#0b0d12" : "rgba(255,255,255,0.78)";
+          sctx.font = "600 10px 'Inter', monospace";
+          sctx.textAlign = "center";
+          sctx.fillText(badgeText, x1 + 12.5, 15.5);
+        } else {
+          sctx.fillStyle = "rgba(255,255,255,0.28)";
+          sctx.fillRect(x1 + 1, 6, 1, 10);
+        }
+
+        // Visible drag grips for the selected slice's start/end.
+        if (isSelected) {
+          sctx.fillStyle = "#ffffff";
+          sctx.fillRect(x1 - 1.5, height / 2 - 9, 3, 18);
+          sctx.fillRect(x2 - 1.5, height / 2 - 9, 3, 18);
+        }
       }
 
       // Center line
@@ -318,7 +333,7 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
       window.clearTimeout(idleTimer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [buffer, slices, selectedSliceId, activeSliceIds, bpm, zoom, scrollOffset]);
+  }, [buffer, slices, selectedSliceId, activeSliceIds, hoverSliceId, bpm, zoom, scrollOffset]);
 
   const xToTime = (clientX: number): number => {
     if (!buffer || !containerRef.current) return 0;
@@ -329,23 +344,29 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
     return viewStart + relX * visibleDur;
   };
 
+  const nearestEdge = (t: number): { slice: Slice; edge: "start" | "end" } | null => {
+    if (!buffer || !containerRef.current) return null;
+    const rect = containerRef.current.getBoundingClientRect();
+    const pxPerSec = rect.width / (buffer.duration / zoom);
+    const tolSec = 7 / Math.max(0.0001, pxPerSec);
+    let best: { slice: Slice; edge: "start" | "end"; dist: number } | null = null;
+    for (const s of slices) {
+      const ds = Math.abs(t - s.start);
+      if (ds <= tolSec && (!best || ds < best.dist)) best = { slice: s, edge: "start", dist: ds };
+      const de = Math.abs(t - s.end);
+      if (de <= tolSec && (!best || de < best.dist)) best = { slice: s, edge: "end", dist: de };
+    }
+    return best ? { slice: best.slice, edge: best.edge } : null;
+  };
+
   const handleMouseDown = (e: React.MouseEvent) => {
     if (!buffer) return;
     const t = xToTime(e.clientX);
-    const hitTolerance = (buffer.duration / zoom) * 0.012;
-
-    // Check if grabbing a slice edge
-    for (const s of slices) {
-      if (Math.abs(t - s.start) < hitTolerance) {
-        dragRef.current = { sliceId: s.id, edge: "start" };
-        onSelectSlice(s.id);
-        return;
-      }
-      if (Math.abs(t - s.end) < hitTolerance) {
-        dragRef.current = { sliceId: s.id, edge: "end" };
-        onSelectSlice(s.id);
-        return;
-      }
+    const near = nearestEdge(t);
+    if (near) {
+      dragRef.current = { sliceId: near.slice.id, edge: near.edge };
+      onSelectSlice(near.slice.id);
+      return;
     }
 
     // Otherwise select and trigger the clicked slice
@@ -357,19 +378,35 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
   };
 
   const handleMouseMove = (e: React.MouseEvent) => {
-    if (!dragRef.current || !buffer) return;
-    const t = Math.max(0, Math.min(buffer.duration, xToTime(e.clientX)));
-    const slice = slices.find((s) => s.id === dragRef.current?.sliceId);
-    if (!slice) return;
-    if (dragRef.current.edge === "start") {
-      onUpdateSliceBounds(slice.id, Math.min(t, slice.end - 0.03), slice.end);
-    } else {
-      onUpdateSliceBounds(slice.id, slice.start, Math.max(t, slice.start + 0.03));
+    if (!buffer) return;
+    if (dragRef.current) {
+      const t = Math.max(0, Math.min(buffer.duration, xToTime(e.clientX)));
+      const slice = slices.find((s) => s.id === dragRef.current?.sliceId);
+      if (!slice) return;
+      if (dragRef.current.edge === "start") {
+        onUpdateSliceBounds(slice.id, Math.min(t, slice.end - 0.03), slice.end);
+      } else {
+        onUpdateSliceBounds(slice.id, slice.start, Math.max(t, slice.start + 0.03));
+      }
+      return;
+    }
+    const t = xToTime(e.clientX);
+    const near = nearestEdge(t);
+    const hovered = near?.slice.id ?? slices.find((s) => t >= s.start && t <= s.end)?.id ?? null;
+    setHoverSliceId((prev) => (prev === hovered ? prev : hovered));
+    if (containerRef.current) {
+      containerRef.current.style.cursor = near ? "ew-resize" : "default";
     }
   };
 
   const handleMouseUp = () => {
     dragRef.current = null;
+  };
+
+  const handleMouseLeave = () => {
+    dragRef.current = null;
+    setHoverSliceId(null);
+    if (containerRef.current) containerRef.current.style.cursor = "default";
   };
 
   const handleDoubleClick = (e: React.MouseEvent) => {
@@ -408,7 +445,7 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseUp}
+        onMouseLeave={handleMouseLeave}
         onDoubleClick={handleDoubleClick}
         onWheel={handleWheel}
         title="Click slice to play • Drag borders to trim • Double-click to add chop • Scroll to zoom"

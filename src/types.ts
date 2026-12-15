@@ -3,6 +3,8 @@ export type TriggerMode = "oneshot" | "gate" | "loop";
 export interface Slice {
   id: string;
   index: number;
+  /** Stable human-facing number. Never renumbered when other slices are inserted/deleted. */
+  ordinal?: number;
   name: string;
   start: number; // seconds
   end: number; // seconds
