@@ -2422,3 +2422,288 @@
   font-size: 10px;
   font-variant-numeric: tabular-nums;
 }
+
+/* --- Multi-Sample Clip Engine (independent assets per track/clip) --- */
+.cl-track-sample-select {
+  max-width: 132px;
+  width: 132px;
+  padding: 1px 4px;
+  font-size: 10px;
+  height: 18px;
+  color: var(--cl-text-muted);
+}
+
+.cl-track-row.drop-target {
+  border-color: rgba(56, 189, 248, 0.75);
+  background: rgba(56, 189, 248, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.35);
+}
+
+.cl-sample-clip-lane {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 24px;
+  z-index: 3;
+}
+
+.cl-sample-clip-lane.drop-active {
+  background: rgba(56, 189, 248, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.45);
+}
+
+.cl-sample-lane-hint {
+  position: absolute;
+  left: 8px;
+  top: 4px;
+  font-size: 9.5px;
+  color: var(--cl-text-dim);
+  opacity: 0.7;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.cl-sample-clip {
+  position: absolute;
+  top: 2px;
+  height: 20px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  overflow: hidden;
+  cursor: grab;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+}
+
+.cl-sample-clip:active {
+  cursor: grabbing;
+}
+
+.cl-sample-clip.selected {
+  outline: 1.5px solid #ffffff;
+  outline-offset: 0;
+  z-index: 5;
+}
+
+.cl-sample-clip.looping {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.06),
+    rgba(255, 255, 255, 0.06) 4px,
+    transparent 4px,
+    transparent 9px
+  );
+}
+
+.cl-sample-clip.reversed .cl-sample-clip-wave {
+  transform: scaleX(-1);
+}
+
+.cl-sample-clip-wave {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  opacity: 0.85;
+}
+
+.cl-sample-clip-name {
+  position: relative;
+  z-index: 2;
+  padding: 0 14px 0 6px;
+  font-size: 9.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  pointer-events: none;
+}
+
+.cl-clip-fade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  cursor: ew-resize;
+}
+
+.cl-clip-fade.fade-in {
+  left: 0;
+  background: linear-gradient(to right, rgba(0, 0, 0, 0.72), rgba(0, 0, 0, 0.05));
+  clip-path: polygon(0 0, 100% 0, 0 100%);
+}
+
+.cl-clip-fade.fade-out {
+  right: 0;
+  background: linear-gradient(to left, rgba(0, 0, 0, 0.72), rgba(0, 0, 0, 0.05));
+  clip-path: polygon(0 0, 100% 0, 100% 100%);
+}
+
+.cl-clip-fade-grip {
+  position: absolute;
+  top: 0;
+  width: 9px;
+  height: 7px;
+  z-index: 3;
+  opacity: 0.28;
+  background: rgba(255, 255, 255, 0.75);
+  cursor: ew-resize;
+}
+
+.cl-clip-fade-grip.in {
+  left: 0;
+  clip-path: polygon(0 0, 100% 0, 0 100%);
+}
+
+.cl-clip-fade-grip.out {
+  right: 0;
+  clip-path: polygon(0 0, 100% 0, 100% 100%);
+}
+
+.cl-sample-clip:hover .cl-clip-fade-grip {
+  opacity: 0.7;
+}
+
+.cl-clip-edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  z-index: 4;
+  cursor: ew-resize;
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.cl-clip-edge.left {
+  left: 0;
+  border-top-left-radius: 4px;
+  border-bottom-left-radius: 4px;
+}
+
+.cl-clip-edge.right {
+  right: 0;
+  border-top-right-radius: 4px;
+  border-bottom-right-radius: 4px;
+}
+
+.cl-sample-clip:hover .cl-clip-edge {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.cl-clip-badge {
+  position: absolute;
+  right: 8px;
+  bottom: 0;
+  font-size: 8px;
+  font-weight: 700;
+  color: #ffffff;
+  background: rgba(0, 0, 0, 0.55);
+  border-radius: 3px;
+  padding: 0 3px;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.cl-clip-delete {
+  position: absolute;
+  right: 2px;
+  top: 0;
+  z-index: 6;
+  width: 12px;
+  height: 12px;
+  line-height: 10px;
+  font-size: 11px;
+  border: none;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fca5a5;
+  cursor: pointer;
+  padding: 0;
+}
+
+.cl-clip-delete:hover {
+  background: #b91c1c;
+  color: #ffffff;
+}
+
+/* --- Sample clip detail editor --- */
+.cl-sample-inspector {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--cl-border);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cl-sample-inspector-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cl-sample-inspector-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px 12px;
+}
+
+.cl-sample-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 10px;
+  color: var(--cl-text-muted);
+}
+
+.cl-sample-field .cl-vol-slider {
+  width: 100%;
+}
+
+.cl-sample-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--cl-text-muted);
+  align-self: end;
+  padding-bottom: 3px;
+}
+
+.cl-sample-inspector-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 9.5px;
+  color: var(--cl-text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.cl-input {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--cl-border);
+  border-radius: 4px;
+  color: var(--cl-text);
+  padding: 3px 6px;
+  font-size: 11px;
+  outline: none;
+}
+
+.cl-input:focus {
+  border-color: rgba(56, 189, 248, 0.6);
+}
+
+.cl-input-xs {
+  padding: 1px 4px;
+  font-size: 10px;
+  width: 82px;
+}
