@@ -295,3 +295,12 @@ per-clip assets.
   memory stays bounded by the registry budget.
 - **Loop region**: the bounce renders the full arrangement (existing behavior);
   live loop-brace wraps re-seek long clips.
+- **Reserved id**: `legacy-main` is owned by the compatibility path; pack/library
+  assets must use their own stable ids.
+- **Pinned budget**: assets referenced by tracks/clips are exempt from the LRU
+  budget. If a project alone exceeds 320 MB, it stays fully loaded rather than
+  going silent; unused audition buffers are still evicted first.
+- **Two voice paths**: clips use the shared `ClipVoice` for byte-identical live
+  and bounce rendering. Chop events keep their pre-existing live/bounce
+  implementations (now both asset-aware); the self-test verifies both produce
+  the correct per-track sample, but their internal envelopes are separate code.
