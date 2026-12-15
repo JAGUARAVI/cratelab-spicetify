@@ -35,7 +35,15 @@ const InlineMeterCanvas: React.FC<{ nodeId: string; mode: string }> = ({ nodeId,
 
   useEffect(() => {
     let raf = 0;
-    const draw = () => {
+    let last = 0;
+    let waveData: Uint8Array<ArrayBuffer> | null = null;
+    let freqData: Uint8Array<ArrayBuffer> | null = null;
+    const draw = (ts: number) => {
+      if (ts - last < 33) {
+        raf = requestAnimationFrame(draw);
+        return;
+      }
+      last = ts;
       const canvas = ref.current;
       const analyser = audioEngine.getNodeAnalyser(nodeId);
       if (canvas) {
@@ -45,7 +53,10 @@ const InlineMeterCanvas: React.FC<{ nodeId: string; mode: string }> = ({ nodeId,
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           if (analyser) {
             if (mode === "wave") {
-              const data = new Uint8Array(analyser.fftSize);
+              if (!waveData || waveData.length !== analyser.fftSize) {
+                waveData = new Uint8Array(analyser.fftSize);
+              }
+              const data = waveData;
               analyser.getByteTimeDomainData(data);
               ctx.strokeStyle = "#38bdf8";
               ctx.lineWidth = 1.5;
@@ -58,7 +69,10 @@ const InlineMeterCanvas: React.FC<{ nodeId: string; mode: string }> = ({ nodeId,
               }
               ctx.stroke();
             } else {
-              const data = new Uint8Array(analyser.frequencyBinCount);
+              if (!freqData || freqData.length !== analyser.frequencyBinCount) {
+                freqData = new Uint8Array(analyser.frequencyBinCount);
+              }
+              const data = freqData;
               analyser.getByteFrequencyData(data);
               const bars = 28;
               const bw = canvas.width / bars;

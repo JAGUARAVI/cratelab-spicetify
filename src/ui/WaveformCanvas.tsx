@@ -41,8 +41,11 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
   // Draw waveform + slices + animated playhead
   useEffect(() => {
     let rafId = 0;
+    let idleTimer = 0;
+    let lastDraw = 0;
+    let disposed = false;
 
-    const render = () => {
+    const drawFrame = () => {
       const canvas = canvasRef.current;
       const container = containerRef.current;
       if (!canvas || !container) return;
@@ -188,11 +191,32 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
       }
 
       ctx.restore();
-      rafId = requestAnimationFrame(render);
     };
 
-    rafId = requestAnimationFrame(render);
-    return () => cancelAnimationFrame(rafId);
+    // Animate at ~30 fps only while audio is actually playing. When idle, poll
+    // infrequently instead of running a full-canvas redraw at 60 fps forever.
+    const tick = (ts: number) => {
+      if (disposed) return;
+      const active = audioEngine.isPreviewing() || activeSliceIds.size > 0;
+      if (active && ts - lastDraw < 32) {
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+      lastDraw = ts;
+      drawFrame();
+      if (active) {
+        rafId = requestAnimationFrame(tick);
+      } else {
+        idleTimer = window.setTimeout(() => tick(performance.now()), 250);
+      }
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(rafId);
+      window.clearTimeout(idleTimer);
+    };
   }, [buffer, slices, selectedSliceId, activeSliceIds, bpm, zoom, scrollOffset]);
 
   const xToTime = (clientX: number): number => {

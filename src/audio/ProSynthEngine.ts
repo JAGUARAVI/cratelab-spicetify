@@ -553,7 +553,13 @@ export function triggerProSynthVoice(
   const outPan = ctx.createStereoPanner();
   outPan.pan.value = 0;
 
-  filterInput.connect(filter).connect(amp).connect(outPan).connect(dest);
+  // Single per-voice output node. Disconnecting it when the voice ends removes the
+  // entire oscillator/filter/envelope subtree from the live graph, preventing
+  // thousands of dead nodes from accumulating during long playback sessions.
+  const voiceBus = ctx.createGain();
+  filterInput.connect(filter).connect(amp).connect(outPan).connect(voiceBus);
+  voiceBus.connect(dest);
+  let cleanupSrc: AudioScheduledSourceNode | null = null;
 
   // Built-in Stereo Chorus / Shimmer send (lightweight per-voice stereo width in realtime)
   if (!isOffline && p.chorusMix > 0.04) {
@@ -567,8 +573,8 @@ export function triggerProSynthVoice(
     panR.pan.value = 0.85;
     const chGain = ctx.createGain();
     chGain.gain.value = p.chorusMix * 0.38;
-    amp.connect(chL).connect(panL).connect(chGain).connect(dest);
-    amp.connect(chR).connect(panR).connect(chGain).connect(dest);
+    amp.connect(chL).connect(panL).connect(chGain).connect(voiceBus);
+    amp.connect(chR).connect(panR).connect(chGain).connect(voiceBus);
   }
 
   // LFO Modulation
@@ -613,7 +619,7 @@ export function triggerProSynthVoice(
   // --- OSCILLATOR A (+ Stereo Unison) ---
   const oscAMult = Math.pow(2, p.oscAOctave + p.oscASemi / 12);
   const rawVoices = Math.max(1, Math.min(7, Math.round(p.unisonVoices || 1)));
-  const voices = isOffline ? Math.min(3, rawVoices) : rawVoices;
+  const voices = isOffline ? Math.min(3, rawVoices) : Math.min(5, rawVoices);
   const oscAGainPerVoice = (p.oscALevel || 0) / Math.sqrt(voices);
 
   // Optional FM modulator from Osc B -> Osc A
@@ -653,6 +659,7 @@ export function triggerProSynthVoice(
       }
       osc.start(t);
       osc.stop(totalEnd);
+      if (!cleanupSrc) cleanupSrc = osc;
     }
   }
 
@@ -669,6 +676,7 @@ export function triggerProSynthVoice(
     oscB.connect(bg).connect(oscMix);
     oscB.start(t);
     oscB.stop(totalEnd);
+    if (!cleanupSrc) cleanupSrc = oscB;
   }
 
   // --- SUB OSCILLATOR (-1 Octave Pure Sine) ---
@@ -681,6 +689,7 @@ export function triggerProSynthVoice(
     sub.connect(sg).connect(oscMix);
     sub.start(t);
     sub.stop(totalEnd);
+    if (!cleanupSrc) cleanupSrc = sub;
   }
 
   // --- SHIMMER OCTAVE HARMONIC LAYER ---
@@ -695,6 +704,7 @@ export function triggerProSynthVoice(
     shim.connect(shg).connect(filter);
     shim.start(t);
     shim.stop(totalEnd);
+    if (!cleanupSrc) cleanupSrc = shim;
   }
 
   // --- AIR / VINYL NOISE LAYER ---
@@ -714,5 +724,14 @@ export function triggerProSynthVoice(
     nSrc.connect(nhp).connect(ng).connect(oscMix);
     nSrc.start(t);
     nSrc.stop(totalEnd);
+    if (!cleanupSrc) cleanupSrc = nSrc;
+  }
+
+  // Realtime only: tear the whole voice out of the graph once its longest source ends.
+  if (!isOffline && cleanupSrc) {
+    const lastSrc = cleanupSrc;
+    lastSrc.onended = () => {
+      try { voiceBus.disconnect(); } catch {}
+    };
   }
 }

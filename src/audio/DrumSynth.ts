@@ -212,6 +212,9 @@ export function triggerDrumVoice(
     const g = ctx.createGain();
     g.gain.setValueAtTime(v * 0.95, t);
     src.connect(g).connect(dest);
+    src.onended = () => {
+      try { src.disconnect(); g.disconnect(); } catch {}
+    };
     src.start(t);
     return;
   }
@@ -225,6 +228,9 @@ export function triggerDrumVoice(
     g.gain.setValueAtTime(0.9 * v, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
     osc.connect(g).connect(dest);
+    osc.onended = () => {
+      try { osc.disconnect(); g.disconnect(); } catch {}
+    };
     osc.start(t);
     osc.stop(t + 0.26);
   } else if (lane === "sub808") {
@@ -236,6 +242,9 @@ export function triggerDrumVoice(
     g.gain.setValueAtTime(0.85 * v, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.62);
     osc.connect(g).connect(dest);
+    osc.onended = () => {
+      try { osc.disconnect(); g.disconnect(); } catch {}
+    };
     osc.start(t);
     osc.stop(t + 0.65);
   } else if (lane === "snare") {
@@ -265,6 +274,16 @@ export function triggerDrumVoice(
     osc.connect(og).connect(dest);
     osc.start(t);
     osc.stop(t + 0.1);
+    // Noise tail outlives the body oscillator, so free the whole chain when it ends.
+    src.onended = () => {
+      try {
+        src.disconnect();
+        hp.disconnect();
+        ng.disconnect();
+        osc.disconnect();
+        og.disconnect();
+      } catch {}
+    };
   } else if (lane === "hatClosed" || lane === "hatOpen") {
     const dur = lane === "hatOpen" ? 0.24 : 0.045;
     const len = Math.floor(ctx.sampleRate * (dur + 0.02));
@@ -282,6 +301,9 @@ export function triggerDrumVoice(
     g.gain.setValueAtTime((lane === "hatOpen" ? 0.24 : 0.2) * v, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
     src.connect(hp).connect(g).connect(dest);
+    src.onended = () => {
+      try { src.disconnect(); hp.disconnect(); g.disconnect(); } catch {}
+    };
     src.start(t);
   } else if (lane === "perc") {
     const osc = ctx.createOscillator();
@@ -292,6 +314,9 @@ export function triggerDrumVoice(
     g.gain.setValueAtTime(0.32 * v, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
     osc.connect(g).connect(dest);
+    osc.onended = () => {
+      try { osc.disconnect(); g.disconnect(); } catch {}
+    };
     osc.start(t);
     osc.stop(t + 0.09);
   }

@@ -235,8 +235,70 @@ function routeTrackOutput(
   return g;
 }
 
-function triggerMetronomeClick(ctx: BaseAudioContext, dest: AudioNode, t: number, isDownbeat: boolean) {
-  const osc = ctx.createOscillator();
+interface LiveTrackBus {
+  input: GainNode;
+  panner: StereoPannerNode;
+  width: number;
+  target: AudioNode;
+  extras: AudioNode[];
+}
+
+/**
+ * Persistent per-track live bus. Reusing one gain/panner/width network per track
+ * (instead of building a fresh chain for every drum/synth hit) keeps the Web Audio
+ * graph small during long sessions, which prevents the CPU creep and dropouts that
+ * happen when tens of thousands of orphaned nodes pile up.
+ */
+function createLiveTrackBus(
+  ctx: AudioContext,
+  target: AudioNode,
+  volume: number,
+  pan: number,
+  width: number
+): LiveTrackBus {
+  const input = ctx.createGain();
+  input.gain.value = Math.max(0, Math.min(1.5, volume));
+  const panner = ctx.createStereoPanner();
+  panner.pan.value = Math.max(-1, Math.min(1, pan));
+  input.connect(panner);
+
+  const w = Math.max(0, Math.min(2, width));
+  const extras: AudioNode[] = [];
+  if (Math.abs(w - 1) < 0.03) {
+    panner.connect(target);
+  } else {
+    const splitter = ctx.createChannelSplitter(2);
+    const merger = ctx.createChannelMerger(2);
+    const sameGain = (1 + w) * 0.5;
+    const crossGain = (1 - w) * 0.5;
+    const lToL = ctx.createGain();
+    lToL.gain.value = sameGain;
+    const rToL = ctx.createGain();
+    rToL.gain.value = crossGain;
+    const lToR = ctx.createGain();
+    lToR.gain.value = crossGain;
+    const rToR = ctx.createGain();
+    rToR.gain.value = sameGain;
+    panner.connect(splitter);
+    splitter.connect(lToL, 0).connect(merger, 0, 0);
+    splitter.connect(rToL, 1).connect(merger, 0, 0);
+    splitter.connect(lToR, 0).connect(merger, 0, 1);
+    splitter.connect(rToR, 1).connect(merger, 0, 1);
+    merger.connect(target);
+    extras.push(splitter, merger, lToL, rToL, lToR, rToR);
+  }
+  return { input, panner, width: w, target, extras };
+}
+
+function disposeLiveTrackBus(bus: LiveTrackBus) {
+  try {
+    bus.input.disconnect();
+    bus.panner.disconnect();
+    for (const n of bus.extras) n.disconnect();
+  } catch {}
+}
+
+function triggerMetronomeClick(ctx: BaseAudioContext, dest: AudioNode, t: number, isDownbeat: boolean) {  const osc = ctx.createOscillator();
   const g = ctx.createGain();
   osc.type = "triangle";
   osc.frequency.setValueAtTime(isDownbeat ? 1320 : 880, t);
@@ -267,6 +329,40 @@ export class DawTransport {
   private timerId: number | null = null;
   private getState: () => ArrangementState;
   private onBeatUpdate?: (beat: number, step16: number) => void;
+  private liveBuses = new Map<string, LiveTrackBus>();
+
+  private getLiveTrackBus(
+    ctx: AudioContext,
+    track: ArrangementState["tracks"][number],
+    target: AudioNode,
+    volume: number,
+    pan: number
+  ): AudioNode {
+    const width = Math.max(0, Math.min(2, track.stereoWidth ?? 1));
+    const key = `${track.id}:${target === audioEngine.getFxInput() ? "fx" : "dry"}`;
+    let bus = this.liveBuses.get(key);
+    if (!bus || bus.target !== target || Math.abs(bus.width - width) > 0.03) {
+      if (bus) disposeLiveTrackBus(bus);
+      bus = createLiveTrackBus(ctx, target, volume, pan, width);
+      this.liveBuses.set(key, bus);
+    }
+    bus.input.gain.setTargetAtTime(
+      Math.max(0, Math.min(1.5, volume)),
+      ctx.currentTime,
+      0.012
+    );
+    bus.panner.pan.setTargetAtTime(
+      Math.max(-1, Math.min(1, pan)),
+      ctx.currentTime,
+      0.012
+    );
+    return bus.input;
+  }
+
+  private disposeLiveBuses() {
+    for (const b of this.liveBuses.values()) disposeLiveTrackBus(b);
+    this.liveBuses.clear();
+  }
 
   constructor(
     getState: () => ArrangementState,
@@ -349,6 +445,7 @@ export class DawTransport {
       window.clearInterval(this.timerId);
       this.timerId = null;
     }
+    this.disposeLiveBuses();
   }
 
   stop() {
@@ -462,7 +559,7 @@ export class DawTransport {
           }
           if (!hasHit) continue;
           const mod = getModulatedParams(track, songBeat, st.controllers);
-          const trackBus = routeTrackOutput(ctx, bus, mod.volume, mod.pan, track.stereoWidth ?? 1);
+          const trackBus = this.getLiveTrackBus(ctx, track, bus, mod.volume, mod.pan);
           for (const lane of DRUM_LANES) {
             const arr = track.drumGrid[lane.id];
             if (!arr || arr.length === 0 || mutedSet.has(lane.id)) continue;
@@ -476,7 +573,7 @@ export class DawTransport {
           const hits = track.synthSteps.filter((n) => n.step === patStep);
           if (hits.length === 0) continue;
           const mod = getModulatedParams(track, songBeat, st.controllers);
-          const trackBus = routeTrackOutput(ctx, bus, mod.volume, mod.pan, track.stereoWidth ?? 1);
+          const trackBus = this.getLiveTrackBus(ctx, track, bus, mod.volume, mod.pan);
           const voice = track.synthVoice || "moog808";
           const modPatch =
             mod.filterCutoffMult !== 1 && track.synthPatch

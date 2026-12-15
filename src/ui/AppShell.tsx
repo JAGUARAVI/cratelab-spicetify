@@ -199,6 +199,9 @@ export const AppShell: React.FC = () => {
   const agentClientRef = useRef<AgentBridgeClient | null>(null);
   const seqTimersRef = useRef<number[]>([]);
   const dawTransportRef = useRef<DawTransport | null>(null);
+  const lastDawUiRef = useRef(0);
+  const activeSlicesTimerRef = useRef<number | null>(null);
+  const pendingActiveSlicesRef = useRef<Set<string>>(new Set());
 
   const flashStatus = useCallback((msg: string) => {
     setStatusMsg(msg);
@@ -206,7 +209,16 @@ export const AppShell: React.FC = () => {
 
   // Compile initial FX graph & wire active voice listener
   useEffect(() => {
-    audioEngine.onActiveSlicesChange = (set) => setActiveSliceIds(new Set(set));
+    // Throttle active-slice highlight updates: triggering a chop should not re-render
+    // the whole DAW on every voice start/stop.
+    audioEngine.onActiveSlicesChange = (set) => {
+      pendingActiveSlicesRef.current = set;
+      if (activeSlicesTimerRef.current !== null) return;
+      activeSlicesTimerRef.current = window.setTimeout(() => {
+        activeSlicesTimerRef.current = null;
+        setActiveSliceIds(new Set(pendingActiveSlicesRef.current));
+      }, 60);
+    };
     audioEngine.compileGraph(fxGraph, track.bpm);
 
     // Check local capture bridge health & preload real WAV drum kit
@@ -467,6 +479,12 @@ export const AppShell: React.FC = () => {
     const transport = new DawTransport(
       () => dawRef.current,
       (beat, step16) => {
+        // Audio scheduling runs at 20 ms, but the UI only needs ~30 fps. Updating
+        // React state at 50 Hz re-renders the entire 2,700-line studio shell and
+        // was a major source of heat / CPU load during playback.
+        const now = performance.now();
+        if (now - lastDawUiRef.current < 33) return;
+        lastDawUiRef.current = now;
         setDawBeat(beat);
         setDawStep16(step16);
       }
@@ -1179,6 +1197,13 @@ export const AppShell: React.FC = () => {
     drumVol,
     isCapturingSpotify,
     isRecordingJam,
+    dawTracks,
+    dawBars,
+    swing,
+    loopRegion,
+    fxBuses,
+    controllers,
+    playbackSpeed,
   });
   latestRef.current = {
     track,
@@ -1193,6 +1218,13 @@ export const AppShell: React.FC = () => {
     drumVol,
     isCapturingSpotify,
     isRecordingJam,
+    dawTracks,
+    dawBars,
+    swing,
+    loopRegion,
+    fxBuses,
+    controllers,
+    playbackSpeed,
   };
 
   const buildStateSnapshot = useCallback(() => {
@@ -1232,6 +1264,38 @@ export const AppShell: React.FC = () => {
         chokeGroup: sl.chokeGroup,
       })),
       fxGraph: s.fxGraph,
+      daw: {
+        bars: s.dawBars,
+        swing: s.swing,
+        playbackSpeed: s.playbackSpeed,
+        loopRegion: s.loopRegion,
+        tracks: s.dawTracks.map((t) => ({
+          id: t.id,
+          type: t.type,
+          name: t.name,
+          volume: t.volume,
+          pan: t.pan,
+          muted: t.muted,
+          solo: t.solo,
+          sendToFx: t.sendToFx,
+          stereoWidth: t.stereoWidth,
+          fxBusId: t.fxBusId,
+          synthVoice: t.synthVoice,
+          mutedBars: t.mutedBars || [],
+          mutedDrums: t.mutedDrums || [],
+          drumGrid: t.drumGrid,
+          synthSteps: t.synthSteps,
+          events: t.events,
+        })),
+        fxBuses: s.fxBuses.map((b) => ({
+          id: b.id,
+          name: b.name,
+          volume: b.volume,
+          muted: b.muted,
+          nodeCount: b.graph.nodes.length,
+        })),
+        controllers: s.controllers,
+      },
     };
   }, []);
 
@@ -1242,7 +1306,7 @@ export const AppShell: React.FC = () => {
       agentClientRef.current?.pushState(buildStateSnapshot());
     }, 150);
     return () => window.clearTimeout(t);
-  }, [agentConnected, track, buffer, slices, fxGraph, activeTab, playMode, layout, drumPattern, drumVol, buildStateSnapshot]);
+  }, [agentConnected, track, buffer, slices, fxGraph, activeTab, playMode, layout, drumPattern, drumVol, dawTracks, dawBars, swing, loopRegion, fxBuses, controllers, playbackSpeed, buildStateSnapshot]);
 
   // Connect SSE AgentBridgeClient
   useEffect(() => {

@@ -176,6 +176,20 @@ export class AudioEngine {
     const velocity = Math.max(0.1, Math.min(1, options?.velocity ?? 1));
     const voiceKey = options?.voiceKey || `${slice.id}:${chromatic}`;
 
+    // Hard polyphony cap: under heavy live playing, drop the oldest voice instead
+    // of letting the voice map grow without bound.
+    if (this.activeVoices.size >= 64) {
+      let oldestKey: string | null = null;
+      let oldestAt = Infinity;
+      for (const [k, v] of this.activeVoices.entries()) {
+        if (v.startedAt < oldestAt) {
+          oldestAt = v.startedAt;
+          oldestKey = k;
+        }
+      }
+      if (oldestKey) this.stopVoiceInternal(oldestKey, 0.005);
+    }
+
     // Choke group handling: smoothly cut any playing voices in the same group
     if (slice.chokeGroup > 0) {
       for (const [k, v] of this.activeVoices.entries()) {
