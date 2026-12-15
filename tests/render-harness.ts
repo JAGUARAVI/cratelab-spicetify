@@ -269,6 +269,7 @@ async function main() {
   await testNormalize(source);
   await testEmptyAndMutedBus(source);
   await testWavAndMeters(source);
+  await testEightTrackSession(source);
 
   await fetch("/result", {
     method: "POST",
@@ -522,6 +523,135 @@ async function testEmptyAndMutedBus(source: AudioBuffer) {
       "empty tracks and muted FX buses render safely",
       ok,
       `emptyLufs=${emptyStem.report.integratedLufs} unmutedRms=${unmutedRms.toFixed(4)} mutedRms=${mutedRms.toFixed(4)}`
+    );
+  });
+}
+
+async function testEightTrackSession(source: AudioBuffer) {
+  await run("8-track session exports master + non-silent stems with matching report", async () => {
+    const tracks = [
+      baseTrack({ id: "drums", type: "drums", drumGrid: kickGrid(), volume: 0.7 }),
+      baseTrack({
+        id: "bass",
+        type: "synth",
+        synthVoice: "moog808",
+        volume: 0.55,
+        synthSteps: [
+          { step: 0, midi: 41, velocity: 0.85, lengthSteps: 4 },
+          { step: 8, midi: 44, velocity: 0.8, lengthSteps: 4 },
+        ],
+      }),
+      baseTrack({
+        id: "pad",
+        type: "synth",
+        synthVoice: "junoPad",
+        volume: 0.35,
+        pan: -0.3,
+        synthSteps: [{ step: 0, midi: 53, velocity: 0.6, lengthSteps: 16 }],
+      }),
+      baseTrack({
+        id: "keys",
+        type: "synth",
+        synthVoice: "rhodes",
+        volume: 0.4,
+        pan: 0.25,
+        synthSteps: [
+          { step: 0, midi: 60, velocity: 0.6, lengthSteps: 6 },
+          { step: 8, midi: 63, velocity: 0.6, lengthSteps: 6 },
+        ],
+      }),
+      baseTrack({
+        id: "lead",
+        type: "synth",
+        synthVoice: "travisLead",
+        volume: 0.3,
+        synthSteps: [{ step: 4, midi: 72, velocity: 0.6, lengthSteps: 4 }],
+      }),
+      baseTrack({
+        id: "bell",
+        type: "synth",
+        synthVoice: "crystalBell",
+        volume: 0.28,
+        pan: 0.4,
+        synthSteps: [{ step: 12, midi: 77, velocity: 0.5, lengthSteps: 3 }],
+      }),
+      baseTrack({
+        id: "perc",
+        type: "drums",
+        volume: 0.35,
+        drumGrid: (() => {
+          const g = emptyGrid();
+          g.hatClosed[2] = true;
+          g.hatClosed[6] = true;
+          g.hatClosed[10] = true;
+          g.hatClosed[14] = true;
+          g.perc[7] = true;
+          return g;
+        })(),
+      }),
+      baseTrack({
+        id: "chops",
+        type: "sampler",
+        volume: 0.4,
+        events: [{ id: "c1", sliceIndex: 0, beatStart: 2, durationBeats: 2, chromaticOffset: 0, velocity: 0.7 }],
+      }),
+    ];
+    const mix = ensureMixState(undefined, tracks);
+    // Use strips + a send so the full chain is part of the session render.
+    mix.strips.pad.eq.high = 3;
+    mix.strips.bass.comp.enabled = true;
+    mix.strips.bass.comp.threshold = 0;
+    mix.strips.bass.comp.ratio = 1;
+    mix.strips.bass.comp.mix = 1;
+    mix.strips.bass.comp.sidechainTrackId = "drums";
+    mix.strips.bass.comp.sidechainDepth = 0.5;
+    mix.strips.keys.sends.reverb = 0.25;
+    mix.strips.pad.sends.delay = 0.15;
+    const st = arrangement(tracks, mix, 4);
+    st.slices = [slice("chop", 0, 0, 1.5)];
+
+    const master = await renderMasterMix(source, { nodes: [], connections: [] } as any, st, {
+      format: "wav16",
+      normalize: "off",
+    });
+    // Decode the encoded 16-bit WAV and re-measure: the reported LUFS/TP must
+    // match what actually landed in the file.
+    const decoded = await new OfflineAudioContext(2, 1, source.sampleRate).decodeAudioData(
+      await master.blob.arrayBuffer()
+    );
+    const decodedReport = measureLoudness(decoded);
+
+    const stems = [];
+    for (const t of tracks) {
+      const stem = await renderArrangementAudio(
+        source,
+        { nodes: [], connections: [] } as any,
+        st,
+        { trackIds: [t.id], ignoreMuteSolo: true, applyMaster: false }
+      );
+      stems.push({ id: t.id, report: stem.report });
+    }
+    const allStemsAudible = stems.every(
+      (s) => Number.isFinite(s.report.integratedLufs) && s.report.integratedLufs > -70
+    );
+    const lufsMatch = Math.abs(master.report.integratedLufs - decodedReport.integratedLufs) < 0.25;
+    const tpMatch = Math.abs(master.report.truePeakDb - decodedReport.truePeakDb) < 0.4;
+    const ok =
+      tracks.length === 8 &&
+      allStemsAudible &&
+      lufsMatch &&
+      tpMatch &&
+      master.durationSec > 8 &&
+      master.blob.size > 100000;
+    record(
+      "8-track session exports master + non-silent stems with matching report",
+      ok,
+      `stems=${stems.length} lufs=${master.report.integratedLufs} decoded=${decodedReport.integratedLufs} delta=${(
+        master.report.integratedLufs - decodedReport.integratedLufs
+      ).toFixed(3)} tp=${master.report.truePeakDb}/${decodedReport.truePeakDb} quiet=${stems
+        .filter((s) => !Number.isFinite(s.report.integratedLufs) || s.report.integratedLufs <= -70)
+        .map((s) => s.id)
+        .join(",") || "none"}`
     );
   });
 }
