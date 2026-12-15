@@ -1167,12 +1167,23 @@ export const AppShell: React.FC = () => {
     const isInsideLibrary = (target: EventTarget | null) =>
       Boolean((target as HTMLElement | null)?.closest?.(".cl-lib"));
 
+    // Keys the Library rows handle themselves (preview / favorite / load).
+    const isLibraryOwnedKey = (e: KeyboardEvent) =>
+      e.key === "Enter" || e.key === " " || e.code === "Space" || e.key.toLowerCase() === "f";
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTypingInInput(e.target)) return;
       if (isInsideLibrary(e.target)) {
-        // The Library owns Space/F/Enter for its focused rows; don't let the
-        // capture-phase DAW handler hijack them or trigger slice pads.
-        if (e.key === "Escape") libraryClient.stopPreview();
+        // The Library owns Space/F/Enter for its focused rows; never let the
+        // capture-phase DAW handler hijack them or trigger slice pads. Other
+        // keys still block Spotify's global shortcuts.
+        if (e.key === "Escape") {
+          libraryClient.stopPreview();
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          return;
+        }
+        if (isLibraryOwnedKey(e)) return;
         if (shouldBlockSpotifyKey(e)) {
           e.preventDefault();
           e.stopImmediatePropagation();
@@ -1292,7 +1303,7 @@ export const AppShell: React.FC = () => {
     const onKeyPress = (e: KeyboardEvent) => {
       if (isTypingInInput(e.target)) return;
       if (isInsideLibrary(e.target)) {
-        if (shouldBlockSpotifyKey(e)) {
+        if (!isLibraryOwnedKey(e) && shouldBlockSpotifyKey(e)) {
           e.preventDefault();
           e.stopImmediatePropagation();
         }
@@ -1307,7 +1318,7 @@ export const AppShell: React.FC = () => {
     const onKeyUp = (e: KeyboardEvent) => {
       if (isTypingInInput(e.target)) return;
       if (isInsideLibrary(e.target)) {
-        if (shouldBlockSpotifyKey(e)) {
+        if (!isLibraryOwnedKey(e) && shouldBlockSpotifyKey(e)) {
           e.preventDefault();
           e.stopImmediatePropagation();
         }

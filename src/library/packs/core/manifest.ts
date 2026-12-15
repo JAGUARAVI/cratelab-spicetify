@@ -201,7 +201,7 @@ export const CORE_PACKS: SamplePack[] = (Object.keys(PACK_META) as CorePackKind[
     license: "original",
     tags: meta.tags,
     builtin: true,
-    createdAt: 1765843200000, // 2026-12-16: stable build timestamp for sorting
+    createdAt: 1797379200000, // 2026-12-16: stable build timestamp for sorting
     audio: audioForPack(kind),
     assets,
   };

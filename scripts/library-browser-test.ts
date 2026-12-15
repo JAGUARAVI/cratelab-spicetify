@@ -222,6 +222,39 @@ async function main() {
     );
   });
 
+  await test("imports a manifest with companion audio from a folder drop", async () => {
+    const dataUrl = sampleDataUrl();
+    const audioBlob = await (await fetch(dataUrl)).blob();
+    const manifest = {
+      schemaVersion: 1,
+      id: "user.companion-test",
+      name: "Companion Pack",
+      version: "1.0.0",
+      license: "user-import",
+      assets: [
+        {
+          id: "user.companion-test.kick",
+          name: "Companion Kick",
+          type: "kick",
+          file: "kick.wav",
+          tags: ["kick"],
+          license: "user-import",
+        },
+      ],
+    };
+    const jsonFile = new File([JSON.stringify(manifest)], "pack.json", {
+      type: "application/json",
+    });
+    const audioFile = new File([audioBlob], "kick.wav", { type: "audio/wav" });
+    const result = await libraryClient.importFilesOrFolder([jsonFile, audioFile]);
+    assertEqual(result.added, 1, "companion asset imported");
+    assert(
+      libraryClient.getAsset("user.companion-test.kick"),
+      "companion asset registered"
+    );
+    await libraryClient.deletePack(result.pack.id);
+  });
+
   await test("a fresh client rehydrates imports and pack-name search", async () => {
     const dataUrl = sampleDataUrl();
     const manifest = JSON.stringify({

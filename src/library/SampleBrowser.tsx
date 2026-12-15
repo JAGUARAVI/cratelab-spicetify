@@ -10,11 +10,7 @@ import {
   SampleAsset,
   SamplePack,
 } from "./types";
-import {
-  categoryLabel,
-  licenseLabel,
-  typeLabel,
-} from "./manifest";
+import { licenseLabel, typeLabel } from "./manifest";
 
 export interface SampleBrowserProps {
   /** Called after a decoded one-shot/loop is loaded into the sampler. */
@@ -852,6 +848,7 @@ export const SampleBrowser: React.FC<SampleBrowserProps> = ({
             </select>
 
             <div className="cl-lib-bpm">
+              <span className="cl-lib-bpm-label">BPM</span>
               <input
                 type="number"
                 min={20}

@@ -32,7 +32,6 @@ import { computeWaveformPeaks, isValidPeaks, resamplePeaks } from "./peaks";
 import { CORE_PACKS } from "./packs/core/manifest";
 import {
   AssetCategory,
-  AssetLicense,
   AssetType,
   DRUM_LANE_IDS,
   ImportResult,
@@ -1005,7 +1004,8 @@ export class LibraryClient {
                 return res.arrayBuffer();
               })();
           decoded = await ctx.decodeAudioData(raw.slice(0));
-          blob = new Blob([raw], { type: "audio/wav" });
+          const mimeMatch = dataUrl?.match(/^data:([^;,]+)/i);
+          blob = new Blob([raw], { type: mimeMatch?.[1] || "audio/wav" });
           warnings.push(`Asset "${asset.name}" has no companion file; using embedded audio.`);
         } else {
           throw new Error("no audio file or data URL found");
@@ -1222,6 +1222,13 @@ export class LibraryClient {
           this.peaksCache.delete(asset.id);
           this.favorites.delete(asset.id);
           this.userAssetRecords.delete(asset.id);
+          const url = this.objectUrls.get(asset.id);
+          if (url) {
+            try {
+              URL.revokeObjectURL(url);
+            } catch {}
+            this.objectUrls.delete(asset.id);
+          }
         }
       }
     }
@@ -1258,7 +1265,9 @@ export class LibraryClient {
     const a = document.createElement("a");
     a.href = url;
     const safe = asset.name.replace(/[^a-z0-9]+/gi, "_");
-    a.download = `${safe}.wav`;
+    const storedName = this.userAssetRecords.get(id)?.fileName || "";
+    const extMatch = storedName.match(/\.[a-z0-9]+$/i);
+    a.download = `${safe}${extMatch ? extMatch[0] : ".wav"}`;
     document.body.appendChild(a);
     a.click();
     a.remove();
