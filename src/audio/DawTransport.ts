@@ -10,6 +10,7 @@ import {
 } from "../types";
 import { audioEngine } from "./AudioEngine";
 import { DRUM_LANES, getDrumPresetGrid, triggerDrumVoice, triggerSynthVoice } from "./DrumSynth";
+import { resetSynthGlideState } from "./ProSynthEngine";
 import { NodeGraphEngine } from "./NodeGraphEngine";
 import { encodeWav } from "./WavExporter";
 
@@ -198,7 +199,7 @@ function routeTrackOutput(
   volume: number,
   pan: number,
   stereoWidth = 1.0
-): AudioNode {
+): { node: GainNode; panner: StereoPannerNode } {
   const g = ctx.createGain();
   g.gain.value = Math.max(0, Math.min(1.5, volume));
   const p = ctx.createStereoPanner();
@@ -207,7 +208,7 @@ function routeTrackOutput(
   // True Mid-Side Stereo Width control (0 = Mono, 1 = Natural, 2 = Ultra-Wide)
   if (Math.abs(stereoWidth - 1) < 0.03) {
     g.connect(p).connect(target);
-    return g;
+    return { node: g, panner: p };
   }
 
   const w = Math.max(0, Math.min(2, stereoWidth));
@@ -233,7 +234,7 @@ function routeTrackOutput(
   splitter.connect(lToR, 0).connect(merger, 0, 1);
   splitter.connect(rToR, 1).connect(merger, 0, 1);
   merger.connect(target);
-  return g;
+  return { node: g, panner: p };
 }
 
 interface LiveTrackBus {
@@ -299,13 +300,20 @@ function disposeLiveTrackBus(bus: LiveTrackBus) {
   } catch {}
 }
 
-function triggerMetronomeClick(ctx: BaseAudioContext, dest: AudioNode, t: number, isDownbeat: boolean) {  const osc = ctx.createOscillator();
+function triggerMetronomeClick(ctx: BaseAudioContext, dest: AudioNode, t: number, isDownbeat: boolean) {
+  const osc = ctx.createOscillator();
   const g = ctx.createGain();
   osc.type = "triangle";
   osc.frequency.setValueAtTime(isDownbeat ? 1320 : 880, t);
   g.gain.setValueAtTime(isDownbeat ? 0.18 : 0.1, t);
   g.gain.exponentialRampToValueAtTime(0.0001, t + 0.032);
   osc.connect(g).connect(dest);
+  osc.onended = () => {
+    try {
+      osc.disconnect();
+      g.disconnect();
+    } catch {}
+  };
   osc.start(t);
   osc.stop(t + 0.038);
 }
@@ -338,7 +346,8 @@ export class DawTransport {
     target: AudioNode,
     volume: number,
     pan: number,
-    busKey: string
+    busKey: string,
+    when?: number
   ): AudioNode {
     const width = Math.max(0, Math.min(2, track.stereoWidth ?? 1));
     const key = `${track.id}:${busKey}`;
@@ -348,14 +357,17 @@ export class DawTransport {
       bus = createLiveTrackBus(ctx, target, volume, pan, width);
       this.liveBuses.set(key, bus);
     }
+    // Schedule the level/pan at the hit time so lookahead-scheduled steps are
+    // modulated where they actually sound (offline bounce automates the same way).
+    const at = Math.max(ctx.currentTime, when ?? ctx.currentTime);
     bus.input.gain.setTargetAtTime(
       Math.max(0, Math.min(1.5, volume)),
-      ctx.currentTime,
+      at,
       0.012
     );
     bus.panner.pan.setTargetAtTime(
       Math.max(-1, Math.min(1, pan)),
-      ctx.currentTime,
+      at,
       0.012
     );
     return bus.input;
@@ -512,33 +524,59 @@ export class DawTransport {
     const segStartBeat = this.mapElapsedToSongBeat(winStart, st);
     const segEndBeat = this.mapElapsedToSongBeat(winEnd, st);
     const wrapped = segEndBeat < segStartBeat;
+    const winLenBeats = winEnd - winStart;
+    const { loopStart, loopEnd } = this.getLoopBounds(st);
 
     for (const track of activeTracks) {
       if (track.type !== "sampler" || !track.events || track.events.length === 0) continue;
-      const samplerBus = resolveBus(track);
+      const samplerRouting = resolveBus(track);
       const mutedBars = new Set(track.mutedBars || []);
-      for (const ev of track.events) {
+      // Chronological order keeps choke groups (and overlapping hits) in musical
+      // order even if the event list was edited out of order.
+      const orderedEvents = [...track.events].sort((a, b) => a.beatStart - b.beatStart);
+      for (const ev of orderedEvents) {
         const b = ev.beatStart;
         const barIdx = Math.floor(b / 4);
         if (mutedBars.has(barIdx)) continue;
-        const hit = wrapped
-          ? b > segStartBeat || b <= segEndBeat
-          : b > segStartBeat && b <= segEndBeat;
-        if (!hit) continue;
+        // Elapsed-beat distance from the window start to this event. Keeps hits
+        // sample-accurate (instead of firing at tick time) and accounts for the
+        // loop wrap inside the window.
+        let delta: number;
+        if (!wrapped) {
+          delta = b - segStartBeat;
+        } else if (b > segStartBeat) {
+          delta = b - segStartBeat;
+        } else {
+          delta = loopEnd - segStartBeat + (b - loopStart);
+        }
+        if (!(delta > 0 && delta <= winLenBeats)) continue;
 
         const slice = st.slices[ev.sliceIndex];
         if (slice) {
+          const when = this.startCtxTime + (winStart + delta) * secPerBeat;
+          const mod = getModulatedParams(track, b, st.controllers);
+          const trackBus = this.getLiveTrackBus(
+            ctx,
+            track,
+            samplerRouting.node,
+            mod.volume,
+            mod.pan,
+            samplerRouting.key,
+            when
+          );
           audioEngine.triggerSlice(
             {
               ...slice,
-              gain: slice.gain * track.volume,
-              pan: Math.max(-1, Math.min(1, slice.pan + track.pan)),
+              pan: Math.max(-1, Math.min(1, slice.pan)),
             },
             {
               chromaticOffset: ev.chromaticOffset,
               velocity: ev.velocity,
               voiceKey: `seq:${track.id}:${ev.id}`,
-              dest: samplerBus.node,
+              dest: trackBus,
+              when,
+              // Clip length, exactly like the offline bounce's playSec cap.
+              gateSec: ev.durationBeats > 0 ? ev.durationBeats * secPerBeat : undefined,
             }
           );
         }
@@ -580,7 +618,7 @@ export class DawTransport {
           }
           if (!hasHit) continue;
           const mod = getModulatedParams(track, songBeat, st.controllers);
-          const trackBus = this.getLiveTrackBus(ctx, track, bus, mod.volume, mod.pan, trackRouting.key);
+          const trackBus = this.getLiveTrackBus(ctx, track, bus, mod.volume, mod.pan, trackRouting.key, stepTime);
           for (const lane of DRUM_LANES) {
             const arr = track.drumGrid[lane.id];
             if (!arr || arr.length === 0 || mutedSet.has(lane.id)) continue;
@@ -594,7 +632,7 @@ export class DawTransport {
           const hits = track.synthSteps.filter((n) => n.step === patStep);
           if (hits.length === 0) continue;
           const mod = getModulatedParams(track, songBeat, st.controllers);
-          const trackBus = this.getLiveTrackBus(ctx, track, bus, mod.volume, mod.pan, trackRouting.key);
+          const trackBus = this.getLiveTrackBus(ctx, track, bus, mod.volume, mod.pan, trackRouting.key, stepTime);
           const voice = track.synthVoice || "moog808";
           const modPatch =
             mod.filterCutoffMult !== 1 && track.synthPatch
@@ -638,6 +676,11 @@ export async function bounceArrangementToWav(
   const swing = Math.max(0, Math.min(0.65, state.swing || 0));
 
   const offline = new OfflineAudioContext(2, Math.ceil((loopDuration + tailSec) * sr), sr);
+
+  // Portamento state is module-level (shared with live playback). Reset it so a
+  // bounce is deterministic instead of gliding the first note from the previous
+  // bounce's last pitch.
+  resetSynthGlideState();
 
   // Transparent Master Brickwall Limiter to prevent digital clipping on hot multi-track sums
   const masterLimiter = offline.createDynamicsCompressor();
@@ -687,26 +730,41 @@ export async function bounceArrangementToWav(
           ? defaultFxBusId
           : "dry";
     const selectedBusEngine = busId !== "dry" ? busEngines.get(busId) : undefined;
+    // A muted FX bus is inaudible live (its return gain is 0). Because muted buses
+    // are not compiled here, the fallback below would otherwise send this track
+    // into the always-on main FX graph and make it audible in the bounce only.
+    if (busId !== "dry" && !selectedBusEngine) {
+      const busDef = (state.fxBuses || []).find((b) => b.id === busId);
+      if (busDef && busDef.muted) continue;
+    }
     const targetBus = selectedBusEngine
       ? selectedBusEngine.input
       : track.sendToFx
         ? fxEngine.input
         : masterHighpass;
-    const trackGain = routeTrackOutput(offline, targetBus, track.volume, track.pan, track.stereoWidth ?? 1);
+    const routed = routeTrackOutput(offline, targetBus, track.volume, track.pan, track.stereoWidth ?? 1);
+    const trackGain = routed.node;
 
     // Automate per-track ModControllers across the song duration for offline bounce
-    const trackCtrls = (state.controllers || []).filter((c) => c.enabled && c.targetTrackId === track.id && c.targetParam === "volume");
-    if (trackCtrls.length > 0 && trackGain instanceof GainNode) {
+    // (volume AND pan, matching what the live bus does on every scheduled step).
+    const trackCtrls = (state.controllers || []).filter((c) => c.enabled && c.targetTrackId === track.id);
+    if (trackCtrls.length > 0) {
       const total16 = totalBeats * 4;
       for (let s = 0; s <= total16; s++) {
         const beat = s * 0.25;
+        const t = beat * secPerBeat;
         const mod = getModulatedParams(track, beat, trackCtrls);
-        trackGain.gain.setValueAtTime(Math.max(0.0001, mod.volume), beat * secPerBeat);
+        trackGain.gain.setValueAtTime(Math.max(0.0001, mod.volume), t);
+        if (trackCtrls.some((c) => c.targetParam === "pan")) {
+          routed.panner.pan.setValueAtTime(Math.max(-1, Math.min(1, mod.pan)), t);
+        }
       }
     }
 
     if (track.type === "sampler" && sourceBuffer && track.events) {
-      for (const ev of track.events) {
+      const sortedEvents = [...track.events].sort((a, b) => a.beatStart - b.beatStart);
+      for (let evIdx = 0; evIdx < sortedEvents.length; evIdx++) {
+        const ev = sortedEvents[evIdx];
         const barIdx = Math.floor(ev.beatStart / 4);
         if (mutedBars.has(barIdx)) continue;
         const slice = state.slices[ev.sliceIndex];
@@ -736,23 +794,55 @@ export async function bounceArrangementToWav(
           ) * (state.playbackSpeed || 1.0);
         srcNode.playbackRate.value = rate;
 
+        // Choke emulation: live playback cuts a voice at the next hit in the same
+        // choke group (scoped per track bus), so cap this gate at that next hit.
+        let cutTime = Infinity;
+        if (slice.chokeGroup > 0) {
+          for (let j = evIdx + 1; j < sortedEvents.length; j++) {
+            const nextEv = sortedEvents[j];
+            // Muted-bar hits never sound, so they must not choke either.
+            if (mutedBars.has(Math.floor(nextEv.beatStart / 4))) continue;
+            const nextSlice = state.slices[nextEv.sliceIndex];
+            if (!nextSlice || nextSlice.chokeGroup !== slice.chokeGroup) continue;
+            cutTime = nextEv.beatStart * secPerBeat;
+            break;
+          }
+        }
+
         const env = offline.createGain();
         const peak = slice.gain * ev.velocity;
-        const playSec = Math.min(
-          (slice.end - slice.start) / rate,
-          ev.durationBeats ? ev.durationBeats * secPerBeat : (slice.end - slice.start) / rate
-        );
+        const intrinsicSec = Math.max(0.02, (slice.end - slice.start) / rate);
+        const gateSec = ev.durationBeats > 0 ? ev.durationBeats * secPerBeat : Infinity;
+        if (slice.triggerMode === "loop") srcNode.loop = true;
+        // A loop-mode slice sustains for its clip length; a one-shot is capped by
+        // the slice body (same rule as the live triggerSlice gate).
+        const naturalSec =
+          slice.triggerMode === "loop"
+            ? Number.isFinite(gateSec)
+              ? Math.max(intrinsicSec, gateSec)
+              : intrinsicSec
+            : Math.min(intrinsicSec, gateSec);
+        const cutLen = cutTime - startTime;
+        const choked = cutLen > 0 && cutLen < naturalSec;
+        const playSec = Math.max(0.02, Math.min(naturalSec, choked ? cutLen : naturalSec));
+        const preFade = choked ? 0.008 : 0.015;
+        const endFade = choked ? 0.008 : Math.min(0.12, slice.release);
         const atk = Math.max(0.002, slice.attack);
+        const fadeStart = startTime + Math.max(atk, playSec - preFade);
         env.gain.setValueAtTime(0.0001, startTime);
         env.gain.linearRampToValueAtTime(peak, startTime + atk);
-        env.gain.setValueAtTime(peak * slice.sustain, startTime + Math.max(atk, playSec - 0.015));
-        env.gain.linearRampToValueAtTime(0.0001, startTime + playSec + Math.min(0.12, slice.release));
+        env.gain.setValueAtTime(peak * slice.sustain, fadeStart);
+        env.gain.linearRampToValueAtTime(
+          0.0001,
+          Math.max(fadeStart, startTime + playSec + endFade)
+        );
 
         const slicePan = offline.createStereoPanner();
         slicePan.pan.value = slice.pan;
 
         srcNode.connect(env).connect(slicePan).connect(trackGain);
         srcNode.start(startTime);
+        srcNode.stop(startTime + playSec + endFade + 0.02);
       }
     } else if (track.type === "drums" && track.drumGrid) {
       const mutedSet = new Set(track.mutedDrums || []);
@@ -780,6 +870,18 @@ export async function bounceArrangementToWav(
         const patStep = s % patLen;
         const swingOffset = s % 2 === 1 ? swing * 0.125 * secPerBeat : 0;
         const t = s * 0.25 * secPerBeat + swingOffset;
+        const beat = s * 0.25;
+        const mod = getModulatedParams(track, beat, state.controllers);
+        const modPatch =
+          mod.filterCutoffMult !== 1 && track.synthPatch
+            ? {
+                ...track.synthPatch,
+                filterCutoff: Math.max(
+                  60,
+                  Math.min(18000, track.synthPatch.filterCutoff * mod.filterCutoffMult)
+                ),
+              }
+            : track.synthPatch;
         for (const note of track.synthSteps) {
           if (note.step === patStep) {
             const durSec = Math.max(0.08, (note.lengthSteps || 2.5) * 0.25 * secPerBeat);
@@ -791,7 +893,7 @@ export async function bounceArrangementToWav(
               durSec,
               t,
               note.velocity,
-              track.synthPatch,
+              modPatch,
               `bounce:${track.id}`
             );
           }

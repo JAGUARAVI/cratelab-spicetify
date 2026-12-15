@@ -16,6 +16,8 @@ interface ActiveVoice {
   playbackRate: number;
   reverse: boolean;
   release: number;
+  /** Destination the voice was routed to (used to scope choke groups per track bus). */
+  dest: AudioNode;
 }
 
 export class AudioEngine {
@@ -52,8 +54,22 @@ export class AudioEngine {
       this.masterAnalyser.fftSize = 256;
       this.recordStreamDest = this.ctx.createMediaStreamDestination();
 
+      // Mirror the offline bounce master chain (20 Hz DC blocker + brickwall
+      // limiter) so live playback and bounced WAVs share the same headroom and
+      // no DC offset from the saturation/shaper stages reaches the output.
+      const masterDcBlock = this.ctx.createBiquadFilter();
+      masterDcBlock.type = "highpass";
+      masterDcBlock.frequency.value = 20;
+      masterDcBlock.Q.value = 0.707;
+      const masterLimiter = this.ctx.createDynamicsCompressor();
+      masterLimiter.threshold.value = -1.8;
+      masterLimiter.knee.value = 3.0;
+      masterLimiter.ratio.value = 18;
+      masterLimiter.attack.value = 0.002;
+      masterLimiter.release.value = 0.09;
+
       this.graph.output.connect(this.masterOut);
-      this.masterOut.connect(this.masterAnalyser);
+      this.masterOut.connect(masterDcBlock).connect(masterLimiter).connect(this.masterAnalyser);
       this.masterAnalyser.connect(this.ctx.destination);
       this.masterOut.connect(this.recordStreamDest);
 
@@ -210,6 +226,10 @@ export class AudioEngine {
   /**
    * Triggers a slice with optional chromatic pitch offset and velocity.
    * Returns a voiceKey so keyup can release Gate/Loop voices.
+   *
+   * `when` schedules the hit ahead of the audio clock (sequencer lookahead) and
+   * `gateSec` caps the sounding length (sequencer clip length), mirroring how
+   * the offline bounce renders arranged events.
    */
   triggerSlice(
     slice: Slice,
@@ -218,6 +238,8 @@ export class AudioEngine {
       velocity?: number;
       voiceKey?: string;
       dest?: AudioNode;
+      when?: number;
+      gateSec?: number;
     }
   ): string | null {
     if (!this.buffer) return null;
@@ -225,9 +247,11 @@ export class AudioEngine {
     if (!this.graph) return null;
 
     const now = ctx.currentTime;
+    const when = Math.max(now, options?.when ?? now);
     const chromatic = options?.chromaticOffset ?? 0;
     const velocity = Math.max(0.1, Math.min(1, options?.velocity ?? 1));
     const voiceKey = options?.voiceKey || `${slice.id}:${chromatic}`;
+    const dest = options?.dest ?? this.defaultDest ?? this.graph.input;
 
     // Hard polyphony cap: under heavy live playing, drop the oldest voice instead
     // of letting the voice map grow without bound.
@@ -243,15 +267,20 @@ export class AudioEngine {
       if (oldestKey) this.stopVoiceInternal(oldestKey, 0.005);
     }
 
-    // Choke group handling: smoothly cut any playing voices in the same group
+    // Choke group handling: smoothly cut any playing voices in the same group.
+    // Scoped to the same destination so two sequencer tracks that both use the
+    // default choke group do not cut each other's chops. The cut is scheduled at
+    // `when`, otherwise a lookahead hit would silence the hit before it.
     if (slice.chokeGroup > 0) {
       for (const [k, v] of this.activeVoices.entries()) {
-        if (v.chokeGroup === slice.chokeGroup) {
-          this.stopVoiceInternal(k, 0.008);
+        // `v.startedAt <= when`: never silence a voice that has not sounded yet
+        // (lookahead schedules several hits ahead, possibly out of order).
+        if (v.chokeGroup === slice.chokeGroup && v.dest === dest && v.startedAt <= when) {
+          this.stopVoiceInternal(k, 0.008, when);
         }
       }
     } else if (this.activeVoices.has(voiceKey)) {
-      this.stopVoiceInternal(voiceKey, 0.008);
+      this.stopVoiceInternal(voiceKey, 0.008, when);
     }
 
     const useBuf = slice.reverse ? this.getReversedBuffer() : this.buffer;
@@ -261,7 +290,7 @@ export class AudioEngine {
     src.buffer = useBuf;
     const totalSemis = slice.pitchSemitones + chromatic + slice.detuneCents / 100;
     const rate = Math.pow(2, totalSemis / 12) * this.playbackSpeed;
-    src.playbackRate.setValueAtTime(rate, now);
+    src.playbackRate.setValueAtTime(rate, when);
 
     const startOffset = slice.reverse
       ? Math.max(0, this.buffer.duration - slice.end)
@@ -280,25 +309,38 @@ export class AudioEngine {
     const attack = Math.max(0.002, slice.attack);
     const decay = Math.max(0.005, slice.decay);
 
-    env.gain.setValueAtTime(0.0001, now);
-    env.gain.linearRampToValueAtTime(peakGain, now + attack);
-    env.gain.exponentialRampToValueAtTime(sustainGain, now + attack + decay);
+    env.gain.setValueAtTime(0.0001, when);
+    env.gain.linearRampToValueAtTime(peakGain, when + attack);
+    env.gain.exponentialRampToValueAtTime(sustainGain, when + attack + decay);
 
     const panner = ctx.createStereoPanner();
-    panner.pan.setValueAtTime(slice.pan, now);
+    panner.pan.setValueAtTime(slice.pan, when);
 
-    src.connect(env).connect(panner).connect(options?.dest ?? this.defaultDest ?? this.graph.input);
+    src.connect(env).connect(panner).connect(dest);
 
     if (slice.triggerMode === "loop") {
-      src.start(now, startOffset);
+      src.start(when, startOffset);
+      // A sequenced loop-mode slice still respects its clip length.
+      if (options?.gateSec) {
+        const gateEnd = when + Math.max(0.02, options.gateSec);
+        env.gain.setValueAtTime(sustainGain, Math.max(when + attack, gateEnd - 0.01));
+        env.gain.linearRampToValueAtTime(0.0001, gateEnd);
+        src.stop(gateEnd + 0.02);
+      }
     } else {
-      src.start(now, startOffset, sliceDur);
+      const intrinsicSec = sliceDur / rate;
+      const playSec = Math.min(
+        intrinsicSec,
+        options?.gateSec ? Math.max(0.02, options.gateSec) : intrinsicSec
+      );
+      src.start(when, startOffset, sliceDur);
       // Anti-click release ramp near end of oneshot
-      const playSec = sliceDur / rate;
       const rel = Math.min(slice.release, playSec * 0.5);
-      const fadeStart = now + Math.max(attack, playSec - rel);
+      const fadeStart = when + Math.max(attack, playSec - rel);
       env.gain.setValueAtTime(sustainGain, fadeStart);
-      env.gain.linearRampToValueAtTime(0.0001, now + playSec);
+      env.gain.linearRampToValueAtTime(0.0001, Math.max(fadeStart, when + playSec));
+      // Free the source once the (possibly shortened) clip has finished.
+      src.stop(when + playSec + 0.03);
     }
 
     const voice: ActiveVoice = {
@@ -308,12 +350,13 @@ export class AudioEngine {
       source: src,
       envGain: env,
       panner,
-      startedAt: now,
+      startedAt: when,
       sliceStart: slice.start,
       sliceEnd: slice.end,
       playbackRate: rate,
       reverse: slice.reverse,
       release: slice.release,
+      dest,
     };
 
     this.activeVoices.set(voiceKey, voice);
@@ -341,15 +384,16 @@ export class AudioEngine {
     this.stopVoiceInternal(voiceKey, Math.max(0.01, v.release));
   }
 
-  private stopVoiceInternal(voiceKey: string, fadeSec: number) {
+  private stopVoiceInternal(voiceKey: string, fadeSec: number, atTime?: number) {
     const v = this.activeVoices.get(voiceKey);
     if (!v || !this.ctx) return;
     const now = this.ctx.currentTime;
+    const t = Math.max(now, atTime ?? now);
     try {
-      v.envGain.gain.cancelScheduledValues(now);
-      v.envGain.gain.setValueAtTime(Math.max(0.0001, v.envGain.gain.value), now);
-      v.envGain.gain.linearRampToValueAtTime(0.0001, now + fadeSec);
-      v.source.stop(now + fadeSec + 0.005);
+      v.envGain.gain.cancelScheduledValues(t);
+      v.envGain.gain.setValueAtTime(Math.max(0.0001, v.envGain.gain.value), t);
+      v.envGain.gain.linearRampToValueAtTime(0.0001, t + fadeSec);
+      v.source.stop(t + fadeSec + 0.005);
     } catch {}
     this.activeVoices.delete(voiceKey);
     this.notifyActiveSlices();
@@ -434,7 +478,7 @@ export class AudioEngine {
       if (!latest || v.startedAt > latest.startedAt) latest = v;
     }
     if (!latest) return null;
-    const elapsed = (this.ctx.currentTime - latest.startedAt) * latest.playbackRate;
+    const elapsed = Math.max(0, this.ctx.currentTime - latest.startedAt) * latest.playbackRate;
     const sliceLen = Math.max(0.01, latest.sliceEnd - latest.sliceStart);
     const modElapsed = elapsed % sliceLen;
     return latest.reverse
