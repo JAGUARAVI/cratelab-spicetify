@@ -2687,15 +2687,26 @@ export const AppShell: React.FC = () => {
               setFxBuses((prev) => prev.map((b) => (b.id === busId ? { ...b, ...patch } : b)));
             }}
             onRemoveFxBus={(busId) => {
-              setFxBuses((prev) => {
-                if (prev.length <= 1) return prev;
-                const next = prev.filter((b) => b.id !== busId);
-                if (activeFxBusId === busId && next[0]) {
-                  setActiveFxBusId(next[0].id);
-                  setFxGraph(next[0].graph);
-                }
-                return next;
-              });
+              if (fxBuses.length <= 1) return;
+              const next = fxBuses.filter((b) => b.id !== busId);
+              const fallbackBus = next[0];
+              setFxBuses(next);
+              // Never leave tracks pointing at a bus that no longer exists (they
+              // would silently fall back to the main FX chain). Re-target them to
+              // the surviving default bus, or dry when the track was dry-routed.
+              setDawTracks((prev) =>
+                prev.map((t) => {
+                  if (t.fxBusId !== busId) return t;
+                  return t.sendToFx && fallbackBus
+                    ? { ...t, fxBusId: fallbackBus.id }
+                    : { ...t, fxBusId: "dry" };
+                })
+              );
+              if (activeFxBusId === busId && fallbackBus) {
+                setActiveFxBusId(fallbackBus.id);
+                setFxGraph(fallbackBus.graph);
+                audioEngine.compileGraph(fallbackBus.graph, projectBpm);
+              }
             }}
             onAddController={() => {
               const id = `ctrl-${Date.now().toString(36)}`;
@@ -2951,6 +2962,7 @@ export const AppShell: React.FC = () => {
           <div className={activeTab === "split" ? "cl-split-bottom" : "cl-fusion-pane"}>
             <NodeEditor
               graph={fxGraph}
+              activeBusId={activeFxBusId}
               onGraphChange={handleGraphChange}
               onParamChange={handleGraphParamChange}
             />

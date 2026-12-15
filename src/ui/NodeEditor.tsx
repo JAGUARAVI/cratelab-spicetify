@@ -15,6 +15,7 @@ import { FxConnection, FxGraphState, FxNodeData, NodeCategory, NodeType } from "
 
 interface NodeEditorProps {
   graph: FxGraphState;
+  activeBusId?: string;
   onGraphChange: (next: FxGraphState, structural: boolean) => void;
   onParamChange: (nodeId: string, params: Record<string, number | string | boolean>) => void;
 }
@@ -30,7 +31,11 @@ const CATEGORY_ORDER: Array<{ id: NodeCategory; label: string }> = [
   { id: "routing", label: "Routing & Scope" },
 ];
 
-const InlineMeterCanvas: React.FC<{ nodeId: string; mode: string }> = ({ nodeId, mode }) => {
+const InlineMeterCanvas: React.FC<{ nodeId: string; mode: string; busId?: string }> = ({
+  nodeId,
+  mode,
+  busId,
+}) => {
   const ref = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -45,7 +50,8 @@ const InlineMeterCanvas: React.FC<{ nodeId: string; mode: string }> = ({ nodeId,
       }
       last = ts;
       const canvas = ref.current;
-      const analyser = audioEngine.getNodeAnalyser(nodeId);
+      const analyser =
+        audioEngine.getBusNodeAnalyser(busId, nodeId) ?? audioEngine.getNodeAnalyser(nodeId);
       if (canvas) {
         const ctx = canvas.getContext("2d");
         if (ctx) {
@@ -90,7 +96,7 @@ const InlineMeterCanvas: React.FC<{ nodeId: string; mode: string }> = ({ nodeId,
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [nodeId, mode]);
+  }, [nodeId, mode, busId]);
 
   return <canvas ref={ref} width={144} height={36} className="cl-node-meter-canvas" />;
 };
@@ -114,6 +120,7 @@ function makeBezier(x1: number, y1: number, x2: number, y2: number): string {
 
 export const NodeEditor: React.FC<NodeEditorProps> = ({
   graph,
+  activeBusId,
   onGraphChange,
   onParamChange,
 }) => {
@@ -565,7 +572,11 @@ export const NodeEditor: React.FC<NodeEditorProps> = ({
 
                   <div className="cl-fx-node-body">
                     {node.type === "meter" ? (
-                      <InlineMeterCanvas nodeId={node.id} mode={String(node.params.mode || "fft")} />
+                      <InlineMeterCanvas
+                        nodeId={node.id}
+                        mode={String(node.params.mode || "fft")}
+                        busId={activeBusId}
+                      />
                     ) : (
                       <div className="cl-fx-summary">
                         {def.params.slice(0, 2).map((spec) => {
