@@ -86,11 +86,17 @@ const proc = spawn(
   { stdio: ["ignore", "ignore", "pipe"] }
 );
 
-const cleanup = () => {
+const cleanup = async () => {
   try {
     proc.kill("SIGKILL");
   } catch {}
   server.close();
+  // Wait for Chrome to actually exit before deleting its profile; a killed
+  // process can otherwise recreate the directory after the rm.
+  await Promise.race([
+    new Promise((resolve) => proc.once("exit", resolve)),
+    new Promise((resolve) => setTimeout(resolve, 1000)),
+  ]);
   try {
     fs.rmSync(profileDir, { recursive: true, force: true });
   } catch {}
@@ -124,7 +130,7 @@ for (let i = 0; i < 60 && !target; i++) {
   if (!target) await new Promise((r) => setTimeout(r, 250));
 }
 if (!target) {
-  cleanup();
+  await cleanup();
   console.error("No page target found in Chrome");
   process.exit(1);
 }
@@ -194,7 +200,7 @@ if (!report) {
     });
     body = res?.result?.value || "";
   } catch {}
-  cleanup();
+  await cleanup();
   console.error("Timed out waiting for the self-test report.");
   if (body) console.error(body);
   process.exit(1);
