@@ -664,11 +664,13 @@ export async function bounceArrangementToWav(
   const busEngines = new Map<string, NodeGraphEngine>();
   if (state.fxBuses && state.fxBuses.length > 0) {
     for (const b of state.fxBuses) {
-      if (b.muted) continue;
+      // Muted buses are still compiled and routed into (gain 0) so a track on a
+      // muted bus is silent here exactly like it is during live playback.
+      // Skipping the engine used to drop those tracks into the main FX chain.
       const eng = new NodeGraphEngine(offline);
       eng.compile(b.graph, state.bpm);
       const bg = offline.createGain();
-      bg.gain.value = Math.max(0, Math.min(1.4, b.volume));
+      bg.gain.value = b.muted ? 0 : Math.max(0, Math.min(1.4, b.volume ?? 1));
       eng.output.connect(bg).connect(masterHighpass);
       busEngines.set(b.id, eng);
     }
@@ -802,5 +804,10 @@ export async function bounceArrangementToWav(
 
   const rendered = await offline.startRendering();
   fxEngine.dispose();
+  for (const eng of busEngines.values()) {
+    try {
+      eng.dispose();
+    } catch {}
+  }
   return encodeWav(rendered);
 }

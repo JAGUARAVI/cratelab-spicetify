@@ -202,6 +202,7 @@ export const AppShell: React.FC = () => {
   const seqTimersRef = useRef<number[]>([]);
   const dawTransportRef = useRef<DawTransport | null>(null);
   const lastDawUiRef = useRef(0);
+  const defaultFxBusIdRef = useRef("fx-1");
   const activeSlicesTimerRef = useRef<number | null>(null);
   const pendingActiveSlicesRef = useRef<Set<string>>(new Set());
   const audioWavCacheRef = useRef<{ buffer: AudioBuffer | null; wav: ArrayBuffer | null }>({
@@ -245,6 +246,10 @@ export const AppShell: React.FC = () => {
           if (saved) {
             setFxGraph(saved.fxGraph);
             audioEngine.compileGraph(saved.fxGraph, saved.bpm);
+            // Legacy per-track projects only persist one FX chain. Apply it to
+            // the default return bus (the bus DAW tracks route to by default)
+            // and select it, instead of writing into whichever bus was active.
+            setActiveFxBusId(defaultFxBusIdRef.current);
           }
         }
       });
@@ -419,6 +424,11 @@ export const AppShell: React.FC = () => {
     activeFxBusId,
   };
 
+  // First return bus = the bus tracks route to when no explicit bus is set.
+  // Kept in a ref so async callbacks (e.g. the Spotify per-track project load)
+  // target the current default bus instead of a stale id.
+  if (fxBuses[0]) defaultFxBusIdRef.current = fxBuses[0].id;
+
   // Sync edits in Fusion Node Editor back into the active FX Return Bus
   useEffect(() => {
     setFxBuses((prev) => prev.map((b) => (b.id === activeFxBusId ? { ...b, graph: fxGraph } : b)));
@@ -438,9 +448,21 @@ export const AppShell: React.FC = () => {
     const dest =
       defaultBusId === "dry"
         ? audioEngine.getMasterOutput()
-        : audioEngine.getBusInput(defaultBusId) ?? audioEngine.getMasterOutput();
+        : audioEngine.getBusInput(defaultBusId) ??
+          (sampler?.sendToFx ? audioEngine.getFxInput() : audioEngine.getMasterOutput());
     audioEngine.setDefaultDest(dest);
   }, [fxBuses, track.bpm, dawTracks]);
+
+  // Guard against a stale active bus id (e.g. a restored session whose active
+  // bus was later removed): edits would otherwise be mirrored into no bus at all.
+  useEffect(() => {
+    if (fxBuses.length === 0) return;
+    if (fxBuses.some((b) => b.id === activeFxBusId)) return;
+    const fallback = fxBuses[0];
+    setActiveFxBusId(fallback.id);
+    setFxGraph(fallback.graph);
+    audioEngine.compileGraph(fallback.graph, track.bpm);
+  }, [fxBuses, activeFxBusId, track.bpm]);
 
   const pushUndoSnapshot = useCallback(() => {
     const d = dawRef.current;
@@ -1248,6 +1270,9 @@ export const AppShell: React.FC = () => {
     params: Record<string, number | string | boolean>
   ) => {
     audioEngine.updateNodeParams(nodeId, params);
+    // The bus engine owns the audio for the bus being edited; the main graph is
+    // only a fallback path. Push the new values straight into the active bus.
+    audioEngine.updateBusNodeParams(activeFxBusId, nodeId, params);
   };
 
   // --- AI Agent / MCP Live Control Bridge ---
@@ -2562,15 +2587,26 @@ export const AppShell: React.FC = () => {
               setFxBuses((prev) => prev.map((b) => (b.id === busId ? { ...b, ...patch } : b)));
             }}
             onRemoveFxBus={(busId) => {
-              setFxBuses((prev) => {
-                if (prev.length <= 1) return prev;
-                const next = prev.filter((b) => b.id !== busId);
-                if (activeFxBusId === busId && next[0]) {
-                  setActiveFxBusId(next[0].id);
-                  setFxGraph(next[0].graph);
-                }
-                return next;
-              });
+              if (fxBuses.length <= 1) return;
+              const next = fxBuses.filter((b) => b.id !== busId);
+              const fallbackBus = next[0];
+              setFxBuses(next);
+              // Never leave tracks pointing at a bus that no longer exists (they
+              // would silently fall back to the main FX chain). Re-target them to
+              // the surviving default bus, or dry when the track was dry-routed.
+              setDawTracks((prev) =>
+                prev.map((t) => {
+                  if (t.fxBusId !== busId) return t;
+                  return t.sendToFx && fallbackBus
+                    ? { ...t, fxBusId: fallbackBus.id }
+                    : { ...t, fxBusId: "dry" };
+                })
+              );
+              if (activeFxBusId === busId && fallbackBus) {
+                setActiveFxBusId(fallbackBus.id);
+                setFxGraph(fallbackBus.graph);
+                audioEngine.compileGraph(fallbackBus.graph, track.bpm);
+              }
             }}
             onAddController={() => {
               const id = `ctrl-${Date.now().toString(36)}`;
@@ -2825,6 +2861,7 @@ export const AppShell: React.FC = () => {
           <div className={activeTab === "split" ? "cl-split-bottom" : "cl-fusion-pane"}>
             <NodeEditor
               graph={fxGraph}
+              activeBusId={activeFxBusId}
               onGraphChange={handleGraphChange}
               onParamChange={handleGraphParamChange}
             />
