@@ -868,7 +868,7 @@ const TOOLS = [
   {
     name: "import_midi",
     description:
-      "Import a Standard MIDI File from base64 or a byte array into a synth track (melodic notes) or drum track (GM percussion). Applies the file tempo unless applyTempo:false. Sampler-track import requires the piano-roll workstream and returns FEATURE_UNAVAILABLE.",
+      "Import a Standard MIDI File from base64 or a byte array into one synth track (the densest melodic track) or one drum track (all channel-10 percussion is aggregated). Applies the file tempo unless applyTempo:false and extends the arrangement to fit. Sampler-track/multi-track piano-roll import requires the arrangement workstream and returns FEATURE_UNAVAILABLE.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1282,7 +1282,7 @@ async function handleRequest(req) {
         "7. High-pass vocal FX around 240-290Hz, keep sub-808 tracks mono (`stereoWidth: 0`), widen pads (`stereoWidth: 1.5-1.8`), and ALWAYS listen to `bounce_beat_wav` / `listen_and_analyze` before finishing.",
         "8. Capability checks: call `get_capabilities` first. `code: \"FEATURE_UNAVAILABLE\"` means the feature is not merged in this build and project state was NOT changed. Fall back to the documented alternative instead of retrying.",
         "9. Library: `list_sample_packs` / `search_samples` / `get_sample_info` use the built-in catalogue. `load_sample` currently loads `demo-fm9-loop` and installed drum kits (`kit:trap-808`, ...). `assign_sample_to_track` / `add_sample_clip` are capability-gated until the multi-sample engine lands.",
-        "10. MIDI: `export_midi` returns base64 SMF (sampler rhythms, synth notes, GM drums on channel 10). `import_midi` accepts base64/data into a synth or drum track and applies tempo unless `applyTempo:false`. Sampler import is unavailable in this build.",
+        "10. MIDI: `export_midi` returns base64 SMF (sampler rhythms, synth notes, GM drums on channel 10). `import_midi` accepts base64/data into one synth track (densest melodic track) or one drum track (channel-10 notes aggregated) and applies tempo unless `applyTempo:false`. Sampler/multi-track piano-roll import is unavailable in this build.",
         "11. Automation & markers: `set_automation` manages MOD controllers (volume/pan/filterCutoff, wave or custom curve); drawn `points[]` lanes are unavailable. `add_marker` / `list_markers` / `remove_marker` persist in the session.",
         "12. Mixer & templates: `set_channel_strip` applies volume/pan/width/mute/solo/FX bus (EQ/comp/sends are reported as unsupported). `get_mix_report` is state-based, not a meter. `export_stems` is unavailable; use `bounce_beat_wav`. `list_templates` / `apply_template` swap the arrangement while keeping loaded audio.",
         "13. QA: run `validate_project` after big edits; it flags stale slice indices, events past the song end, dangling FX buses, bad automation targets and empty tracks. Use `get_runtime_stats` to check active voices/FX graph nodes return to baseline after `stop_audio`.",

@@ -139,8 +139,9 @@ Never guess tempo or key after speeding up or slowing down a sample:
   - Synth steps → notes on melodic channels; drum grids → GM percussion on channel 10 (kick 36, 808 35, snare 38, closed hat 42, open hat 46, perc 39).
   - Muted tracks are still exported; mute/delete them first if the MIDI file should be a clean stem.
 - **Import**: `import_midi({ base64 | data, trackId?, target?: "auto"|"synth"|"drums"|"sampler", applyTempo? })`
-  - `auto` chooses synth when melodic notes exist, otherwise drums.
-  - Drums map GM notes onto the six CrateLab lanes; unmapped notes are reported.
+  - `auto` chooses synth when melodic notes exist, otherwise drums; an explicit `trackId` wins.
+  - Synth import loads the **densest non-drum track** into one track; split your MIDI by track first if you need several.
+  - Drums aggregate all channel-10 tracks and map GM notes onto the six CrateLab lanes; unmapped notes are reported.
   - Tempo is applied to the project unless `applyTempo:false`; bars extend to cover the file (max 32).
   - Sampler import and piano-roll editing are not merged → `FEATURE_UNAVAILABLE`.
 - **Round-trip check**: export, re-import into a scratch synth track, and compare note counts (`validate_project` flags step/slice issues).
