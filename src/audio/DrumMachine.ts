@@ -93,6 +93,9 @@ export class DrumMachine {
     g.gain.setValueAtTime(0.35, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.04);
     osc.connect(g).connect(this.output);
+    osc.onended = () => {
+      try { osc.disconnect(); g.disconnect(); } catch {}
+    };
     osc.start(t);
     osc.stop(t + 0.05);
   }
@@ -106,6 +109,9 @@ export class DrumMachine {
     g.gain.setValueAtTime(0.95, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + (is808 ? 0.55 : 0.22));
     osc.connect(g).connect(this.output);
+    osc.onended = () => {
+      try { osc.disconnect(); g.disconnect(); } catch {}
+    };
     osc.start(t);
     osc.stop(t + (is808 ? 0.58 : 0.25));
   }
@@ -127,6 +133,9 @@ export class DrumMachine {
     g.gain.setValueAtTime(0.55, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
     src.connect(hp).connect(g).connect(this.output);
+    src.onended = () => {
+      try { src.disconnect(); hp.disconnect(); g.disconnect(); } catch {}
+    };
     src.start(t);
 
     // Body punch
@@ -137,6 +146,15 @@ export class DrumMachine {
     og.gain.setValueAtTime(0.4, t);
     og.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
     osc.connect(og).connect(this.output);
+    src.onended = () => {
+      try {
+        src.disconnect();
+        hp.disconnect();
+        g.disconnect();
+        osc.disconnect();
+        og.disconnect();
+      } catch {}
+    };
     osc.start(t);
     osc.stop(t + 0.09);
   }
@@ -157,6 +175,9 @@ export class DrumMachine {
     g.gain.setValueAtTime(vel, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
     src.connect(hp).connect(g).connect(this.output);
+    src.onended = () => {
+      try { src.disconnect(); hp.disconnect(); g.disconnect(); } catch {}
+    };
     src.start(t);
   }
 }

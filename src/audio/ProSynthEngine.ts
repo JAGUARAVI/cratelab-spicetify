@@ -459,6 +459,14 @@ export function midiToFreq(midi: number): number {
 // Track last played frequency per trackId for true mono/legato portamento glide
 const lastFreqByTrack = new Map<string, number>();
 
+/**
+ * Clears the portamento memory. Offline bounces call this first so repeated
+ * bounces of the same arrangement render identically (no stale glide source).
+ */
+export function resetSynthGlideState() {
+  lastFreqByTrack.clear();
+}
+
 function makeDriveCurve(amount: number): Float32Array<ArrayBuffer> {
   const n = 257; // Odd length guarantees exact center sample x=0 -> 0.0 (zero DC offset)
   const curve = new Float32Array(new ArrayBuffer(n * 4));
@@ -561,8 +569,9 @@ export function triggerProSynthVoice(
   voiceBus.connect(dest);
   let cleanupSrc: AudioScheduledSourceNode | null = null;
 
-  // Built-in Stereo Chorus / Shimmer send (lightweight per-voice stereo width in realtime)
-  if (!isOffline && p.chorusMix > 0.04) {
+  // Built-in Stereo Chorus / Shimmer send (lightweight per-voice stereo width).
+  // Rendered offline too, so bounces keep the same width as live playback.
+  if (p.chorusMix > 0.04) {
     const chL = ctx.createDelay(0.06);
     const chR = ctx.createDelay(0.06);
     chL.delayTime.setValueAtTime(0.013, t);
@@ -619,7 +628,9 @@ export function triggerProSynthVoice(
   // --- OSCILLATOR A (+ Stereo Unison) ---
   const oscAMult = Math.pow(2, p.oscAOctave + p.oscASemi / 12);
   const rawVoices = Math.max(1, Math.min(7, Math.round(p.unisonVoices || 1)));
-  const voices = isOffline ? Math.min(3, rawVoices) : Math.min(5, rawVoices);
+  // Same unison count live and offline (previously the bounce capped at 3, which
+  // changed the timbre and level of wide patches such as the Juno pad).
+  const voices = Math.min(5, rawVoices);
   const oscAGainPerVoice = (p.oscALevel || 0) / Math.sqrt(voices);
 
   // Optional FM modulator from Osc B -> Osc A
