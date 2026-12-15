@@ -82,7 +82,7 @@ export const HelpPanel: React.FC<HelpPanelProps> = ({
     <aside
       className="cl-help-panel"
       id="cl-help-panel"
-      aria-label="Help and settings"
+      aria-labelledby="cl-help-title"
       data-tour="help-panel"
       tabIndex={-1}
     >
@@ -100,7 +100,7 @@ export const HelpPanel: React.FC<HelpPanelProps> = ({
       <header className="cl-help-head">
         <div>
           <div className="cl-modal-kicker">CrateLab</div>
-          <h2 className="cl-help-title">Help &amp; settings</h2>
+          <h2 className="cl-help-title" id="cl-help-title">Help &amp; settings</h2>
         </div>
         <button className="cl-icon-btn" onClick={onClose} aria-label="Close help panel">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">

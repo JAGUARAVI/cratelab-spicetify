@@ -201,6 +201,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             ref={inputRef}
             role="combobox"
             aria-expanded="true"
+            aria-haspopup="listbox"
             aria-controls="cl-palette-list"
             aria-autocomplete="list"
             aria-activedescendant={activeId}
@@ -230,7 +231,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           {entries.map((entry) => {
             if (entry.kind === "header") {
               return (
-                <div className="cl-palette-group" role="presentation" key={entry.key}>
+                <div className="cl-palette-group" role="presentation" aria-hidden="true" key={entry.key}>
                   {entry.label}
                 </div>
               );
