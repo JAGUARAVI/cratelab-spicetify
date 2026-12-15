@@ -1095,12 +1095,10 @@ export const AppShell: React.FC = () => {
           (saved.audioWav && saved.audioWav.byteLength > 44) ||
           (saved.assetAudio && Object.keys(saved.assetAudio).length > 0)
         ) {
-          // Mirror is authoritative for arrangement/mix; recover only the audio.
-          // Applying the older IDB state here was clobbering newer edits after boot.
-          // Skip if an autosave with fresher audio has landed, or if the IDB record
-          // predates the mirror.
-          const idbIsOlder = mirror.savedAt > (saved.savedAt || 0);
-          if (hasSavedSinceBootRef.current || idbIsOlder) return;
+          // Mirror is authoritative for arrangement/mix; recover only the audio
+          // blobs (never the older record's arrangement). Even a slightly older
+          // IDB record is the only source of decoded sample audio after reload.
+          if (hasSavedSinceBootRef.current) return;
           const userReplacedAudio = latestRef.current.buffer !== null;
           const ctx = audioEngine.ensureContext();
           const metas = new Map((saved.assets || []).map((a) => [a.assetId, a]));
@@ -1398,12 +1396,26 @@ export const AppShell: React.FC = () => {
         return;
       }
 
+      const hadContent =
+        (track.clips?.length || 0) > 0 || (track.events?.length || 0) > 0;
       pushUndoSnapshot();
       if (beatStart === undefined) {
-        setDawTracks((prev) =>
-          prev.map((t) => (t.id === trackId ? { ...t, assetId } : t))
-        );
-        flashStatus(`Assigned "${asset?.name || assetId}" as ${track.name}'s sample`);
+        if (!hadContent) {
+          // Dropping onto an empty sampler track should make sound immediately:
+          // assign the default sample *and* place a clip at the playhead.
+          const atBeat = dawTransportRef.current?.getCurrentBeat() ?? 0;
+          createSampleClipOnTrack(trackId, assetId, atBeat);
+          flashStatus(
+            `Assigned "${asset?.name || assetId}" to ${track.name} and added a clip at the playhead`
+          );
+        } else {
+          setDawTracks((prev) =>
+            prev.map((t) => (t.id === trackId ? { ...t, assetId } : t))
+          );
+          flashStatus(
+            `Assigned "${asset?.name || assetId}" as ${track.name}'s sample (drop on the clip lane to place a clip)`
+          );
+        }
       } else {
         createSampleClipOnTrack(trackId, assetId, beatStart);
         flashStatus(`Added "${asset?.name || assetId}" clip to ${track.name}`);

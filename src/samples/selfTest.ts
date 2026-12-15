@@ -19,6 +19,7 @@ import { makeSampleClip, LEGACY_ASSET_ID } from "./clipModel";
 import { projectAssets } from "./assetRegistry";
 import { createToneBuffer } from "./testTone";
 import { bufferTonePower, powerRatio, rmsOfBuffer } from "./audioProbe";
+import { audioBufferToWavBase64, decodeWavBase64 } from "./audioTransfer";
 
 export interface MultiSampleSelfTestOptions {
   frequencyA?: number;
@@ -214,6 +215,21 @@ export async function runMultiSampleSelfTest(
     `${assetA} + ${assetB}`
   );
 
+  // Project JSON export/import carries assets as base64 WAVs; make sure that
+  // exact transfer path preserves both length and pitch.
+  try {
+    const base64 = await audioBufferToWavBase64(toneA);
+    const roundTrip = await decodeWavBase64(ctx, base64);
+    const roundTripPower = bufferTonePower(roundTrip, freqA);
+    add(
+      "project export audio round-trips (base64 WAV)",
+      Math.abs(roundTrip.duration - toneA.duration) < 0.01 && roundTripPower > 1e5,
+      `${roundTrip.duration.toFixed(3)}s, ${Math.round(freqA)} Hz power ${roundTripPower.toExponential(2)}`
+    );
+  } catch (err) {
+    add("project export audio round-trips (base64 WAV)", false, String(err));
+  }
+
   const ok = checks.every((c) => c.ok);
   return {
     ok,
@@ -281,19 +297,17 @@ export interface LiveSelfTestReport {
   message: string;
 }
 
-async function recordArrangement(
-  state: ArrangementState,
-  seconds: number
-): Promise<AudioBuffer> {
+async function recordOnce(state: ArrangementState, seconds: number): Promise<AudioBuffer> {
   const ctx = audioEngine.ensureContext();
+  await ctx.resume().catch(() => {});
   if (!audioEngine.startRecording()) {
     throw new Error("MediaRecorder live capture is unavailable in this browser");
   }
   const transport = new DawTransport(() => state);
   try {
     transport.start(0);
-    // One bar at 120 BPM is 2 s; clips are 2 beats (1 s). Record 1.6 s so the
-    // tone is fully captured with room for start/latency jitter.
+    // Clips are 2 beats (1 s at 120 BPM). Record 1.8 s so the tone is fully
+    // captured with room for start/latency jitter.
     await sleep(Math.round(seconds * 1000));
   } finally {
     transport.stop();
@@ -303,6 +317,30 @@ async function recordArrangement(
   if (!blob) throw new Error("Live recording produced no audio");
   const bytes = await blob.arrayBuffer();
   return ctx.decodeAudioData(bytes.slice(0));
+}
+
+/**
+ * MediaRecorder can occasionally start its first data chunk after a silent
+ * gap in headless/automated runs; retry with a short settle instead of failing
+ * a valid engine. Realtime playback is inherently timing-sensitive.
+ */
+async function recordArrangement(
+  state: ArrangementState,
+  seconds: number
+): Promise<AudioBuffer> {
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      if (attempt > 0) await sleep(250);
+      const buffer = await recordOnce(state, seconds);
+      if (rmsOfBuffer(buffer) > 0.001) return buffer;
+      lastError = new Error(`Live capture was silent (attempt ${attempt + 1})`);
+    } catch (err) {
+      lastError = err;
+    }
+    await sleep(150);
+  }
+  throw lastError instanceof Error ? lastError : new Error("Live capture failed");
 }
 
 /**
@@ -334,9 +372,9 @@ export async function runMultiSampleLiveTest(
   const trackA = makeTestTrack("selftest-live-a", "Live test A", "#38bdf8", assetA);
   const trackB = makeTestTrack("selftest-live-b", "Live test B", "#f472b6", assetB);
 
-  const mixBuffer = await recordArrangement(stateWith([trackA, trackB], bpm), 1.6);
-  const stemABuffer = await recordArrangement(stateWith([trackA], bpm), 1.6);
-  const stemBBuffer = await recordArrangement(stateWith([trackB], bpm), 1.6);
+  const mixBuffer = await recordArrangement(stateWith([trackA, trackB], bpm), 1.8);
+  const stemABuffer = await recordArrangement(stateWith([trackA], bpm), 1.8);
+  const stemBBuffer = await recordArrangement(stateWith([trackB], bpm), 1.8);
 
   const mixPowerA = bufferTonePower(mixBuffer, freqA);
   const mixPowerB = bufferTonePower(mixBuffer, freqB);

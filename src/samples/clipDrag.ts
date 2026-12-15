@@ -30,11 +30,17 @@ function parseJson(raw: string): AssetDragPayload | null {
   return null;
 }
 
+function cratelabTypes(dt: DataTransfer): string[] {
+  return Array.from(dt.types || []).filter(
+    (type) => type === ASSET_DRAG_MIME || type.startsWith("application/x-cratelab")
+  );
+}
+
 export function hasSampleDrag(dt: DataTransfer | null): boolean {
   if (!dt) return false;
   const types = Array.from(dt.types || []);
   return (
-    types.includes(ASSET_DRAG_MIME) ||
+    cratelabTypes(dt).length > 0 ||
     types.includes("Files") ||
     types.includes(ASSET_DRAG_TEXT_MIME)
   );
@@ -43,8 +49,10 @@ export function hasSampleDrag(dt: DataTransfer | null): boolean {
 export function readSampleDrop(dt: DataTransfer | null): SampleDropPayload | null {
   if (!dt) return null;
 
-  const json = parseJson(dt.getData(ASSET_DRAG_MIME));
-  if (json) {
+  // Tolerate any CrateLab-namespaced MIME the library browser may choose.
+  for (const type of cratelabTypes(dt)) {
+    const json = parseJson(dt.getData(type));
+    if (!json) continue;
     const assetId = json.assetId || json.id;
     if (assetId) {
       return {

@@ -381,6 +381,35 @@ function main() {
     const ref = rms(stemA, Math.round(0.4 * SR), Math.round(0.6 * SR));
     assert.ok(Math.abs(mid / ref - 0.5) < 0.02, `ratio ${mid / ref}`);
   });
+  check("missing asset is silent instead of substituting another sample", () => {
+    const ghost = makeSampleClip({
+      id: "clip-ghost",
+      trackId: "trk-a",
+      assetId: "asset-does-not-exist",
+      startBeat: 0,
+      endBeat: 2,
+      offsetSec: 0,
+      gain: 1,
+    });
+    const out = renderClips([ghost], render);
+    assert.equal(peak(out), 0);
+    assert.equal(resolveClipPlay(ghost, { bpm, assetDurationSec: 0 }), null);
+  });
+  check("same asset on two tracks uses one buffer but independent voices", () => {
+    const twin = makeSampleClip({
+      id: "clip-a-twin",
+      trackId: "trk-c",
+      assetId: "asset-220",
+      startBeat: 0,
+      endBeat: 2,
+      offsetSec: 0,
+      gain: 1,
+    });
+    const doubled = renderClips([clipA, twin], render);
+    const mid = rms(doubled, Math.round(0.4 * SR), Math.round(0.6 * SR));
+    const single = rms(stemA, Math.round(0.4 * SR), Math.round(0.6 * SR));
+    assert.ok(Math.abs(mid / single - 2) < 0.05, `ratio ${mid / single}`);
+  });
   check("seek into a clip resumes with the correct source offset", () => {
     const play = resolveClipPlay(clipA, {
       bpm,

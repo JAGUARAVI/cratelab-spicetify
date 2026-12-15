@@ -214,9 +214,10 @@ renders a two-track arrangement using the **same** `resolveClipPlay` +
 - sample-accurate onsets, trim offsets, reverse mapping, looping, fades and gain,
 - seek-into-clip offsets and loop-wrap window math,
 - v3 migration preserves tracks/events, v4 clip validation/placeholder creation,
-- registry LRU eviction, metadata survival, peaks caching and reference scanning.
+- registry LRU eviction, metadata survival, peaks caching and reference scanning,
+- missing-asset silence and two tracks sharing one asset without voice sharing.
 
-26 checks, all passing (`npm test`).
+29 checks, all passing (`npm test`).
 
 ### Real engine self-test — `Test Samples` button or MCP `verify_multisample_engine`
 
@@ -228,7 +229,8 @@ Runs inside Spotify/Chrome with the actual `OfflineAudioContext` bounce:
 4. probes Goertzel power at both frequencies and checks:
    - mix is non-silent and contains both tones at comparable level,
    - solo A is ≥20× stronger at 220 Hz than 660 Hz (and vice versa),
-   - both assets are registered and decoded.
+   - both assets are registered and decoded,
+   - the project-export base64 WAV path round-trips an asset's audio.
 
 It does not modify the user's arrangement or tracks. Pass `live: true` to the MCP
 tool to additionally play the tones through the live transport and analyze a
