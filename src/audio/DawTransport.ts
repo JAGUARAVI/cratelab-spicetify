@@ -5,7 +5,6 @@ import {
   FxGraphState,
   LoopRegion,
   ModController,
-  QuantizeGrid,
   Slice,
 } from "../types";
 import { audioEngine } from "./AudioEngine";
@@ -13,13 +12,16 @@ import { DRUM_LANES, getDrumPresetGrid, triggerDrumVoice, triggerSynthVoice } fr
 import { resetSynthGlideState } from "./ProSynthEngine";
 import { NodeGraphEngine } from "./NodeGraphEngine";
 import { encodeWav } from "./WavExporter";
+import { buildMasterChain } from "./masterSpec";
+import {
+  clampStartBeatToLoop,
+  getLoopBounds,
+  mapElapsedToSongBeat,
+  swingOffsetBeats,
+  totalBeatsForBars,
+} from "./timing";
 
-export function quantizeBeat(beat: number, grid: QuantizeGrid, totalBeats: number): number {
-  if (grid === "off") return ((beat % totalBeats) + totalBeats) % totalBeats;
-  const step = grid === "1/16" ? 0.25 : grid === "1/8" ? 0.5 : 1.0;
-  const snapped = Math.round(beat / step) * step;
-  return ((snapped % totalBeats) + totalBeats) % totalBeats;
-}
+export { quantizeBeat } from "./timing";
 
 const TRACK_COLORS = ["#e2e8f0", "#38bdf8", "#a78bfa", "#34d399", "#fb923c", "#f472b6", "#facc15"];
 
@@ -405,30 +407,16 @@ export class DawTransport {
   }
 
   private getLoopBounds(st: ArrangementState): { loopStart: number; loopEnd: number; loopLen: number } {
-    const totalBeats = Math.max(4, st.bars * 4);
-    const lr = st.loopRegion;
-    if (lr && lr.enabled && lr.endBeat > lr.startBeat + 0.25) {
-      const s = Math.max(0, Math.min(totalBeats - 0.5, lr.startBeat));
-      const e = Math.max(s + 0.5, Math.min(totalBeats, lr.endBeat));
-      return { loopStart: s, loopEnd: e, loopLen: e - s };
-    }
-    return { loopStart: 0, loopEnd: totalBeats, loopLen: totalBeats };
+    return getLoopBounds(st.bars, st.loopRegion);
   }
 
   private mapElapsedToSongBeat(elapsedBeats: number, st: ArrangementState): number {
-    const { loopStart, loopEnd, loopLen } = this.getLoopBounds(st);
-    const raw = this.anchorSongBeat + elapsedBeats;
-    if (raw >= loopStart && raw < loopEnd) return raw;
-    if (raw >= loopEnd) {
-      return loopStart + (((raw - loopStart) % loopLen) + loopLen) % loopLen;
-    }
-    const totalBeats = Math.max(4, st.bars * 4);
-    return ((raw % totalBeats) + totalBeats) % totalBeats;
+    return mapElapsedToSongBeat(this.anchorSongBeat, elapsedBeats, st.bars, st.loopRegion);
   }
 
   seekToBeat(beat: number) {
     const st = this.getState();
-    const totalBeats = Math.max(4, st.bars * 4);
+    const totalBeats = totalBeatsForBars(st.bars);
     // Snap scrubbing to the 16th grid so lane indexing and playback stay aligned.
     const snapped = Math.round(beat * 4) / 4;
     const clamped = Math.max(0, Math.min(totalBeats - 0.01, snapped));
@@ -447,12 +435,15 @@ export class DawTransport {
     const ctx = audioEngine.ensureContext();
     const st = this.getState();
     const { loopStart } = this.getLoopBounds(st);
-    const startAt =
+    const candidate =
       typeof fromBeat === "number"
         ? fromBeat
         : this.playheadBeat > 0
           ? this.playheadBeat
           : loopStart;
+    // A playhead parked outside the loop (seek before/after the brace) must not
+    // schedule a tick outside it and then jump on the first frame.
+    const startAt = clampStartBeatToLoop(candidate, st.bars, st.loopRegion);
 
     this.anchorSongBeat = startAt;
     this.playheadBeat = startAt;
@@ -489,7 +480,7 @@ export class DawTransport {
     if (!ctx) return;
 
     const st = this.getState();
-    const totalBeats = Math.max(4, st.bars * 4);
+    const totalBeats = totalBeatsForBars(st.bars);
     const bpmNow = Math.max(40, Math.min(240, st.bpm || 94));
     const secPerBeat = 60 / bpmNow;
     // Live BPM change (tap tempo / MCP) while playing: re-anchor the clock at the
@@ -612,8 +603,7 @@ export class DawTransport {
       const songBeat = this.mapElapsedToSongBeat(elapsedAtStep, st);
       const songStep = Math.round(songBeat * 4) % (totalBeats * 4);
       const barIdx = Math.floor(songStep / 16);
-      const isOdd16th = songStep % 2 === 1;
-      const swingOffsetSec = isOdd16th ? swing * 0.125 * secPerBeat : 0;
+      const swingOffsetSec = swingOffsetBeats(songStep, swing) * secPerBeat;
       const stepTime = Math.max(ctx.currentTime, this.startCtxTime + elapsedAtStep * secPerBeat + swingOffsetSec);
 
       // Metronome click on quarter notes
@@ -692,7 +682,7 @@ export async function bounceArrangementToWav(
 ): Promise<Blob> {
   const sr = sourceBuffer?.sampleRate || 48000;
   const secPerBeat = 60 / Math.max(40, Math.min(240, state.bpm || 94));
-  const totalBeats = Math.max(4, state.bars * 4);
+  const totalBeats = totalBeatsForBars(state.bars);
   const loopDuration = totalBeats * secPerBeat;
   const tailSec = 4.0;
   const swing = Math.max(0, Math.min(0.65, state.swing || 0));
@@ -704,27 +694,11 @@ export async function bounceArrangementToWav(
   // bounce's last pitch.
   resetSynthGlideState();
 
-  // Transparent Master Brickwall Limiter to prevent digital clipping on hot multi-track sums
-  const masterLimiter = offline.createDynamicsCompressor();
-  masterLimiter.threshold.value = -1.8;
-  masterLimiter.knee.value = 3.0;
-  masterLimiter.ratio.value = 18;
-  masterLimiter.attack.value = 0.002;
-  masterLimiter.release.value = 0.09;
-  masterLimiter.connect(offline.destination);
-
-  // Brickwall DC blocker before the limiter so no asymmetric saturation or
-  // convolver tail can bias the master and eat headroom.
-  const masterHighpass = offline.createBiquadFilter();
-  masterHighpass.type = "highpass";
-  masterHighpass.frequency.value = 20;
-  masterHighpass.Q.value = 0.707;
-  masterHighpass.connect(masterLimiter);
-
-  // Compile main FX graph + any extra FX Buses
+  // Compile main FX graph, then attach the shared master chain (20 Hz DC
+  // blocker -> brickwall limiter) exactly as live playback does.
   const fxEngine = new NodeGraphEngine(offline);
   fxEngine.compile(fxGraph, state.bpm);
-  fxEngine.output.connect(masterHighpass);
+  const { dcBlocker: masterHighpass } = buildMasterChain(offline, fxEngine.output);
 
   const busEngines = new Map<string, NodeGraphEngine>();
   if (state.fxBuses && state.fxBuses.length > 0) {
@@ -874,7 +848,7 @@ export async function bounceArrangementToWav(
       for (let s = 0; s < total16ths; s++) {
         const barIdx = Math.floor(s / 16);
         if (mutedBars.has(barIdx)) continue;
-        const swingOffset = s % 2 === 1 ? swing * 0.125 * secPerBeat : 0;
+        const swingOffset = swingOffsetBeats(s, swing) * secPerBeat;
         const t = s * 0.25 * secPerBeat + swingOffset;
         for (const lane of DRUM_LANES) {
           const arr = track.drumGrid[lane.id];
@@ -892,7 +866,7 @@ export async function bounceArrangementToWav(
         const barIdx = Math.floor(s / 16);
         if (mutedBars.has(barIdx)) continue;
         const patStep = s % patLen;
-        const swingOffset = s % 2 === 1 ? swing * 0.125 * secPerBeat : 0;
+        const swingOffset = swingOffsetBeats(s, swing) * secPerBeat;
         const t = s * 0.25 * secPerBeat + swingOffset;
         const beat = s * 0.25;
         const mod = getModulatedParams(track, beat, state.controllers);

@@ -2,6 +2,7 @@ import { DrumPattern, FxBus, FxGraphState, Slice } from "../types";
 import { DrumMachine } from "./DrumMachine";
 import { NodeGraphEngine } from "./NodeGraphEngine";
 import { encodeWav } from "./WavExporter";
+import { buildMasterChain } from "./masterSpec";
 
 interface ActiveVoice {
   id: string;
@@ -75,19 +76,8 @@ export class AudioEngine {
       // Mirror the offline bounce master chain (20 Hz DC blocker + brickwall
       // limiter) so live playback and bounced WAVs share the same headroom and
       // no DC offset from the saturation/shaper stages reaches the output.
-      const masterDcBlock = this.ctx.createBiquadFilter();
-      masterDcBlock.type = "highpass";
-      masterDcBlock.frequency.value = 20;
-      masterDcBlock.Q.value = 0.707;
-      const masterLimiter = this.ctx.createDynamicsCompressor();
-      masterLimiter.threshold.value = -1.8;
-      masterLimiter.knee.value = 3.0;
-      masterLimiter.ratio.value = 18;
-      masterLimiter.attack.value = 0.002;
-      masterLimiter.release.value = 0.09;
-
       this.graph.output.connect(this.masterOut);
-      this.masterOut.connect(masterDcBlock).connect(masterLimiter).connect(this.masterAnalyser);
+      buildMasterChain(this.ctx, this.masterOut, this.masterAnalyser);
       this.masterAnalyser.connect(this.ctx.destination);
       this.masterOut.connect(this.recordStreamDest);
 
@@ -212,6 +202,42 @@ export class AudioEngine {
 
   getBuffer(): AudioBuffer | null {
     return this.buffer;
+  }
+
+  /**
+   * Lightweight runtime census for agent/QA checks: context state, active
+   * voices, FX bus graphs and JS heap when Chromium exposes it. Never creates an
+   * AudioContext, so it is safe to call while the studio is idle.
+   */
+  getRuntimeStats(): Record<string, any> {
+    const ctx = this.ctx;
+    const perf = typeof performance !== "undefined" ? (performance as any) : null;
+    const mem = perf?.memory;
+    return {
+      contextState: ctx?.state ?? "closed",
+      sampleRate: ctx?.sampleRate ?? null,
+      baseLatencySec: typeof ctx?.baseLatency === "number" ? Number(ctx.baseLatency.toFixed(4)) : null,
+      outputLatencySec: typeof ctx?.outputLatency === "number" ? Number(ctx.outputLatency.toFixed(4)) : null,
+      activeVoices: this.activeVoices.size,
+      fxBuses: this.busState.size,
+      fxBusGraphNodes: Array.from(this.busState.entries()).map(([busId, st]) => ({
+        busId,
+        nodes: st.engine.getNodeCount(),
+      })),
+      masterGraphNodes: this.graph?.getNodeCount() ?? 0,
+      bufferDurationSec: this.buffer ? Number(this.buffer.duration.toFixed(3)) : 0,
+      playbackSpeed: this.playbackSpeed,
+      isPreviewing: this.isPreviewing(),
+      isRecording: this.isRecording,
+      liveFxActive: this.liveFxActive,
+      heap: mem
+        ? {
+            usedJSHeapSizeMb: Number((mem.usedJSHeapSize / 1048576).toFixed(1)),
+            totalJSHeapSizeMb: Number((mem.totalJSHeapSize / 1048576).toFixed(1)),
+            jsHeapSizeLimitMb: Number((mem.jsHeapSizeLimit / 1048576).toFixed(1)),
+          }
+        : null,
+    };
   }
 
   setBuffer(buffer: AudioBuffer) {
