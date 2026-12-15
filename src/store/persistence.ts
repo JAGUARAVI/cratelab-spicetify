@@ -3,6 +3,7 @@ import {
   FxBus,
   FxGraphState,
   LoopRegion,
+  MixState,
   ModController,
   SamplerProject,
   Slice,
@@ -20,7 +21,7 @@ export interface SavedFxChain {
   savedAt: number;
 }
 
-export const SESSION_SCHEMA_VERSION = 3;
+export const SESSION_SCHEMA_VERSION = 4;
 
 export interface FullDawSession {
   /** Schema version of the serialized session (3 adds selectedTrackId). */
@@ -42,6 +43,8 @@ export interface FullDawSession {
   fxBuses: FxBus[];
   activeFxBusId: string;
   controllers: ModController[];
+  /** Mix console state (channel strips, master strip, returns, A/B snapshots). */
+  mix?: MixState;
   audioWav?: ArrayBuffer | null; // Full captured / AI-isolated WAV recording!
 }
 

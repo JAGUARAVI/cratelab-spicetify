@@ -26,6 +26,20 @@ import {
   sliceByTransients,
   sliceEqual,
 } from "../audio/SlicerEngine";
+import {
+  captureMixSnapshot,
+  createDefaultMixState,
+  describeMix,
+  ensureMixState,
+  LoudnessReport,
+  normalizeChannelStrip,
+  normalizeMasterStrip,
+  mixerEngine,
+  renderBusStem,
+  renderMasterMix,
+  renderTrackStem,
+} from "../audio/MixerEngine";
+import { blobToBytes, createZip } from "../audio/ZipWriter";
 import { encodeWav, renderSliceToWav, triggerDownload } from "../audio/WavExporter";
 import { AgentBridgeClient } from "../bridge/agentBridge";
 import {
@@ -59,6 +73,7 @@ import {
   saveSessionMirror,
 } from "../store/persistence";
 import {
+  ChannelStrip,
   DawTrack,
   DawTrackType,
   DrumLaneId,
@@ -68,6 +83,10 @@ import {
   FxNodeData,
   KeyboardLayout,
   LoopRegion,
+  MasterStrip,
+  MixExportOptions,
+  MixReturn,
+  MixState,
   ModController,
   ModControllerParam,
   ModControllerWave,
@@ -84,6 +103,7 @@ import { DawSequencer } from "./DawSequencer";
 import {
   IconGrid,
   IconLock,
+  IconMixer,
   IconNodes,
   IconPlay,
   IconRadio,
@@ -96,12 +116,13 @@ import {
   IconUpload,
   IconWave,
 } from "./Icons";
+import { Mixer, MixerExportOptions } from "./Mixer";
 import { NodeEditor } from "./NodeEditor";
 import { PadKeyboard } from "./PadKeyboard";
 import { SliceInspector } from "./SliceInspector";
 import { WaveformCanvas } from "./WaveformCanvas";
 
-type WorkspaceTab = "sampler" | "sequencer" | "fusion" | "split";
+type WorkspaceTab = "sampler" | "sequencer" | "fusion" | "split" | "mixer";
 
 export const AppShell: React.FC = () => {
   const [track, setTrack] = useState<TrackMetadata>({
@@ -125,7 +146,7 @@ export const AppShell: React.FC = () => {
   );
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(() => {
     const q = new URLSearchParams(window.location.search).get("tab");
-    if (q === "sequencer" || q === "fusion" || q === "sampler" || q === "split") return q;
+    if (q === "sequencer" || q === "fusion" || q === "sampler" || q === "split" || q === "mixer") return q;
     return "sampler";
   });
   const [playMode, setPlayMode] = useState<PlayMode>("slice");
@@ -187,6 +208,9 @@ export const AppShell: React.FC = () => {
   ]);
   const [activeFxBusId, setActiveFxBusId] = useState<string>("fx-1");
   const [controllers, setControllers] = useState<ModController[]>([]);
+  // Mix console: channel strips, master strip, send returns and A/B snapshots.
+  const [mix, setMix] = useState<MixState>(() => createDefaultMixState([]));
+  const [lastMixReport, setLastMixReport] = useState<LoudnessReport | null>(null);
   const [savedSessions, setSavedSessions] = useState<SavedSessionMeta[]>([]);
 
   // 60-step DAW Undo / Redo History Stack
@@ -203,6 +227,7 @@ export const AppShell: React.FC = () => {
     controllers: ModController[];
     drumKit: string;
     selectedTrackId: string;
+    mix: MixState;
   };
   const [undoStack, setUndoStack] = useState<HistorySnapshot[]>([]);
   const [redoStack, setRedoStack] = useState<HistorySnapshot[]>([]);
@@ -432,6 +457,7 @@ export const AppShell: React.FC = () => {
     controllers,
     activeFxBusId,
     drumKit,
+    mix,
   });
   dawRef.current = {
     bpm: projectBpm,
@@ -449,6 +475,7 @@ export const AppShell: React.FC = () => {
     controllers,
     activeFxBusId,
     drumKit,
+    mix,
   };
 
   // First return bus = the bus tracks route to when no explicit bus is set.
@@ -501,6 +528,32 @@ export const AppShell: React.FC = () => {
     audioEngine.compileGraph(fallback.graph, projectBpm);
   }, [fxBuses, activeFxBusId, projectBpm]);
 
+  // Keep one channel strip per DAW track as tracks are added/removed/restored.
+  useEffect(() => {
+    setMix((prev) => {
+      const nextIds = dawTracks.map((t) => t.id).sort().join("|");
+      const prevIds = Object.keys(prev.strips).sort().join("|");
+      if (nextIds === prevIds) return prev;
+      return ensureMixState(prev, dawTracks);
+    });
+  }, [dawTracks]);
+
+  // Push master-strip edits into the live master chain (trim / limiter / mono / dim).
+  useEffect(() => {
+    audioEngine.setMasterStrip(mix.master);
+  }, [mix.master]);
+
+  // Live reverb + delay sends behind the channel send knobs.
+  useEffect(() => {
+    try {
+      const ctx = audioEngine.ensureContext();
+      const master = audioEngine.getMasterOutput();
+      if (master) mixerEngine.syncReturns(ctx, master, mix.returns);
+    } catch {
+      // Audio context unavailable (e.g. restricted iframe); bounces still work.
+    }
+  }, [mix.returns]);
+
   const captureHistorySnapshot = useCallback((): HistorySnapshot => {
     const d = dawRef.current;
     return {
@@ -516,6 +569,7 @@ export const AppShell: React.FC = () => {
       controllers: JSON.parse(JSON.stringify(d.controllers)) as ModController[],
       drumKit: d.drumKit,
       selectedTrackId: d.selectedTrackId,
+      mix: JSON.parse(JSON.stringify(d.mix)) as MixState,
     };
   }, []);
 
@@ -529,6 +583,7 @@ export const AppShell: React.FC = () => {
     setFxBuses(snap.fxBuses);
     setActiveFxBusId(snap.activeFxBusId);
     setControllers(snap.controllers);
+    if (snap.mix) setMix(ensureMixState(snap.mix, snap.dawTracks));
     setPlaybackSpeed(snap.playbackSpeed);
     audioEngine.setPlaybackSpeed(snap.playbackSpeed);
     if (snap.drumKit && snap.drumKit !== dawRef.current.drumKit) {
@@ -696,6 +751,7 @@ export const AppShell: React.FC = () => {
       fxBuses: d.fxBuses,
       activeFxBusId: d.activeFxBusId,
       controllers: d.controllers,
+      mix: d.mix,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
@@ -747,6 +803,10 @@ export const AppShell: React.FC = () => {
           audioEngine.compileGraph(data.fxGraph, data.track?.bpm || track.bpm);
         }
         if (Array.isArray(data.controllers)) setControllers(data.controllers);
+        if (data.mix && typeof data.mix === "object") {
+          const restoredTracks = Array.isArray(data.tracks) ? (data.tracks as DawTrack[]) : dawRef.current.tracks;
+          setMix(ensureMixState(data.mix as MixState, restoredTracks));
+        }
         if (typeof data.drumKit === "string" && data.drumKit) {
           setDrumKit(data.drumKit);
           const ctx = audioEngine.ensureContext();
@@ -796,6 +856,7 @@ export const AppShell: React.FC = () => {
         fxBuses: d.fxBuses,
         activeFxBusId,
         controllers: d.controllers,
+        mix: d.mix,
         audioWav,
       };
     },
@@ -831,6 +892,9 @@ export const AppShell: React.FC = () => {
       }
       if (Array.isArray(sess.fxBuses) && sess.fxBuses.length > 0) setFxBuses(sess.fxBuses);
       if (Array.isArray(sess.controllers)) setControllers(sess.controllers);
+      const restoredTracks =
+        sess.tracks && sess.tracks.length > 0 ? sess.tracks : dawRef.current.tracks;
+      if (sess.mix) setMix(ensureMixState(sess.mix, restoredTracks));
       if (sess.fxGraph || (sess.fxBuses && sess.fxBuses.length > 0)) {
         // Make the Node FX editor open the bus that actually carries the sampler
         // track, not a stale `activeFxBusId` pointing at an unused bus.
@@ -961,7 +1025,7 @@ export const AppShell: React.FC = () => {
       if (saved) hasSavedSinceBootRef.current = true;
     }, 1800);
     return () => window.clearTimeout(timer);
-  }, [persistenceReady, track, projectBpm, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, buildFullSession, flashStatus]);
+  }, [persistenceReady, track, projectBpm, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, mix, buildFullSession, flashStatus]);
 
   const handleSaveNamedSession = useCallback(async () => {
     const defaultName = `${track.name} (${projectBpm} BPM)`;
@@ -1045,6 +1109,329 @@ export const AppShell: React.FC = () => {
     triggerDownload(wav, `${safeName}_Beat_${projectBpm}bpm.wav`);
     flashStatus("Exported full arrangement WAV");
   }, [buffer, fxGraph, track.name, projectBpm, flashStatus]);
+
+  // --- Mix console: strips, snapshots, delivery ---
+  const sanitizeFileName = useCallback(
+    (name: string) => name.replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "") || "Track",
+    []
+  );
+
+  const handleChangeStrip = useCallback((trackId: string, strip: ChannelStrip) => {
+    setMix((prev) => ({
+      ...prev,
+      strips: { ...prev.strips, [trackId]: strip },
+      activeSnapshotId: null,
+    }));
+  }, []);
+
+  const handleChangeMaster = useCallback((patch: Partial<MasterStrip>) => {
+    setMix((prev) => ({ ...prev, master: { ...prev.master, ...patch } }));
+  }, []);
+
+  const handleChangeReturn = useCallback((id: string, patch: Partial<MixReturn>) => {
+    setMix((prev) => ({
+      ...prev,
+      returns: prev.returns.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+    }));
+  }, []);
+
+  const handleCaptureMixSnapshot = useCallback((slot: "A" | "B") => {
+    setMix((prev) => {
+      const snapshot = captureMixSnapshot(prev, dawRef.current.tracks, slot);
+      const snapshots = [...prev.snapshots.filter((s) => s.name !== slot), snapshot]
+        .sort((a, b) => a.savedAt - b.savedAt)
+        .slice(-8);
+      return { ...prev, snapshots, activeSnapshotId: snapshot.id };
+    });
+    flashStatus(`Captured mix snapshot ${slot}`);
+  }, [flashStatus]);
+
+  const handleRecallMixSnapshot = useCallback(
+    (snapshotId: string) => {
+      const snapshot = mix.snapshots.find((s) => s.id === snapshotId);
+      if (!snapshot) {
+        flashStatus("Mix snapshot not found");
+        return;
+      }
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((t) => {
+          const saved = snapshot.tracks.find((s) => s.id === t.id);
+          if (!saved) return t;
+          return {
+            ...t,
+            volume: saved.volume,
+            pan: saved.pan,
+            stereoWidth: saved.stereoWidth,
+            muted: saved.muted,
+            solo: saved.solo,
+          };
+        })
+      );
+      setMix((prev) => {
+        const restored = ensureMixState(
+          {
+            ...prev,
+            strips: snapshot.strips,
+            master: snapshot.master,
+            returns: snapshot.returns || prev.returns,
+          },
+          dawRef.current.tracks
+        );
+        return {
+          ...prev,
+          strips: restored.strips,
+          master: { ...snapshot.master },
+          returns: restored.returns,
+          activeSnapshotId: snapshot.id,
+        };
+      });
+      flashStatus(`Recalled mix snapshot "${snapshot.name}"`);
+    },
+    [mix.snapshots, pushUndoSnapshot, flashStatus]
+  );
+
+  /** Saves a render through the hub when online, otherwise downloads it. */
+  const saveRenderBlob = useCallback(
+    async (blob: Blob, filename: string): Promise<string | null> => {
+      if (bridgeOnline) {
+        const path = await saveWavViaBridge(blob, filename);
+        if (path) return path;
+      }
+      triggerDownload(blob, filename);
+      return null;
+    },
+    [bridgeOnline]
+  );
+
+  const handleExportMaster = useCallback(
+    async (opts: MixerExportOptions) => {
+      const st = dawRef.current;
+      if (st.tracks.length === 0) {
+        flashStatus("Nothing to bounce — add a track first");
+        return;
+      }
+      flashStatus(
+        opts.startBeat !== undefined
+          ? `Bouncing bars ${opts.startBeat / 4 + 1}–${(opts.endBeat ?? 0) / 4}…`
+          : "Rendering master mix…"
+      );
+      try {
+        const result = await renderMasterMix(buffer, fxGraph, st, opts);
+        setLastMixReport(result.report);
+        const base = `${sanitizeFileName(track.name)}_Master_${projectBpm}bpm`;
+        const rangeTag =
+          opts.startBeat !== undefined && opts.endBeat !== undefined
+            ? `_${opts.startBeat.toFixed(2)}-${opts.endBeat.toFixed(2)}beats`
+            : "";
+        const filename = `${base}${rangeTag}.wav`;
+        const path = await saveRenderBlob(result.blob, filename);
+        const lufs = Number.isFinite(result.report.integratedLufs)
+          ? `${result.report.integratedLufs.toFixed(1)} LUFS-I`
+          : "silent";
+        flashStatus(
+          `Master exported (${lufs}, ${result.report.truePeakDb.toFixed(1)} dBTP)${path ? ` → ${path}` : ""}`
+        );
+      } catch (err) {
+        flashStatus(`⚠ Master bounce failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+    [buffer, fxGraph, track.name, projectBpm, sanitizeFileName, saveRenderBlob, flashStatus]
+  );
+
+  const handleExportBus = useCallback(
+    async (busId: string, opts: MixExportOptions) => {
+      const st = dawRef.current;
+      const bus = (st.fxBuses || []).find((b) => b.id === busId);
+      if (!bus) {
+        flashStatus("Select a valid FX bus to bounce");
+        return;
+      }
+      flashStatus(`Bouncing bus "${bus.name}"…`);
+      try {
+        const result = await renderBusStem(buffer, fxGraph, st, busId, opts);
+        const filename = `${sanitizeFileName(track.name)}_Bus_${sanitizeFileName(bus.name)}_${projectBpm}bpm.wav`;
+        const path = await saveRenderBlob(result.blob, filename);
+        flashStatus(
+          `Bus bounced (${Number.isFinite(result.report.integratedLufs) ? result.report.integratedLufs.toFixed(1) : "silent"} LUFS-I)${path ? ` → ${path}` : ""}`
+        );
+      } catch (err) {
+        flashStatus(`⚠ Bus bounce failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+    [buffer, fxGraph, track.name, projectBpm, sanitizeFileName, saveRenderBlob, flashStatus]
+  );
+
+  const handleExportStems = useCallback(
+    async (opts: MixerExportOptions & { scope: "tracks" | "buses" | "both"; busId?: string }) => {
+      const st = dawRef.current;
+      if (st.tracks.length === 0) {
+        flashStatus("No tracks to export");
+        return;
+      }
+      const stems: Array<{ name: string; blob: Blob; report: LoudnessReport }> = [];
+      const errors: string[] = [];
+      const usedNames = new Set<string>();
+      const uniqueName = (raw: string) => {
+        let candidate = raw;
+        let suffix = 2;
+        while (usedNames.has(candidate)) {
+          candidate = raw.replace(/(\.[^.]+)$/, `_${suffix}$1`);
+          suffix++;
+        }
+        usedNames.add(candidate);
+        return candidate;
+      };
+      const base = `${sanitizeFileName(track.name)}_${projectBpm}bpm`;
+
+      if (opts.scope !== "buses") {
+        for (let i = 0; i < st.tracks.length; i++) {
+          const t = st.tracks[i];
+          flashStatus(`Rendering stem ${i + 1}/${st.tracks.length}: ${t.name}…`);
+          try {
+            const result = await renderTrackStem(buffer, fxGraph, st, t.id, opts);
+            stems.push({
+              name: uniqueName(`${base}_${sanitizeFileName(t.name)}.wav`),
+              blob: result.blob,
+              report: result.report,
+            });
+          } catch (err) {
+            errors.push(`${t.name}: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
+      }
+
+      if (opts.scope !== "tracks") {
+        const buses = st.fxBuses || [];
+        const defaultBusId = buses[0]?.id || "fx-1";
+        for (const bus of buses) {
+          if (opts.busId && bus.id !== opts.busId) continue;
+          const hasTracks = st.tracks.some((t) => {
+            const target =
+              t.fxBusId && t.fxBusId !== "dry"
+                ? t.fxBusId
+                : t.sendToFx
+                  ? defaultBusId
+                  : "dry";
+            return target === bus.id;
+          });
+          if (!hasTracks) continue;
+          flashStatus(`Rendering bus stem "${bus.name}"…`);
+          try {
+            const result = await renderBusStem(buffer, fxGraph, st, bus.id, opts);
+            stems.push({
+              name: uniqueName(`${base}_Bus_${sanitizeFileName(bus.name)}.wav`),
+              blob: result.blob,
+              report: result.report,
+            });
+          } catch (err) {
+            errors.push(`bus ${bus.name}: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
+      }
+
+      if (stems.length === 0) {
+        flashStatus(
+          `⚠ No stems rendered${errors.length ? ` — ${errors.join("; ")}` : ""}`
+        );
+        return { count: 0, savedPaths: [], errors, reports: [] };
+      }
+
+      const savedPaths: string[] = [];
+      const unsaved: typeof stems = [];
+      if (bridgeOnline) {
+        for (const stem of stems) {
+          const path = await saveWavViaBridge(stem.blob, stem.name);
+          if (path) savedPaths.push(path);
+          else unsaved.push(stem);
+        }
+      } else {
+        unsaved.push(...stems);
+      }
+
+      if (unsaved.length > 0) {
+        try {
+          const zipEntries = await Promise.all(
+            unsaved.map(async (stem) => ({ name: stem.name, data: await blobToBytes(stem.blob) }))
+          );
+          const zip = createZip(zipEntries);
+          triggerDownload(zip, `${base}_stems.zip`);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          errors.push(`packaging: ${message}`);
+          flashStatus(`⚠ Stem export could not be packaged: ${message}`);
+          return {
+            count: stems.length,
+            savedPaths,
+            errors,
+            reports: stems.map((stem) => ({
+              name: stem.name,
+              lufsIntegrated: Number.isFinite(stem.report.integratedLufs)
+                ? stem.report.integratedLufs
+                : null,
+              truePeakDb: stem.report.truePeakDb,
+            })),
+          };
+        }
+      }
+
+      const lufsList = stems
+        .filter((s) => Number.isFinite(s.report.integratedLufs))
+        .map((s) => `${s.name.split("_").pop()?.replace(".wav", "")}: ${s.report.integratedLufs.toFixed(1)}`);
+      flashStatus(
+        `Exported ${stems.length} stem${stems.length === 1 ? "" : "s"}${
+          savedPaths.length ? ` to ${savedPaths.length} hub file${savedPaths.length === 1 ? "" : "s"}` : " (ZIP download)"
+        }${errors.length ? ` — ${errors.length} failed` : ""}${lufsList.length ? ` · ${lufsList.join(", ")}` : ""}`
+      );
+      return {
+        count: stems.length,
+        savedPaths,
+        errors,
+        reports: stems.map((stem) => ({
+          name: stem.name,
+          lufsIntegrated: Number.isFinite(stem.report.integratedLufs)
+            ? stem.report.integratedLufs
+            : null,
+          truePeakDb: stem.report.truePeakDb,
+        })),
+      };
+    },
+    [buffer, fxGraph, track.name, projectBpm, bridgeOnline, sanitizeFileName, flashStatus]
+  );
+
+  const handleMixReport = useCallback(async () => {
+    const st = dawRef.current;
+    if (st.tracks.length === 0) {
+      flashStatus("Nothing to analyse");
+      return;
+    }
+    flashStatus("Rendering mix for LUFS / true-peak report…");
+    try {
+      const result = await renderMasterMix(buffer, fxGraph, st, { normalize: "off" });
+      setLastMixReport(result.report);
+      const lufs = Number.isFinite(result.report.integratedLufs)
+        ? result.report.integratedLufs.toFixed(1)
+        : "silent";
+      flashStatus(
+        `Mix report: ${lufs} LUFS-I · TP ${result.report.truePeakDb.toFixed(1)} dBTP · crest ${result.report.crestDb.toFixed(1)} dB`
+      );
+      return result.report;
+    } catch (err) {
+      flashStatus(`⚠ Mix analysis failed: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
+  }, [buffer, fxGraph, flashStatus]);
+
+  // Stable handles for the MCP command switch so mix callbacks never force the
+  // agent SSE client to reconnect on every fader move.
+  const mixActionsRef = useRef({
+    exportStems: handleExportStems,
+    mixReport: handleMixReport,
+  });
+  mixActionsRef.current = {
+    exportStems: handleExportStems,
+    mixReport: handleMixReport,
+  };
 
   // Real-time Live FX on unrecorded live Spotify playback
   const handleToggleLiveFx = useCallback(async () => {
@@ -1540,6 +1927,7 @@ export const AppShell: React.FC = () => {
     playbackSpeed,
     activeFxBusId,
     projectBpm,
+    mix,
   });
   latestRef.current = {
     track,
@@ -1563,6 +1951,7 @@ export const AppShell: React.FC = () => {
     playbackSpeed,
     activeFxBusId,
     projectBpm,
+    mix,
   };
 
   const buildStateSnapshot = useCallback(() => {
@@ -1637,6 +2026,17 @@ export const AppShell: React.FC = () => {
           graphNodes: b.graph.nodes.map((n) => `${n.id}:${n.type}`),
         })),
         controllers: s.controllers,
+        mix: {
+          master: s.mix.master,
+          returns: s.mix.returns,
+          activeSnapshotId: s.mix.activeSnapshotId,
+          snapshots: s.mix.snapshots.map((snap) => ({
+            id: snap.id,
+            name: snap.name,
+            savedAt: snap.savedAt,
+          })),
+          strips: s.mix.strips,
+        },
       },
     };
   }, []);
@@ -2500,6 +2900,287 @@ export const AppShell: React.FC = () => {
             return { filename, savedPath };
           }
 
+
+          case "set_channel_strip": {
+            const trackId = String(args.trackId || "");
+            if (!cur.dawTracks.some((t) => t.id === trackId)) {
+              throw new Error(`Track '${trackId}' not found.`);
+            }
+            const prev = cur.mix.strips[trackId] || normalizeChannelStrip(undefined, trackId);
+            const num = (v: unknown, fallback: number) =>
+              typeof v === "number" && Number.isFinite(v) ? v : fallback;
+            const merged: ChannelStrip = {
+              ...prev,
+              inputTrimDb: num(args.inputTrimDb, prev.inputTrimDb),
+              outputTrimDb: num(args.outputTrimDb, prev.outputTrimDb),
+              eq: {
+                ...prev.eq,
+                ...(args.eq && typeof args.eq === "object" ? args.eq : {}),
+                ...(typeof args.eqLow === "number" ? { low: args.eqLow } : {}),
+                ...(typeof args.eqMid === "number" ? { mid: args.eqMid } : {}),
+                ...(typeof args.eqHigh === "number" ? { high: args.eqHigh } : {}),
+                ...(typeof args.midFreq === "number" ? { midFreq: args.midFreq } : {}),
+              },
+              comp: {
+                ...prev.comp,
+                ...(args.comp && typeof args.comp === "object" ? args.comp : {}),
+                ...(typeof args.compThreshold === "number" ? { threshold: args.compThreshold } : {}),
+                ...(typeof args.compRatio === "number" ? { ratio: args.compRatio } : {}),
+                ...(typeof args.compAttack === "number" ? { attack: args.compAttack } : {}),
+                ...(typeof args.compRelease === "number" ? { release: args.compRelease } : {}),
+                ...(typeof args.compMakeupDb === "number" ? { makeupDb: args.compMakeupDb } : {}),
+                ...(typeof args.compMix === "number" ? { mix: args.compMix } : {}),
+                ...(typeof args.sidechainDepth === "number" ? { sidechainDepth: args.sidechainDepth } : {}),
+                ...(typeof args.sidechainRelease === "number" ? { sidechainRelease: args.sidechainRelease } : {}),
+                ...("sidechainTrackId" in args
+                  ? { sidechainTrackId: args.sidechainTrackId ? String(args.sidechainTrackId) : null }
+                  : {}),
+              },
+              sends: {
+                ...prev.sends,
+                ...(args.sends && typeof args.sends === "object" ? args.sends : {}),
+                ...(typeof args.reverbSend === "number" ? { reverb: args.reverbSend } : {}),
+                ...(typeof args.delaySend === "number" ? { delay: args.delaySend } : {}),
+              },
+            };
+            const strip = normalizeChannelStrip(merged, trackId);
+            if (
+              strip.comp.sidechainTrackId &&
+              !cur.dawTracks.some((t) => t.id === strip.comp.sidechainTrackId)
+            ) {
+              throw new Error(
+                `Sidechain key '${strip.comp.sidechainTrackId}' not found. Available: ${cur.dawTracks
+                  .map((t) => t.id)
+                  .join(", ")}`
+              );
+            }
+            setMix((m) => ({
+              ...m,
+              strips: { ...m.strips, [trackId]: strip },
+              activeSnapshotId: null,
+            }));
+            flashStatus(`MCP: updated channel strip for ${trackId}`);
+            return { trackId, strip };
+          }
+
+          case "set_master_strip": {
+            const prev = cur.mix.master;
+            const next = normalizeMasterStrip({
+              ...prev,
+              ...(args.master && typeof args.master === "object" ? args.master : {}),
+              ...(typeof args.inputTrimDb === "number" ? { inputTrimDb: args.inputTrimDb } : {}),
+              ...(typeof args.ceilingDb === "number" ? { ceilingDb: args.ceilingDb } : {}),
+              ...(typeof args.limiterRelease === "number" ? { limiterRelease: args.limiterRelease } : {}),
+              ...(typeof args.dimDb === "number" ? { dimDb: args.dimDb } : {}),
+              ...(typeof args.targetLufs === "number" ? { targetLufs: args.targetLufs } : {}),
+              ...(typeof args.limiterEnabled === "boolean" ? { limiterEnabled: args.limiterEnabled } : {}),
+              ...(typeof args.mono === "boolean" ? { mono: args.mono } : {}),
+              ...(typeof args.dim === "boolean" ? { dim: args.dim } : {}),
+            });
+            setMix((m) => ({ ...m, master: next }));
+            return { master: next };
+          }
+
+          case "set_send_return": {
+            const returnId = String(args.returnId || args.id || "");
+            if (!cur.mix.returns.some((r) => r.id === returnId)) {
+              throw new Error(`Return '${returnId}' not found. Available: ${cur.mix.returns.map((r) => r.id).join(", ")}`);
+            }
+            const nextReturns = cur.mix.returns.map((r) =>
+              r.id === returnId
+                ? {
+                    ...r,
+                    ...(typeof args.level === "number" ? { level: args.level } : {}),
+                    ...(typeof args.decay === "number" ? { decay: args.decay } : {}),
+                    ...(typeof args.tone === "number" ? { tone: args.tone } : {}),
+                    ...(typeof args.feedback === "number" ? { feedback: args.feedback } : {}),
+                    ...(typeof args.muted === "boolean" ? { muted: args.muted } : {}),
+                  }
+                : r
+            );
+            setMix((m) => ({ ...m, returns: nextReturns }));
+            return { returnId, returns: nextReturns };
+          }
+
+          case "get_mix_report": {
+            const st = { ...dawRef.current, mix: cur.mix };
+            const report = describeMix(st, cur.mix);
+            if (args.render !== false) {
+              const result = await renderMasterMix(cur.buffer, cur.fxGraph, st, {
+                normalize: "off",
+              });
+              report.loudness = result.report;
+              setLastMixReport(result.report);
+            }
+            if (args.includeStems === true) {
+              const stems: Array<Record<string, unknown>> = [];
+              for (const t of cur.dawTracks) {
+                try {
+                  const res = await renderTrackStem(cur.buffer, cur.fxGraph, st, t.id, {});
+                  stems.push({
+                    trackId: t.id,
+                    name: t.name,
+                    loudness: res.report,
+                  });
+                } catch (err) {
+                  stems.push({
+                    trackId: t.id,
+                    name: t.name,
+                    error: err instanceof Error ? err.message : String(err),
+                  });
+                }
+              }
+              return { ...report, stems };
+            }
+            return report;
+          }
+
+          case "export_stems": {
+            const scope = (args.scope === "buses" || args.scope === "both" ? args.scope : "tracks") as
+              | "tracks"
+              | "buses"
+              | "both";
+            const format = args.format === "wav24" ? "wav24" : "wav16";
+            const normalizeMode =
+              args.normalize === "peak" || args.normalize === "lufs" ? args.normalize : "off";
+            const summary = (await mixActionsRef.current.exportStems({
+              scope,
+              format,
+              normalize: normalizeMode,
+              targetLufs: typeof args.targetLufs === "number" ? args.targetLufs : cur.mix.master.targetLufs,
+              fadeInSec: typeof args.fadeInSec === "number" ? args.fadeInSec : 0,
+              fadeOutSec: typeof args.fadeOutSec === "number" ? args.fadeOutSec : 0,
+              ...(args.busId ? { busId: String(args.busId) } : {}),
+            })) || { count: 0, savedPaths: [], errors: ["No stems rendered"], reports: [] };
+            flashStatus(`MCP: exported ${summary.count} stems`);
+            return summary;
+          }
+
+          case "bounce_master": {
+            const format = args.format === "wav24" ? "wav24" : "wav16";
+            const normalizeMode =
+              args.normalize === "peak" || args.normalize === "lufs" ? args.normalize : "off";
+            const result = await renderMasterMix(cur.buffer, cur.fxGraph, { ...dawRef.current, mix: cur.mix }, {
+              format,
+              normalize: normalizeMode,
+              targetLufs: typeof args.targetLufs === "number" ? args.targetLufs : cur.mix.master.targetLufs,
+              fadeInSec: typeof args.fadeInSec === "number" ? args.fadeInSec : 0,
+              fadeOutSec: typeof args.fadeOutSec === "number" ? args.fadeOutSec : 0,
+            });
+            setLastMixReport(result.report);
+            const safeName = cur.track.name.replace(/[^a-z0-9]+/gi, "_");
+            const filename = String(
+              args.filename || `${safeName}_Master_${cur.projectBpm}bpm.wav`
+            );
+            const savedPath = await saveWavViaBridge(result.blob, filename);
+            if (args.download === true || !savedPath) triggerDownload(result.blob, filename);
+            flashStatus(`MCP: bounced master -> ${filename}`);
+            return {
+              filename,
+              savedPath,
+              loudness: result.report,
+              normalizeGainDb: result.normalizeGainDb,
+              format,
+            };
+          }
+
+          case "bounce_selection": {
+            const totalBeats = Math.max(4, dawRef.current.bars * 4);
+            const startBeat = Math.max(0, Math.min(totalBeats - 0.25, Number(args.startBeat ?? 0)));
+            const endBeat = Math.max(
+              startBeat + 0.25,
+              Math.min(totalBeats, Number(args.endBeat ?? totalBeats))
+            );
+            const format = args.format === "wav24" ? "wav24" : "wav16";
+            const normalizeMode =
+              args.normalize === "peak" || args.normalize === "lufs" ? args.normalize : "off";
+            const result = await renderMasterMix(cur.buffer, cur.fxGraph, { ...dawRef.current, mix: cur.mix }, {
+              startBeat,
+              endBeat,
+              format,
+              normalize: normalizeMode,
+              targetLufs: typeof args.targetLufs === "number" ? args.targetLufs : cur.mix.master.targetLufs,
+              fadeInSec: typeof args.fadeInSec === "number" ? args.fadeInSec : 0,
+              fadeOutSec: typeof args.fadeOutSec === "number" ? args.fadeOutSec : 0,
+            });
+            setLastMixReport(result.report);
+            const safeName = cur.track.name.replace(/[^a-z0-9]+/gi, "_");
+            const filename = String(
+              args.filename ||
+                `${safeName}_Range_${startBeat.toFixed(2)}-${endBeat.toFixed(2)}beats_${cur.projectBpm}bpm.wav`
+            );
+            const savedPath = await saveWavViaBridge(result.blob, filename);
+            if (args.download === true || !savedPath) triggerDownload(result.blob, filename);
+            flashStatus(`MCP: bounced range -> ${filename}`);
+            return {
+              filename,
+              savedPath,
+              startBeat,
+              endBeat,
+              loudness: result.report,
+              normalizeGainDb: result.normalizeGainDb,
+            };
+          }
+
+          case "create_mix_snapshot": {
+            const slot = args.slot === "B" || args.name === "B" ? "B" : "A";
+            const name = String(args.name || slot);
+            const snapshot = captureMixSnapshot(cur.mix, dawRef.current.tracks, name);
+            setMix((prev) => {
+              const snapshots = [...prev.snapshots.filter((sn) => sn.name !== snapshot.name), snapshot]
+                .sort((a, b) => a.savedAt - b.savedAt)
+                .slice(-8);
+              return { ...prev, snapshots, activeSnapshotId: snapshot.id };
+            });
+            flashStatus(`MCP: captured mix snapshot ${name}`);
+            return { snapshotId: snapshot.id, slot, name };
+          }
+
+          case "recall_mix_snapshot": {
+            let sid = String(args.snapshotId || "");
+            if (!sid) {
+              const slotName = args.name === "B" ? "B" : "A";
+              sid = cur.mix.snapshots.find((sn) => sn.name === slotName)?.id || "";
+            }
+            const snapshot = cur.mix.snapshots.find((sn) => sn.id === sid);
+            if (!snapshot) throw new Error("Mix snapshot not found.");
+            setDawTracks((prev) =>
+              prev.map((t) => {
+                const saved = snapshot.tracks.find((sn) => sn.id === t.id);
+                return saved
+                  ? {
+                      ...t,
+                      volume: saved.volume,
+                      pan: saved.pan,
+                      stereoWidth: saved.stereoWidth,
+                      muted: saved.muted,
+                      solo: saved.solo,
+                    }
+                  : t;
+              })
+            );
+            setMix((prev) => {
+              const restored = ensureMixState(
+                {
+                  ...prev,
+                  strips: snapshot.strips,
+                  master: snapshot.master,
+                  returns: snapshot.returns || prev.returns,
+                },
+                dawRef.current.tracks
+              );
+              return {
+                ...prev,
+                strips: restored.strips,
+                master: { ...snapshot.master },
+                returns: restored.returns,
+                activeSnapshotId: snapshot.id,
+              };
+            });
+            flashStatus(`MCP: recalled mix snapshot "${snapshot.name}"`);
+            return { snapshotId: snapshot.id, name: snapshot.name, master: snapshot.master };
+          }
+
           default:
             throw new Error(`Unknown action '${action}'`);
         }
@@ -2900,6 +3581,12 @@ export const AppShell: React.FC = () => {
             <IconSequencer size={13} /> Sequencer
           </button>
           <button
+            className={`cl-tab ${activeTab === "mixer" ? "active" : ""}`}
+            onClick={() => setActiveTab("mixer")}
+          >
+            <IconMixer size={13} /> Mixer
+          </button>
+          <button
             className={`cl-tab ${activeTab === "fusion" ? "active" : ""}`}
             onClick={() => setActiveTab("fusion")}
           >
@@ -2934,6 +3621,34 @@ export const AppShell: React.FC = () => {
 
       {/* Main Lower Workspace */}
       <div className="cl-workspace">
+        {activeTab === "mixer" && (
+          <Mixer
+            tracks={dawTracks}
+            mix={mix}
+            buses={fxBuses}
+            selectedTrackId={selectedTrackId}
+            loopRegion={loopRegion}
+            bars={dawBars}
+            projectBpm={projectBpm}
+            isPlaying={isDawPlaying}
+            lastReport={lastMixReport}
+            statusMessage={statusMsg}
+            onSelectTrack={setSelectedTrackId}
+            onUpdateTrack={(id, patch) => {
+              setDawTracks((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+            }}
+            onChangeStrip={handleChangeStrip}
+            onChangeMaster={handleChangeMaster}
+            onChangeReturn={handleChangeReturn}
+            onCaptureSnapshot={handleCaptureMixSnapshot}
+            onRecallSnapshot={handleRecallMixSnapshot}
+            onExportMaster={handleExportMaster}
+            onExportStems={handleExportStems}
+            onExportBus={handleExportBus}
+            onReport={handleMixReport}
+            onTogglePlay={handleToggleDawPlay}
+          />
+        )}
         {activeTab === "sequencer" && (
           <DawSequencer
             isPlaying={isDawPlaying}
