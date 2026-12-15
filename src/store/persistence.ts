@@ -6,6 +6,7 @@ import {
   FxGraphState,
   LoopRegion,
   Marker,
+  MixState,
   ModController,
   SamplerProject,
   Slice,
@@ -26,8 +27,8 @@ export interface SavedFxChain {
 
 /**
  * v4 adds the project asset registry + multi-sample clips, drawn automation,
- * arrangement markers, meter and count-in. v3 and older sessions load unchanged
- * through `migrateProjectSession`.
+ * arrangement markers, meter, count-in and the mix console. v3 and older
+ * sessions load unchanged through `migrateProjectSession`.
  */
 export const SESSION_SCHEMA_VERSION = 4;
 
@@ -67,6 +68,8 @@ export interface FullDawSession {
   timeSignature?: TimeSignature;
   /** Metronome count-in bars (added in schema 4). */
   countInBars?: number;
+  /** Mix console state (channel strips, master strip, returns, A/B snapshots). */
+  mix?: MixState;
   audioWav?: ArrayBuffer | null; // Full captured / AI-isolated WAV recording!
 }
 

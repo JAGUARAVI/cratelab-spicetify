@@ -26,6 +26,7 @@ function walk(dir) {
   }
 }
 walk(path.join(rootDir, "src"));
+walk(path.join(rootDir, "tests"));
 
 if (testFiles.length === 0) {
   console.error("[CrateLab Tests] No *.test.ts files found.");

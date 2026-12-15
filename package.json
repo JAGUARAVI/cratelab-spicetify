@@ -16,7 +16,10 @@
     "test:library:browser": "node scripts/test-library-browser.mjs",
     "test:multisample": "node scripts/test-multisample.mjs",
     "test:browser": "node scripts/test-multisample-browser.mjs",
-    "test:engine": "npm run build && node scripts/test-multisample-browser.mjs"
+    "test:engine": "npm run build && node scripts/test-multisample-browser.mjs",
+    "test:render": "node scripts/test-render.mjs",
+    "test:ui": "node scripts/test-ui.mjs",
+    "test:all": "npm run build && npm test && npm run test:render && npm run test:ui"
   },
   "dependencies": {},
   "devDependencies": {

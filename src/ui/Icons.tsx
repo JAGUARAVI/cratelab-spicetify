@@ -149,3 +149,23 @@ export const IconLibrary: React.FC<IconProps> = ({ size = 13 }) => (
     <path d="M8 7.5h7M8 11h5" />
   </svg>
 );
+
+export const IconMixer: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <line x1="6" y1="3" x2="6" y2="21" />
+    <line x1="12" y1="3" x2="12" y2="21" />
+    <line x1="18" y1="3" x2="18" y2="21" />
+    <rect x="4" y="7" width="4" height="3" rx="1" fill="currentColor" stroke="none" />
+    <rect x="10" y="14" width="4" height="3" rx="1" fill="currentColor" stroke="none" />
+    <rect x="16" y="5" width="4" height="3" rx="1" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+export const IconMeter: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <rect x="4" y="4" width="4" height="16" rx="1" />
+    <rect x="10" y="8" width="4" height="12" rx="1" />
+    <rect x="16" y="11" width="4" height="9" rx="1" />
+    <line x1="3" y1="4" x2="21" y2="4" />
+  </svg>
+);

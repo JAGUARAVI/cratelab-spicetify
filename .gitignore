@@ -11,3 +11,5 @@ dist/
 !src/library/packs/**/*.wav
 # Test scratch profiles and generated fixtures
 tests/.tmp/
+# Symlinked dependency tree in worktrees
+node_modules

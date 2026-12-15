@@ -28,14 +28,14 @@ The goal of this roadmap is a DAW that can finish a real song inside Spotify: **
 | Drums | 6-lane drum sequencer, 3 WAV kits, custom kit import | No drum-kit browser, no per-lane sample layers/velocity layers, no drum-loop slicing/import to lanes |
 | Synth | NovaSynth dual-osc/unison/FM/sub/noise/filter/ADSR/LFO/glide/12 presets, piano roll | No preset browser/tags, no MIDI import/export, no per-note probability/ratchet, limited note editing |
 | Arrangement | Unlimited tracks, 32 bars, playlist bar clips, loop region, swing, metronome, clip copy/paste/resize | No markers/sections, no time signature, no automation lanes, no per-clip fades/gain, no take comping |
-| Mixer | Volume/pan/width/mute/solo/FX bus per track, FX buses | No channel strip EQ/compressor, no sends/returns beyond FX buses, no meters per channel, no master LUFS/limiter UI |
+| Mixer | Volume/pan/width/mute/solo/FX bus + full channel strips (EQ3, compressor/parallel, sidechain, sends), send returns, per-channel meters, master LUFS/true-peak/limiter, mono/dim, A/B snapshots | Mix automation lanes for strip params (covered by workstream C) |
 | FX | 18 nodes, 8 chains, custom chains, multiple buses, mod controllers + custom curves | No macros, no parallel/serial routing templates beyond presets, no A/B compare, no wet/dry per node (partly), no sidechain source selection |
 | Automation | LFO/pump controllers targeting volume/pan/synth filter | No drawn automation lanes, no per-parameter envelopes, no automation recording |
-| Export | Master WAV bounce, slice WAV export | No stems, no per-track/bus bounce, no selected-range bounce, no MP3, no MIDI export, no normalized master |
+| Export | Master WAV, range bounce, per-track/per-bus stems, normalize (peak/LUFS), fades, 16/24-bit, ZIP packaging | MP3 (no zero-dependency encoder) and MIDI export (workstream C) still open |
 | MIDI | Web MIDI input | No MIDI file import/export, no MIDI clock, no MPE, no CC mapping UI |
 | UX | Dark Lucid UI, tabs, popout, sessions, undo/redo, autosave | No command palette, shortcut cheat-sheet, onboarding, tooltips, resizable panels, theme options, accessibility pass, empty-state guidance |
 | Content licensing | None | No asset manifest/license/source; risk when redistributing packs |
-| Agent/MCP | 42 tools, resources, prompts, skill | No library/MIDI/automation/mixer tools, no batch project tools, no test harness |
+| Agent/MCP | 51 tools (incl. mixer/mastering/stems), resources, prompts, skill, mixer DSP/render test harness | No library/MIDI/automation/batch project tools; broader project-wide test suite still pending |
 | Quality | Typecheck/build | No unit/integration tests, no DSP regression fixtures, no performance budget |
 | Performance | Cached waveform, throttled meters, bus caching, node cleanup | Large AppShell re-render surface, no virtualization for long lists, no lazy tabs |
 

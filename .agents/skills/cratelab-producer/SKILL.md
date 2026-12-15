@@ -1,6 +1,6 @@
 ---
 name: cratelab-producer
-description: Battle-tested workflow, MCP usage guide, musical math, and common-pitfall checklist for AI agents producing beats and controlling CrateLab (Spicetify DAW, Sampler, AI Vocal Isolation, NovaSynth & Fusion Node FX) via its MCP v2.0 server.
+description: Battle-tested workflow, MCP usage guide, musical math, and common-pitfall checklist for AI agents producing beats and controlling CrateLab (Spicetify DAW, Sampler, AI Vocal Isolation, NovaSynth, Fusion Node FX, mix console, mastering and stem delivery) via its MCP v2.0 server.
 ---
 
 # CrateLab Producer Skill — AI Agent Guide & Pitfall Reference
@@ -145,7 +145,7 @@ Never guess tempo or key after speeding up or slowing down a sample:
   - Muted tracks, solo filtering and per-bar `mutedBars` are respected. Clip gain is folded into velocity.
   - `outputPath` writes the file from the MCP process; the response also includes `dataBase64` unless `includeData: false`.
 
-## 9. Drawn Automation, Markers & Structure (new)
+## 10. Drawn Automation, Markers & Structure (new)
 
 - **Automation** — `set_automation({ trackId, param, points: [{ beat, value, curve }] })`
   - Params: `volume` (0–1.4), `pan` (−1..1), `send` (0–1 dry/wet to the track's FX bus), `filterCutoff` (40–18000 Hz, synth tracks only).
@@ -159,3 +159,23 @@ Never guess tempo or key after speeding up or slowing down a sample:
   - `set_count_in({ bars: 0|1|2 })` — metronome count-in when starting from the top.
   - `set_clip_fades({ gain, fadeInBeats, fadeOutBeats, eventIds? , fromBeat?, toBeat? })`.
   - `apply_template({ templateId })` — `boombap-90`, `trap-808-140`, `lofi-82`, `waltz-3-4`, `empty-8`.
+
+## 11. Mix Console, Mastering & Delivery
+
+- **Open the Mixer**: `set_tab({ tab: "mixer" })` (or click **Mixer**). You can mix entirely via MCP without touching the UI.
+- **Channel strips** — `set_channel_strip({ trackId, ... })`:
+  - `inputTrimDb` / `outputTrimDb` (−24..+12), `eq: { enabled, low, mid, high, midFreq }` (3-band: 120 Hz shelf / variable mid bell / 3.8 kHz shelf).
+  - `comp: { enabled, threshold, ratio, attack, release, makeupDb, mix }`; `mix: 1` is serial compression, `mix: 0.3–0.5` is **parallel compression**.
+  - `sends: { reverb, delay }` feed dedicated returns (`set_send_return({ returnId: "verb" | "delay", ... })`).
+  - **Sidechain pump**: `set_channel_strip({ trackId: bassId, comp: { enabled: true, sidechainTrackId: kickTrackId, sidechainDepth: 0.6, sidechainRelease: 0.18, mix: 1 } })`. Keys come from the source track's kick lane (or 808 / sampler clips / synth notes). The duck curve is identical live and in every bounce.
+- **Master strip** — `set_master_strip({ limiterEnabled, ceilingDb, limiterRelease, mono, dim, dimDb, inputTrimDb, targetLufs })`.
+  - **Mono check** and **dim** are monitor controls that are printed into master bounces exactly as heard (so `get_mix_report(render:true)` always matches the delivered file). Turn them off before a stereo master delivery.
+- **A/B snapshots** — `create_mix_snapshot({ slot: "A" | "B" })` and `recall_mix_snapshot({ name: "A" })`. Snapshots store faders, pans, widths, mute/solo, all channel strips, master and returns.
+- **Measure before delivery** — `get_mix_report({ render: true })` returns per-track strip settings plus master `integratedLufs`, `truePeakDb`, `samplePeakDb`, `rmsDb`, `crestDb`, `clippedSamples`. LUFS-I is ITU-R BS.1770-4 with absolute/relative gating; true peak is a 4x oversampled estimate.
+- **Delivery**:
+  - `bounce_master({ normalize: "lufs", targetLufs: -14, fadeOutSec: 1.5 })` → limited master.
+  - `export_stems({ scope: "both" })` → every track and FX-bus stem, strips + bus FX + sends, no master processing. Hub-online writes individual WAVs to the CrateLab renders folder; otherwise one ZIP downloads.
+  - `bounce_selection({ startBeat: 32, endBeat: 64 })` → range bounce (4 beats of pre-roll are rendered then trimmed, so 808/reverb tails survive the cut).
+  - Formats: **WAV 16-bit / 24-bit only** — no zero-dependency MP3 encoder is bundled.
+- **Pitfall — don't double-master stems**: track/bus stems intentionally bypass the master limiter. Master the mix, then sum stems with their faders if you need to recreate it; stems are not normalized to each other.
+- **Pitfall — muted buses**: a track routed to a muted FX bus renders silent in the master and its bus stem, exactly like live playback.

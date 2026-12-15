@@ -1,11 +1,13 @@
 import {
   AutomationLane,
+  ChannelStrip,
   DawTrack,
   DawTrackType,
   DrumLaneId,
   FxBus,
   FxGraphState,
   LoopRegion,
+  MixState,
   ModController,
   QuantizeGrid,
   Slice,
@@ -15,6 +17,13 @@ import { audioEngine } from "./AudioEngine";
 import { getReversedBuffer } from "./bufferUtils";
 import { triggerClipVoice } from "./ClipVoice";
 import { DRUM_LANES, getDrumPresetGrid, triggerDrumVoice, triggerSynthVoice } from "./DrumSynth";
+import {
+  defaultChannelStrip,
+  mixerEngine,
+  renderArrangementAudio,
+  scheduleDuck,
+} from "./MixerEngine";
+import { extractSidechainHits } from "./mixUtils";
 import { resetSynthGlideState } from "./ProSynthEngine";
 import { NodeGraphEngine } from "./NodeGraphEngine";
 import { encodeWav } from "./WavExporter";
@@ -31,6 +40,7 @@ import {
 } from "../arrangement/meter";
 
 export { evalModController };
+
 
 export function quantizeBeat(beat: number, grid: QuantizeGrid, totalBeats: number): number {
   if (grid === "off") return ((beat % totalBeats) + totalBeats) % totalBeats;
@@ -176,6 +186,8 @@ export interface ArrangementState {
   timeSignature?: TimeSignature;
   /** Bars of metronome clicked before playback starts (0..2). */
   countInBars?: number;
+  /** Channel strips, master strip, send returns and A/B mix snapshots. */
+  mix?: MixState;
 }
 
 function getActiveTracks(tracks: DawTrack[]): DawTrack[] {
@@ -263,7 +275,7 @@ function routeTrackOutput(
   return { node: g, panner: p, dryGain, wetGain, extras };
 }
 
-interface LiveTrackBus extends RoutedTrackOutput {
+export interface LiveTrackBus extends RoutedTrackOutput {
   input: GainNode;
   width: number;
   master: AudioNode;
@@ -272,12 +284,13 @@ interface LiveTrackBus extends RoutedTrackOutput {
 }
 
 /**
- * Persistent per-track live bus. Reusing one gain/panner/width network per track
- * (instead of building a fresh chain for every drum/synth hit) keeps the Web Audio
- * graph small during long sessions, which prevents the CPU creep and dropouts that
- * happen when tens of thousands of orphaned nodes pile up.
+ * Persistent per-track live bus: channel strip (trim/EQ3/comp/parallel/sends)
+ * -> fader -> pan -> true mid-side width -> FX bus or master. Reusing one bus
+ * per track (instead of building a fresh chain for every drum/synth hit) keeps
+ * the Web Audio graph small during long sessions, which prevents the CPU creep
+ * and dropouts that happen when tens of thousands of orphaned nodes pile up.
  */
-function createLiveTrackBus(
+export function createLiveTrackBus(
   ctx: AudioContext,
   master: AudioNode,
   bus: AudioNode | null,
@@ -314,7 +327,7 @@ function applyLiveBusParams(
   }
 }
 
-function disposeLiveTrackBus(bus: LiveTrackBus) {
+export function disposeLiveTrackBus(bus: LiveTrackBus) {
   try {
     bus.input.disconnect();
     bus.panner.disconnect();
@@ -673,6 +686,7 @@ export class DawTransport {
     // disposed; stop them explicitly so they don't linger as orphans.
     audioEngine.stopVoicesByPrefix("clip:", 0.008);
     this.disposeLiveBuses();
+    mixerEngine.resetMeters();
   }
 
   stop() {
@@ -693,6 +707,7 @@ export class DawTransport {
     const sig = st.timeSignature;
     const perBar = beatsPerBar(sig);
     const perBarSteps = stepsPerBar(sig);
+    const totalBeats = Math.max(1, meterTotalBeats(st.bars, st.timeSignature));
     const bpmNow = Math.max(40, Math.min(240, st.bpm || 94));
     const secPerBeat = 60 / bpmNow;
     // Live BPM change (tap tempo / MCP) while playing: re-anchor the clock at the
@@ -773,6 +788,50 @@ export class DawTransport {
         masterDest,
         activeTracks
       );
+    }
+
+    // Dedicated sidechain ducks (kick -> bass etc.). The same key-hit extraction
+    // and duck shape run in the offline renderer, so stems pump identically.
+    const mixState = st.mix;
+    if (mixState) {
+      const hitCache = new Map<string, number[]>();
+      for (const targetTrack of st.tracks) {
+        const strip = mixState.strips[targetTrack.id];
+        if (
+          !strip?.comp.enabled ||
+          !strip.comp.sidechainTrackId ||
+          strip.comp.sidechainDepth <= 0.005
+        ) {
+          continue;
+        }
+        const source = st.tracks.find((t) => t.id === strip.comp.sidechainTrackId);
+        if (!source) continue;
+        let hits = hitCache.get(source.id);
+        if (!hits) {
+          hits = extractSidechainHits(source, totalBeats);
+          hitCache.set(source.id, hits);
+        }
+        for (const h of hits) {
+          let delta: number;
+          if (!wrapped) {
+            delta = h - segStartBeat;
+          } else if (h > segStartBeat) {
+            delta = h - segStartBeat;
+          } else {
+            delta = loopEnd - segStartBeat + (h - loopStart);
+          }
+          // Include delta === 0 so the kick on beat 1 ducks the bass at transport
+          // start; the lookahead window never overlaps a hit twice.
+          if (!(delta >= 0 && delta <= winLenBeats)) continue;
+          const when = this.startCtxTime + (winStart + delta) * secPerBeat;
+          mixerEngine.scheduleDuck(
+            targetTrack.id,
+            when,
+            strip.comp.sidechainDepth,
+            strip.comp.sidechainRelease
+          );
+        }
+      }
     }
 
     for (const track of activeTracks) {
