@@ -1,6 +1,6 @@
 ---
 name: cratelab-producer
-description: Battle-tested workflow, MCP usage guide, musical math, and common-pitfall checklist for AI agents producing beats and controlling CrateLab (Spicetify DAW, Sampler, AI Vocal Isolation, NovaSynth & Fusion Node FX) via its MCP v2.0 server.
+description: Battle-tested workflow, MCP usage guide, musical math, and common-pitfall checklist for AI agents producing beats and controlling CrateLab (Spicetify DAW, Sampler, AI Vocal Isolation, NovaSynth & Fusion Node FX) via its MCP v2.1 server (64 tools).
 ---
 
 # CrateLab Producer Skill — AI Agent Guide & Pitfall Reference
@@ -15,6 +15,10 @@ Use this skill whenever controlling **CrateLab** via the `cratelab-mcp-server.mj
    - Call `get_studio_state` (or `GET http://127.0.0.1:47891/health`).
    - Confirm `uiConnected: true`. If `false`, ask the user to click **CrateLab** in Spotify's left sidebar (running `spicetify apply` restarts Spotify onto the Home page).
    - **Pitfall — Standalone Popout vs Spotify Desktop**: `Spicetify.Player` (`play_spotify_track`, `sync_spotify_track`) ONLY exists inside Spotify Desktop. Do not leave `http://127.0.0.1:47891/app` open in a browser while calling `play_spotify_track`, or the browser client may answer the SSE command first and return an error.
+2. **Check build capabilities**:
+   - Call `get_capabilities` before planning. It lists library, multi-sample, MIDI, automation, markers, mixer, stems and templates with `available: true/false` plus details.
+   - Tools whose feature is not merged return `{ ok:false, code:"FEATURE_UNAVAILABLE", feature, hint }` and **do not change project state**. Read the `hint` and use the documented fallback; never retry the same call.
+   - Read `cratelab://tool-catalog` for the live tool list instead of relying on a memorised count.
 
 ---
 
@@ -116,3 +120,76 @@ Never guess tempo or key after speeding up or slowing down a sample:
   - Inserting inside a slice splits it; the new right-hand slice gets the next ordinal and a free key, existing slices keep their numbers/keys.
   - DAW events reference slices by array `sliceIndex`; the UI remaps them on insert/delete, but MCP clients editing slices directly should re-check event indices.
   - In dense slices, only selected/hovered slices show badges; use the Slice list in the inspector for precise select/edit/delete.
+
+---
+
+## 8. Library & Sample Catalogue (built-in, capability-honest)
+
+- **Discover**: `list_sample_packs()` → packs with licence metadata; `search_samples({ query, type, packId, license, limit })` → ranked assets; `get_sample_info({ assetId })` → full metadata + load hint.
+- **Load what exists today**:
+  - `load_sample({ assetId: "demo-fm9-loop", bpm: 94 })` loads the procedural Fm9 soul loop and auto-slices it.
+  - `load_sample({ assetId: "kit:trap-808" })` (or `kit:graduation-stadium`, `kit:boombap-mpc`) loads an installed WAV drum kit from the local Hub. `load_drum_kit` remains the explicit kit tool.
+- **Unavailable in this build**: `assign_sample_to_track`, `add_sample_clip` and the full browsable library return `FEATURE_UNAVAILABLE`. Fallback: keep using the single global sampler buffer via `capture_spotify_audio` / `load_demo_sample` + `set_arrangement` events.
+- **Licences**: catalogue assets declare `license`, `source`, `author`. The demo MP3 in `docs/demo/` is documentation-only and non-redistributable; never present it as a sample pack asset.
+
+## 9. MIDI Import / Export (zero-dependency SMF)
+
+- **Export**: `export_midi({ filename?, ppq?, download? })` returns base64 SMF bytes plus counts.
+  - Sampler events → notes at `60 + chromaticOffset`, preserving arbitrary `beatStart`/`durationBeats`.
+  - Synth steps → notes on melodic channels; drum grids → GM percussion on channel 10 (kick 36, 808 35, snare 38, closed hat 42, open hat 46, perc 39).
+  - Muted tracks are still exported; mute/delete them first if the MIDI file should be a clean stem.
+- **Import**: `import_midi({ base64 | data, trackId?, target?: "auto"|"synth"|"drums"|"sampler", applyTempo? })`
+  - `auto` chooses synth when melodic notes exist, otherwise drums.
+  - Drums map GM notes onto the six CrateLab lanes; unmapped notes are reported.
+  - Tempo is applied to the project unless `applyTempo:false`; bars extend to cover the file (max 32).
+  - Sampler import and piano-roll editing are not merged → `FEATURE_UNAVAILABLE`.
+- **Round-trip check**: export, re-import into a scratch synth track, and compare note counts (`validate_project` flags step/slice issues).
+
+## 10. Automation & Markers
+
+- **MOD automation** (shipping): `set_automation({ trackId, param: "volume"|"pan"|"filterCutoff", wave?, curve?, rateBeats?, depth?, enabled?, name? })`.
+  - Upserts by `trackId + param` unless `controllerId` is supplied; returns `mode: "added"|"updated"`.
+  - `curve` (2–64 points, 0..1) forces `wave: "custom"` and interpolates over one `rateBeats` cycle.
+  - `get_automation()` lists everything and reports `lanesAvailable:false`.
+  - Passing `points[]` (drawn lane) returns `FEATURE_UNAVAILABLE`; use a controller curve or `add_mod_controller` instead.
+- **Markers** (shipping): `add_marker({ name, beat })`, `list_markers()`, `remove_marker({ markerId })`.
+  - `beat` is absolute (bar 1 beat 0 = 0) and must be within `bars * 4`.
+  - Markers persist in named sessions, the autosave mirror and project JSON.
+
+## 11. Mixer, Mix Report, Stems & Templates
+
+- **Channel strip** (shipping subset): `set_channel_strip({ trackId, volume?, pan?, stereoWidth?|width?, muted?, solo?, sendToFx?, fxBusId?, name? })`.
+  - `fxBusId` must be `dry` or an existing bus; invalid ids are rejected before mutation.
+  - `eq3`, `compressor`, `sends` are not merged: they appear in `unsupported` and the response includes a warning. Never assume they were applied.
+- **Mix report**: `get_mix_report()` returns per-track effective `gainDb`, pan/width, solo-aware `audible`, FX bus, plus the master DC-blocker/limiter spec. It is state-based (`measured:false`); bounce for LUFS/true peak.
+- **Stems**: `export_stems` returns `FEATURE_UNAVAILABLE`. Fallback: `bounce_beat_wav` for the master, or mute/solo one track at a time and bounce separate WAVs.
+- **Templates**: `list_templates()` → `empty`, `boom-bap-4bar`, `graduation-8bar`, `drill-8bar`, `synth-beat-8bar`.
+  - `apply_template({ templateId, bpm?, bars? })` replaces tracks/patterns/FX/BPM while keeping the loaded audio; undo restores the previous arrangement.
+  - Apply a template before designing a beat when the user has no arrangement yet, then program chops/automation on top.
+
+## 12. QA & Project Integrity
+
+- Run `validate_project()` after large agent edits. It returns `{ ok, errors, warnings, stats }` and catches:
+  - slice indices beyond the current slice list;
+  - events/steps past the arrangement end;
+  - tracks routed to a missing FX bus;
+  - invalid loop regions and controller targets;
+  - empty sampler/synth tracks and sampler events with no audio loaded.
+- `get_project_summary()` is the cheap alternative when you only need counts and routing.
+- `get_runtime_stats()` returns AudioContext state/latency, active voice count, per-bus FX graph node counts, master graph nodes and (in Chromium) heap usage. Call it after `stop_audio` to confirm voices/nodes return to baseline before a long bounce.
+- Repo QA commands:
+  - `npm test` — unit + MCP parity/integration + build smoke.
+  - `npm run bench` — scheduling/SMF/WAV/validation/persistence benchmark + Node idle/memory.
+  - `npm run bench -- --assert` — fail on budget regressions.
+  - `npm run audit:licenses` — every repo audio file must be declared with licence/source.
+  - `npm run typecheck`, `npm run build`.
+
+## 13. Error Codes & Recovery
+
+| Code | Meaning | Recovery |
+|---|---|---|
+| `FEATURE_UNAVAILABLE` | Feature not merged in this build; no state changed | Read `hint`, use fallback; do not retry |
+| `INVALID_ARGUMENT` | Missing/typed/enum/range-invalid param, rejected before UI | Fix arguments using the schema |
+| `UNKNOWN_TOOL` | Tool name not in this server | `resources/read cratelab://tool-catalog` |
+| `TIMEOUT` | Hub/UI did not answer before the command timeout | Check `uiConnected`, reduce capture length, retry once |
+| Hub unreachable / no UI | Spotify/CrateLab not open or Hub down | Ask user to open CrateLab in Spotify desktop |

@@ -1,6 +1,6 @@
 # CrateLab — Professional DAW, Sampler & AI Stem Studio for Spotify (Spicetify)
 
-**CrateLab** turns Spotify Desktop into a full-fledged, multi-track Digital Audio Workstation (DAW) and hardware-style sampler — styled with a clean **Spicetify Lucid** acrylic interface and equipped with a bundled background Hub, **AI Vocal Isolation**, **NovaSynth**, **Fusion-style Node FX**, **Multi-FX Buses**, **Modulation Controllers**, **Standalone Popout Window**, **Auto-Save & Session Manager**, and a **35-tool MCP v2.0 server** for AI-assisted beatmaking.
+**CrateLab** turns Spotify Desktop into a full-fledged, multi-track Digital Audio Workstation (DAW) and hardware-style sampler — styled with a clean **Spicetify Lucid** acrylic interface and equipped with a bundled background Hub, **AI Vocal Isolation**, **NovaSynth**, **Fusion-style Node FX**, **Multi-FX Buses**, **Modulation Controllers**, **Standalone Popout Window**, **Auto-Save & Session Manager**, and a **64-tool MCP v2.1 server** for AI-assisted beatmaking.
 
 ---
 
@@ -60,9 +60,28 @@
 - **Standalone Popout Window (`Popout ↗`)**: open CrateLab full-screen in its own browser window at `http://127.0.0.1:47891/app`.
 - **Master WAV Bounce**: offline multi-track WAV export with transparent brickwall limiting.
 
-### 6. Bundled MCP v2.0 Server (35 Tools) & Agent Skill
+### 6. Bundled MCP v2.1 Server (64 Tools) & Agent Skill
 - Self-contained background Hub (`systemd --user` service `cratelab-hub.service`) and stdio MCP server (`server/cratelab-mcp-server.mjs`) enabling AI agents to control Spotify playback, capture audio, isolate vocals, slice, design FX chains, program multi-track arrangements, analyze audio acoustics (`listen_and_analyze`), and bounce WAV masters.
-- **Built-In Agent Skill & Pitfall Guide**: Includes [`.agents/skills/cratelab-producer/SKILL.md`](.agents/skills/cratelab-producer/SKILL.md) and MCP resource `cratelab://agent-guide` (plus `initialize.instructions`) covering `seekSeconds` capture discipline, AI vocal isolation, varispeed/BPM/key transposition math, `beatStart` schema rules, and mixing best practices.
+- **Agent-native project control**: sample-library catalogue (`list_sample_packs`, `search_samples`, `load_sample`), MIDI import/export (zero-dependency SMF), MOD automation (`set_automation`, `get_automation`), arrangement markers, channel-strip/mix reports, arrangement templates, capability discovery (`get_capabilities`), project summaries, runtime voice/graph/heap census (`get_runtime_stats`) and structural QA (`validate_project`).
+- **Graceful capability errors**: tools whose backing feature is not merged in a build return `code: "FEATURE_UNAVAILABLE"` with a `hint` and never mutate project state. `get_capabilities` reports the exact flags before an agent plans.
+- **Built-In Agent Skill & Pitfall Guide**: Includes [`.agents/skills/cratelab-producer/SKILL.md`](.agents/skills/cratelab-producer/SKILL.md) and MCP resources `cratelab://agent-guide`, `cratelab://tool-catalog`, `cratelab://state`, `cratelab://fx-catalog` (plus `initialize.instructions`) covering `seekSeconds` capture discipline, AI vocal isolation, varispeed/BPM/key transposition math, `beatStart` schema rules, MIDI/automation/mixer workflows and mixing best practices.
+
+### 7. Quality, Tests & Benchmarks
+CrateLab ships with a zero-dependency test suite and QA tooling:
+
+```bash
+npm test              # unit + MCP parity/integration + build smoke (Node test runner)
+npm run bench         # scheduling/SMF/WAV/validation/persistence benchmarks + memory
+npm run bench -- --assert   # fail on performance-budget regressions
+npm run audit:licenses      # bundled-audio licence/provenance audit
+npm run typecheck           # tsc --noEmit
+npm run build               # Spicetify app, extension, popout, Hub + MCP server
+```
+
+- **Unit coverage**: loop/tempo/scheduling math, swing parity, MOD curve evaluation, SMF reader/writer round-trips and malformed files, WAV header/DC/clipping fixtures, master DC-blocker + limiter spec parity, project validation, catalogue/template invariants, persistence round-trips (mirror/JSON/IndexedDB-absent).
+- **Integration coverage**: the MCP server is spawned over stdio and exercised for schema/handler parity, malformed arguments, unknown tools, timeout handling, structured `FEATURE_UNAVAILABLE` propagation, multi-surface `target` routing, missing-UI errors and build-artifact smoke checks.
+- **Licence audit**: every catalogue asset must declare licence/source/author, and every audio file in the repo must be declared in [`src/agent/builtin-library.json`](src/agent/builtin-library.json). The demo MP3 is explicitly marked non-redistributable documentation audio.
+- See [`docs/AGENT-QA.md`](docs/AGENT-QA.md) for the regression checklist, benchmark budgets and manual UI QA steps.
 
 ---
 
