@@ -156,6 +156,51 @@ function extractHandlers() {
 
 let hub;
 let mcp;
+const BASELINE_TOOLS = [
+  "get_studio_state",
+  "search_spotify",
+  "play_spotify_track",
+  "control_spotify_playback",
+  "get_spotify_track_sections",
+  "sync_spotify_track",
+  "capture_spotify_audio",
+  "load_demo_sample",
+  "analyze_slices",
+  "listen_and_analyze",
+  "auto_slice",
+  "edit_slice",
+  "batch_edit_slices",
+  "set_playback_speed",
+  "trigger_slice",
+  "play_sequence",
+  "stop_audio",
+  "add_daw_track",
+  "update_daw_track",
+  "remove_daw_track",
+  "set_arrangement",
+  "set_drum_pattern",
+  "set_synth_pattern",
+  "set_groove",
+  "bounce_beat_wav",
+  "export_slice_wav",
+  "isolate_stems",
+  "load_drum_kit",
+  "toggle_live_fx",
+  "apply_fx_preset",
+  "add_fx_node",
+  "update_fx_node",
+  "remove_fx_node",
+  "select_fx_bus",
+  "update_fx_bus",
+  "add_fx_bus",
+  "remove_fx_bus",
+  "add_mod_controller",
+  "update_mod_controller",
+  "remove_mod_controller",
+  "connect_fx_nodes",
+  "set_tab",
+];
+
 const NEW_TOOLS = [
   "get_capabilities",
   "get_runtime_stats",
@@ -229,6 +274,10 @@ test("tools/list exposes 64 deterministic, well-formed tools including all works
     }
   }
   for (const name of NEW_TOOLS) assert.ok(tools.some((t) => t.name === name), `missing ${name}`);
+  for (const name of BASELINE_TOOLS) {
+    assert.ok(tools.some((t) => t.name === name), `existing tool removed: ${name}`);
+  }
+  assert.equal(new Set([...BASELINE_TOOLS, ...NEW_TOOLS]).size, tools.length, "every tool is either baseline or new");
 });
 
 test("MCP tool list and AppShell handlers have exact parity", () => {
