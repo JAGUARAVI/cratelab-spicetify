@@ -7,3 +7,6 @@ dist/
 .DS_Store
 *.wav
 *.cratelab.json
+
+# Symlinked dependency tree in worktrees
+node_modules
