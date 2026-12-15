@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { analyzeAudioBuffer, analyzeSlicesAcoustic } from "../audio/AudioAnalyzer";
 import { audioEngine } from "../audio/AudioEngine";
 import {
@@ -80,9 +80,17 @@ import {
   SynthVoiceType,
   TrackMetadata,
 } from "../types";
+import { announce, looksLikeError } from "./a11y";
+import { buildCommands, CommandDef } from "./commands";
+import { CommandPalette } from "./CommandPalette";
 import { DawSequencer } from "./DawSequencer";
+import { EmptyState, LoadingOverlay } from "./EmptyState";
+import { HelpPanel } from "./HelpPanel";
 import {
+  IconChevron,
+  IconCommand,
   IconGrid,
+  IconHelp,
   IconLock,
   IconNodes,
   IconPlay,
@@ -96,9 +104,26 @@ import {
   IconUpload,
   IconWave,
 } from "./Icons";
+import { resetPanelLayout, ResizeHandle } from "./layout";
 import { NodeEditor } from "./NodeEditor";
+import { OnboardingTour } from "./OnboardingTour";
+import { isOverlayOpen } from "./overlayLock";
 import { PadKeyboard } from "./PadKeyboard";
+import { ShortcutSheet } from "./ShortcutSheet";
 import { SliceInspector } from "./SliceInspector";
+import { TEMPLATES, getTemplate, TemplateId } from "./templates";
+import { selectContextualTip, TipBar } from "./Tips";
+import { ToastAction, ToastCenter, useToasts } from "./ToastCenter";
+import { Tip } from "./Tooltip";
+import {
+  ACCENTS,
+  dismissTip,
+  getPreferences,
+  pushRecentCommand,
+  setCollapsed,
+  updatePreferences,
+  useUiPreferences,
+} from "./uiPreferences";
 import { WaveformCanvas } from "./WaveformCanvas";
 
 type WorkspaceTab = "sampler" | "sequencer" | "fusion" | "split";
@@ -142,6 +167,16 @@ export const AppShell: React.FC = () => {
   const [lockSpotifyKeys, setLockSpotifyKeys] = useState(true);
   const [cuePoints, setCuePoints] = useState<number[]>([]);
   const [statusMsg, setStatusMsg] = useState<string>("Ready — press keyboard keys to play slices");
+
+  // Discoverability, accessibility and shell chrome (UX workstream)
+  const prefs = useUiPreferences();
+  const { toasts, push: pushToast, dismiss: dismissToast } = useToasts();
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [busyLabel, setBusyLabel] = useState<string | null>(null);
+  const controlsCollapsed = prefs.collapsed["controls"] ?? false;
 
   // Real-time Live FX on unrecorded Spotify playback
   const [isLiveFx, setIsLiveFx] = useState(false);
@@ -213,6 +248,8 @@ export const AppShell: React.FC = () => {
   const tapTimesRef = useRef<number[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const kitInputRef = useRef<HTMLInputElement | null>(null);
+  const projectInputRef = useRef<HTMLInputElement | null>(null);
   const heldKeysRef = useRef<Map<string, { voiceKey: string; triggerMode: Slice["triggerMode"] }>>(
     new Map()
   );
@@ -229,9 +266,15 @@ export const AppShell: React.FC = () => {
     wav: null,
   });
 
-  const flashStatus = useCallback((msg: string) => {
-    setStatusMsg(msg);
-  }, []);
+  const flashStatus = useCallback(
+    (msg: string, recovery?: ToastAction) => {
+      setStatusMsg(msg);
+      const isError = looksLikeError(msg);
+      announce(msg, isError);
+      if (isError) pushToast({ kind: "error", message: msg, action: recovery });
+    },
+    [pushToast]
+  );
 
   // Compile initial FX graph & wire active voice listener
   useEffect(() => {
@@ -287,6 +330,60 @@ export const AppShell: React.FC = () => {
     };
   }, []);
 
+  // First-run onboarding: only ever auto-opens once, and never over a modal or
+  // while the user is typing. If the moment is wrong, wait a little longer once.
+  useEffect(() => {
+    if (getPreferences().onboardingDone) return;
+    const canOpen = () => {
+      if (isOverlayOpen()) return false;
+      const active = document.activeElement as HTMLElement | null;
+      if (!active) return true;
+      return !(
+        active.tagName === "INPUT" ||
+        active.tagName === "TEXTAREA" ||
+        active.tagName === "SELECT" ||
+        active.isContentEditable
+      );
+    };
+    const timers = [
+      window.setTimeout(() => {
+        if (canOpen()) setTourOpen(true);
+      }, 1400),
+      window.setTimeout(() => {
+        if (!getPreferences().onboardingDone && canOpen()) setTourOpen(true);
+      }, 9000),
+    ];
+    return () => timers.forEach((t) => window.clearTimeout(t));
+  }, []);
+
+  // The tour is the topmost surface: dismiss lighter overlays underneath it.
+  useEffect(() => {
+    if (!tourOpen) return;
+    setPaletteOpen(false);
+    setShortcutsOpen(false);
+  }, [tourOpen]);
+
+  // Opening the drawer moves focus into it; closing returns it to the trigger.
+  useEffect(() => {
+    if (!helpOpen) return;
+    const timer = window.setTimeout(() => {
+      document.getElementById("cl-help-panel")?.focus();
+    }, 40);
+    return () => window.clearTimeout(timer);
+  }, [helpOpen]);
+
+  const closeHelpPanel = useCallback(() => {
+    setHelpOpen(false);
+    window.setTimeout(() => {
+      document.querySelector<HTMLElement>('[data-tour="help"]')?.focus();
+    }, 0);
+  }, []);
+
+  const isMac = useMemo(
+    () => /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent),
+    []
+  );
+
   // Sync project BPM changes into NodeGraphEngine & DrumMachine
   useEffect(() => {
     audioEngine.setBpm(projectBpm, fxGraph);
@@ -336,6 +433,7 @@ export const AppShell: React.FC = () => {
   // Load Audio File (File picker or drag-and-drop)
   const handleLoadFile = useCallback(
     async (file: File) => {
+      setBusyLabel(`Decoding ${file.name}`);
       try {
         flashStatus(`Decoding ${file.name}...`);
         const decoded = await audioEngine.decodeAudioFile(file);
@@ -354,7 +452,12 @@ export const AppShell: React.FC = () => {
         setSelectedSliceId(auto[0]?.id || null);
         flashStatus(`Loaded "${cleanName}" (${decoded.duration.toFixed(1)}s) — ${auto.length} slices ready!`);
       } catch (err) {
-        flashStatus(`Failed to decode audio file: ${String(err)}`);
+        flashStatus(`Failed to decode audio file: ${String(err)}`, {
+          label: "Try another file",
+          run: () => fileInputRef.current?.click(),
+        });
+      } finally {
+        setBusyLabel(null);
       }
     },
     [fxGraph, track.bpm, sensitivity, layout, flashStatus]
@@ -381,7 +484,10 @@ export const AppShell: React.FC = () => {
       const health = await checkCaptureBridge();
       setBridgeOnline(health.online);
       if (!health.online) {
-        flashStatus("Bridge offline — run `npm run bridge` in terminal to capture live Spotify audio.");
+        flashStatus("Bridge offline — run `npm run bridge` in terminal to capture live Spotify audio.", {
+          label: "Retry",
+          run: () => handleToggleSpotifyCapture(),
+        });
         return;
       }
       await handleSyncSpotifyTrack();
@@ -398,9 +504,13 @@ export const AppShell: React.FC = () => {
       flashStatus("Processing captured Spotify audio...");
       const wavBuf = await stopBridgeCapture();
       if (!wavBuf || wavBuf.byteLength < 100) {
-        flashStatus("Captured buffer was empty — make sure Spotify is playing audio.");
+        flashStatus("Captured buffer was empty — make sure Spotify is playing audio.", {
+          label: "Retry",
+          run: () => handleToggleSpotifyCapture(),
+        });
         return;
       }
+      setBusyLabel("Processing capture");
       try {
         const decoded = await audioEngine.decodeAudioFile(wavBuf);
         audioEngine.compileGraph(fxGraph, projectBpm);
@@ -410,7 +520,12 @@ export const AppShell: React.FC = () => {
         setSelectedSliceId(auto[0]?.id || null);
         flashStatus(`Captured ${decoded.duration.toFixed(1)}s from Spotify! ${auto.length} slices ready.`);
       } catch (err) {
-        flashStatus(`Capture decode error: ${String(err)}`);
+        flashStatus(`Capture decode error: ${String(err)}`, {
+          label: "Retry",
+          run: () => handleToggleSpotifyCapture(),
+        });
+      } finally {
+        setBusyLabel(null);
       }
     }
   }, [isCapturingSpotify, fxGraph, track.bpm, layout, handleSyncSpotifyTrack, flashStatus]);
@@ -701,7 +816,8 @@ export const AppShell: React.FC = () => {
     const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
     triggerDownload(blob, `${safeName}.cratelab.json`);
     flashStatus(`Saved project ${safeName}.cratelab.json`);
-  }, [track, fxGraph, flashStatus]);
+    pushToast({ kind: "success", message: `Project JSON exported: ${safeName}.cratelab.json` });
+  }, [track, fxGraph, flashStatus, pushToast]);
 
   const handleLoadProjectJson = useCallback(
     async (file: File) => {
@@ -971,12 +1087,16 @@ export const AppShell: React.FC = () => {
     const snap = await buildFullSession(id, name.trim());
     const saved = await saveSessionRecord(snap);
     setSavedSessions(await listSavedSessions());
-    flashStatus(
-      saved
-        ? `Saved session "${name.trim()}"`
-        : `⚠ Could not save "${name.trim()}" — IndexedDB is unavailable or full (audio recording may be too large).`
-    );
-  }, [track.name, projectBpm, buildFullSession, flashStatus]);
+    if (saved) {
+      flashStatus(`Saved session "${name.trim()}"`);
+      pushToast({ kind: "success", message: `Session "${name.trim()}" saved` });
+    } else {
+      flashStatus(
+        `⚠ Could not save "${name.trim()}" — IndexedDB is unavailable or full (audio recording may be too large).`,
+        { label: "Retry", run: () => void handleSaveNamedSession() }
+      );
+    }
+  }, [track.name, projectBpm, buildFullSession, flashStatus, pushToast]);
 
   const handleLoadNamedSession = useCallback(
     async (id: string) => {
@@ -1040,11 +1160,22 @@ export const AppShell: React.FC = () => {
 
   const handleBounceBeatWav = useCallback(async () => {
     flashStatus("Bouncing full multi-track arrangement to WAV...");
-    const wav = await bounceArrangementToWav(buffer, fxGraph, dawRef.current);
-    const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
-    triggerDownload(wav, `${safeName}_Beat_${projectBpm}bpm.wav`);
-    flashStatus("Exported full arrangement WAV");
-  }, [buffer, fxGraph, track.name, projectBpm, flashStatus]);
+    setBusyLabel("Bouncing arrangement");
+    try {
+      const wav = await bounceArrangementToWav(buffer, fxGraph, dawRef.current);
+      const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
+      triggerDownload(wav, `${safeName}_Beat_${projectBpm}bpm.wav`);
+      flashStatus("Exported full arrangement WAV");
+      pushToast({ kind: "success", message: `Bounced ${safeName}_Beat_${projectBpm}bpm.wav` });
+    } catch (err) {
+      flashStatus(`Bounce failed: ${String(err)}`, {
+        label: "Retry",
+        run: () => void handleBounceBeatWav(),
+      });
+    } finally {
+      setBusyLabel(null);
+    }
+  }, [buffer, fxGraph, track.name, projectBpm, flashStatus, pushToast]);
 
   // Real-time Live FX on unrecorded live Spotify playback
   const handleToggleLiveFx = useCallback(async () => {
@@ -1125,10 +1256,55 @@ export const AppShell: React.FC = () => {
       return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
     };
 
+    // A focused button/link/tab/option/switch/radio owns Space and Enter. The
+    // DAW must not swallow the native activation keys of its own controls.
+    const isNativeActivation = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (!el || typeof el.getAttribute !== "function") return false;
+      const role = el.getAttribute("role");
+      const activatable =
+        el.tagName === "BUTTON" ||
+        el.tagName === "A" ||
+        role === "button" ||
+        role === "tab" ||
+        role === "option" ||
+        role === "switch" ||
+        role === "radio";
+      return activatable && (e.code === "Space" || e.key === "Enter" || e.key === " ");
+    };
+
+    // Focused, keyboard-operable elements own their arrow keys (tab lists,
+    // track lists, resize separators, the waveform, FX nodes). Swallowing them
+    // in the capture phase would break the keyboard navigation we advertise.
+    const NAV_ROLES = new Set([
+      "tab",
+      "tablist",
+      "option",
+      "listbox",
+      "separator",
+      "slider",
+      "grid",
+      "treeitem",
+      "application",
+      "group",
+      "button",
+      "switch",
+      "radio",
+    ]);
+    const ownsArrowKeys = (target: EventTarget | null) => {
+      const el = target as HTMLElement | null;
+      if (!el || typeof el.getAttribute !== "function") return false;
+      if (el === document.body || el === document.documentElement) return false;
+      const role = el.getAttribute("role");
+      return el.tabIndex >= 0 || (role ? NAV_ROLES.has(role) : false);
+    };
+
     const shouldBlockSpotifyKey = (e: KeyboardEvent) => {
       if (!lockSpotifyKeys) return false;
       // Allow browser/OS modifier shortcuts (Ctrl/Cmd/Alt) and function keys
       if (e.ctrlKey || e.metaKey || e.altKey) return false;
+      // Arrow keys belong to the focused control when it is keyboard-operable.
+      if (e.key.startsWith("Arrow") && ownsArrowKeys(e.target)) return false;
       if (e.key.length > 1 && !["Space", " ", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key) && e.code !== "Space") {
         return false;
       }
@@ -1136,9 +1312,26 @@ export const AppShell: React.FC = () => {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+
+      // Command palette & shortcut sheet answer even while a field has focus.
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && key === "k") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setPaletteOpen((open) => !open);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && key === "/") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setShortcutsOpen(true);
+        return;
+      }
+
       if (isTypingInInput(e.target)) return;
 
-      const key = e.key.toLowerCase();
+      // A modal surface owns the keyboard while it is open.
+      if (isOverlayOpen()) return;
 
       // Pro DAW Modifier Keybinds (Undo / Redo / Save Project)
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
@@ -1162,6 +1355,16 @@ export const AppShell: React.FC = () => {
         }
       }
 
+      if (isNativeActivation(e)) return;
+
+      // Shift+/ = "?" opens the shortcut cheat-sheet.
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === "?") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setShortcutsOpen(true);
+        return;
+      }
+
       // Immediately swallow default Spotify shortcuts before they reach Spotify's handlers
       if (shouldBlockSpotifyKey(e)) {
         e.preventDefault();
@@ -1171,6 +1374,12 @@ export const AppShell: React.FC = () => {
       if (e.repeat) return;
 
       if (e.key === "Escape") {
+        if (helpOpen) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          closeHelpPanel();
+          return;
+        }
         audioEngine.stopAllVoices();
         audioEngine.stopPreview();
         setIsPreviewing(false);
@@ -1248,6 +1457,7 @@ export const AppShell: React.FC = () => {
 
     const onKeyPress = (e: KeyboardEvent) => {
       if (isTypingInInput(e.target)) return;
+      if (isNativeActivation(e)) return;
       if (shouldBlockSpotifyKey(e)) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -1256,6 +1466,7 @@ export const AppShell: React.FC = () => {
 
     const onKeyUp = (e: KeyboardEvent) => {
       if (isTypingInInput(e.target)) return;
+      if (isNativeActivation(e)) return;
       if (shouldBlockSpotifyKey(e)) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -1287,6 +1498,8 @@ export const AppShell: React.FC = () => {
     };
   }, [
     lockSpotifyKeys,
+    helpOpen,
+    closeHelpPanel,
     playMode,
     activeTab,
     slices,
@@ -1471,6 +1684,7 @@ export const AppShell: React.FC = () => {
     const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
     triggerDownload(wav, `${safeName}_${slice.name.replace(/\s+/g, "")}_${projectBpm}bpm.wav`);
     flashStatus(`Exported ${slice.name} as WAV!`);
+    pushToast({ kind: "success", message: `Exported ${slice.name}.wav` });
   };
 
   const handleToggleJamRecord = async () => {
@@ -1479,15 +1693,31 @@ export const AppShell: React.FC = () => {
       if (ok) {
         setIsRecordingJam(true);
         flashStatus("● Recording your live chop performance through the Fusion FX graph...");
+      } else {
+        flashStatus("Could not start recording — check that audio is playing and the context is running.", {
+          label: "Open help",
+          run: () => setHelpOpen(true),
+        });
       }
     } else {
       setIsRecordingJam(false);
       flashStatus("Encoding recorded jam to WAV...");
-      const wav = await audioEngine.stopRecordingToWav();
-      if (wav) {
-        const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
-        triggerDownload(wav, `${safeName}_CrateLab_Jam_${projectBpm}bpm.wav`);
-        flashStatus("Downloaded recorded jam WAV!");
+      setBusyLabel("Encoding jam");
+      try {
+        const wav = await audioEngine.stopRecordingToWav();
+        if (wav) {
+          const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
+          triggerDownload(wav, `${safeName}_CrateLab_Jam_${projectBpm}bpm.wav`);
+          flashStatus("Downloaded recorded jam WAV!");
+          pushToast({ kind: "success", message: "Jam WAV downloaded" });
+        } else {
+          flashStatus("Recording produced no audio — play some pads while armed.", {
+            label: "Retry",
+            run: () => void handleToggleJamRecord(),
+          });
+        }
+      } finally {
+        setBusyLabel(null);
       }
     }
   };
@@ -2522,8 +2752,372 @@ export const AppShell: React.FC = () => {
     };
   }, [buildStateSnapshot, clearSequenceTimers, pushUndoSnapshot, flashStatus]);
 
+  /* ------------------------------------------------------------------ */
+  /* UX workstream: shared actions, templates, palette, tips             */
+  /* ------------------------------------------------------------------ */
+
+  const rerunSlice = (mode: "transients" | "beat1" | "beat2" | "equal16" | "equal32") => {
+    if (!buffer) {
+      flashStatus("Load or capture audio before slicing");
+      return;
+    }
+    let next: Slice[];
+    if (mode === "transients") next = sliceByTransients(buffer, sensitivity, layout);
+    else if (mode === "beat1") next = sliceByBpm(buffer.duration, track.bpm, 1, layout);
+    else if (mode === "beat2") next = sliceByBpm(buffer.duration, track.bpm, 2, layout);
+    else next = sliceEqual(buffer.duration, mode === "equal16" ? 16 : 32, layout);
+    setSlices(next);
+    setSelectedSliceId(next[0]?.id || null);
+    flashStatus(`Sliced into ${next.length} chops`);
+  };
+
+  const handleLoadDrumKitByName = useCallback(
+    async (kitName: string) => {
+      const ctx = audioEngine.ensureContext();
+      const count = await loadDrumKitFromHub(ctx, BRIDGE_URL, kitName);
+      setDrumKit(kitName);
+      flashStatus(
+        kitName === "synth" ? "Switched to built-in synth drums" : `Loaded ${kitName} WAV kit (${count} samples)`
+      );
+    },
+    [flashStatus]
+  );
+
+  const handleAddFxBus = useCallback(() => {
+    pushUndoSnapshot();
+    const id = `fx-${Date.now().toString(36)}`;
+    const nextBus: FxBus = {
+      id,
+      name: `FX Bus ${fxBuses.length + 1}`,
+      color: "#34d399",
+      volume: 0.9,
+      muted: false,
+      graph: JSON.parse(JSON.stringify(FX_PRESETS[0].graph)),
+    };
+    setFxBuses((prev) => [...prev, nextBus]);
+    setActiveFxBusId(id);
+    setFxGraph(nextBus.graph);
+    flashStatus(`Added ${nextBus.name}`);
+  }, [fxBuses.length, pushUndoSnapshot, flashStatus]);
+
+  const handleAddController = useCallback(() => {
+    pushUndoSnapshot();
+    const id = `ctrl-${Date.now().toString(36)}`;
+    const target = dawTracks.find((t) => t.id === selectedTrackId) || dawTracks[0];
+    setControllers((prev) => [
+      ...prev,
+      {
+        id,
+        name: `LFO ${prev.length + 1}`,
+        enabled: true,
+        wave: "pump",
+        rateBeats: 1,
+        depth: 0.45,
+        targetTrackId: target?.id || "trk-synth-2",
+        targetParam: "volume",
+      },
+    ]);
+    flashStatus("Added LFO controller — edit it in the Sequencer tab");
+  }, [dawTracks, selectedTrackId, pushUndoSnapshot, flashStatus]);
+
+  const toggleFxBusMute = useCallback(() => {
+    const bus = fxBuses.find((b) => b.id === activeFxBusId);
+    if (!bus) return;
+    setFxBuses((prev) => prev.map((b) => (b.id === bus.id ? { ...b, muted: !b.muted } : b)));
+    flashStatus(`${bus.name} ${bus.muted ? "unmuted" : "muted"}`);
+  }, [fxBuses, activeFxBusId, flashStatus]);
+
+  const selectTrackByOffset = (delta: number) => {
+    if (dawTracks.length === 0) return;
+    const index = dawTracks.findIndex((t) => t.id === selectedTrackId);
+    const next = dawTracks[(index + delta + dawTracks.length) % dawTracks.length];
+    if (next) {
+      setSelectedTrackId(next.id);
+      flashStatus(`Selected track: ${next.name}`);
+    }
+  };
+
+  const toggleSelectedTrackMute = () => {
+    const track = dawTracks.find((t) => t.id === selectedTrackId);
+    if (!track) return;
+    setDawTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, muted: !t.muted } : t)));
+    flashStatus(`${track.name} ${track.muted ? "unmuted" : "muted"}`);
+  };
+
+  const toggleSelectedTrackSolo = () => {
+    const track = dawTracks.find((t) => t.id === selectedTrackId);
+    if (!track) return;
+    setDawTracks((prev) => prev.map((t) => (t.id === track.id ? { ...t, solo: !t.solo } : t)));
+    flashStatus(`${track.name} ${track.solo ? "unsoloed" : "soloed"}`);
+  };
+
+  const duplicateSelectedTrack = () => {
+    const orig = dawTracks.find((t) => t.id === selectedTrackId);
+    if (!orig) return;
+    pushUndoSnapshot();
+    const dup: DawTrack = {
+      ...JSON.parse(JSON.stringify(orig)),
+      id: `trk-${orig.type}-${Date.now().toString(36)}`,
+      name: `${orig.name} Copy`,
+    };
+    setDawTracks((prev) => [...prev, dup]);
+    setSelectedTrackId(dup.id);
+    flashStatus(`Duplicated ${orig.name}`);
+  };
+
+  const applyTemplate = (id: TemplateId) => {
+    const template = getTemplate(id);
+    const tracks = template.build();
+    if (isDawPlaying) handleStopRewind();
+    audioEngine.stopAllVoices();
+    pushUndoSnapshot();
+    setDawTracks(tracks);
+    setSelectedTrackId(tracks[0]?.id || "trk-sampler-1");
+    setDawBars(template.bars);
+    setProjectBpm(template.bpm);
+    setLoopRegion({ enabled: false, startBeat: 0, endBeat: Math.min(template.bars * 4, 16) });
+    setActiveTab("sequencer");
+    flashStatus(`Template "${template.name}" loaded — ${template.bpm} BPM, ${template.bars} bars`);
+    pushToast({
+      kind: "success",
+      message:
+        template.needsSample
+          ? `"${template.name}" is ready — capture or import audio to fill Main Chops. Ctrl+Z restores the previous arrangement.`
+          : `"${template.name}" is ready — press Space to hear it. Ctrl+Z restores the previous arrangement.`,
+    });
+  };
+
+  const cycleAccent = () => {
+    const index = ACCENTS.findIndex((a) => a.id === prefs.accent);
+    const next = ACCENTS[(index + 1) % ACCENTS.length];
+    updatePreferences({ accent: next.id });
+    flashStatus(`Accent: ${next.label}`);
+  };
+
+  const resetLayout = () => {
+    resetPanelLayout();
+    updatePreferences({ collapsed: {} });
+    flashStatus("Panel layout reset");
+  };
+
+  const hasArrangement = useMemo(
+    () =>
+      dawTracks.some((t) => {
+        if ((t.events?.length || 0) > 0) return true;
+        if ((t.synthSteps?.length || 0) > 0) return true;
+        if (t.drumGrid) return Object.values(t.drumGrid).some((row) => row.some(Boolean));
+        return false;
+      }),
+    [dawTracks]
+  );
+
+  const activeTip = selectContextualTip(
+    {
+      hasBuffer: Boolean(buffer),
+      sliceCount: slices.length,
+      hasArrangement,
+      activeTab,
+      controllerCount: controllers.length,
+      isCapturing: isCapturingSpotify,
+    },
+    prefs.dismissedTips
+  );
+
+  const runTipAction = (actionLabel: string) => {
+    if (!activeTip) return;
+    dismissTip(activeTip.id);
+    switch (activeTip.action) {
+      case "slice":
+        rerunSlice("transients");
+        break;
+      case "sequencer":
+        setActiveTab("sequencer");
+        break;
+      case "addLfo":
+        handleAddController();
+        break;
+      case "palette":
+        setPaletteOpen(true);
+        break;
+      case "help":
+        setHelpOpen(true);
+        break;
+    }
+    void actionLabel;
+  };
+
+  const runCommand = (command: CommandDef) => {
+    pushRecentCommand(command.id);
+    announce(`Running ${command.title}`);
+    command.run();
+  };
+
+  const paletteCommands = useMemo(
+    () =>
+      paletteOpen
+        ? buildCommands({
+            activeTab,
+            setTab: (tab) => setActiveTab(tab),
+            isPlaying: isDawPlaying,
+            isRecordingPattern,
+            isPreviewing,
+            isLoopEnabled: loopRegion.enabled,
+            isMetronomeOn: metronome,
+            togglePlay: handleToggleDawPlay,
+            stopRewind: handleStopRewind,
+            toggleLoop: () => setLoopRegion((lr) => ({ ...lr, enabled: !lr.enabled })),
+            toggleMetronome: () => setMetronome((m) => !m),
+            tapTempo: handleTapTempo,
+            toggleRecordPattern: handleToggleRecordPattern,
+            togglePreview: () => {
+              if (!buffer) return;
+              const playing = audioEngine.togglePreview(0);
+              setIsPreviewing(playing);
+              flashStatus(playing ? "Previewing — Shift+Space chops at the playhead" : "Preview stopped");
+            },
+            panic: () => {
+              audioEngine.stopAllVoices();
+              audioEngine.stopPreview();
+              setIsPreviewing(false);
+              flashStatus("All voices stopped");
+            },
+            isCapturing: isCapturingSpotify,
+            isLiveFx,
+            isIsolating,
+            bridgeOnline,
+            toggleCapture: handleToggleSpotifyCapture,
+            syncTrack: handleSyncSpotifyTrack,
+            toggleLiveFx: handleToggleLiveFx,
+            isolateVocals: async () => {
+              if (!buffer) return;
+              setIsIsolating(true);
+              flashStatus("Isolating vocals with BS-RoFormer GPU...");
+              try {
+                const wavBlob = encodeWav(buffer);
+                const stemArr = await isolateStemsViaBridge(wavBlob, "vocals");
+                const decoded = await audioEngine.decodeAudioFile(stemArr);
+                audioEngine.compileGraph(fxGraph, projectBpm);
+                setBuffer(decoded);
+                flashStatus("Isolated pure vocals — ready to chop over your drums");
+              } catch (err) {
+                flashStatus(`Vocal isolation failed: ${String(err)}`, {
+                  label: "Retry",
+                  run: () => {
+                    setActiveTab("sampler");
+                    flashStatus("Press Isolate Vocals to try again");
+                  },
+                });
+              } finally {
+                setIsIsolating(false);
+              }
+            },
+            loadDemo: handleLoadDemo,
+            openImport: () => fileInputRef.current?.click(),
+            toggleJamRecord: handleToggleJamRecord,
+            isRecordingJam,
+            openPopout: () => {
+              const url = `${BRIDGE_URL}/app`;
+              window.open(url, "CrateLabStudio", "width=1460,height=920,menubar=no,toolbar=no");
+              flashStatus(`Opened standalone window (${url})`);
+            },
+            hasBuffer: Boolean(buffer),
+            hasSelection: Boolean(selectedSlice),
+            sliceTransients: () => rerunSlice("transients"),
+            sliceOneBeat: () => rerunSlice("beat1"),
+            sliceHalfBar: () => rerunSlice("beat2"),
+            slice16: () => rerunSlice("equal16"),
+            slice32: () => rerunSlice("equal32"),
+            insertSliceAtPlayhead: () => {
+              const t = audioEngine.getCurrentPlayheadSec();
+              if (t === null) {
+                flashStatus("Start preview first — then insert a chop at the playhead");
+                return;
+              }
+              insertSliceAt(t);
+              flashStatus(`Inserted a chop at ${t.toFixed(2)}s`);
+            },
+            deleteSelectedSlice: () => {
+              if (selectedSlice) {
+                handleDeleteSlice(selectedSlice.id);
+                flashStatus(`Deleted ${selectedSlice.name}`);
+              }
+            },
+            exportSelectedSlice: () => {
+              if (selectedSlice) void handleExportSlice(selectedSlice);
+            },
+            loadDrumKit: handleLoadDrumKitByName,
+            importCustomKit: () => kitInputRef.current?.click(),
+            setDrumPattern: (pattern) => {
+              setDrumPattern(pattern);
+              audioEngine.setDrumPattern(pattern);
+              flashStatus(`Drum pattern: ${pattern}`);
+            },
+            addFxBus: handleAddFxBus,
+            toggleFxBusMute,
+            addLfo: handleAddController,
+            selectTrackByOffset,
+            toggleSelectedTrackMute,
+            toggleSelectedTrackSolo,
+            duplicateSelectedTrack,
+            saveProject: handleSaveProjectJson,
+            openProject: () => projectInputRef.current?.click(),
+            saveNamedSession: handleSaveNamedSession,
+            undo: handleUndo,
+            redo: handleRedo,
+            canUndo: undoStack.length > 0,
+            canRedo: redoStack.length > 0,
+            bounceWav: handleBounceBeatWav,
+            toggleControlsStrip: () => setCollapsed("controls", !controlsCollapsed),
+            controlsCollapsed,
+            toggleHelpPanel: () => setHelpOpen((open) => !open),
+            helpOpen,
+            cycleAccent,
+            toggleReducedMotion: () => updatePreferences({ reducedMotion: !prefs.reducedMotion }),
+            reducedMotion: prefs.reducedMotion,
+            toggleHighContrast: () => updatePreferences({ highContrast: !prefs.highContrast }),
+            highContrast: prefs.highContrast,
+            resetLayout,
+            applyTemplate,
+            openShortcuts: () => setShortcutsOpen(true),
+            openTour: () => setTourOpen(true),
+          })
+        : [],
+    // The palette is modal: it only needs a fresh snapshot when it opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [paletteOpen]
+  );
+
+  const onTabListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    if (tabs.length === 0) return;
+    e.preventDefault();
+    const currentIndex = Math.max(
+      0,
+      tabs.findIndex((tab) => tab.getAttribute("aria-selected") === "true")
+    );
+    let nextIndex = currentIndex;
+    if (e.key === "ArrowLeft") nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+    else if (e.key === "ArrowRight") nextIndex = (currentIndex + 1) % tabs.length;
+    else if (e.key === "Home") nextIndex = 0;
+    else if (e.key === "End") nextIndex = tabs.length - 1;
+    const nextTab = tabs[nextIndex];
+    const tabId = nextTab.dataset.tab as WorkspaceTab | undefined;
+    if (tabId) setActiveTab(tabId);
+    nextTab.focus();
+  };
+
   return (
-    <div className="cl-root">
+    <div className="cl-root" aria-busy={Boolean(busyLabel)}>
+      <button
+        className="cl-skip-link"
+        onClick={() => {
+          const panel = document.getElementById("cl-workspace-panel");
+          panel?.focus();
+        }}
+      >
+        Skip to workspace
+      </button>
       {/* Spicetify Lucid-style dynamic blurred cover-art / Mica ambient backdrop */}
       <div
         className="cl-lucid-backdrop"
@@ -2564,21 +3158,25 @@ export const AppShell: React.FC = () => {
             </div>
           </div>
           <div className="cl-bpm-box">
-            <label>BPM</label>
+            <label htmlFor="cl-project-bpm">BPM</label>
             <input
+              id="cl-project-bpm"
               type="number"
               min={40}
               max={240}
               value={projectBpm}
+              aria-label="Project tempo in beats per minute"
               onChange={(e) => setProjectBpm(Number(e.target.value) || 120)}
             />
           </div>
         </div>
 
-        <div className="cl-capture-actions">
+        <div className="cl-capture-actions" data-tour="capture">
           <button
             className={`cl-btn ${isCapturingSpotify ? "cl-btn-rec-active" : "cl-btn-primary"}`}
             onClick={handleToggleSpotifyCapture}
+            aria-pressed={isCapturingSpotify}
+            aria-label={isCapturingSpotify ? "Stop Spotify capture" : "Capture Spotify audio"}
             title={bridgeOnline ? "Capture live Spotify audio via local bridge" : "Run `npm run bridge` to enable live Spotify capture"}
           >
             {isCapturingSpotify ? (
@@ -2595,6 +3193,8 @@ export const AppShell: React.FC = () => {
           <button
             className={`cl-btn ${isLiveFx ? "cl-btn-active" : ""}`}
             onClick={handleToggleLiveFx}
+            aria-pressed={isLiveFx}
+            aria-label="Toggle live FX on playing Spotify audio"
             title="Apply Node FX graph in real time to the live unrecorded Spotify song playing right now"
           >
             <IconRadio size={12} /> {isLiveFx ? "Live FX On" : "Live FX"}
@@ -2622,7 +3222,7 @@ export const AppShell: React.FC = () => {
             </button>
           )}
 
-          <button className="cl-btn" onClick={() => fileInputRef.current?.click()}>
+          <button className="cl-btn" onClick={() => fileInputRef.current?.click()} aria-label="Import an audio file">
             <IconUpload size={12} /> Import
           </button>
           <input
@@ -2643,6 +3243,8 @@ export const AppShell: React.FC = () => {
           <button
             className={`cl-btn ${isRecordingJam ? "cl-btn-rec-active" : ""}`}
             onClick={handleToggleJamRecord}
+            aria-pressed={isRecordingJam}
+            aria-label={isRecordingJam ? "Stop recording and save jam WAV" : "Record a live jam to WAV"}
             title="Record live keyboard performance through FX graph to WAV"
           >
             {isRecordingJam ? (
@@ -2655,91 +3257,130 @@ export const AppShell: React.FC = () => {
               </>
             )}
           </button>
+
+          <span className="cl-capture-sep" aria-hidden="true" />
+
+          <button
+            className="cl-btn"
+            onClick={() => setPaletteOpen(true)}
+            aria-keyshortcuts="Control+K Meta+K"
+            aria-haspopup="dialog"
+            title="Search every action (Ctrl/Cmd+K)"
+          >
+            <IconCommand size={12} /> Commands
+            <kbd className="cl-btn-kbd">{isMac ? "⌘K" : "Ctrl K"}</kbd>
+          </button>
+
+          <button
+            className={`cl-btn ${helpOpen ? "cl-btn-active" : ""}`}
+            data-tour="help"
+            onClick={() => setHelpOpen((open) => !open)}
+            aria-expanded={helpOpen}
+            aria-controls="cl-help-panel"
+            title="Help, shortcuts, templates and accessibility settings (?)"
+          >
+            <IconHelp size={13} /> Help
+          </button>
+
+          {/* Hidden inputs driven by the command palette */}
+          <input
+            ref={kitInputRef}
+            type="file"
+            multiple
+            accept="audio/*"
+            style={{ display: "none" }}
+            aria-hidden="true"
+            tabIndex={-1}
+            onChange={(e) => {
+              if (e.target.files && e.target.files.length > 0) {
+                void handleImportDrumKitFiles(e.target.files);
+              }
+            }}
+          />
+          <input
+            ref={projectInputRef}
+            type="file"
+            accept=".json,application/json"
+            style={{ display: "none" }}
+            aria-hidden="true"
+            tabIndex={-1}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void handleLoadProjectJson(f);
+            }}
+          />
         </div>
       </header>
 
       {/* Slicer & Groove Control Strip */}
-      <div className="cl-control-strip">
+      <div
+        className={`cl-control-strip ${controlsCollapsed ? "is-collapsed" : ""}`}
+        id="cl-control-strip"
+        hidden={controlsCollapsed}
+      >
         <div className="cl-strip-group">
           <span className="cl-strip-label">Slice</span>
           <button
             className="cl-btn cl-btn-sm"
             disabled={!buffer}
-            onClick={() => {
-              if (!buffer) return;
-              const s = sliceByTransients(buffer, sensitivity, layout);
-              setSlices(s);
-              setSelectedSliceId(s[0]?.id || null);
-              flashStatus(`Transient sliced into ${s.length} chops`);
-            }}
+            onClick={() => rerunSlice("transients")}
+            title="Slice at detected transient attacks"
           >
             Transients
           </button>
-          <input
-            type="range"
-            className="cl-mini-slider"
-            min={0.15}
-            max={0.95}
-            step={0.05}
-            value={sensitivity}
-            title="Transient sensitivity"
-            onChange={(e) => setSensitivity(Number(e.target.value))}
-          />
+          <Tip label="Transient sensitivity — higher splits more, including noise">
+            <input
+              type="range"
+              className="cl-mini-slider"
+              min={0.15}
+              max={0.95}
+              step={0.05}
+              value={sensitivity}
+              aria-label="Transient sensitivity"
+              onChange={(e) => setSensitivity(Number(e.target.value))}
+            />
+          </Tip>
           <button
             className="cl-btn cl-btn-sm"
             disabled={!buffer}
-            onClick={() => {
-              if (!buffer) return;
-              const s = sliceByBpm(buffer.duration, track.bpm, 1, layout);
-              setSlices(s);
-              setSelectedSliceId(s[0]?.id || null);
-            }}
+            onClick={() => rerunSlice("beat1")}
+            title="Slice every beat"
           >
             1 Beat
           </button>
           <button
             className="cl-btn cl-btn-sm"
             disabled={!buffer}
-            onClick={() => {
-              if (!buffer) return;
-              const s = sliceByBpm(buffer.duration, track.bpm, 2, layout);
-              setSlices(s);
-              setSelectedSliceId(s[0]?.id || null);
-            }}
+            onClick={() => rerunSlice("beat2")}
+            title="Slice every half bar"
           >
             1/2 Bar
           </button>
           <button
             className="cl-btn cl-btn-sm"
             disabled={!buffer}
-            onClick={() => {
-              if (!buffer) return;
-              const s = sliceEqual(buffer.duration, 16, layout);
-              setSlices(s);
-              setSelectedSliceId(s[0]?.id || null);
-            }}
+            onClick={() => rerunSlice("equal16")}
+            title="Slice into 16 equal chops"
           >
             16
           </button>
           <button
             className="cl-btn cl-btn-sm"
             disabled={!buffer}
-            onClick={() => {
-              if (!buffer) return;
-              const s = sliceEqual(buffer.duration, 32, layout);
-              setSlices(s);
-              setSelectedSliceId(s[0]?.id || null);
-            }}
+            onClick={() => rerunSlice("equal32")}
+            title="Slice into 32 equal chops"
           >
             32
           </button>
           <button
             className={`cl-btn cl-btn-sm ${isIsolating ? "cl-btn-active" : ""}`}
             disabled={!buffer || isIsolating}
+            aria-busy={isIsolating}
             title="Isolate pure vocals using frontier BS-RoFormer GPU model (strips original drums & instruments)"
             onClick={async () => {
               if (!buffer) return;
               setIsIsolating(true);
+              setBusyLabel("Isolating vocals (BS-RoFormer)");
               flashStatus("Isolating vocals with BS-RoFormer GPU...");
               try {
                 const wavBlob = encodeWav(buffer);
@@ -2749,9 +3390,13 @@ export const AppShell: React.FC = () => {
                 setBuffer(decoded);
                 flashStatus("Isolated pure vocals — ready to chop over your drums");
               } catch (err) {
-                flashStatus(String(err));
+                flashStatus(`Vocal isolation failed: ${String(err)}`, {
+                  label: "Open help",
+                  run: () => setHelpOpen(true),
+                });
               } finally {
                 setIsIsolating(false);
+                setBusyLabel(null);
               }
             }}
           >
@@ -2771,23 +3416,26 @@ export const AppShell: React.FC = () => {
             +2st
           </button>
           <span className="cl-strip-label" style={{ marginLeft: 4 }}>Speed {playbackSpeed.toFixed(2)}x</span>
-          <input
-            type="range"
-            className="cl-mini-slider"
-            min={0.5}
-            max={1.5}
-            step={0.05}
-            value={playbackSpeed}
-            title="Global sample playback speed (0.5x half-time to 1.5x sped-up)"
-            onChange={(e) => {
-              const v = Number(e.target.value);
-              setPlaybackSpeed(v);
-              audioEngine.setPlaybackSpeed(v);
-            }}
-          />
+          <Tip label="Global sample speed — pitch follows unless a slice is pitch-locked">
+            <input
+              type="range"
+              className="cl-mini-slider"
+              min={0.5}
+              max={1.5}
+              step={0.05}
+              value={playbackSpeed}
+              aria-label="Global sample playback speed"
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setPlaybackSpeed(v);
+                audioEngine.setPlaybackSpeed(v);
+              }}
+            />
+          </Tip>
           <button
             className={`cl-btn cl-btn-sm ${isPreviewing ? "cl-btn-active" : ""}`}
             disabled={!buffer}
+            aria-pressed={isPreviewing}
             onClick={() => {
               const playing = audioEngine.togglePreview(0);
               setIsPreviewing(playing);
@@ -2812,12 +3460,15 @@ export const AppShell: React.FC = () => {
               setIsPreviewing(false);
             }}
             title="Stop all voices (Esc)"
+            aria-label="Panic — stop all voices"
           >
             Panic
           </button>
           <button
             className={`cl-btn cl-btn-sm ${lockSpotifyKeys ? "cl-btn-active" : ""}`}
             onClick={() => setLockSpotifyKeys((v) => !v)}
+            aria-pressed={lockSpotifyKeys}
+            aria-label={lockSpotifyKeys ? "Spotify keyboard shortcuts are locked; click to release" : "Spotify keyboard shortcuts pass through; click to lock"}
             title="Disable default Spotify keyboard shortcuts while inside CrateLab"
           >
             {lockSpotifyKeys ? <IconLock size={12} /> : <IconUnlock size={12} />}
@@ -2831,6 +3482,7 @@ export const AppShell: React.FC = () => {
               flashStatus(`Opened standalone window (${url})`);
             }}
             title="Open CrateLab Studio in a standalone / popout window"
+            aria-label="Open CrateLab Studio in a standalone window"
           >
             Popout ↗
           </button>
@@ -2840,6 +3492,7 @@ export const AppShell: React.FC = () => {
           <span className="cl-strip-label">Groove</span>
           <select
             className="cl-select"
+            aria-label="Drum backing pattern"
             value={drumPattern}
             onChange={(e) => {
               const p = e.target.value as DrumPattern;
@@ -2860,6 +3513,7 @@ export const AppShell: React.FC = () => {
             max={1}
             step={0.05}
             value={drumVol}
+            aria-label="Drum backing volume"
             title="Drum backing volume"
             onChange={(e) => {
               const v = Number(e.target.value);
@@ -2871,41 +3525,96 @@ export const AppShell: React.FC = () => {
       </div>
 
       {/* Interactive Waveform Display */}
-      <WaveformCanvas
-        buffer={buffer}
-        slices={slices}
-        selectedSliceId={selectedSliceId}
-        activeSliceIds={activeSliceIds}
-        bpm={projectBpm}
-        onSelectSlice={setSelectedSliceId}
-        onTriggerSlice={(s) => triggerSlice(s)}
-        onUpdateSliceBounds={(id, start, end) => handleUpdateSlice(id, { start, end })}
-        onInsertSliceAt={insertSliceAt}
-        onFileDrop={handleLoadFile}
-      />
+      <div className="cl-wave-host">
+        <WaveformCanvas
+          buffer={buffer}
+          slices={slices}
+          selectedSliceId={selectedSliceId}
+          activeSliceIds={activeSliceIds}
+          bpm={projectBpm}
+          onSelectSlice={setSelectedSliceId}
+          onTriggerSlice={(s) => triggerSlice(s)}
+          onUpdateSliceBounds={(id, start, end) => handleUpdateSlice(id, { start, end })}
+          onInsertSliceAt={insertSliceAt}
+          onFileDrop={handleLoadFile}
+        />
+        <ResizeHandle
+          storageKey="waveform.height"
+          cssVar="--cl-wave-h"
+          defaultSize={136}
+          min={72}
+          max={400}
+          axis="y"
+          label="Resize waveform height"
+        />
+        {busyLabel && (
+          <LoadingOverlay
+            label={busyLabel}
+            hint="Large captures and GPU stems can take a few seconds."
+          />
+        )}
+      </div>
+
+      {activeTip && (
+        <TipBar
+          tip={activeTip}
+          onDismiss={() => dismissTip(activeTip.id)}
+          onAction={() => runTipAction(activeTip.actionLabel)}
+        />
+      )}
 
       {/* Workspace Mode Switcher */}
       <div className="cl-tabs-bar">
-        <div className="cl-tabs">
+        <div
+          className="cl-tabs"
+          role="tablist"
+          aria-label="Workspace views"
+          data-tour="tabs"
+          onKeyDown={onTabListKeyDown}
+        >
           <button
+            role="tab"
+            id="cl-tab-sampler"
+            data-tab="sampler"
+            aria-selected={activeTab === "sampler"}
+            aria-controls="cl-workspace-panel"
+            tabIndex={activeTab === "sampler" ? 0 : -1}
             className={`cl-tab ${activeTab === "sampler" ? "active" : ""}`}
             onClick={() => setActiveTab("sampler")}
           >
             <IconGrid size={13} /> Sampler
           </button>
           <button
+            role="tab"
+            id="cl-tab-sequencer"
+            data-tab="sequencer"
+            aria-selected={activeTab === "sequencer"}
+            aria-controls="cl-workspace-panel"
+            tabIndex={activeTab === "sequencer" ? 0 : -1}
             className={`cl-tab ${activeTab === "sequencer" ? "active" : ""}`}
             onClick={() => setActiveTab("sequencer")}
           >
             <IconSequencer size={13} /> Sequencer
           </button>
           <button
+            role="tab"
+            id="cl-tab-fusion"
+            data-tab="fusion"
+            aria-selected={activeTab === "fusion"}
+            aria-controls="cl-workspace-panel"
+            tabIndex={activeTab === "fusion" ? 0 : -1}
             className={`cl-tab ${activeTab === "fusion" ? "active" : ""}`}
             onClick={() => setActiveTab("fusion")}
           >
             <IconNodes size={13} /> Node FX
           </button>
           <button
+            role="tab"
+            id="cl-tab-split"
+            data-tab="split"
+            aria-selected={activeTab === "split"}
+            aria-controls="cl-workspace-panel"
+            tabIndex={activeTab === "split" ? 0 : -1}
             className={`cl-tab ${activeTab === "split" ? "active" : ""}`}
             onClick={() => setActiveTab("split")}
           >
@@ -2917,6 +3626,8 @@ export const AppShell: React.FC = () => {
           <button
             className={`cl-btn cl-btn-sm ${isDawPlaying ? "cl-btn-active" : ""}`}
             onClick={handleToggleDawPlay}
+            aria-pressed={isDawPlaying}
+            aria-label={isDawPlaying ? "Stop beat" : "Play beat"}
           >
             {isDawPlaying ? <IconStop size={11} /> : <IconPlay size={11} />}
             {isDawPlaying ? "Stop Beat" : "Play Beat"}
@@ -2924,16 +3635,36 @@ export const AppShell: React.FC = () => {
           <button
             className={`cl-btn cl-btn-sm ${isRecordingPattern ? "cl-btn-rec-active" : ""}`}
             onClick={handleToggleRecordPattern}
+            aria-pressed={isRecordingPattern}
+            aria-label="Arm keystroke recording to capture slice hits into the sequencer"
             title="Arm keystroke recording to capture your slice hits into the Sequencer"
           >
             <IconRecord size={11} /> {isRecordingPattern ? "Rec Keys..." : "Rec Keys"}
           </button>
-          <div className="cl-status-text">{statusMsg}</div>
+          <button
+            className={`cl-btn cl-btn-sm ${controlsCollapsed ? "" : "cl-btn-active"}`}
+            onClick={() => setCollapsed("controls", !controlsCollapsed)}
+            aria-expanded={!controlsCollapsed}
+            aria-controls="cl-control-strip"
+            title="Show or hide the slicer and groove strip"
+          >
+            <IconChevron size={12} className={controlsCollapsed ? "cl-chevron-collapsed" : "cl-chevron-expanded"} />
+            Controls
+          </button>
+          <div className="cl-status-text" title={statusMsg} aria-hidden="true">
+            {statusMsg}
+          </div>
         </div>
       </div>
 
       {/* Main Lower Workspace */}
-      <div className="cl-workspace">
+      <div
+        className="cl-workspace"
+        id="cl-workspace-panel"
+        role="tabpanel"
+        aria-labelledby={`cl-tab-${activeTab}`}
+        tabIndex={-1}
+      >
         {activeTab === "sequencer" && (
           <DawSequencer
             isPlaying={isDawPlaying}
@@ -2954,22 +3685,7 @@ export const AppShell: React.FC = () => {
             fxBuses={fxBuses}
             activeFxBusId={activeFxBusId}
             controllers={controllers}
-            onAddFxBus={() => {
-              pushUndoSnapshot();
-              const id = `fx-${Date.now().toString(36)}`;
-              const nextBus: FxBus = {
-                id,
-                name: `FX Bus ${fxBuses.length + 1}`,
-                color: "#34d399",
-                volume: 0.9,
-                muted: false,
-                graph: JSON.parse(JSON.stringify(FX_PRESETS[0].graph)),
-              };
-              setFxBuses((prev) => [...prev, nextBus]);
-              setActiveFxBusId(id);
-              setFxGraph(nextBus.graph);
-              flashStatus(`Added ${nextBus.name}`);
-            }}
+            onAddFxBus={handleAddFxBus}
             onSelectFxBus={(busId, openNodesTab) => {
               const found = fxBuses.find((b) => b.id === busId);
               if (!found) return;
@@ -3005,24 +3721,7 @@ export const AppShell: React.FC = () => {
                 audioEngine.compileGraph(fallbackBus.graph, projectBpm);
               }
             }}
-            onAddController={() => {
-              pushUndoSnapshot();
-              const id = `ctrl-${Date.now().toString(36)}`;
-              const target = dawTracks.find((t) => t.id === selectedTrackId) || dawTracks[0];
-              setControllers((prev) => [
-                ...prev,
-                {
-                  id,
-                  name: `LFO ${prev.length + 1}`,
-                  enabled: true,
-                  wave: "pump",
-                  rateBeats: 1,
-                  depth: 0.45,
-                  targetTrackId: target?.id || "trk-synth-2",
-                  targetParam: "volume",
-                },
-              ]);
-            }}
+            onAddController={handleAddController}
             onUpdateController={(id, patch) => {
               setControllers((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
             }}
@@ -3196,53 +3895,69 @@ export const AppShell: React.FC = () => {
         )}
 
         {(activeTab === "sampler" || activeTab === "split") && (
-          <div className={activeTab === "split" ? "cl-split-top" : "cl-sampler-pane"}>
-            <PadKeyboard
-              slices={slices}
-              selectedSliceId={selectedSliceId}
-              activeSliceIds={activeSliceIds}
-              activeChromaticNotes={activeChromatic}
-              playMode={playMode}
-              layout={layout}
-              octaveShift={octaveShift}
-              cuePoints={cuePoints}
-              onPlayModeChange={setPlayMode}
-              onLayoutChange={handleLayoutChange}
-              onOctaveShiftChange={setOctaveShift}
-              onPadDown={(s) => {
-                triggerSlice(s);
-              }}
-              onPadUp={(s) => {
-                audioEngine.releaseVoice(`${s.id}:0`, s.triggerMode);
-              }}
-              onChromaticDown={(semi) => {
-                if (!selectedSlice) return;
-                audioEngine.triggerSlice(selectedSlice, {
-                  chromaticOffset: semi,
-                  voiceKey: `mouse:${semi}`,
-                });
-                setActiveChromatic((prev) => new Set(prev).add(semi));
-              }}
-              onChromaticUp={(semi) => {
-                if (selectedSlice) {
-                  audioEngine.releaseVoice(`mouse:${semi}`, selectedSlice.triggerMode);
-                }
-                setActiveChromatic((prev) => {
-                  const next = new Set(prev);
-                  next.delete(semi);
-                  return next;
-                });
-              }}
-              onStampCue={() => {
-                const sec = getSpotifyProgressSec();
-                setCuePoints((prev) => [...prev, sec].slice(0, 16));
-                flashStatus(`Stamped Cue #${cuePoints.length + 1} at ${sec.toFixed(2)}s`);
-              }}
-              onTriggerCue={(sec) => seekSpotify(sec)}
-              onClearCues={() => setCuePoints([])}
-            />
+          <div
+            className={activeTab === "split" ? "cl-split-top" : "cl-sampler-pane"}
+            data-tour="pads"
+          >
+            {buffer || slices.length > 0 ? (
+              <PadKeyboard
+                slices={slices}
+                selectedSliceId={selectedSliceId}
+                activeSliceIds={activeSliceIds}
+                activeChromaticNotes={activeChromatic}
+                playMode={playMode}
+                layout={layout}
+                octaveShift={octaveShift}
+                cuePoints={cuePoints}
+                onPlayModeChange={setPlayMode}
+                onLayoutChange={handleLayoutChange}
+                onOctaveShiftChange={setOctaveShift}
+                onPadDown={(s) => {
+                  triggerSlice(s);
+                }}
+                onPadUp={(s) => {
+                  audioEngine.releaseVoice(`${s.id}:0`, s.triggerMode);
+                }}
+                onChromaticDown={(semi) => {
+                  if (!selectedSlice) return;
+                  audioEngine.triggerSlice(selectedSlice, {
+                    chromaticOffset: semi,
+                    voiceKey: `mouse:${semi}`,
+                  });
+                  setActiveChromatic((prev) => new Set(prev).add(semi));
+                }}
+                onChromaticUp={(semi) => {
+                  if (selectedSlice) {
+                    audioEngine.releaseVoice(`mouse:${semi}`, selectedSlice.triggerMode);
+                  }
+                  setActiveChromatic((prev) => {
+                    const next = new Set(prev);
+                    next.delete(semi);
+                    return next;
+                  });
+                }}
+                onStampCue={() => {
+                  const sec = getSpotifyProgressSec();
+                  setCuePoints((prev) => [...prev, sec].slice(0, 16));
+                  flashStatus(`Stamped Cue #${cuePoints.length + 1} at ${sec.toFixed(2)}s`);
+                }}
+                onTriggerCue={(sec) => seekSpotify(sec)}
+                onClearCues={() => setCuePoints([])}
+              />
+            ) : (
+              <EmptyState
+                templates={TEMPLATES}
+                bridgeOnline={bridgeOnline}
+                busy={Boolean(busyLabel)}
+                hasArrangement={hasArrangement}
+                onApplyTemplate={(id) => applyTemplate(id)}
+                onLoadDemo={handleLoadDemo}
+                onImport={() => fileInputRef.current?.click()}
+                onCapture={handleToggleSpotifyCapture}
+              />
+            )}
 
-            {activeTab === "sampler" && (
+            {activeTab === "sampler" && (buffer || slices.length > 0) && (
               <SliceInspector
                 slice={selectedSlice}
                 maxTime={buffer?.duration}
@@ -3270,6 +3985,55 @@ export const AppShell: React.FC = () => {
           </div>
         )}
       </div>
+
+      <HelpPanel
+        open={helpOpen}
+        onClose={closeHelpPanel}
+        templates={TEMPLATES}
+        onApplyTemplate={(id) => applyTemplate(id)}
+        onOpenTour={() => {
+          setHelpOpen(false);
+          setTourOpen(true);
+        }}
+        onOpenShortcuts={() => {
+          setHelpOpen(false);
+          setShortcutsOpen(true);
+        }}
+        onResetLayout={resetLayout}
+        bridgeOnline={bridgeOnline}
+        agentConnected={agentConnected}
+        keysLocked={lockSpotifyKeys}
+        trackCount={dawTracks.length}
+        sliceCount={slices.length}
+        bpm={projectBpm}
+        activeBusName={fxBuses.find((b) => b.id === activeFxBusId)?.name || "—"}
+      />
+
+      <CommandPalette
+        open={paletteOpen}
+        commands={paletteCommands}
+        recentCommandIds={prefs.recentCommands}
+        onClose={() => setPaletteOpen(false)}
+        onRun={runCommand}
+      />
+
+      <ShortcutSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+      <OnboardingTour
+        open={tourOpen}
+        reducedMotion={prefs.reducedMotion}
+        onRequestTab={(tab) => setActiveTab(tab)}
+        onClose={(completed) => {
+          setTourOpen(false);
+          updatePreferences({ onboardingDone: true });
+          if (completed) {
+            flashStatus("You're set up — press Ctrl/Cmd+K to search every action");
+            pushToast({ kind: "success", message: "Tour complete. Ctrl/Cmd+K opens any action by name." });
+          }
+        }}
+      />
+
+      <ToastCenter toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 };
