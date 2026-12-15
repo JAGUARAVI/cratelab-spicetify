@@ -141,7 +141,7 @@ export const HelpPanel: React.FC<HelpPanelProps> = ({
             role="tab"
             id={`cl-help-tab-${t.id}`}
             aria-selected={tab === t.id}
-            aria-controls={`cl-help-panel-${t.id}`}
+            aria-controls="cl-help-panel-body"
             tabIndex={tab === t.id ? 0 : -1}
             className={`cl-help-tab ${tab === t.id ? "active" : ""}`}
             onClick={() => setTab(t.id)}
@@ -154,7 +154,7 @@ export const HelpPanel: React.FC<HelpPanelProps> = ({
       <div
         className="cl-help-body"
         role="tabpanel"
-        id={`cl-help-panel-${tab}`}
+        id="cl-help-panel-body"
         aria-labelledby={`cl-help-tab-${tab}`}
         tabIndex={0}
       >

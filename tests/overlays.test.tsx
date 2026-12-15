@@ -7,6 +7,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+function ariaReferenceIssues(html: string): string[] {
+  const ids = new Set(Array.from(html.matchAll(/id="([^"]+)"/g)).map((m) => m[1]));
+  const issues: string[] = [];
+  const refRe = /aria-(controls|labelledby|describedby|activedescendant)="([^"]+)"/g;
+  for (const match of html.matchAll(refRe)) {
+    for (const token of match[2].split(/\s+/).filter(Boolean)) {
+      if (!ids.has(token)) issues.push(`${match[1]} -> #${token}`);
+    }
+  }
+  return issues;
+}
+
 function installBrowserStubs() {
   const storage = new Map<string, string>();
   const localStorage = {
@@ -105,6 +117,7 @@ test("command palette renders a searchable, keyboard-navigable list", async () =
   assert.ok(html.includes("Slice by transients"));
   assert.ok(html.includes("Bounce arrangement to WAV"));
   assert.ok(html.includes("Ctrl+K") || html.includes("Ctrl+Z"));
+  assert.deepEqual(ariaReferenceIssues(html), []);
 });
 
 test("shortcut sheet renders grouped, searchable bindings", async () => {
@@ -168,6 +181,7 @@ test("help drawer exposes guide, settings, templates and shortcuts", async () =>
   assert.ok(html.includes("Dense controls, decoded"));
   assert.ok(html.includes("Resize help panel"), "resize separator is labelled");
   assert.ok(html.includes('role="separator"'));
+  assert.deepEqual(ariaReferenceIssues(html), []);
 });
 
 test("template cards and empty state render every starting point", async () => {

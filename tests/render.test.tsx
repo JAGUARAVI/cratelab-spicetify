@@ -8,6 +8,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+/** Verifies every aria-controls/labelledby/describedby/activedescendant target exists. */
+function ariaReferenceIssues(html: string, allowedMissing: string[] = []): string[] {
+  const ids = new Set(Array.from(html.matchAll(/id="([^"]+)"/g)).map((m) => m[1]));
+  const issues: string[] = [];
+  const refRe = /aria-(controls|labelledby|describedby|activedescendant)="([^"]+)"/g;
+  for (const match of html.matchAll(refRe)) {
+    for (const token of match[2].split(/\s+/).filter(Boolean)) {
+      if (!ids.has(token) && !allowedMissing.includes(token)) {
+        issues.push(`${match[1]} -> #${token}`);
+      }
+    }
+  }
+  return issues;
+}
+
 function installBrowserStubs() {
   const listeners: string[] = [];
   const storage = new Map<string, string>();
@@ -80,6 +95,8 @@ test("AppShell renders the full shell in a new session", async () => {
   assert.ok(html.includes("Ctrl K") || html.includes("⌘K"), "command button advertises its shortcut");
   assert.ok(html.includes("aria-label=\"Project tempo in beats per minute\""), "tempo input is labelled");
   assert.ok(html.includes("aria-label=\"Command palette\"") === false);
+  // The closed help drawer is referenced by aria-controls, so allow that one id.
+  assert.deepEqual(ariaReferenceIssues(html, ["cl-help-panel"]), []);
 });
 
 test("AppShell renders with a corrupt preference blob and a query-string tab", async () => {
@@ -94,4 +111,5 @@ test("AppShell renders with a corrupt preference blob and a query-string tab", a
   const html = renderToString(React.createElement(AppShell));
   assert.ok(html.includes('id="cl-tab-sequencer"'));
   assert.ok(html.includes('aria-selected="true"'));
+  assert.deepEqual(ariaReferenceIssues(html, ["cl-help-panel"]), []);
 });
