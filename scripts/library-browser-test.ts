@@ -271,10 +271,20 @@ async function main() {
           tags: ["probe"],
           license: "user-import",
         },
+        {
+          id: "user.hydration-probe.kit",
+          name: "Hydration Kit",
+          type: "drumkit",
+          file: "kit",
+          tags: ["kit"],
+          license: "user-import",
+          kitLanes: { perc: "user.hydration-probe.probe" },
+        },
       ],
       audio: { "probe.wav": dataUrl },
     });
     const result = await libraryClient.importPackManifest(manifest);
+    await libraryClient.toggleFavorite("user.hydration-probe.probe");
     const fresh = new LibraryClient();
     await fresh.init();
     assert(fresh.getAsset("user.hydration-probe.probe"), "asset hydrated");
@@ -282,7 +292,11 @@ async function main() {
       fresh.searchSamples("Hydration Probe").some((a) => a.packId === result.pack.id),
       "pack name is searchable after hydration"
     );
-    assertEqual(fresh.getPack(result.pack.id)?.assets.length, 1, "pack assets hydrated");
+    assertEqual(fresh.getPack(result.pack.id)?.assets.length, 2, "pack assets hydrated");
+    assert(fresh.isFavorite("user.hydration-probe.probe"), "favorites hydrated");
+    const kitResult = await fresh.loadDrumKit("user.hydration-probe.kit");
+    assertEqual(kitResult.loaded, 1, "imported kit definition hydrates");
+    await libraryClient.toggleFavorite("user.hydration-probe.probe");
     await libraryClient.deletePack(result.pack.id);
   });
 
