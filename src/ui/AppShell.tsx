@@ -803,9 +803,14 @@ export const AppShell: React.FC = () => {
           audioEngine.compileGraph(data.fxGraph, data.track?.bpm || track.bpm);
         }
         if (Array.isArray(data.controllers)) setControllers(data.controllers);
+        const restoredTracks = Array.isArray(data.tracks)
+          ? (data.tracks as DawTrack[])
+          : dawRef.current.tracks;
         if (data.mix && typeof data.mix === "object") {
-          const restoredTracks = Array.isArray(data.tracks) ? (data.tracks as DawTrack[]) : dawRef.current.tracks;
           setMix(ensureMixState(data.mix as MixState, restoredTracks));
+        } else if (restoredTracks.length > 0) {
+          // Older project files predate the mix console: start from neutral strips.
+          setMix(createDefaultMixState(restoredTracks));
         }
         if (typeof data.drumKit === "string" && data.drumKit) {
           setDrumKit(data.drumKit);
@@ -894,7 +899,11 @@ export const AppShell: React.FC = () => {
       if (Array.isArray(sess.controllers)) setControllers(sess.controllers);
       const restoredTracks =
         sess.tracks && sess.tracks.length > 0 ? sess.tracks : dawRef.current.tracks;
-      if (sess.mix) setMix(ensureMixState(sess.mix, restoredTracks));
+      if (sess.mix) {
+        setMix(ensureMixState(sess.mix, restoredTracks));
+      } else if (restoredTracks.length > 0) {
+        setMix(createDefaultMixState(restoredTracks));
+      }
       if (sess.fxGraph || (sess.fxBuses && sess.fxBuses.length > 0)) {
         // Make the Node FX editor open the bus that actually carries the sampler
         // track, not a stale `activeFxBusId` pointing at an unused bus.

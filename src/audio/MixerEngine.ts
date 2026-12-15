@@ -182,17 +182,24 @@ export function normalizeChannelStrip(
   };
 }
 
+export function numOr(v: unknown, fallback: number): number {
+  return typeof v === "number" && Number.isFinite(v) ? v : fallback;
+}
+
 export function normalizeMasterStrip(partial: Partial<MasterStrip> | undefined): MasterStrip {
   const d = defaultMasterStrip();
   if (!partial) return d;
   return {
     ...d,
     ...partial,
-    inputTrimDb: clamp(Number(partial.inputTrimDb ?? d.inputTrimDb), -24, 12),
-    ceilingDb: clamp(Number(partial.ceilingDb ?? d.ceilingDb), -6, 0),
-    limiterRelease: clamp(Number(partial.limiterRelease ?? d.limiterRelease), 0.02, 0.5),
-    dimDb: clamp(Number(partial.dimDb ?? d.dimDb), 0, 24),
-    targetLufs: clamp(Number(partial.targetLufs ?? d.targetLufs), -24, -6),
+    inputTrimDb: clamp(numOr(partial.inputTrimDb, d.inputTrimDb), -24, 12),
+    ceilingDb: clamp(numOr(partial.ceilingDb, d.ceilingDb), -6, 0),
+    limiterRelease: clamp(numOr(partial.limiterRelease, d.limiterRelease), 0.02, 0.5),
+    dimDb: clamp(numOr(partial.dimDb, d.dimDb), 0, 24),
+    targetLufs: clamp(numOr(partial.targetLufs, d.targetLufs), -24, -6),
+    limiterEnabled: partial.limiterEnabled ?? d.limiterEnabled,
+    mono: partial.mono ?? d.mono,
+    dim: partial.dim ?? d.dim,
   };
 }
 
@@ -202,10 +209,10 @@ function normalizeReturn(partial: Partial<MixReturn>, fallback: MixReturn): MixR
     ...partial,
     id: partial.id || fallback.id,
     kind: partial.kind === "delay" ? "delay" : partial.kind === "reverb" ? "reverb" : fallback.kind,
-    level: clamp(Number(partial.level ?? fallback.level), 0, 1.4),
-    decay: clamp(Number(partial.decay ?? fallback.decay), 0.05, 8),
-    tone: clamp(Number(partial.tone ?? fallback.tone), 0, 14000),
-    feedback: clamp(Number(partial.feedback ?? fallback.feedback), 0, 0.85),
+    level: clamp(numOr(partial.level, fallback.level), 0, 1.4),
+    decay: clamp(numOr(partial.decay, fallback.decay), 0.05, 8),
+    tone: clamp(numOr(partial.tone, fallback.tone), 0, 14000),
+    feedback: clamp(numOr(partial.feedback, fallback.feedback), 0, 0.85),
   };
 }
 
@@ -910,6 +917,29 @@ export interface RenderedMix {
   endBeat: number;
 }
 
+/** Longest audible tail from send returns and FX-bus reverbs, capped for sanity. */
+export function estimateTailSeconds(state: ArrangementState, mix: MixState): number {
+  let tail = 4;
+  for (const r of mix.returns) {
+    if (r.kind === "reverb") {
+      tail = Math.max(tail, r.decay + 0.5);
+    } else {
+      const fb = clamp(r.feedback, 0, 0.85);
+      const repeats = fb > 0.001 ? Math.log(0.001) / Math.log(fb) : 0;
+      tail = Math.max(tail, r.decay * Math.max(0, repeats) + 0.2);
+    }
+  }
+  for (const bus of state.fxBuses || []) {
+    for (const node of bus.graph.nodes) {
+      if (node.type !== "reverb") continue;
+      const decay = numOr(node.params.decay, 3);
+      const mixAmount = numOr(node.params.mix, 1);
+      if (mixAmount > 0.001) tail = Math.max(tail, clamp(decay, 0.2, 12) + 0.5);
+    }
+  }
+  return Math.min(14, tail);
+}
+
 function resolveTrackBusId(track: DawTrack, state: ArrangementState): string {
   const defaultFxBusId = state.fxBuses?.[0]?.id || "fx-1";
   return track.fxBusId && track.fxBusId !== "dry"
@@ -935,9 +965,9 @@ export async function renderArrangementAudio(
   const renderStartBeat = Math.max(0, startBeat - preRollBeats);
   const rangeBeats = endBeat - renderStartBeat;
   const durationSec = rangeBeats * secPerBeat;
-  const tailSec = Math.max(0, opts.tailSeconds ?? 4);
-  const swing = Math.max(0, Math.min(0.65, state.swing || 0));
   const mix = ensureMixState(opts.mix ?? state.mix, state.tracks);
+  const tailSec = Math.max(0, opts.tailSeconds ?? estimateTailSeconds(state, mix));
+  const swing = Math.max(0, Math.min(0.65, state.swing || 0));
   const applyMaster = opts.applyMaster !== false;
   const includeReturns = opts.includeReturns !== false;
   const ignoreMuteSolo = opts.ignoreMuteSolo ?? Boolean(opts.trackIds || opts.busId);
@@ -1024,7 +1054,6 @@ export async function renderArrangementAudio(
     }
   }
 
-  const defaultFxBusId = state.fxBuses?.[0]?.id || "fx-1";
   const songTotalBeats = totalBeats;
 
   for (const track of renderTracks) {
