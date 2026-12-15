@@ -60,8 +60,9 @@
 - **Standalone Popout Window (`Popout ↗`)**: open CrateLab full-screen in its own browser window at `http://127.0.0.1:47891/app`.
 - **Master WAV Bounce**: offline multi-track WAV export with transparent brickwall limiting.
 
-### 6. Bundled MCP v2.0 Server (35 Tools)
+### 6. Bundled MCP v2.0 Server (35 Tools) & Agent Skill
 - Self-contained background Hub (`systemd --user` service `cratelab-hub.service`) and stdio MCP server (`server/cratelab-mcp-server.mjs`) enabling AI agents to control Spotify playback, capture audio, isolate vocals, slice, design FX chains, program multi-track arrangements, analyze audio acoustics (`listen_and_analyze`), and bounce WAV masters.
+- **Built-In Agent Skill & Pitfall Guide**: Includes [`.agents/skills/cratelab-producer/SKILL.md`](.agents/skills/cratelab-producer/SKILL.md) and MCP resource `cratelab://agent-guide` (plus `initialize.instructions`) covering `seekSeconds` capture discipline, AI vocal isolation, varispeed/BPM/key transposition math, `beatStart` schema rules, and mixing best practices.
 
 ---
 

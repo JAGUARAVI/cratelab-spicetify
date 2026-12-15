@@ -670,6 +670,8 @@ async function handleRequest(req) {
         prompts: {},
       },
       serverInfo: SERVER_INFO,
+      instructions:
+        "CrateLab MCP Rules: (1) ALWAYS pass explicit seekSeconds to play_spotify_track and capture_spotify_audio — Spotify resumes from the last pause/end timestamp if omitted. (2) Run isolate_stems(mode:'vocals') on any non-acapella sample so original drums never clash. (3) In set_arrangement events, ALWAYS use 'beatStart' (NOT 'startBeat'). (4) Lock BPM to varispeed phrase length and transpose 808/synth keys by 12*log2(playbackSpeed). (5) Read resource cratelab://agent-guide for full workflow & pitfalls.",
     });
   }
 
@@ -696,7 +698,7 @@ async function handleRequest(req) {
             role: "user",
             content: {
               type: "text",
-              text: `Search Spotify for "${args.query || "beautiful female soul melody"}" using search_spotify, pick a great track, play it with play_spotify_track, inspect its sections with get_spotify_track_sections, capture an 8-second melodic section with capture_spotify_audio, call analyze_slices to find the best non-silent melodic chops, design a ${args.style || "Don Toliver / Graduation"} Fusion FX chain, program a 4-bar arrangement (set_arrangement + set_drum_pattern + set_synth_pattern), call listen_and_analyze to check loudness/spectrum/mixNotes, refine the FX if needed, and play the beat!`,
+              text: `Read cratelab://agent-guide first. Then find "${args.query || "beautiful female soul melody"}", play it with explicit seekSeconds using play_spotify_track, capture 14-18s with capture_spotify_audio(durationSeconds, seekSeconds), run isolate_stems(mode: "vocals") if the source has drums, place smooth phrase chops with edit_slice, lock varispeed + BPM + transposed key, design a ${args.style || "Don Toliver / Graduation"} Fusion FX chain, program a 16-20 bar Intro->Drop->Outro arrangement (using beatStart + mutedBars + multi-bar synthSteps), bounce_beat_wav, listen and refine!`,
             },
           },
         ],
@@ -710,7 +712,7 @@ async function handleRequest(req) {
             role: "user",
             content: {
               type: "text",
-              text: `Search Spotify for "${args.query || "Julee Cruise"}" with search_spotify, play it with play_spotify_track, enable toggle_live_fx(enabled: true), switch to set_tab("fusion"), and craft a "${args.vibe || "midnight cavernous reverb + warm tape saturation"}" FX graph live.`,
+              text: `Play "${args.query || "Julee Cruise"}" with play_spotify_track(uri, seekSeconds: 30), enable toggle_live_fx(enabled: true), switch to set_tab("fusion"), and craft a "${args.vibe || "midnight cavernous reverb + warm tape saturation"}" FX graph live.`,
             },
           },
         ],
@@ -734,6 +736,12 @@ async function handleRequest(req) {
           description: "All 18 DSP FX node types, parameter ranges, and 1-click presets",
           mimeType: "application/json",
         },
+        {
+          uri: "cratelab://agent-guide",
+          name: "CrateLab Producer Agent Guide & Common Pitfalls",
+          description: "Essential MCP usage rules, seekSeconds discipline, AI vocal isolation, varispeed/BPM/key math, beatStart schema, and mixing tips",
+          mimeType: "text/markdown",
+        },
       ],
     });
   }
@@ -749,6 +757,21 @@ async function handleRequest(req) {
       const state = await fetchHubState();
       return reply(id, {
         contents: [{ uri, mimeType: "application/json", text: JSON.stringify(state, null, 2) }],
+      });
+    }
+    if (uri === "cratelab://agent-guide") {
+      const guideText = [
+        "# CrateLab MCP Agent Guide & Common Pitfalls",
+        "1. ALWAYS pass explicit `seekSeconds` to `play_spotify_track` AND `capture_spotify_audio` (Spotify resumes from last pause/end position if omitted).",
+        "2. Check `uiConnected: true` via `get_studio_state`. Close standalone `/app` browser tabs when calling Spotify-only tools (`play_spotify_track`) so Spotify Desktop handles the command.",
+        "3. Run `isolate_stems(mode: 'vocals')` on any full-mix sample so original drums never clash with DAW drums.",
+        "4. In `set_arrangement`, ALWAYS use `beatStart` (NOT `startBeat`), otherwise all clips stack at beat 0.",
+        "5. Exact Varispeed Math: `speed = 2^(semitones/12)`, `newKey = origKey + semitones`, `BPM = 240 / ((sliceEnd - sliceStart) / speed)`.",
+        "6. Build 16-20 bar songs using `mutedBars` on Drums/808 for Intro -> Drop 1 -> Drop 2 -> Outro dynamics, and use multi-bar `synthSteps` (`step: 0..63+`) & 32-step `drumGrid`.",
+        "7. High-pass vocal FX around 240-290Hz, keep sub-808 tracks mono (`stereoWidth: 0`), widen pads (`stereoWidth: 1.5-1.8`), and ALWAYS listen to `bounce_beat_wav` / `listen_and_analyze` before finishing.",
+      ].join("\n");
+      return reply(id, {
+        contents: [{ uri, mimeType: "text/markdown", text: guideText }],
       });
     }
     return replyError(id, -32602, `Unknown resource URI: ${uri}`);
