@@ -478,22 +478,22 @@ function serializeTrack(track: SmfTrack, ppq: number): number[] {
 
   if (track.name) push(0, 0, metaEvent(0x03, encodeText(track.name)));
 
-  for (const ts of track.timeSignatures) {
+  for (const ts of track.timeSignatures || []) {
     const denomPow = Math.max(0, Math.round(Math.log2(Math.max(1, ts.denominator))));
     push(ts.tick, 1, metaEvent(0x58, [Math.max(1, Math.min(255, ts.numerator)), denomPow, 24, 8]));
   }
-  for (const tempo of track.tempos) {
+  for (const tempo of track.tempos || []) {
     const micros = Math.max(1, Math.min(0xffffff, Math.round(60_000_000 / Math.max(1, tempo.bpm))));
     push(tempo.tick, 2, metaEvent(0x51, [(micros >>> 16) & 0xff, (micros >>> 8) & 0xff, micros & 0xff]));
   }
-  for (const marker of track.markers) {
+  for (const marker of track.markers || []) {
     push(marker.tick, 3, metaEvent(0x06, encodeText(marker.name)));
   }
-  for (const pc of track.programChanges) {
+  for (const pc of track.programChanges || []) {
     push(pc.tick, 4, [0xc0 | (pc.channel & 0x0f), pc.program & 0x7f]);
   }
 
-  for (const note of track.notes) {
+  for (const note of track.notes || []) {
     const channel = (note.channel ?? 0) & 0x0f;
     const noteNum = Math.max(0, Math.min(127, Math.round(note.note)));
     const velocity = Math.max(1, Math.min(127, Math.round(note.velocity)));
