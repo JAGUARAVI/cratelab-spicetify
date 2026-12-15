@@ -467,7 +467,10 @@ export const AppShell: React.FC = () => {
   // Sync current Spotify Track metadata
   const handleSyncSpotifyTrack = useCallback(async () => {
     if (!isSpicetifyAvailable()) {
-      flashStatus("Not running inside Spotify Desktop — use Drag & Drop or Demo Sample.");
+      flashStatus("Not running inside Spotify Desktop — use Drag & Drop or Demo Sample.", {
+        label: "Load demo",
+        run: () => handleLoadDemo(),
+      });
       return;
     }
     const meta = await getCurrentSpotifyTrack();
@@ -871,7 +874,10 @@ export const AppShell: React.FC = () => {
         }
         flashStatus(`Loaded project: ${file.name}`);
       } catch (err: any) {
-        flashStatus(`Failed to load project: ${err?.message || err}`);
+        flashStatus(`Failed to load project: ${err?.message || err}`, {
+          label: "Choose file",
+          run: () => projectInputRef.current?.click(),
+        });
       }
     },
     [pushUndoSnapshot, track.bpm, flashStatus]
@@ -1104,7 +1110,10 @@ export const AppShell: React.FC = () => {
       if (!id) return;
       const sess = await loadSessionRecord(id);
       if (!sess) {
-        flashStatus("⚠ Could not read that session from IndexedDB");
+        flashStatus("⚠ Could not read that session from IndexedDB", {
+          label: "Retry",
+          run: () => void handleLoadNamedSession(id),
+        });
         return;
       }
       pushUndoSnapshot();
@@ -1134,7 +1143,10 @@ export const AppShell: React.FC = () => {
         setDrumKit(res.kitName);
         flashStatus(`Imported custom kit "${res.kitName}" (${res.loaded}/6 lanes mapped)`);
       } else {
-        flashStatus("No decodable audio files found in selection");
+        flashStatus("No decodable audio files found in selection", {
+          label: "Try again",
+          run: () => kitInputRef.current?.click(),
+        });
       }
     },
     [flashStatus]
