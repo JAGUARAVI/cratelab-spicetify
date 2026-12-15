@@ -1,0 +1,145 @@
+/**
+ * Backward-compatible project migration for the multi-sample clip engine.
+ *
+ * v3 projects (and older local files) know nothing about assets or clips: they
+ * have one global `audioWav` and sampler tracks with chop `events`. Loading
+ * them must not change their sound. Migration therefore:
+ *
+ *   1. keeps every existing track/field byte-for-byte unless it needs a
+ *      sanctioned clip/assetId field,
+ *   2. registers the legacy global buffer as asset `legacy-main`,
+ *   3. keeps clips whose asset metadata is missing by creating a placeholder
+ *      reference (so the arrangement doesn't silently lose clips),
+ *   4. bumps the schema version to 4.
+ *
+ * This is pure data manipulation — decode/registration happens in AppShell so
+ * it can use the Web Audio context.
+ */
+
+import type { ProjectAsset } from "../library/types";
+import { LEGACY_ASSET_ID, sanitizeSampleClip } from "./clipModel";
+import { sanitizeProjectAsset } from "./assetRegistry";
+
+export const SAMPLE_SCHEMA_VERSION = 4;
+
+export interface LegacySessionLike {
+  schemaVersion?: number;
+  track?: { name?: string };
+  tracks?: unknown[];
+  assets?: unknown;
+  audioWav?: ArrayBuffer | null;
+  [key: string]: unknown;
+}
+
+export interface SessionMigrationResult {
+  session: LegacySessionLike;
+  assets: ProjectAsset[];
+  notes: string[];
+  migrated: boolean;
+  /** True when the project carried a legacy single global buffer. */
+  legacyAudio: boolean;
+}
+
+function hasAudioBytes(audio: unknown): boolean {
+  if (!audio || typeof audio !== "object") return false;
+  const byteLength = (audio as ArrayBuffer).byteLength;
+  return typeof byteLength === "number" && byteLength > 44;
+}
+
+/**
+ * Normalizes a persisted project/session for the multi-sample engine.
+ * `hasLegacyAudio` can be forced when the caller knows a live buffer exists
+ * even though the serialized session does not carry the WAV bytes.
+ */
+export function migrateProjectSession(
+  input: unknown,
+  opts?: { hasLegacyAudio?: boolean }
+): SessionMigrationResult {
+  const notes: string[] = [];
+  const source = (input && typeof input === "object" ? { ...(input as LegacySessionLike) } : {}) as LegacySessionLike;
+  const legacyAudio = opts?.hasLegacyAudio ?? hasAudioBytes(source.audioWav);
+  const assets = new Map<string, ProjectAsset>();
+
+  if (Array.isArray(source.assets)) {
+    for (const raw of source.assets) {
+      const meta = sanitizeProjectAsset(raw);
+      if (meta) assets.set(meta.assetId, meta);
+    }
+  }
+
+  if (legacyAudio && !assets.has(LEGACY_ASSET_ID)) {
+    assets.set(LEGACY_ASSET_ID, {
+      assetId: LEGACY_ASSET_ID,
+      name: source.track?.name ? `${source.track.name} (Main Sample)` : "Legacy Main Sample",
+      kind: "legacy",
+      license: "user-import",
+      createdAt: typeof source.savedAt === "number" ? source.savedAt : Date.now(),
+    });
+    notes.push("Registered legacy global buffer as asset legacy-main");
+  }
+
+  let tracksChanged = false;
+  const tracks = Array.isArray(source.tracks)
+    ? source.tracks.map((rawTrack) => {
+        if (!rawTrack || typeof rawTrack !== "object") return rawTrack;
+        const track = { ...(rawTrack as Record<string, unknown>) };
+        if (track.type !== "sampler") return track;
+
+        if (typeof track.assetId === "string" && track.assetId.length > 0) {
+          if (!assets.has(track.assetId)) {
+            assets.set(track.assetId, {
+              assetId: track.assetId,
+              name: track.assetId,
+              kind: "library",
+              license: "user-import",
+              createdAt: Date.now(),
+            });
+            notes.push(`Created placeholder metadata for track asset ${track.assetId}`);
+          }
+        }
+
+        if (Array.isArray(track.clips)) {
+          const clipTrackId = typeof track.id === "string" ? track.id : "";
+          const clips = track.clips
+            .map((rawClip) => sanitizeSampleClip(rawClip, clipTrackId))
+            .filter((clip): clip is NonNullable<typeof clip> => clip !== null);
+          if (clips.length !== track.clips.length) {
+            notes.push(
+              `Dropped ${track.clips.length - clips.length} unusable sample clip(s) on track ${
+                clipTrackId || "(unnamed)"
+              }`
+            );
+          }
+          for (const clip of clips) {
+            if (!assets.has(clip.assetId)) {
+              assets.set(clip.assetId, {
+                assetId: clip.assetId,
+                name: clip.name || clip.assetId,
+                kind: "library",
+                license: "user-import",
+                createdAt: Date.now(),
+              });
+              notes.push(`Created placeholder metadata for clip asset ${clip.assetId}`);
+            }
+          }
+          track.clips = clips;
+          tracksChanged = true;
+        }
+        return track;
+      })
+    : undefined;
+
+  const session: LegacySessionLike = { ...source };
+  if (tracks) session.tracks = tracks;
+  session.assets = Array.from(assets.values());
+  const prevVersion = typeof source.schemaVersion === "number" ? source.schemaVersion : 0;
+  session.schemaVersion = Math.max(prevVersion, SAMPLE_SCHEMA_VERSION);
+
+  return {
+    session,
+    assets: session.assets as ProjectAsset[],
+    notes,
+    migrated: prevVersion < SAMPLE_SCHEMA_VERSION || tracksChanged || legacyAudio,
+    legacyAudio,
+  };
+}

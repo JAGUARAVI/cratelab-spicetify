@@ -1,3 +1,4 @@
+import type { ProjectAsset } from "../library/types";
 import {
   DawTrack,
   FxBus,
@@ -20,10 +21,14 @@ export interface SavedFxChain {
   savedAt: number;
 }
 
-export const SESSION_SCHEMA_VERSION = 3;
+/**
+ * v4 adds the project asset registry + multi-sample clips. v3 and older
+ * sessions load unchanged through `migrateProjectSession`.
+ */
+export const SESSION_SCHEMA_VERSION = 4;
 
 export interface FullDawSession {
-  /** Schema version of the serialized session (3 adds selectedTrackId). */
+  /** Schema version of the serialized session (4 adds assets/clips). */
   schemaVersion?: number;
   id: string;
   name: string;
@@ -42,6 +47,14 @@ export interface FullDawSession {
   fxBuses: FxBus[];
   activeFxBusId: string;
   controllers: ModController[];
+  /** Project asset metadata (decoded buffers live in the asset registry). */
+  assets?: ProjectAsset[];
+  /**
+   * Decoded audio for project assets other than `legacy-main`, keyed by
+   * assetId. This is what makes multi-sample sessions restore their sound after
+   * a reload (legacy-main keeps using `audioWav` for backwards compatibility).
+   */
+  assetAudio?: Record<string, ArrayBuffer>;
   audioWav?: ArrayBuffer | null; // Full captured / AI-isolated WAV recording!
 }
 
@@ -175,7 +188,9 @@ export async function deleteSessionRecord(id: string): Promise<void> {
  */
 export function saveSessionMirror(session: FullDawSession): boolean {
   try {
-    const { audioWav: _audio, ...rest } = session;
+    // The localStorage mirror stays arrangement-only: audio blobs live in
+    // IndexedDB (`audioWav` + `assetAudio`) and would blow the 5 MB quota.
+    const { audioWav: _audio, assetAudio: _assetAudio, ...rest } = session;
     localStorage.setItem(
       MIRROR_KEY,
       JSON.stringify({ ...rest, schemaVersion: SESSION_SCHEMA_VERSION })

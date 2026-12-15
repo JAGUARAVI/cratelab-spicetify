@@ -1,3 +1,7 @@
+import type { SampleClip } from "./samples/clipModel";
+
+export type { SampleClip } from "./samples/clipModel";
+
 export type TriggerMode = "oneshot" | "gate" | "loop";
 
 export interface Slice {
@@ -228,6 +232,13 @@ export interface DawTrack {
   mutedBars?: number[]; // 0-indexed bars where this track is muted (FL Studio playlist clips)
   // Type-specific track content
   events?: SequencerEvent[];
+  /**
+   * Default sample asset for this sampler track. Undefined means "legacy-main"
+   * (the pre-multi-sample global buffer), so old projects keep their sound.
+   */
+  assetId?: string;
+  /** Multi-sample timeline clips. Independent of the slice `events` timeline. */
+  clips?: SampleClip[];
   drumGrid?: DrumStepGrid;
   mutedDrums?: DrumLaneId[];
   drumKitId?: string;

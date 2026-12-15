@@ -7,3 +7,6 @@ dist/
 .DS_Store
 *.wav
 *.cratelab.json
+
+tests/.tmp/
+node_modules
