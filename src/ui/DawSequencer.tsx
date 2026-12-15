@@ -696,6 +696,17 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
             >
               −
             </button>
+            <input
+              type="range"
+              className="cl-timeline-zoom-slider"
+              min={1}
+              max={16}
+              step={0.05}
+              value={timelineZoom}
+              aria-label="Timeline zoom"
+              title={`Timeline zoom: ${timelineZoom.toFixed(2)}×`}
+              onChange={(e) => setTimelineZoom(Number(e.target.value))}
+            />
             <span className="cl-zoom-label">{timelineZoom.toFixed(2)}×</span>
             <button
               className="cl-icon-mini"
@@ -704,6 +715,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
             >
               +
             </button>
+            <span className="cl-zoom-sub">Pan</span>
             <input
               type="range"
               className="cl-timeline-pan"
@@ -712,6 +724,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
               step={0.5}
               value={viewStart * 100}
               disabled={maxTimelineView <= 0}
+              aria-label="Pan timeline"
               title="Pan the zoomed timeline (or Shift + wheel)"
               onChange={(e) => setTimelineView(Number(e.target.value) / 100)}
             />
