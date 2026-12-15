@@ -12,11 +12,11 @@
 ### Fusion-Style Node FX Graph *(Real Screenshot)*
 ![CrateLab Fusion Node FX Graph](docs/images/fusion-node-fx.png)
 
-### 49-Second Beat Demo (Produced 100% Inside CrateLab via MCP)
-> **Track:** *"Hide & Seek" Midnight Flip* (`78 BPM` · `G Major / E Minor` · `16 Bars` · `Intro → Drop 1 → Peak Drop 2 → Outro`)  
-> **Pipeline:** Captured live from Spotify (*Imogen Heap – "Hide and Seek"*) → `0.8909x` varispeed (`-2st` dark pitch shift) → **Midnight Haze** parallel Node FX → **TR-808 Trap** real WAV drums (`14%` swing) → **NovaSynth** (`Moog Sub 808` mono glide + `CS-80 Dark Swell` 180% stereo) → Master WAV Bounce.
+### 52-Second Beat Demo (Produced Inside CrateLab via MCP)
+> **Track:** *"Les Fleurs" Graduation Flip* (`96 BPM` · `B♭ Major` · `20 Bars` · `Intro → Drop 1 → Stadium Peak → Outro`)  
+> **Pipeline:** Captured live from Spotify (*Minnie Riperton – "Les Fleurs"*) → AI vocal isolation → `1.2599x` varispeed (`+4st`) with phrase chops locked to the grid → **Stadium Soul** Node FX → **Graduation Stadium** WAV drums (`10%` swing) → **NovaSynth** (Moog sub 808, Angel Choir pad, Rhodes, brass stabs, pluck hook) → Master WAV Bounce.
 >
-> **[Listen / Download 49s MP3 Demo (`docs/demo/hide_and_seek_cratelab_demo.mp3`)](docs/demo/hide_and_seek_cratelab_demo.mp3)**
+> **[Listen / Download 52s MP3 Demo (`docs/demo/les_fleurs_graduation_cratelab_demo.mp3`)](docs/demo/les_fleurs_graduation_cratelab_demo.mp3)**
 
 ---
 
