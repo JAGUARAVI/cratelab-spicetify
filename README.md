@@ -97,7 +97,7 @@ This builds the Spicetify Custom App, Companion Extension, Standalone Popout Web
 ## Verification
 
 ```bash
-npm test              # 29-check Node harness (generated WAVs, scheduling, migration, cache)
+npm test              # 30-check Node harness (generated WAVs, scheduling, migration, cache)
 npm run build
 npm run test:engine   # headless Chrome: real live transport + OfflineAudioContext bounce proof
 ```

@@ -29,7 +29,7 @@ import {
 import { encodeWav, renderSliceToWav, triggerDownload } from "../audio/WavExporter";
 import { AgentBridgeClient } from "../bridge/agentBridge";
 import type { ProjectAsset } from "../samples/assetContract";
-import { makeAssetId, projectAssets } from "../samples/assetRegistry";
+import { makeAssetId, projectAssets, referencedAssetIds } from "../samples/assetRegistry";
 import {
   beatsForAsset,
   resolveClipPlay,
@@ -265,6 +265,12 @@ export const AppShell: React.FC = () => {
   const refreshAssetList = useCallback(() => {
     setProjectAssetList(projectAssets.list());
   }, []);
+
+  // Keep every asset the arrangement references pinned in the decoded-buffer
+  // cache; LRU eviction then only targets genuinely unused samples.
+  useEffect(() => {
+    projectAssets.setPinnedAssets(referencedAssetIds(dawTracks));
+  }, [dawTracks]);
 
   /**
    * The single global sample is still supported as the `legacy-main` asset.
@@ -798,6 +804,9 @@ export const AppShell: React.FC = () => {
         projectAssets.setMetadata(migration.assets);
         refreshAssetList();
 
+        // Pin every asset the imported arrangement references before decoding.
+        projectAssets.setPinnedAssets(referencedAssetIds(data.tracks || []));
+
         // Decode embedded sample audio before the arrangement starts playing.
         let decodedAssets = 0;
         if (hasInlineAudio) {
@@ -957,6 +966,11 @@ export const AppShell: React.FC = () => {
         projectAssets.setMetadata(migration.assets);
         refreshAssetList();
       }
+      // Pin everything this arrangement references *before* decoding its
+      // buffers: registering many assets under memory pressure must never evict
+      // one that the restored clips need.
+      projectAssets.setPinnedAssets(referencedAssetIds(sess.tracks || []));
+
       // Restore decoded audio for every independent asset before the
       // arrangement starts referencing it.
       if (sess.assetAudio && Object.keys(sess.assetAudio).length > 0) {

@@ -191,7 +191,10 @@ Example (prove independent playback from an agent):
 
 `AudioAssetRegistry` caches decoded buffers by `assetId` and enforces a 320 MB
 PCM budget. When over budget it evicts least-recently-used buffers, always
-protecting `legacy-main` and the asset just registered. Metadata survives
+protecting `legacy-main`, the asset just registered, and every asset id the
+arrangement currently references (`setPinnedAssets`, updated whenever tracks or
+clips change). A project therefore never loses the sound of a clip it still
+uses, even if the user auditions many samples. Metadata survives
 eviction (the asset shows as `loaded: false`). Waveform peaks are cached per
 asset and invalidated when a buffer is replaced. Reversed buffers are cached per
 source buffer (`WeakMap`) so reverse clips do not rebuild copies per hit.
@@ -219,7 +222,7 @@ renders a two-track arrangement using the **same** `resolveClipPlay` +
 - registry LRU eviction, metadata survival, peaks caching and reference scanning,
 - missing-asset silence and two tracks sharing one asset without voice sharing.
 
-29 checks, all passing (`npm test`).
+30 checks, all passing (`npm test`).
 
 ### Real engine self-test — `Test Samples` button or MCP `verify_multisample_engine`
 

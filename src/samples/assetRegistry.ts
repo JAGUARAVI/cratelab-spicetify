@@ -77,6 +77,8 @@ export class AudioAssetRegistry {
   private buffers = new Map<string, AudioBuffer>();
   private peaks = new Map<string, WaveformPeaks>();
   private usedAt = new Map<string, number>();
+  /** Asset ids referenced by the arrangement; never LRU-evicted. */
+  private pinned = new Set<string>([LEGACY_ASSET_ID]);
   private clock = 0;
   private budgetBytes: number;
 
@@ -185,6 +187,21 @@ export class AudioAssetRegistry {
     this.usedAt.set(assetId, ++this.clock);
   }
 
+  /**
+   * Marks the assets currently referenced by tracks/clips. Pinned buffers are
+   * exempt from the LRU budget, so an active project can never lose its sound
+   * just because the user auditioned many samples.
+   */
+  setPinnedAssets(assetIds: Iterable<string>): void {
+    this.pinned = new Set<string>([LEGACY_ASSET_ID]);
+    for (const id of assetIds) this.pinned.add(id);
+    this.enforceBudget([]);
+  }
+
+  isPinned(assetId: string): boolean {
+    return this.pinned.has(assetId);
+  }
+
   remove(assetId: string): void {
     this.assets.delete(assetId);
     this.buffers.delete(assetId);
@@ -245,7 +262,7 @@ export class AudioAssetRegistry {
 
   private enforceBudget(protectedIds: string[] = []): void {
     if (this.memoryBytes() <= this.budgetBytes) return;
-    const keep = new Set<string>([LEGACY_ASSET_ID, ...protectedIds]);
+    const keep = new Set<string>([LEGACY_ASSET_ID, ...this.pinned, ...protectedIds]);
     const candidates = Array.from(this.buffers.keys())
       .filter((id) => !keep.has(id))
       .sort((a, b) => (this.usedAt.get(a) || 0) - (this.usedAt.get(b) || 0));

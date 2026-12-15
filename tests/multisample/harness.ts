@@ -573,6 +573,25 @@ function main() {
     assert.ok(registry.hasAudio(LEGACY_ASSET_ID));
     assert.ok(registry.cachedBufferCount() < 6);
   });
+  check("pinned arrangement assets are never LRU-evicted", () => {
+    const reg = new AudioAssetRegistry(1600); // 400 float frames
+    reg.registerBuffer({ assetId: LEGACY_ASSET_ID, name: "Main" }, fakeBuffer(100));
+    reg.registerBuffer({ assetId: "used-a", name: "Used A" }, fakeBuffer(200));
+    // The app pins assets as soon as a track/clip references them.
+    reg.setPinnedAssets(["used-a"]);
+    reg.registerBuffer({ assetId: "used-b", name: "Used B" }, fakeBuffer(200));
+    reg.setPinnedAssets(["used-a", "used-b"]);
+    for (let i = 0; i < 6; i++) {
+      reg.registerBuffer({ assetId: `scratch-${i}`, name: `Scratch ${i}` }, fakeBuffer(200));
+    }
+    assert.ok(reg.hasAudio("used-a"));
+    assert.ok(reg.hasAudio("used-b"));
+    assert.ok(reg.hasAudio(LEGACY_ASSET_ID));
+    assert.ok(reg.isPinned("used-a"));
+    assert.ok(!reg.hasAudio("scratch-0"), "unreferenced early scratch buffer should be evicted");
+    // legacy + two pinned assets + the most recently registered scratch buffer
+    assert.ok(reg.cachedBufferCount() <= 4, `cached ${reg.cachedBufferCount()}`);
+  });
   check("metadata survives buffer eviction and releaseBuffers", () => {
     assert.equal(registry.get("a")?.name, "A");
     registry.releaseBuffers(["b"]);
