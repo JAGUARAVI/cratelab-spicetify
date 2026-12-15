@@ -21,11 +21,19 @@ const HUB_URL = process.env.CRATELAB_HUB_URL || "http://127.0.0.1:47891";
 const SERVER_INFO = { name: "cratelab-mcp", version: "2.0.0" };
 const PROTOCOL_VERSION = "2024-11-05";
 
+let hubSpawnAttempted = false;
+
 async function ensureHubRunning() {
   try {
     const res = await fetch(`${HUB_URL}/health`);
     if (res.ok) return true;
   } catch {}
+
+  // Only ever attempt to spawn the hub once per MCP process. Previously every
+  // single tool call tried to fork a detached daemon when the hub was down,
+  // which could pile up duplicate capture servers racing for the port.
+  if (hubSpawnAttempted) return false;
+  hubSpawnAttempted = true;
 
   // Try launching sibling audio-capture-server.mjs (works both in dist/cratelab/server/ and src/)
   const candidates = [
@@ -84,6 +92,21 @@ const FX_CATALOG = {
     meter: { params: { mode: "wave|fft" } },
   },
 };
+
+const SYNTH_VOICE_IDS = [
+  "moog808",
+  "donSub",
+  "acidBass",
+  "junoPad",
+  "angelChoir",
+  "bladeRunner",
+  "rhodes",
+  "lofiKeys",
+  "crystalBell",
+  "pluck",
+  "brass",
+  "travisLead",
+];
 
 const TOOLS = [
   // --- Studio & Spotify Crate-Digging ---
@@ -325,8 +348,10 @@ const TOOLS = [
         name: { type: "string" },
         volume: { type: "number", minimum: 0, maximum: 1.5 },
         pan: { type: "number", minimum: -1, maximum: 1 },
+        stereoWidth: { type: "number", minimum: 0, maximum: 2, description: "0 = mono, 1 = natural, 2 = ultra-wide" },
+        fxBusId: { type: "string", description: "FX bus id (e.g. 'fx-1') or 'dry'" },
         sendToFx: { type: "boolean", description: "Route this track through the Fusion Node FX graph" },
-        synthVoice: { type: "string", enum: ["moog808", "junoPad", "rhodes", "pluck", "brass"] },
+        synthVoice: { type: "string", enum: SYNTH_VOICE_IDS },
         preset: { type: "string", enum: ["graduation", "dontoliver", "boombap", "empty"] },
       },
     },
@@ -334,7 +359,7 @@ const TOOLS = [
   {
     name: "update_daw_track",
     description:
-      "Update any track in the multi-track DAW by trackId (volume, pan, muted, solo, sendToFx, synthVoice, synthSteps, drum preset, or sampler chop events).",
+      "Update any track in the multi-track DAW by trackId (volume, pan, stereoWidth, fxBusId, muted, solo, sendToFx, synthVoice, synthPatch, synthSteps, drum preset, mutedBars, or sampler chop events).",
     inputSchema: {
       type: "object",
       required: ["trackId"],
@@ -343,10 +368,18 @@ const TOOLS = [
         name: { type: "string" },
         volume: { type: "number", minimum: 0, maximum: 1.5 },
         pan: { type: "number", minimum: -1, maximum: 1 },
+        stereoWidth: { type: "number", minimum: 0, maximum: 2 },
+        fxBusId: { type: "string", description: "FX bus id (e.g. 'fx-1') or 'dry'" },
         muted: { type: "boolean" },
         solo: { type: "boolean" },
         sendToFx: { type: "boolean" },
-        synthVoice: { type: "string", enum: ["moog808", "junoPad", "rhodes", "pluck", "brass"] },
+        mutedBars: {
+          type: "array",
+          items: { type: "integer", minimum: 0 },
+          description: "0-based bar indices to mute for arrangement dynamics (Intro/Drop/Outro)",
+        },
+        synthVoice: { type: "string", enum: SYNTH_VOICE_IDS },
+        synthPatch: { type: "object", description: "Partial NovaSynth patch merged onto the current patch" },
         preset: { type: "string", enum: ["graduation", "dontoliver", "boombap", "empty"] },
         events: { type: "array", items: { type: "object" } },
         synthSteps: { type: "array", items: { type: "object" } },
@@ -367,14 +400,30 @@ const TOOLS = [
   {
     name: "set_arrangement",
     description:
-      "Program a Sampler track's chop timeline (defaults to first Sampler track or specified trackId), set bar length/BPM/quantize, and start or stop full multi-track arrangement playback.",
+      "Program a Sampler track's chop timeline (defaults to first Sampler track or specified trackId), set bar length (1-32 bars) / BPM / quantize / swing / loop region / playhead, and start or stop full multi-track arrangement playback.",
     inputSchema: {
       type: "object",
       properties: {
         trackId: { type: "string" },
-        bars: { type: "integer", enum: [1, 2, 4, 8] },
+        bars: {
+          type: "integer",
+          minimum: 1,
+          maximum: 32,
+          description: "Arrangement length in bars (UI supports 1-32, e.g. 16 or 20 for full songs)",
+        },
         bpm: { type: "number", minimum: 40, maximum: 240 },
         quantize: { type: "string", enum: ["off", "1/16", "1/8", "1/4"] },
+        swing: { type: "number", minimum: 0, maximum: 0.65, description: "MPC swing amount (0-0.65)" },
+        loopRegion: {
+          type: "object",
+          description: "Loop brace. startBeat/endBeat are absolute beats (bar 1 beat 0 = 0).",
+          properties: {
+            enabled: { type: "boolean" },
+            startBeat: { type: "number", minimum: 0 },
+            endBeat: { type: "number", minimum: 0 },
+          },
+        },
+        seekBeat: { type: "number", minimum: 0, description: "Move the playhead to this absolute beat" },
         play: { type: "boolean", description: "Start (true) or stop (false) full DAW beat playback" },
         events: {
           type: "array",
@@ -396,14 +445,15 @@ const TOOLS = [
   {
     name: "set_drum_pattern",
     description:
-      "Program a Drum track (defaults to first Drum track or specified trackId) with a preset or custom 16-step grids across 6 lanes.",
+      "Program a Drum track (defaults to first Drum track or specified trackId) with a preset or custom grids across 6 lanes (16-step default, multi-bar up to 512 steps).",
     inputSchema: {
       type: "object",
       properties: {
         trackId: { type: "string" },
         preset: { type: "string", enum: ["graduation", "dontoliver", "boombap", "empty"] },
-        grid: { type: "object" },
+        grid: { type: "object", description: "Lane id -> boolean/number step array (kick, sub808, snare, hatClosed, hatOpen, perc)" },
         mutedLanes: { type: "array", items: { type: "string" } },
+        mutedBars: { type: "array", items: { type: "integer", minimum: 0 } },
         volume: { type: "number", minimum: 0, maximum: 1.5 },
       },
     },
@@ -411,25 +461,33 @@ const TOOLS = [
   {
     name: "set_synth_pattern",
     description:
-      "Program a Synth track (moog808, junoPad, rhodes, pluck, brass) with 16th-note MIDI steps.",
+      "Program a Synth track (moog808, donSub, acidBass, junoPad, angelChoir, bladeRunner, rhodes, lofiKeys, crystalBell, pluck, brass, travisLead) with 16th-note MIDI steps across multiple bars (step 0..63+).",
     inputSchema: {
       type: "object",
       properties: {
         trackId: { type: "string" },
-        voice: { type: "string", enum: ["moog808", "junoPad", "rhodes", "pluck", "brass"] },
+        voice: { type: "string", enum: SYNTH_VOICE_IDS },
         steps: {
           type: "array",
           items: {
             type: "object",
             required: ["step", "midi"],
             properties: {
-              step: { type: "integer", minimum: 0, maximum: 15 },
-              midi: { type: "integer", minimum: 28, maximum: 84 },
+              step: {
+                type: "integer",
+                minimum: 0,
+                maximum: 255,
+                description: "Absolute 16th-note step (16 per bar: bar 2 starts at 16, bar 3 at 32, ...)",
+              },
+              midi: { type: "integer", minimum: 12, maximum: 108 },
               velocity: { type: "number", minimum: 0.1, maximum: 1 },
+              lengthSteps: { type: "integer", minimum: 1, maximum: 64 },
             },
           },
         },
+        synthPatch: { type: "object", description: "Partial NovaSynth patch merged onto the current patch" },
         muted: { type: "boolean" },
+        mutedBars: { type: "array", items: { type: "integer", minimum: 0 } },
         volume: { type: "number", minimum: 0, maximum: 1.5 },
       },
     },
@@ -511,7 +569,7 @@ const TOOLS = [
   {
     name: "apply_fx_preset",
     description:
-      "Load a 1-click Fusion Node FX preset: graduation, dontoliver, cactusjack, soulchipmunk, vocalshimmer, lofi, ukdrill, citypop, psychedelic, dubspace, darkindustrial, or dry.",
+      "Load a 1-click Fusion Node FX preset: stadium_soul (Graduation), midnight_haze (Mike Dean / Don Toliver), ethereal_halo (vocal shimmer), sp404_crate (dusty crate), ghost_drill (UK drill), neon_tokyo (city pop), acid_swirl, or dry.",
     inputSchema: {
       type: "object",
       required: ["presetId"],
@@ -671,7 +729,7 @@ async function handleRequest(req) {
       },
       serverInfo: SERVER_INFO,
       instructions:
-        "CrateLab MCP Rules: (1) ALWAYS pass explicit seekSeconds to play_spotify_track and capture_spotify_audio — Spotify resumes from the last pause/end timestamp if omitted. (2) Run isolate_stems(mode:'vocals') on any non-acapella sample so original drums never clash. (3) In set_arrangement events, ALWAYS use 'beatStart' (NOT 'startBeat'). (4) Lock BPM to varispeed phrase length and transpose 808/synth keys by 12*log2(playbackSpeed). (5) Read resource cratelab://agent-guide for full workflow & pitfalls.",
+        "CrateLab MCP Rules: (1) ALWAYS pass explicit seekSeconds to play_spotify_track and capture_spotify_audio — Spotify resumes from the last pause/end timestamp if omitted. (2) Run isolate_stems(mode:'vocals') on any non-acapella sample so original drums never clash. (3) In set_arrangement events, ALWAYS use 'beatStart' (NOT 'startBeat'). (4) Lock BPM to varispeed phrase length and transpose 808/synth keys by 12*log2(playbackSpeed). (5) The hub routes each command to a single UI surface (Spotify Desktop preferred), so you do not need to close standalone windows. (6) Read resource cratelab://agent-guide for full workflow & pitfalls.",
     });
   }
 
@@ -763,7 +821,7 @@ async function handleRequest(req) {
       const guideText = [
         "# CrateLab MCP Agent Guide & Common Pitfalls",
         "1. ALWAYS pass explicit `seekSeconds` to `play_spotify_track` AND `capture_spotify_audio` (Spotify resumes from last pause/end position if omitted).",
-        "2. Check `uiConnected: true` via `get_studio_state`. Close standalone `/app` browser tabs when calling Spotify-only tools (`play_spotify_track`) so Spotify Desktop handles the command.",
+        "2. Check `uiConnected: true` via `get_studio_state`. The hub dispatches each command to exactly one UI (Spotify Desktop wins over a standalone `/app` popout), so you no longer need to close popout tabs; pass `target: \"web\"` only to deliberately drive a standalone window.",
         "3. Run `isolate_stems(mode: 'vocals')` on any full-mix sample so original drums never clash with DAW drums.",
         "4. In `set_arrangement`, ALWAYS use `beatStart` (NOT `startBeat`), otherwise all clips stack at beat 0.",
         "5. Exact Varispeed Math: `speed = 2^(semitones/12)`, `newKey = origKey + semitones`, `BPM = 240 / ((sliceEnd - sliceStart) / speed)`.",

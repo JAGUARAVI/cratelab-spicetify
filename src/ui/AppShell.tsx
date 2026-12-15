@@ -251,6 +251,12 @@ export const AppShell: React.FC = () => {
     }
 
     return () => {
+      audioEngine.onActiveSlicesChange = undefined;
+      if (activeSlicesTimerRef.current !== null) {
+        window.clearTimeout(activeSlicesTimerRef.current);
+        activeSlicesTimerRef.current = null;
+      }
+      pendingActiveSlicesRef.current = new Set();
       audioEngine.setDrumPattern("off");
       audioEngine.stopAllVoices();
       audioEngine.stopPreview();
@@ -552,6 +558,11 @@ export const AppShell: React.FC = () => {
     if (!t) return;
     if (t.isRunning()) {
       t.pause();
+      // The 30 fps UI throttle can swallow the transport's final emit, which
+      // left the playhead visually ahead of the actual paused position.
+      lastDawUiRef.current = 0;
+      setDawBeat(t.getCurrentBeat());
+      setDawStep16(Math.floor((t.getCurrentBeat() % 4) * 4) % 16);
       setIsDawPlaying(false);
       setIsRecordingPattern(false);
       audioEngine.stopAllVoices();
@@ -567,6 +578,11 @@ export const AppShell: React.FC = () => {
     const t = dawTransportRef.current;
     if (!t) return;
     t.stop();
+    // Transport rewinds to the loop start and emits once, but the throttled
+    // callback may drop that emit — force the UI playhead back explicitly.
+    lastDawUiRef.current = 0;
+    setDawBeat(t.getCurrentBeat());
+    setDawStep16(Math.floor((t.getCurrentBeat() % 4) * 4) % 16);
     setIsDawPlaying(false);
     setIsRecordingPattern(false);
     audioEngine.stopAllVoices();
@@ -1593,7 +1609,7 @@ export const AppShell: React.FC = () => {
           }
 
           case "apply_fx_preset": {
-            const presetId = String(args.presetId || "graduation");
+            const presetId = String(args.presetId || "stadium_soul");
             const found = FX_PRESETS.find((p) => p.id === presetId);
             if (!found) {
               throw new Error(`Unknown preset '${presetId}'. Available: ${FX_PRESETS.map((p) => p.id).join(", ")}`);
@@ -1848,6 +1864,11 @@ export const AppShell: React.FC = () => {
             const newTrk = createNewDawTrack(type, dawRef.current.tracks.length, args.name ? String(args.name) : undefined);
             if (typeof args.volume === "number") newTrk.volume = args.volume;
             if (typeof args.pan === "number") newTrk.pan = args.pan;
+            if (typeof args.stereoWidth === "number") newTrk.stereoWidth = args.stereoWidth;
+            if (typeof args.fxBusId === "string") {
+              newTrk.fxBusId = args.fxBusId;
+              newTrk.sendToFx = args.fxBusId !== "dry";
+            }
             if (typeof args.sendToFx === "boolean") newTrk.sendToFx = args.sendToFx;
             if (type === "synth" && args.synthVoice) newTrk.synthVoice = args.synthVoice as SynthVoiceType;
             if (type === "drums" && args.preset) newTrk.drumGrid = getDrumPresetGrid(args.preset);
@@ -2009,6 +2030,9 @@ export const AppShell: React.FC = () => {
                 setIsDawPlaying(true);
               } else if (!args.play && t && t.isRunning()) {
                 t.stop();
+                lastDawUiRef.current = 0;
+                setDawBeat(t.getCurrentBeat());
+                setDawStep16(Math.floor((t.getCurrentBeat() % 4) * 4) % 16);
                 setIsDawPlaying(false);
                 setIsRecordingPattern(false);
               }

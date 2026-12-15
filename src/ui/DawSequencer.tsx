@@ -148,6 +148,19 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   const playheadPct = totalBeats > 0 ? Math.max(0, Math.min(100, (currentBeat / totalBeats) * 100)) : 0;
   const selectedTrack = tracks.find((t) => t.id === selectedTrackId) || tracks[0] || null;
 
+  // Coarse playhead values for the synth piano roll: a bar index (changes once
+  // per bar) plus the 16th step, so the memoized SynthStudio does not re-render
+  // 30x/second just because currentBeat moved.
+  const currentBar = Math.floor(currentBeat / 4);
+  const updateTrackRef = useRef(onUpdateTrack);
+  updateTrackRef.current = onUpdateTrack;
+  const selectedTrackIdRef = useRef(selectedTrack?.id);
+  selectedTrackIdRef.current = selectedTrack?.id;
+  const stableSynthUpdate = React.useCallback((patch: Partial<DawTrack>) => {
+    const id = selectedTrackIdRef.current;
+    if (id) updateTrackRef.current(id, patch);
+  }, []);
+
   const rulerRef = useRef<HTMLDivElement | null>(null);
   const dragModeRef = useRef<"none" | "playhead" | "loopStart" | "loopEnd" | "loopMove">("none");
   const loopMoveOffsetRef = useRef<{ offsetBeats: number; spanBeats: number }>({ offsetBeats: 0, spanBeats: 4 });
@@ -204,34 +217,59 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   };
 
   // Timeline keyboard shortcuts: Ctrl+C / Ctrl+V / Ctrl+D / Ctrl+A / Delete
+  // Handlers live in a ref so the window listener is attached exactly once
+  // instead of being torn down and re-added on every render (the DAW re-renders
+  // at ~30 fps during playback).
+  const timelineKbRef = useRef({
+    selectedTrack,
+    selectedClipIds,
+    clipboardClips,
+    copySelectedClips,
+    pasteClipsAtPlayhead,
+    duplicateSelectedClips,
+    deleteSelectedClips,
+    setSelectedClipIds,
+  });
+  timelineKbRef.current = {
+    selectedTrack,
+    selectedClipIds,
+    clipboardClips,
+    copySelectedClips,
+    pasteClipsAtPlayhead,
+    duplicateSelectedClips,
+    deleteSelectedClips,
+    setSelectedClipIds,
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const h = timelineKbRef.current;
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT")) return;
-      if (!selectedTrack || selectedTrack.type !== "sampler") return;
+      if (!h.selectedTrack || h.selectedTrack.type !== "sampler") return;
       const k = e.key.toLowerCase();
       if (e.ctrlKey || e.metaKey) {
-        if (k === "c" && selectedClipIds.size > 0) {
+        if (k === "c" && h.selectedClipIds.size > 0) {
           e.preventDefault();
-          copySelectedClips();
-        } else if (k === "v" && clipboardClips.length > 0) {
+          h.copySelectedClips();
+        } else if (k === "v" && h.clipboardClips.length > 0) {
           e.preventDefault();
-          pasteClipsAtPlayhead();
-        } else if (k === "d" && selectedClipIds.size > 0) {
+          h.pasteClipsAtPlayhead();
+        } else if (k === "d" && h.selectedClipIds.size > 0) {
           e.preventDefault();
-          duplicateSelectedClips();
+          h.duplicateSelectedClips();
         } else if (k === "a") {
           e.preventDefault();
-          setSelectedClipIds(new Set((selectedTrack.events || []).map((ev) => ev.id)));
+          h.setSelectedClipIds(new Set((h.selectedTrack.events || []).map((ev) => ev.id)));
         }
-      } else if ((e.key === "Delete" || e.key === "Backspace") && selectedClipIds.size > 0) {
+      } else if ((e.key === "Delete" || e.key === "Backspace") && h.selectedClipIds.size > 0) {
         e.preventDefault();
-        deleteSelectedClips();
+        h.deleteSelectedClips();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  });
+  }, []);
 
   const startClipDrag = (
     e: React.MouseEvent,
@@ -1213,9 +1251,9 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
             track={selectedTrack}
             bars={bars}
             currentStep16={currentStep16}
-            currentBeat={currentBeat}
+            currentBar={currentBar}
             isPlaying={isPlaying}
-            onUpdateTrack={(patch) => onUpdateTrack(selectedTrack.id, patch)}
+            onUpdateTrack={stableSynthUpdate}
           />
         </div>
       )}

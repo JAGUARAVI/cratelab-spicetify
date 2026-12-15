@@ -1,4 +1,4 @@
-import { BRIDGE_URL } from "./spotifyBridge";
+import { BRIDGE_URL, isSpicetifyAvailable } from "./spotifyBridge";
 
 export interface AgentCommand {
   id: string;
@@ -48,7 +48,8 @@ export class AgentBridgeClient {
 
   async pushState(snapshot: Record<string, any>) {
     try {
-      await fetch(`${BRIDGE_URL}/agent/state`, {
+      const surface = isSpicetifyAvailable() ? "spotify" : "web";
+      await fetch(`${BRIDGE_URL}/agent/state?surface=${surface}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(snapshot),
@@ -61,7 +62,12 @@ export class AgentBridgeClient {
   private connect() {
     if (this.disposed) return;
     try {
-      const es = new EventSource(`${BRIDGE_URL}/agent/events`);
+      // Announce which surface this UI is. The hub uses it to route a command to
+      // exactly one client instead of executing it in every connected window
+      // (which made a standalone /app tab answer Spotify-only tools and caused
+      // duplicated side effects such as double captures / double loads).
+      const surface = isSpicetifyAvailable() ? "spotify" : "web";
+      const es = new EventSource(`${BRIDGE_URL}/agent/events?surface=${surface}`);
       this.es = es;
 
       es.addEventListener("connected", () => {
@@ -91,10 +97,15 @@ export class AgentBridgeClient {
 
       es.onerror = () => {
         this.onConnectionChange?.(false);
-        es.close();
-        this.es = null;
-        if (!this.disposed) {
-          this.reconnectTimer = window.setTimeout(() => this.connect(), 3500);
+        if (this.es === es) {
+          es.close();
+          this.es = null;
+        }
+        if (!this.disposed && this.reconnectTimer === null) {
+          this.reconnectTimer = window.setTimeout(() => {
+            this.reconnectTimer = null;
+            this.connect();
+          }, 3500);
         }
       };
     } catch {

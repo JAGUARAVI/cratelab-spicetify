@@ -38,7 +38,26 @@ const InlineMeterCanvas: React.FC<{ nodeId: string; mode: string }> = ({ nodeId,
     let last = 0;
     let waveData: Uint8Array<ArrayBuffer> | null = null;
     let freqData: Uint8Array<ArrayBuffer> | null = null;
+    let timer = 0;
+    let disposed = false;
+
+    const isLive = () =>
+      Boolean(audioEngine.getNodeAnalyser(nodeId)) &&
+      (audioEngine.isPreviewing() ||
+        audioEngine.isLiveFxActive() ||
+        audioEngine.getCurrentPlayheadSec() !== null);
+
     const draw = (ts: number) => {
+      if (disposed) return;
+      const live = isLive() && !document.hidden;
+      // 30 fps only while sound is actually flowing through the node. Idle
+      // meters drop to a 4 fps poll instead of a permanent rAF loop (several
+      // meter nodes × 30 fps was a steady heat source in the Fusion tab).
+      if (!live) {
+        raf = 0;
+        timer = window.setTimeout(() => draw(performance.now()), 250);
+        return;
+      }
       if (ts - last < 33) {
         raf = requestAnimationFrame(draw);
         return;
@@ -89,7 +108,11 @@ const InlineMeterCanvas: React.FC<{ nodeId: string; mode: string }> = ({ nodeId,
       raf = requestAnimationFrame(draw);
     };
     raf = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
   }, [nodeId, mode]);
 
   return <canvas ref={ref} width={144} height={36} className="cl-node-meter-canvas" />;

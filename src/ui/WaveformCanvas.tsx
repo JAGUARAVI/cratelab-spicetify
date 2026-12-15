@@ -29,6 +29,21 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  // Offscreen cache for the expensive static layer (grid + slice regions +
+  // full waveform peak scan). Only the playhead / active highlight is redrawn
+  // per frame, so a playing track no longer re-scans the sample buffer 30x/s.
+  const staticCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const staticDepsRef = useRef<{
+    buffer: AudioBuffer | null;
+    slices: Slice[];
+    selectedSliceId: string | null;
+    bpm: number;
+    zoom: number;
+    scrollOffset: number;
+    width: number;
+    height: number;
+    dpr: number;
+  } | null>(null);
   const [zoom, setZoom] = useState(1);
   const [scrollOffset, setScrollOffset] = useState(0); // 0 to 1
   const [isDragOver, setIsDragOver] = useState(false);
@@ -45,106 +60,84 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
     let lastDraw = 0;
     let disposed = false;
 
-    const drawFrame = () => {
-      const canvas = canvasRef.current;
-      const container = containerRef.current;
-      if (!canvas || !container) return;
+    const drawStaticLayer = (
+      sctx: CanvasRenderingContext2D,
+      width: number,
+      height: number,
+      viewStart: number,
+      viewEnd: number,
+      visibleDur: number
+    ) => {
+      const timeToX = (t: number) => ((t - viewStart) / visibleDur) * width;
 
-      const dpr = window.devicePixelRatio || 1;
-      const width = container.clientWidth;
-      const height = container.clientHeight;
-      if (canvas.width !== Math.floor(width * dpr) || canvas.height !== Math.floor(height * dpr)) {
-        canvas.width = Math.floor(width * dpr);
-        canvas.height = Math.floor(height * dpr);
-      }
-
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      ctx.save();
-      ctx.scale(dpr, dpr);
-
-      // Lucid translucent acrylic background
-      ctx.clearRect(0, 0, width, height);
-      ctx.fillStyle = "rgba(10, 12, 18, 0.42)";
-      ctx.fillRect(0, 0, width, height);
+      sctx.clearRect(0, 0, width, height);
+      sctx.fillStyle = "rgba(10, 12, 18, 0.42)";
+      sctx.fillRect(0, 0, width, height);
 
       if (!buffer) {
-        ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
-        ctx.font = "500 13px 'Inter', 'Segoe UI Variable', system-ui, sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText(
+        sctx.fillStyle = "rgba(255, 255, 255, 0.45)";
+        sctx.font = "500 13px 'Inter', 'Segoe UI Variable', system-ui, sans-serif";
+        sctx.textAlign = "center";
+        sctx.fillText(
           "Drop an audio file here, capture from Spotify, or load the demo loop",
           width / 2,
           height / 2
         );
-        ctx.restore();
         return;
       }
-
-      const totalDur = buffer.duration;
-      const visibleDur = totalDur / zoom;
-      const viewStart = Math.max(0, Math.min(totalDur - visibleDur, scrollOffset * totalDur));
-      const viewEnd = viewStart + visibleDur;
-
-      const timeToX = (t: number) => ((t - viewStart) / visibleDur) * width;
 
       // Subtle beat grid
       if (bpm > 30) {
         const beatSec = 60 / bpm;
         const firstBeat = Math.floor(viewStart / beatSec);
-        ctx.lineWidth = 1;
+        sctx.lineWidth = 1;
         for (let b = firstBeat; b * beatSec <= viewEnd; b++) {
           const x = timeToX(b * beatSec);
-          ctx.strokeStyle = b % 4 === 0 ? "rgba(255,255,255,0.1)" : "rgba(255,255,255,0.035)";
-          ctx.beginPath();
-          ctx.moveTo(x, 0);
-          ctx.lineTo(x, height);
-          ctx.stroke();
+          sctx.strokeStyle = b % 4 === 0 ? "rgba(255,255,255,0.1)" : "rgba(255,255,255,0.035)";
+          sctx.beginPath();
+          sctx.moveTo(x, 0);
+          sctx.lineTo(x, height);
+          sctx.stroke();
         }
       }
 
-      // Draw slice regions
+      // Draw slice regions (base state; active highlight is a cheap overlay)
       for (const s of slices) {
         if (s.end < viewStart || s.start > viewEnd) continue;
         const x1 = Math.max(0, timeToX(s.start));
         const x2 = Math.min(width, timeToX(s.end));
         const isSelected = s.id === selectedSliceId;
-        const isActive = activeSliceIds.has(s.id);
 
-        ctx.fillStyle = isActive
-          ? "rgba(255, 255, 255, 0.16)"
-          : isSelected
-          ? "rgba(255, 255, 255, 0.08)"
-          : "rgba(255, 255, 255, 0.02)";
-        ctx.fillRect(x1, 0, Math.max(1, x2 - x1), height);
+        sctx.fillStyle = isSelected ? "rgba(255, 255, 255, 0.08)" : "rgba(255, 255, 255, 0.02)";
+        sctx.fillRect(x1, 0, Math.max(1, x2 - x1), height);
 
         // Slice start marker line
-        ctx.strokeStyle = isSelected ? "rgba(255,255,255,0.85)" : "rgba(255,255,255,0.24)";
-        ctx.lineWidth = isSelected ? 1.5 : 1;
-        ctx.beginPath();
-        ctx.moveTo(x1, 0);
-        ctx.lineTo(x1, height);
-        ctx.stroke();
+        sctx.strokeStyle = isSelected ? "rgba(255,255,255,0.85)" : "rgba(255,255,255,0.24)";
+        sctx.lineWidth = isSelected ? 1.5 : 1;
+        sctx.beginPath();
+        sctx.moveTo(x1, 0);
+        sctx.lineTo(x1, height);
+        sctx.stroke();
 
         // Subtle minimal top key tag
         const badgeText = s.keyBinding ? s.keyBinding.toUpperCase() : `${s.index + 1}`;
-        ctx.fillStyle = isActive ? "#ffffff" : isSelected ? "rgba(255,255,255,0.85)" : "rgba(255,255,255,0.14)";
-        ctx.beginPath();
-        ctx.roundRect(x1 + 3, 4, 19, 16, 4);
-        ctx.fill();
-        ctx.fillStyle = isActive || isSelected ? "#0b0d12" : "rgba(255,255,255,0.78)";
-        ctx.font = "600 10px 'Inter', monospace";
-        ctx.textAlign = "center";
-        ctx.fillText(badgeText, x1 + 12.5, 15.5);
+        sctx.fillStyle = isSelected ? "rgba(255,255,255,0.85)" : "rgba(255,255,255,0.14)";
+        sctx.beginPath();
+        sctx.roundRect(x1 + 3, 4, 19, 16, 4);
+        sctx.fill();
+        sctx.fillStyle = isSelected ? "#0b0d12" : "rgba(255,255,255,0.78)";
+        sctx.font = "600 10px 'Inter', monospace";
+        sctx.textAlign = "center";
+        sctx.fillText(badgeText, x1 + 12.5, 15.5);
       }
 
       // Center line
-      ctx.strokeStyle = "rgba(255,255,255,0.06)";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(0, height / 2);
-      ctx.lineTo(width, height / 2);
-      ctx.stroke();
+      sctx.strokeStyle = "rgba(255,255,255,0.06)";
+      sctx.lineWidth = 1;
+      sctx.beginPath();
+      sctx.moveTo(0, height / 2);
+      sctx.lineTo(width, height / 2);
+      sctx.stroke();
 
       // Crisp studio monochrome waveform peaks
       const data = buffer.getChannelData(0);
@@ -154,9 +147,9 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
       const midY = height / 2;
       const amp = (height - 26) * 0.45;
 
-      ctx.beginPath();
-      ctx.strokeStyle = "rgba(226, 232, 240, 0.84)";
-      ctx.lineWidth = 1.15;
+      sctx.beginPath();
+      sctx.strokeStyle = "rgba(226, 232, 240, 0.84)";
+      sctx.lineWidth = 1.15;
 
       for (let x = 0; x < width; x++) {
         const s0 = Math.floor(startSample + x * samplesPerPx);
@@ -173,14 +166,106 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
           min = 0;
           max = 0;
         }
-        ctx.moveTo(x + 0.5, midY - max * amp);
-        ctx.lineTo(x + 0.5, midY - min * amp);
+        sctx.moveTo(x + 0.5, midY - max * amp);
+        sctx.lineTo(x + 0.5, midY - min * amp);
       }
-      ctx.stroke();
+      sctx.stroke();
+    };
+
+    const drawFrame = () => {
+      const canvas = canvasRef.current;
+      const container = containerRef.current;
+      if (!canvas || !container) return;
+
+      const dpr = window.devicePixelRatio || 1;
+      const width = container.clientWidth;
+      const height = container.clientHeight;
+      if (width < 2 || height < 2) return;
+      if (canvas.width !== Math.floor(width * dpr) || canvas.height !== Math.floor(height * dpr)) {
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        staticDepsRef.current = null;
+      }
+
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      const totalDur = buffer ? buffer.duration : 0;
+      const visibleDur = totalDur > 0 ? totalDur / zoom : 1;
+      const viewStart = totalDur > 0 ? Math.max(0, Math.min(totalDur - visibleDur, scrollOffset * totalDur)) : 0;
+      const viewEnd = viewStart + visibleDur;
+
+      const prev = staticDepsRef.current;
+      const needsStatic =
+        !prev ||
+        prev.buffer !== buffer ||
+        prev.slices !== slices ||
+        prev.selectedSliceId !== selectedSliceId ||
+        prev.bpm !== bpm ||
+        prev.zoom !== zoom ||
+        prev.scrollOffset !== scrollOffset ||
+        prev.width !== width ||
+        prev.height !== height ||
+        prev.dpr !== dpr;
+
+      if (needsStatic) {
+        let off = staticCanvasRef.current;
+        if (!off) {
+          off = document.createElement("canvas");
+          staticCanvasRef.current = off;
+        }
+        off.width = Math.floor(width * dpr);
+        off.height = Math.floor(height * dpr);
+        const sctx = off.getContext("2d");
+        if (!sctx) return;
+        sctx.save();
+        sctx.scale(dpr, dpr);
+        drawStaticLayer(sctx, width, height, viewStart, viewEnd, visibleDur);
+        sctx.restore();
+        staticDepsRef.current = { buffer, slices, selectedSliceId, bpm, zoom, scrollOffset, width, height, dpr };
+      }
+
+      const off = staticCanvasRef.current;
+      if (!off) return;
+
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.drawImage(off, 0, 0, width, height);
+      ctx.restore();
+
+      if (!buffer) return;
+
+      const timeToX = (t: number) => ((t - viewStart) / visibleDur) * width;
+
+      // Cheap active-slice highlight overlay (no buffer scan)
+      if (activeSliceIds.size > 0) {
+        ctx.save();
+        ctx.scale(dpr, dpr);
+        for (const s of slices) {
+          if (!activeSliceIds.has(s.id)) continue;
+          if (s.end < viewStart || s.start > viewEnd) continue;
+          const x1 = Math.max(0, timeToX(s.start));
+          const x2 = Math.min(width, timeToX(s.end));
+          ctx.fillStyle = "rgba(255, 255, 255, 0.16)";
+          ctx.fillRect(x1, 0, Math.max(1, x2 - x1), height);
+          const badgeText = s.keyBinding ? s.keyBinding.toUpperCase() : `${s.index + 1}`;
+          ctx.fillStyle = "#ffffff";
+          ctx.beginPath();
+          ctx.roundRect(x1 + 3, 4, 19, 16, 4);
+          ctx.fill();
+          ctx.fillStyle = "#0b0d12";
+          ctx.font = "600 10px 'Inter', monospace";
+          ctx.textAlign = "center";
+          ctx.fillText(badgeText, x1 + 12.5, 15.5);
+        }
+        ctx.restore();
+      }
 
       // Clean live playhead
       const playSec = audioEngine.getCurrentPlayheadSec();
       if (playSec !== null && playSec >= viewStart && playSec <= viewEnd) {
+        ctx.save();
+        ctx.scale(dpr, dpr);
         const px = timeToX(playSec);
         ctx.strokeStyle = "#ffffff";
         ctx.lineWidth = 1.5;
@@ -188,15 +273,21 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
         ctx.moveTo(px, 0);
         ctx.lineTo(px, height);
         ctx.stroke();
+        ctx.restore();
       }
-
-      ctx.restore();
     };
 
     // Animate at ~30 fps only while audio is actually playing. When idle, poll
-    // infrequently instead of running a full-canvas redraw at 60 fps forever.
+    // infrequently instead of running a full redraw at 60 fps forever. The
+    // static layer is cached, so a "full redraw" is now a single drawImage.
     const tick = (ts: number) => {
       if (disposed) return;
+      // Hidden tabs/windows: don't burn CPU; poll slowly for the next
+      // visibility change (rAF is already suspended by the browser).
+      if (document.hidden) {
+        idleTimer = window.setTimeout(() => tick(performance.now()), 1000);
+        return;
+      }
       const active = audioEngine.isPreviewing() || activeSliceIds.size > 0;
       if (active && ts - lastDraw < 32) {
         rafId = requestAnimationFrame(tick);
@@ -212,10 +303,20 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
     };
 
     rafId = requestAnimationFrame(tick);
+    const onVisibility = () => {
+      if (!document.hidden && !disposed) {
+        window.clearTimeout(idleTimer);
+        cancelAnimationFrame(rafId);
+        lastDraw = 0;
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       disposed = true;
       cancelAnimationFrame(rafId);
       window.clearTimeout(idleTimer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [buffer, slices, selectedSliceId, activeSliceIds, bpm, zoom, scrollOffset]);
 
