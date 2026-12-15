@@ -53,7 +53,7 @@
 - **Professional Piano Roll**: draw / erase / select tools, multi-note drag, right-edge resize, marquee + shift-click multi-select, copy / paste / duplicate / duplicate-to-next-bar, arrow-key nudge, velocity lane with drag painting, scale lock + highlighting, ghost notes from other synth tracks, quantize and musical humanize.
 - **Drawn Automation Lanes**: per-track envelopes for Volume, Pan, Filter Cutoff (synth) and FX Send with add / move / delete points, linear / eased / hold segments, live continuous playback **and** sample-accurate offline rendering; LFO/pump controllers keep working for parameters without an envelope.
 - **Structure**: markers and colored sections on the ruler, project time signature (4/4, 3/4, 5/4, 6/8, 7/8, 12/8…), metronome count-in, per-clip gain + fade in/out, and complete one-click arrangement templates (boom-bap, trap, lo-fi, 3/4 waltz, empty).
-- **Tested core**: `npm test` runs 53 Node unit/render tests over SMF parsing/writing, MIDI mapping/round-trips, meter math, automation evaluation, session persistence and the new arrangement UI components.
+- **Tested core**: `npm test` runs 57 Node unit/render tests over SMF parsing/writing, MIDI mapping/round-trips, meter math, automation evaluation, templates, session persistence and the new arrangement UI components.
 
 ### 5. Fusion-Style Node FX Graph, Multi-FX Buses & Mod Controllers
 - **18 Web Audio DSP Nodes**: Convolver Reverb (5 procedural IRs), BPM Ping-Pong Delay, Juno Chorus, Flanger, 4-Stage Phaser, SVF Filter, LFO Auto-Filter, 3-Band EQ, Vocal Mid-Side Matrix, Tape/Tube/Fuzz Saturation, SP-404 Vinyl & Bitcrush, Ring Mod, Tremolo/Auto-Pan, Punch Comp, BPM Sidechain Pump, Wet/Dry Merge, Gain/Pan, and inline Scope/FFT.
