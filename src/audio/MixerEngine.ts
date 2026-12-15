@@ -1560,8 +1560,7 @@ class MixerEngine {
   private sendConnected = new Set<string>();
   private liveEnergySum = 0;
   private liveEnergyBlocks = 0;
-  private meterBuf: Float32Array<ArrayBuffer> | null = null;
-  private meterBufSize = 0;
+  private meterBufs = new Map<number, Float32Array<ArrayBuffer>>();
 
   /**
    * Returns the live channel chain for a track/bus pair. `key` scopes the chain
@@ -1678,11 +1677,11 @@ class MixerEngine {
 
   private readAnalyser(analyser: AnalyserNode): { peak: number; rms: number } {
     const size = analyser.fftSize;
-    if (!this.meterBuf || this.meterBufSize !== size) {
-      this.meterBuf = new Float32Array(size);
-      this.meterBufSize = size;
+    let data = this.meterBufs.get(size);
+    if (!data) {
+      data = new Float32Array(size);
+      this.meterBufs.set(size, data);
     }
-    const data = this.meterBuf;
     analyser.getFloatTimeDomainData(data);
     let peak = 0;
     let sum = 0;

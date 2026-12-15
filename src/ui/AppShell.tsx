@@ -1415,6 +1415,7 @@ export const AppShell: React.FC = () => {
 
       const savedPaths: string[] = [];
       const unsaved: typeof stems = [];
+      let downloadedZip = false;
       if (bridgeOnline) {
         for (const stem of stems) {
           const path = await saveWavViaBridge(stem.blob, stem.name);
@@ -1432,6 +1433,7 @@ export const AppShell: React.FC = () => {
           );
           const zip = createZip(zipEntries);
           triggerDownload(zip, `${base}_stems.zip`);
+          downloadedZip = true;
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           errors.push(`packaging: ${message}`);
@@ -1440,6 +1442,7 @@ export const AppShell: React.FC = () => {
             count: stems.length,
             savedPaths,
             errors,
+            downloadedZip,
             reports: stems.map((stem) => ({
               name: stem.name,
               lufsIntegrated: Number.isFinite(stem.report.integratedLufs)
@@ -1463,6 +1466,7 @@ export const AppShell: React.FC = () => {
         count: stems.length,
         savedPaths,
         errors,
+        downloadedZip,
         reports: stems.map((stem) => ({
           name: stem.name,
           lufsIntegrated: Number.isFinite(stem.report.integratedLufs)
@@ -3130,7 +3134,13 @@ export const AppShell: React.FC = () => {
               fadeInSec: typeof args.fadeInSec === "number" ? args.fadeInSec : 0,
               fadeOutSec: typeof args.fadeOutSec === "number" ? args.fadeOutSec : 0,
               ...(args.busId ? { busId: String(args.busId) } : {}),
-            })) || { count: 0, savedPaths: [], errors: ["No stems rendered"], reports: [] };
+            })) || {
+              count: 0,
+              savedPaths: [],
+              errors: ["No stems rendered"],
+              downloadedZip: false,
+              reports: [],
+            };
             flashStatus(`MCP: exported ${summary.count} stems`);
             return summary;
           }

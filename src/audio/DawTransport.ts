@@ -388,6 +388,8 @@ export class DawTransport {
 
     this.anchorSongBeat = startAt;
     this.playheadBeat = startAt;
+    // Fresh playback session -> fresh live loudness integration.
+    mixerEngine.resetMeters();
     this.startCtxTime = ctx.currentTime + 0.02;
     this.lastTickElapsedBeats = -0.001;
 
@@ -404,6 +406,7 @@ export class DawTransport {
       this.timerId = null;
     }
     this.disposeLiveBuses();
+    mixerEngine.resetMeters();
   }
 
   stop() {
