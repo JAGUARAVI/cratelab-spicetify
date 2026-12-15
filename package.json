@@ -1,7 +1,7 @@
 {
   "name": "cratelab-spicetify",
   "version": "1.0.0",
-  "description": "CrateLab — DAW-Grade Sampler, Keyboard Chopper & Fusion-Style Node FX Studio for Spotify (Spicetify)",
+  "description": "CrateLab \u2014 DAW-Grade Sampler, Keyboard Chopper & Fusion-Style Node FX Studio for Spotify (Spicetify)",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,7 +10,10 @@
     "bridge": "node src/bridge/audio-capture-server.mjs",
     "mcp": "node src/mcp/cratelab-mcp-server.mjs",
     "install:spicetify": "bash scripts/install-spicetify.sh",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "npm run test:library && npm run test:library:browser",
+    "test:library": "node scripts/test-library.mjs",
+    "test:library:browser": "node scripts/test-library-browser.mjs"
   },
   "dependencies": {},
   "devDependencies": {
