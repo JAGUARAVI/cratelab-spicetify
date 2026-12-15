@@ -4,8 +4,11 @@ import { audioEngine } from "../audio/AudioEngine";
 import {
   bounceArrangementToWav,
   createDefaultDawTracks,
+  createLiveTrackBus,
   createNewDawTrack,
   DawTransport,
+  disposeLiveTrackBus,
+  LiveTrackBus,
   quantizeBeat,
 } from "../audio/DawTransport";
 import {
@@ -29,11 +32,14 @@ import {
 import {
   captureMixSnapshot,
   createDefaultMixState,
+  defaultChannelStrip,
   describeMix,
   ensureMixState,
   LoudnessReport,
+  mergeMixSnapshots,
   normalizeChannelStrip,
   normalizeMasterStrip,
+  normalizeMixReturn,
   mixerEngine,
   renderBusStem,
   renderMasterMix,
@@ -498,24 +504,75 @@ export const AppShell: React.FC = () => {
     );
   }, [fxGraph, activeFxBusId]);
 
-  // Keep the live multi-bus graph in sync with the bus rack. Offline bounce
-  // already routed per fxBusId; this makes live playback match it.
+  // Live performance bus for keyboard/pad chops: the same channel strip,
+  // fader, pan and width as sequenced playback, routed to the sampler track's
+  // FX bus or the master. Rebuilt only when routing/width changes.
+  const liveSampler = dawTracks.find((t) => t.type === "sampler");
+  const samplerRoutingKey = liveSampler
+    ? `${liveSampler.id}:${liveSampler.fxBusId || ""}:${liveSampler.sendToFx ? 1 : 0}:${liveSampler.stereoWidth ?? 1}`
+    : "";
+  const manualBusRef = useRef<LiveTrackBus | null>(null);
+
   useEffect(() => {
     audioEngine.syncFxBuses(fxBuses, projectBpm);
-    const sampler = dawTracks.find((t) => t.type === "sampler");
+    const sampler = dawRef.current.tracks.find((t) => t.type === "sampler");
+    if (manualBusRef.current) {
+      disposeLiveTrackBus(manualBusRef.current);
+      manualBusRef.current = null;
+    }
+    if (!sampler) {
+      audioEngine.setDefaultDest(audioEngine.getMasterOutput());
+      return;
+    }
     const defaultBusId =
-      sampler?.fxBusId && sampler.fxBusId !== "dry"
+      sampler.fxBusId && sampler.fxBusId !== "dry"
         ? sampler.fxBusId
-        : sampler?.sendToFx
+        : sampler.sendToFx
           ? fxBuses[0]?.id || "fx-1"
           : "dry";
-    const dest =
+    const target =
       defaultBusId === "dry"
         ? audioEngine.getMasterOutput()
         : audioEngine.getBusInput(defaultBusId) ??
-          (sampler?.sendToFx ? audioEngine.getFxInput() : audioEngine.getMasterOutput());
-    audioEngine.setDefaultDest(dest);
-  }, [fxBuses, projectBpm, dawTracks]);
+          (sampler.sendToFx ? audioEngine.getFxInput() : audioEngine.getMasterOutput());
+    if (!target) return;
+    const ctx = audioEngine.ensureContext();
+    const strip = dawRef.current.mix.strips[sampler.id] ?? defaultChannelStrip(sampler.id);
+    const bus = createLiveTrackBus(
+      ctx,
+      target,
+      sampler.id,
+      sampler.volume,
+      sampler.pan,
+      sampler.stereoWidth ?? 1,
+      strip,
+      "manual"
+    );
+    manualBusRef.current = bus;
+    audioEngine.setDefaultDest(bus.input);
+    return () => {
+      disposeLiveTrackBus(bus);
+      if (manualBusRef.current === bus) manualBusRef.current = null;
+      audioEngine.setDefaultDest(audioEngine.getMasterOutput());
+    };
+    // Routing/width changes rebuild; fader/strip edits are applied below without
+    // tearing down the chain (avoids clicks while performing).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fxBuses, projectBpm, samplerRoutingKey]);
+
+  // Keep the performance bus level/pan and channel strip in sync with the mix.
+  useEffect(() => {
+    const bus = manualBusRef.current;
+    const sampler = dawTracks.find((t) => t.type === "sampler");
+    if (!bus || !sampler) return;
+    const ctx = audioEngine.getContext();
+    if (!ctx) return;
+    const strip = mix.strips[sampler.id] ?? defaultChannelStrip(sampler.id);
+    bus.chain.update(strip, sampler.volume);
+    const at = ctx.currentTime;
+    bus.fader.gain.setTargetAtTime(Math.max(0, Math.min(1.5, sampler.volume)), at, 0.02);
+    bus.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, sampler.pan)), at, 0.02);
+  }, [mix.strips, dawTracks]);
 
   // Guard against a stale active bus id (e.g. a restored session whose active
   // bus was later removed): edits would otherwise be mirrored into no bus at all.
@@ -1134,22 +1191,25 @@ export const AppShell: React.FC = () => {
   }, []);
 
   const handleChangeMaster = useCallback((patch: Partial<MasterStrip>) => {
-    setMix((prev) => ({ ...prev, master: { ...prev.master, ...patch } }));
+    setMix((prev) => ({
+      ...prev,
+      master: { ...prev.master, ...patch },
+      activeSnapshotId: null,
+    }));
   }, []);
 
   const handleChangeReturn = useCallback((id: string, patch: Partial<MixReturn>) => {
     setMix((prev) => ({
       ...prev,
       returns: prev.returns.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+      activeSnapshotId: null,
     }));
   }, []);
 
   const handleCaptureMixSnapshot = useCallback((slot: "A" | "B") => {
     setMix((prev) => {
       const snapshot = captureMixSnapshot(prev, dawRef.current.tracks, slot);
-      const snapshots = [...prev.snapshots.filter((s) => s.name !== slot), snapshot]
-        .sort((a, b) => a.savedAt - b.savedAt)
-        .slice(-8);
+      const snapshots = mergeMixSnapshots(prev.snapshots, snapshot);
       return { ...prev, snapshots, activeSnapshotId: snapshot.id };
     });
     flashStatus(`Captured mix snapshot ${slot}`);
@@ -2064,6 +2124,8 @@ export const AppShell: React.FC = () => {
     const client = new AgentBridgeClient(
       async (action, args) => {
         const cur = latestRef.current;
+        const finiteArg = (value: unknown, fallback: number) =>
+          typeof value === "number" && Number.isFinite(value) ? value : fallback;
 
         switch (action) {
           case "get_studio_state":
@@ -2986,29 +3048,30 @@ export const AppShell: React.FC = () => {
               ...(typeof args.mono === "boolean" ? { mono: args.mono } : {}),
               ...(typeof args.dim === "boolean" ? { dim: args.dim } : {}),
             });
-            setMix((m) => ({ ...m, master: next }));
+            setMix((m) => ({ ...m, master: next, activeSnapshotId: null }));
             return { master: next };
           }
 
           case "set_send_return": {
             const returnId = String(args.returnId || args.id || "");
-            if (!cur.mix.returns.some((r) => r.id === returnId)) {
+            const existing = cur.mix.returns.find((r) => r.id === returnId);
+            if (!existing) {
               throw new Error(`Return '${returnId}' not found. Available: ${cur.mix.returns.map((r) => r.id).join(", ")}`);
             }
-            const nextReturns = cur.mix.returns.map((r) =>
-              r.id === returnId
-                ? {
-                    ...r,
-                    ...(typeof args.level === "number" ? { level: args.level } : {}),
-                    ...(typeof args.decay === "number" ? { decay: args.decay } : {}),
-                    ...(typeof args.tone === "number" ? { tone: args.tone } : {}),
-                    ...(typeof args.feedback === "number" ? { feedback: args.feedback } : {}),
-                    ...(typeof args.muted === "boolean" ? { muted: args.muted } : {}),
-                  }
-                : r
+            const normalized = normalizeMixReturn(
+              {
+                ...existing,
+                ...(typeof args.level === "number" ? { level: args.level } : {}),
+                ...(typeof args.decay === "number" ? { decay: args.decay } : {}),
+                ...(typeof args.tone === "number" ? { tone: args.tone } : {}),
+                ...(typeof args.feedback === "number" ? { feedback: args.feedback } : {}),
+                ...(typeof args.muted === "boolean" ? { muted: args.muted } : {}),
+              },
+              existing
             );
-            setMix((m) => ({ ...m, returns: nextReturns }));
-            return { returnId, returns: nextReturns };
+            const nextReturns = cur.mix.returns.map((r) => (r.id === returnId ? normalized : r));
+            setMix((m) => ({ ...m, returns: nextReturns, activeSnapshotId: null }));
+            return { returnId, return: normalized, returns: nextReturns };
           }
 
           case "get_mix_report": {
@@ -3095,10 +3158,13 @@ export const AppShell: React.FC = () => {
 
           case "bounce_selection": {
             const totalBeats = Math.max(4, dawRef.current.bars * 4);
-            const startBeat = Math.max(0, Math.min(totalBeats - 0.25, Number(args.startBeat ?? 0)));
+            const startBeat = Math.max(
+              0,
+              Math.min(totalBeats - 0.25, finiteArg(args.startBeat, 0))
+            );
             const endBeat = Math.max(
               startBeat + 0.25,
-              Math.min(totalBeats, Number(args.endBeat ?? totalBeats))
+              Math.min(totalBeats, finiteArg(args.endBeat, totalBeats))
             );
             const format = args.format === "wav24" ? "wav24" : "wav16";
             const normalizeMode =
@@ -3135,12 +3201,11 @@ export const AppShell: React.FC = () => {
             const slot = args.slot === "B" || args.name === "B" ? "B" : "A";
             const name = String(args.name || slot);
             const snapshot = captureMixSnapshot(cur.mix, dawRef.current.tracks, name);
-            setMix((prev) => {
-              const snapshots = [...prev.snapshots.filter((sn) => sn.name !== snapshot.name), snapshot]
-                .sort((a, b) => a.savedAt - b.savedAt)
-                .slice(-8);
-              return { ...prev, snapshots, activeSnapshotId: snapshot.id };
-            });
+            setMix((prev) => ({
+              ...prev,
+              snapshots: mergeMixSnapshots(prev.snapshots, snapshot),
+              activeSnapshotId: snapshot.id,
+            }));
             flashStatus(`MCP: captured mix snapshot ${name}`);
             return { snapshotId: snapshot.id, slot, name };
           }
@@ -3645,6 +3710,7 @@ export const AppShell: React.FC = () => {
             onSelectTrack={setSelectedTrackId}
             onUpdateTrack={(id, patch) => {
               setDawTracks((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+              setMix((prev) => (prev.activeSnapshotId ? { ...prev, activeSnapshotId: null } : prev));
             }}
             onChangeStrip={handleChangeStrip}
             onChangeMaster={handleChangeMaster}

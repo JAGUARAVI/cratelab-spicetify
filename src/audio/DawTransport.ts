@@ -170,10 +170,11 @@ export interface ArrangementState {
   mix?: MixState;
 }
 
-interface LiveTrackBus {
+export interface LiveTrackBus {
   input: GainNode;
   fader: GainNode;
   panner: StereoPannerNode;
+  chain: ReturnType<typeof mixerEngine.getLiveChannel>;
   chainKey: string;
   width: number;
   target: AudioNode;
@@ -187,7 +188,7 @@ interface LiveTrackBus {
  * the Web Audio graph small during long sessions, which prevents the CPU creep
  * and dropouts that happen when tens of thousands of orphaned nodes pile up.
  */
-function createLiveTrackBus(
+export function createLiveTrackBus(
   ctx: AudioContext,
   target: AudioNode,
   trackId: string,
@@ -232,10 +233,10 @@ function createLiveTrackBus(
     merger.connect(target);
     extras.push(splitter, merger, lToL, rToL, lToR, rToR);
   }
-  return { input: chain.input, fader, panner, chainKey, width: w, target, extras };
+  return { input: chain.input, fader, panner, chain, chainKey, width: w, target, extras };
 }
 
-function disposeLiveTrackBus(bus: LiveTrackBus) {
+export function disposeLiveTrackBus(bus: LiveTrackBus) {
   try {
     bus.fader.disconnect();
     bus.panner.disconnect();
@@ -403,7 +404,6 @@ export class DawTransport {
       this.timerId = null;
     }
     this.disposeLiveBuses();
-    mixerEngine.releaseLiveChannels();
   }
 
   stop() {

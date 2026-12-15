@@ -14,6 +14,9 @@ import {
   measureLoudness,
   normalizeBuffer,
   normalizeChannelStrip,
+  normalizeMasterStrip,
+  normalizeMixReturn,
+  mergeMixSnapshots,
   sanitizeBuffer,
 } from "../src/audio/MixerEngine";
 import { extractSidechainHits, getActiveTracks, evalModController } from "../src/audio/mixUtils";
@@ -235,6 +238,26 @@ test("channel strip normalization clamps trims and merges nested patches", () =>
   assert.equal(clamped.sends.delay, 0);
 });
 
+test("NaN master/return fields fall back instead of poisoning the graph", () => {
+  const master = normalizeMasterStrip({
+    inputTrimDb: NaN,
+    ceilingDb: NaN,
+    limiterEnabled: false,
+    mono: "yes" as any,
+  } as any);
+  assert.equal(master.inputTrimDb, 0);
+  assert.equal(master.ceilingDb, -1);
+  assert.equal(master.limiterEnabled, false);
+  assert.equal(master.mono, false);
+  const ret = normalizeMixReturn(
+    { id: "delay", kind: "delay", level: 99, decay: NaN, feedback: 2 } as any,
+    { id: "delay", name: "Tape Delay", kind: "delay", level: 0.8, muted: false, decay: 0.25, tone: 4200, feedback: 0.32 }
+  );
+  assert.equal(ret.level, 1.4);
+  assert.equal(ret.decay, 0.25);
+  assert.equal(ret.feedback, 0.85);
+});
+
 test("ensureMixState adds/removes strips and keeps custom values", () => {
   const t1 = track({ id: "t1" });
   const t2 = track({ id: "t2" });
@@ -264,6 +287,26 @@ test("mix snapshots capture faders, strips and master", () => {
   // Snapshot must be a deep copy: later edits cannot mutate it.
   mix.strips.t1.eq.mid = 9;
   assert.equal(snap.strips.t1.eq.mid, -3);
+});
+
+test("A/B snapshots stay pinned while the list is capped", () => {
+  const mk = (name: string, savedAt: number) =>
+    ({
+      id: name,
+      name,
+      savedAt,
+      tracks: [],
+      strips: {},
+      master: defaultMasterStrip(),
+    }) as any;
+  let list = [mk("A", 1), mk("B", 2)];
+  for (let i = 0; i < 10; i++) {
+    list = mergeMixSnapshots(list, mk(`mix-${i}`, 10 + i), 8);
+  }
+  assert.equal(list.length, 8);
+  assert.ok(list.some((s) => s.name === "A"));
+  assert.ok(list.some((s) => s.name === "B"));
+  assert.ok(list.some((s) => s.name === "mix-9"));
 });
 
 test("mix report exposes every track, bus and master setting", () => {

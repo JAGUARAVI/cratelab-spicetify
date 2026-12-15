@@ -152,14 +152,14 @@ export function normalizeChannelStrip(
     inputTrimDb: clamp(num(partial.inputTrimDb, d.inputTrimDb), -24, 12),
     outputTrimDb: clamp(num(partial.outputTrimDb, d.outputTrimDb), -24, 12),
     eq: {
-      enabled: eq.enabled ?? d.eq.enabled,
+      enabled: typeof eq.enabled === "boolean" ? eq.enabled : d.eq.enabled,
       low: clamp(num(eq.low, d.eq.low), -18, 18),
       mid: clamp(num(eq.mid, d.eq.mid), -18, 18),
       high: clamp(num(eq.high, d.eq.high), -18, 18),
       midFreq: clamp(num(eq.midFreq, d.eq.midFreq), 200, 6000),
     },
     comp: {
-      enabled: comp.enabled ?? d.comp.enabled,
+      enabled: typeof comp.enabled === "boolean" ? comp.enabled : d.comp.enabled,
       threshold: clamp(num(comp.threshold, d.comp.threshold), -60, 0),
       ratio: clamp(num(comp.ratio, d.comp.ratio), 1, 20),
       attack: clamp(num(comp.attack, d.comp.attack), 0.001, 0.2),
@@ -197,13 +197,17 @@ export function normalizeMasterStrip(partial: Partial<MasterStrip> | undefined):
     limiterRelease: clamp(numOr(partial.limiterRelease, d.limiterRelease), 0.02, 0.5),
     dimDb: clamp(numOr(partial.dimDb, d.dimDb), 0, 24),
     targetLufs: clamp(numOr(partial.targetLufs, d.targetLufs), -24, -6),
-    limiterEnabled: partial.limiterEnabled ?? d.limiterEnabled,
-    mono: partial.mono ?? d.mono,
-    dim: partial.dim ?? d.dim,
+    limiterEnabled:
+      typeof partial.limiterEnabled === "boolean" ? partial.limiterEnabled : d.limiterEnabled,
+    mono: typeof partial.mono === "boolean" ? partial.mono : d.mono,
+    dim: typeof partial.dim === "boolean" ? partial.dim : d.dim,
   };
 }
 
-function normalizeReturn(partial: Partial<MixReturn>, fallback: MixReturn): MixReturn {
+export function normalizeMixReturn(
+  partial: Partial<MixReturn>,
+  fallback: MixReturn
+): MixReturn {
   return {
     ...fallback,
     ...partial,
@@ -224,7 +228,7 @@ export function ensureMixState(mix: MixState | undefined, tracks: DawTrack[]): M
   const fallbackReturns = defaultMixReturns();
   const returns = fallbackReturns.map((fb) => {
     const found = (base.returns || []).find((r) => r.id === fb.id);
-    return normalizeReturn(found || {}, fb);
+    return normalizeMixReturn(found || {}, fb);
   });
   return {
     strips,
@@ -233,6 +237,21 @@ export function ensureMixState(mix: MixState | undefined, tracks: DawTrack[]): M
     snapshots: Array.isArray(base.snapshots) ? base.snapshots : [],
     activeSnapshotId: base.activeSnapshotId ?? null,
   };
+}
+
+/** Keeps A/B slots pinned while capping the snapshot list. */
+export function mergeMixSnapshots(
+  existing: MixSnapshot[],
+  snapshot: MixSnapshot,
+  max = 8
+): MixSnapshot[] {
+  const deduped = [...existing.filter((s) => s.name !== snapshot.name), snapshot].sort(
+    (a, b) => a.savedAt - b.savedAt
+  );
+  const pinned = deduped.filter((s) => s.name === "A" || s.name === "B");
+  const others = deduped.filter((s) => s.name !== "A" && s.name !== "B");
+  const room = Math.max(0, max - pinned.length);
+  return [...pinned, ...others.slice(-room)].sort((a, b) => a.savedAt - b.savedAt);
 }
 
 export function captureMixSnapshot(
@@ -1629,12 +1648,13 @@ class MixerEngine {
   }
 
   scheduleDuck(trackId: string, atSec: number, depth: number, releaseSec: number) {
-    let target: ChannelChain | null = null;
+    // A track can have more than one live chain at once (sequenced bus plus the
+    // manual performance bus); duck every copy so the key is audible everywhere.
     for (const entry of this.liveChannels.values()) {
-      if (entry.trackId === trackId) target = entry.chain;
+      if (entry.trackId === trackId) {
+        scheduleDuck(entry.chain.duck.gain, atSec, depth, releaseSec);
+      }
     }
-    if (!target) return;
-    scheduleDuck(target.duck.gain, atSec, depth, releaseSec);
   }
 
   getChannelChain(trackId: string): ChannelChain | undefined {

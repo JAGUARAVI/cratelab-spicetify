@@ -704,8 +704,9 @@ export const Mixer: React.FC<MixerProps> = ({
                 </button>
               </div>
               <div className="cl-mix-export-note">
-                WAV only — no dependency-free MP3 encoder is bundled. Hub-online exports save to the
-                CrateLab renders folder; offline exports download a ZIP.
+                WAV only — no dependency-free MP3 encoder is bundled. Stems are never master-limited;
+                with Normalize on, each stem is normalized independently. Hub-online exports save to
+                the CrateLab renders folder; offline exports download a ZIP.
               </div>
             </div>
           </div>
