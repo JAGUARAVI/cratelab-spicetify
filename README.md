@@ -12,6 +12,9 @@
 ### Fusion-Style Node FX Graph *(Real Screenshot)*
 ![CrateLab Fusion Node FX Graph](docs/images/fusion-node-fx.png)
 
+### Sample Library & Pack Browser *(Real Screenshot)*
+![CrateLab Sample Library](docs/images/sample-library.png)
+
 ### 52-Second Beat Demo (Produced Inside CrateLab via MCP)
 > **Track:** *"Les Fleurs" Graduation Flip* (`96 BPM` · `B♭ Major` · `20 Bars` · `Intro → Drop 1 → Stadium Peak → Outro`)  
 > **Pipeline:** Captured live from Spotify (*Minnie Riperton – "Les Fleurs"*) → AI vocal isolation → `1.2599x` varispeed (`+4st`) with phrase chops locked to the grid → **Stadium Soul** Node FX → **Graduation Stadium** WAV drums (`10%` swing) → **NovaSynth** (Moog sub 808, Angel Choir pad, Rhodes, brass stabs, pluck hook) → Master WAV Bounce.
