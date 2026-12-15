@@ -12,9 +12,11 @@ echo "[CrateLab] Building all bundles..."
 npm run build
 
 echo "[CrateLab] Installing self-contained Custom App + bundled servers..."
-mkdir -p "$CUSTOM_APP_DST/server" "$SPICETIFY_DIR/Extensions"
+mkdir -p "$CUSTOM_APP_DST/server" "$CUSTOM_APP_DST/app" "$SPICETIFY_DIR/Extensions"
 cp -f dist/cratelab/index.js "$CUSTOM_APP_DST/index.js"
 cp -f dist/cratelab/manifest.json "$CUSTOM_APP_DST/manifest.json"
+cp -f dist/cratelab/app/index.html "$CUSTOM_APP_DST/app/index.html"
+cp -f dist/cratelab/app/dev-bundle.js "$CUSTOM_APP_DST/app/dev-bundle.js"
 cp -f dist/cratelab/server/audio-capture-server.mjs "$CUSTOM_APP_DST/server/audio-capture-server.mjs"
 cp -f dist/cratelab/server/cratelab-mcp-server.mjs "$CUSTOM_APP_DST/server/cratelab-mcp-server.mjs"
 chmod +x "$CUSTOM_APP_DST/server/audio-capture-server.mjs" "$CUSTOM_APP_DST/server/cratelab-mcp-server.mjs"

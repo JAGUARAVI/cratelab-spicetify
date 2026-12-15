@@ -6,17 +6,17 @@
 
 ## Preview & Live Audio Demo
 
-### Multi-Track DAW Arrangement & NovaSynth Studio
-![CrateLab Multi-Track DAW & NovaSynth Studio](docs/images/daw-sequencer-novasynth.jpg)
+### Multi-Track DAW Arrangement, Multi-FX Buses & NovaSynth Studio *(Real Screenshot)*
+![CrateLab Multi-Track DAW & NovaSynth Studio](docs/images/daw-sequencer-novasynth.png)
 
-### Fusion-Style Node FX Graph
-![CrateLab Fusion Node FX Graph](docs/images/fusion-node-fx.jpg)
+### Fusion-Style Node FX Graph *(Real Screenshot)*
+![CrateLab Fusion Node FX Graph](docs/images/fusion-node-fx.png)
 
-### 52-Second Beat Demo (Produced 100% Inside CrateLab via MCP)
-> **Track:** *"Les Fleurs" Graduation Flip* (`93 BPM` · `F# Major` · `20 Bars` · `Intro → Verse → Drop → Outro`)  
-> **Pipeline:** Captured live from Spotify → AI Vocal Isolation (`Kim_Vocal_2.onnx`) → `1.1892x` varispeed (`+3st`) → **Ethereal Halo** parallel Node FX → Swung **Boom-Bap MPC** WAV drums → **NovaSynth** (`Moog Sub 808` mono glide + `Angel Halo Pad` 170% stereo + `Vintage Rhodes Mk1` + `FM Glass Bell` drop counter-melody) → Master WAV Bounce.
+### 49-Second Beat Demo (Produced 100% Inside CrateLab via MCP)
+> **Track:** *"Hide & Seek" Midnight Flip* (`78 BPM` · `G Major / E Minor` · `16 Bars` · `Intro → Drop 1 → Peak Drop 2 → Outro`)  
+> **Pipeline:** Captured live from Spotify (*Imogen Heap – "Hide and Seek"*) → `0.8909x` varispeed (`-2st` dark pitch shift) → **Midnight Haze** parallel Node FX → **TR-808 Trap** real WAV drums (`14%` swing) → **NovaSynth** (`Moog Sub 808` mono glide + `CS-80 Dark Swell` 180% stereo) → Master WAV Bounce.
 >
-> **[Listen / Download 52s MP3 Demo (`docs/demo/les_fleurs_cratelab_demo.mp3`)](docs/demo/les_fleurs_cratelab_demo.mp3)**
+> **[Listen / Download 49s MP3 Demo (`docs/demo/hide_and_seek_cratelab_demo.mp3`)](docs/demo/hide_and_seek_cratelab_demo.mp3)**
 
 ---
 

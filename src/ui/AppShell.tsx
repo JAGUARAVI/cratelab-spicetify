@@ -116,7 +116,11 @@ export const AppShell: React.FC = () => {
   const [fxGraph, setFxGraph] = useState<FxGraphState>(() =>
     JSON.parse(JSON.stringify(FX_PRESETS[0].graph))
   );
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>("sampler");
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>(() => {
+    const q = new URLSearchParams(window.location.search).get("tab");
+    if (q === "sequencer" || q === "fusion" || q === "sampler" || q === "split") return q;
+    return "sampler";
+  });
   const [playMode, setPlayMode] = useState<PlayMode>("slice");
   const [layout, setLayout] = useState<KeyboardLayout>("qwerty32");
   const [octaveShift, setOctaveShift] = useState(0);
@@ -145,7 +149,9 @@ export const AppShell: React.FC = () => {
   const [dawBeat, setDawBeat] = useState(0);
   const [dawStep16, setDawStep16] = useState(0);
   const [dawTracks, setDawTracks] = useState<DawTrack[]>(() => createDefaultDawTracks());
-  const [selectedTrackId, setSelectedTrackId] = useState<string>("trk-sampler-1");
+  const [selectedTrackId, setSelectedTrackId] = useState<string>(
+    () => new URLSearchParams(window.location.search).get("track") || "trk-sampler-1"
+  );
   const [drumKit, setDrumKit] = useState<string>("trap-808");
   const [isIsolating, setIsIsolating] = useState(false);
   const [loopRegion, setLoopRegion] = useState<LoopRegion>({ enabled: false, startBeat: 0, endBeat: 16 });

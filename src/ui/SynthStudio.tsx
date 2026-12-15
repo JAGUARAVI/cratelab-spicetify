@@ -325,56 +325,109 @@ export const SynthStudio: React.FC<SynthStudioProps> = ({
             </div>
           </div>
 
-          {/* Scrollable Piano Roll Matrix */}
-          <div
-            className="cl-pianoroll-grid"
-            onWheel={(e) => {
-              if (e.shiftKey) {
-                e.preventDefault();
-                setBaseOctave((o) => Math.max(0, Math.min(6, o + (e.deltaY > 0 ? -1 : 1))));
-              }
-            }}
-          >
-            {midiRows.map((midi) => {
-              const isBlack = BLACK_KEYS.has(((midi % 12) + 12) % 12);
-              const inScale = isInScale(midi);
-              const isRoot = ((midi % 12) + 12) % 12 === scaleRoot;
-              return (
-                <div
-                  key={midi}
-                  className={`cl-pr-row ${isBlack ? "black-key" : "white-key"} ${inScale ? "in-scale" : "out-scale"} ${isRoot ? "root-row" : ""}`}
-                >
-                  <button
-                    className={`cl-pr-key ${isBlack ? "black" : "white"} ${isRoot ? "root" : ""}`}
-                    onClick={() => auditionNote(midi, 0.8)}
-                    title={`Preview ${midiName(midi)}`}
-                  >
-                    {midiName(midi)}
-                  </button>
-                  <div className="cl-pr-steps">
-                    {Array.from({ length: 16 }, (_, localStep) => {
-                      const absStep = barStepOffset + localStep;
-                      const note = steps.find((s) => s.step === absStep && s.midi === midi);
-                      const isCovered = steps.some(
-                        (s) =>
-                          s.midi === midi &&
-                          s.step < absStep &&
-                          s.step + (s.lengthSteps || 1) > absStep
-                      );
-                      const isNow = isPlaying && activeBarNow === safeEditBar && activeLocalStep === localStep;
-                      return (
-                        <button
-                          key={localStep}
-                          className={`cl-pr-cell ${localStep % 4 === 0 ? "beat-start" : ""} ${note ? "has-note" : isCovered ? "sustain-note" : ""} ${isNow ? "now" : ""}`}
-                          onClick={() => toggleGridNote(midi, localStep)}
-                          title={`${midiName(midi)} @ Bar ${safeEditBar + 1} Step ${localStep + 1}`}
-                        />
-                      );
-                    })}
-                  </div>
+          {/* Pro Split Studio: Piano Roll + Velocity Strip (Left) | Filter XY Pad + Quick ADSR (Right) */}
+          <div className="cl-pr-split">
+            <div className="cl-pr-main">
+              <div
+                className="cl-pianoroll-grid"
+                onWheel={(e) => {
+                  if (e.shiftKey) {
+                    e.preventDefault();
+                    setBaseOctave((o) => Math.max(0, Math.min(6, o + (e.deltaY > 0 ? -1 : 1))));
+                  }
+                }}
+              >
+                {midiRows.map((midi) => {
+                  const isBlack = BLACK_KEYS.has(((midi % 12) + 12) % 12);
+                  const inScale = isInScale(midi);
+                  const isRoot = ((midi % 12) + 12) % 12 === scaleRoot;
+                  return (
+                    <div
+                      key={midi}
+                      className={`cl-pr-row ${isBlack ? "black-key" : "white-key"} ${inScale ? "in-scale" : "out-scale"} ${isRoot ? "root-row" : ""}`}
+                    >
+                      <button
+                        className={`cl-pr-key ${isBlack ? "black" : "white"} ${isRoot ? "root" : ""}`}
+                        onClick={() => auditionNote(midi, 0.8)}
+                        title={`Preview ${midiName(midi)}`}
+                      >
+                        {midiName(midi)}
+                      </button>
+                      <div className="cl-pr-steps">
+                        {Array.from({ length: 16 }, (_, localStep) => {
+                          const absStep = barStepOffset + localStep;
+                          const note = steps.find((s) => s.step === absStep && s.midi === midi);
+                          const isCovered = steps.some(
+                            (s) =>
+                              s.midi === midi &&
+                              s.step < absStep &&
+                              s.step + (s.lengthSteps || 1) > absStep
+                          );
+                          const isNow = isPlaying && activeBarNow === safeEditBar && activeLocalStep === localStep;
+                          return (
+                            <button
+                              key={localStep}
+                              className={`cl-pr-cell ${localStep % 4 === 0 ? "beat-start" : ""} ${note ? "has-note" : isCovered ? "sustain-note" : ""} ${isNow ? "now" : ""}`}
+                              onClick={() => toggleGridNote(midi, localStep)}
+                              title={`${midiName(midi)} @ Bar ${safeEditBar + 1} Step ${localStep + 1}`}
+                            />
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Velocity Lane */}
+              <div className="cl-pr-velocity-lane">
+                <span className="cl-pr-vel-lbl">VEL</span>
+                <div className="cl-pr-vel-bars">
+                  {Array.from({ length: 16 }, (_, localStep) => {
+                    const absStep = barStepOffset + localStep;
+                    const stepNotes = steps.filter((s) => s.step === absStep);
+                    const maxVel = stepNotes.length > 0 ? Math.max(...stepNotes.map((s) => s.velocity)) : 0;
+                    return (
+                      <div key={localStep} className="cl-pr-vel-slot">
+                        {maxVel > 0 && (
+                          <div className="cl-pr-vel-bar" style={{ height: `${Math.round(maxVel * 100)}%` }} />
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
-              );
-            })}
+              </div>
+            </div>
+
+            {/* Right Sidebar: Live Filter XY Pad + Quick ADSR & Space */}
+            <div className="cl-synth-card cl-pr-xy-side">
+              <div className="cl-synth-card-title">Filter XY Pad</div>
+              <div
+                ref={xyRef}
+                className="cl-xy-pad"
+                onMouseDown={(e) => {
+                  xyDragging.current = true;
+                  applyXY(e.clientX, e.clientY);
+                }}
+                onMouseMove={(e) => {
+                  if (xyDragging.current) applyXY(e.clientX, e.clientY);
+                }}
+                onMouseUp={() => (xyDragging.current = false)}
+                onMouseLeave={() => (xyDragging.current = false)}
+              >
+                <div
+                  className="cl-xy-dot"
+                  style={{ left: `${xyNormX * 100}%`, bottom: `${xyNormY * 100}%` }}
+                />
+                <span className="cl-xy-readout">
+                  {Math.round(patch.filterCutoff)} Hz · Q {patch.filterRes.toFixed(1)}
+                </span>
+              </div>
+              <SliderRow label="Attack" value={patch.ampAttack} min={0.002} max={1.5} step={0.005} suffix="s" onChange={(v) => updatePatch({ ampAttack: v })} />
+              <SliderRow label="Release" value={patch.ampRelease} min={0.02} max={2.5} step={0.02} suffix="s" onChange={(v) => updatePatch({ ampRelease: v })} />
+              <SliderRow label="Glide" value={patch.glideMs} min={0} max={250} step={5} suffix="ms" onChange={(v) => updatePatch({ glideMs: v })} />
+              <SliderRow label="Shimmer" value={patch.shimmerMix} min={0} max={1} step={0.02} onChange={(v) => updatePatch({ shimmerMix: v })} />
+            </div>
           </div>
         </div>
       )}
