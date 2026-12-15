@@ -1177,10 +1177,18 @@ export const AppShell: React.FC = () => {
 
   const handleBounceBeatWav = useCallback(async () => {
     flashStatus("Bouncing full multi-track arrangement to WAV...");
-    const wav = await bounceArrangementToWav(buffer, fxGraph, dawRef.current);
-    const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
-    triggerDownload(wav, `${safeName}_Beat_${projectBpm}bpm.wav`);
-    flashStatus("Exported full arrangement WAV");
+    try {
+      const result = await renderMasterMix(buffer, fxGraph, dawRef.current, {});
+      setLastMixReport(result.report);
+      const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
+      triggerDownload(result.blob, `${safeName}_Beat_${projectBpm}bpm.wav`);
+      const lufs = Number.isFinite(result.report.integratedLufs)
+        ? `${result.report.integratedLufs.toFixed(1)} LUFS-I`
+        : "silent";
+      flashStatus(`Exported full arrangement WAV (${lufs}, ${result.report.truePeakDb.toFixed(1)} dBTP)`);
+    } catch (err) {
+      flashStatus(`⚠ Bounce failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }, [buffer, fxGraph, track.name, projectBpm, flashStatus]);
 
   // --- Mix console: strips, snapshots, delivery ---
