@@ -224,7 +224,15 @@ export function normalizeMixReturn(
 export function ensureMixState(mix: MixState | undefined, tracks: DawTrack[]): MixState {
   const base = mix || createDefaultMixState(tracks);
   const strips: Record<string, ChannelStrip> = {};
-  for (const t of tracks) strips[t.id] = normalizeChannelStrip(base.strips?.[t.id], t.id);
+  const trackIds = new Set(tracks.map((t) => t.id));
+  for (const t of tracks) {
+    const strip = normalizeChannelStrip(base.strips?.[t.id], t.id);
+    // A removed key track must not leave a dangling sidechain reference.
+    if (strip.comp.sidechainTrackId && !trackIds.has(strip.comp.sidechainTrackId)) {
+      strip.comp.sidechainTrackId = null;
+    }
+    strips[t.id] = strip;
+  }
   const fallbackReturns = defaultMixReturns();
   const returns = fallbackReturns.map((fb) => {
     const found = (base.returns || []).find((r) => r.id === fb.id);

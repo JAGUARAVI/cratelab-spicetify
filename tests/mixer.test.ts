@@ -264,9 +264,11 @@ test("ensureMixState adds/removes strips and keeps custom values", () => {
   const t2 = track({ id: "t2" });
   const base = createDefaultMixState([t1]);
   base.strips.t1.eq.low = 4.5;
+  base.strips.t1.comp.sidechainTrackId = "gone";
   base.strips.removed = defaultChannelStrip("removed");
   const next = ensureMixState(base, [t1, t2]);
   assert.equal(next.strips.t1.eq.low, 4.5);
+  assert.equal(next.strips.t1.comp.sidechainTrackId, null);
   assert.ok(next.strips.t2);
   assert.equal(next.strips.removed, undefined);
   assert.equal(next.returns.length, 2);
