@@ -16,7 +16,7 @@
  * it can use the Web Audio context.
  */
 
-import type { ProjectAsset } from "../library/types";
+import type { ProjectAsset } from "./assetContract";
 import { LEGACY_ASSET_ID, sanitizeSampleClip } from "./clipModel";
 import { sanitizeProjectAsset } from "./assetRegistry";
 

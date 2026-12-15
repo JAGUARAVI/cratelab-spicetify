@@ -55,7 +55,8 @@ grid without re-rendering the sample.
 
 | File | Purpose |
 |---|---|
-| `src/library/types.ts` | Minimal library/asset contract shared with workstream A |
+| `src/library/types.ts` | Roadmap §4.3 library contract (packs/manifests), re-exporting the engine's runtime asset types |
+| `src/samples/assetContract.ts` | Runtime `ProjectAsset`/drag contract — survives workstream A replacing `library/types.ts` |
 | `src/samples/clipModel.ts` | `SampleClip` model, factories, clamping, fallback ids (`legacy-main`) |
 | `src/samples/clipScheduler.ts` | **Pure** timing/envelope math used by live + bounce + tests |
 | `src/samples/assetRegistry.ts` | Project asset registry, decoded-buffer LRU cache, waveform peaks |
@@ -270,10 +271,12 @@ per-clip assets.
 
 ## 9. Integration notes / risks
 
-- **Library contract**: `src/library/types.ts` is the minimal compatible subset
-  of workstream A's contract. When A lands, keep the exported names (or re-export
-  A's types); the engine only reads `assetId/name/durationSec` metadata and drag
-  payloads accept both `assetId` and `id`.
+- **Library contract**: `src/library/types.ts` holds the roadmap §4.3 manifest
+  types and re-exports the runtime contract from `src/samples/assetContract.ts`.
+  If workstream A replaces `library/types.ts` wholesale, the engine keeps
+  compiling and persisting because it imports `ProjectAsset`/`AssetDragPayload`
+  from `assetContract.ts`. Drag parsing accepts any `application/x-cratelab*`
+  MIME, `text/plain` ids and OS audio files, and both `assetId`/`id` fields.
 - **AudioBuffer across contexts**: decoded buffers are created in the live
   context and reused by `OfflineAudioContext` (permitted by Web Audio; sample
   rate conversion is handled by the source node). Fixtures/tests use 48 kHz.

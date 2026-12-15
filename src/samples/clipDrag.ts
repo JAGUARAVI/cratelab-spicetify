@@ -8,7 +8,7 @@
  *   - a real audio `File` dragged from the OS
  */
 
-import { ASSET_DRAG_MIME, ASSET_DRAG_TEXT_MIME, AssetDragPayload } from "../library/types";
+import { ASSET_DRAG_MIME, ASSET_DRAG_TEXT_MIME, AssetDragPayload } from "./assetContract";
 
 export interface SampleDropPayload {
   assetId?: string;

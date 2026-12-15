@@ -15,7 +15,7 @@ import {
 } from "../types";
 import { SavedSessionMeta } from "../store/persistence";
 import { evalModController } from "../audio/DawTransport";
-import type { ProjectAsset } from "../library/types";
+import type { ProjectAsset } from "../samples/assetContract";
 import { SampleClip } from "../samples/clipModel";
 import { LEGACY_ASSET_ID } from "../samples/clipModel";
 import { hasSampleDrag, readSampleDrop, SampleDropPayload } from "../samples/clipDrag";
@@ -824,6 +824,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                           .map((a) => (
                             <option key={a.assetId} value={a.assetId}>
                               {a.name}
+                              {a.loaded ? "" : " (not loaded)"}
                             </option>
                           ))}
                         {trk.assetId &&

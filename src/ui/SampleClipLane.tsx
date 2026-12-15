@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import type { DawTrack, SampleClip } from "../types";
-import type { ProjectAsset } from "../library/types";
+import type { ProjectAsset } from "../samples/assetContract";
 import { projectAssets } from "../samples/assetRegistry";
 import { hasSampleDrag, readSampleDrop, SampleDropPayload } from "../samples/clipDrag";
 import { beatsForAsset, resolveClipPlay, snapBeat } from "../samples/clipScheduler";

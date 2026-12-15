@@ -28,7 +28,7 @@ import {
 } from "../audio/SlicerEngine";
 import { encodeWav, renderSliceToWav, triggerDownload } from "../audio/WavExporter";
 import { AgentBridgeClient } from "../bridge/agentBridge";
-import type { ProjectAsset } from "../library/types";
+import type { ProjectAsset } from "../samples/assetContract";
 import { makeAssetId, projectAssets } from "../samples/assetRegistry";
 import {
   beatsForAsset,

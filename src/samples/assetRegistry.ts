@@ -12,7 +12,7 @@
  * `audioEngine.setBuffer`) keep working unchanged.
  */
 
-import type { ProjectAsset, ProjectAssetKind, WaveformPeaks } from "../library/types";
+import type { ProjectAsset, ProjectAssetKind, WaveformPeaks } from "./assetContract";
 import { LEGACY_ASSET_ID } from "./clipModel";
 
 const BYTES_PER_SAMPLE = 4;

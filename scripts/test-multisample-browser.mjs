@@ -64,6 +64,11 @@ const mode = process.argv[2] || "engine";
 const url = `http://127.0.0.1:${port}/index.html?selftest=${encodeURIComponent(mode)}`;
 console.log(`Opening ${url}`);
 
+// Keep Chrome's profile on the tmpfs (never the root filesystem) and delete it
+// afterwards: repeated headless runs otherwise leave hundreds of MB behind.
+const profileDir = path.join("/tmp/opencode", `cratelab-chrome-selftest-${process.pid}`);
+fs.mkdirSync(profileDir, { recursive: true });
+
 const proc = spawn(
   chrome,
   [
@@ -73,6 +78,8 @@ const proc = spawn(
     "--disable-dev-shm-usage",
     "--mute-audio",
     "--autoplay-policy=no-user-gesture-required",
+    `--user-data-dir=${profileDir}`,
+    `--disk-cache-dir=${profileDir}/cache`,
     "--remote-debugging-port=0",
     url,
   ],
@@ -84,6 +91,9 @@ const cleanup = () => {
     proc.kill("SIGKILL");
   } catch {}
   server.close();
+  try {
+    fs.rmSync(profileDir, { recursive: true, force: true });
+  } catch {}
 };
 
 const wsLine = await new Promise((resolve, reject) => {
