@@ -429,7 +429,9 @@ export class DawTransport {
   seekToBeat(beat: number) {
     const st = this.getState();
     const totalBeats = Math.max(4, st.bars * 4);
-    const clamped = Math.max(0, Math.min(totalBeats - 0.01, beat));
+    // Snap scrubbing to the 16th grid so lane indexing and playback stay aligned.
+    const snapped = Math.round(beat * 4) / 4;
+    const clamped = Math.max(0, Math.min(totalBeats - 0.01, snapped));
     this.playheadBeat = clamped;
     this.anchorSongBeat = clamped;
     this.lastTickElapsedBeats = -0.001;
@@ -692,7 +694,7 @@ export async function bounceArrangementToWav(
   const secPerBeat = 60 / Math.max(40, Math.min(240, state.bpm || 94));
   const totalBeats = Math.max(4, state.bars * 4);
   const loopDuration = totalBeats * secPerBeat;
-  const tailSec = 2.4;
+  const tailSec = 4.0;
   const swing = Math.max(0, Math.min(0.65, state.swing || 0));
 
   const offline = new OfflineAudioContext(2, Math.ceil((loopDuration + tailSec) * sr), sr);

@@ -438,9 +438,14 @@ export class AudioEngine {
     const now = this.ctx.currentTime;
     const t = Math.max(now, atTime ?? now);
     try {
-      v.envGain.gain.cancelScheduledValues(t);
-      v.envGain.gain.setValueAtTime(Math.max(0.0001, v.envGain.gain.value), t);
-      v.envGain.gain.linearRampToValueAtTime(0.0001, t + fadeSec);
+      const gain = v.envGain.gain;
+      if (typeof (gain as any).cancelAndHoldAtTime === "function") {
+        (gain as any).cancelAndHoldAtTime(t);
+      } else {
+        gain.cancelScheduledValues(t);
+        gain.setValueAtTime(Math.max(0.0001, gain.value), t);
+      }
+      gain.linearRampToValueAtTime(0.0001, t + fadeSec);
       v.source.stop(t + fadeSec + 0.005);
     } catch {}
     this.activeVoices.delete(voiceKey);

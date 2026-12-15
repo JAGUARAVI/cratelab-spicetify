@@ -14,6 +14,7 @@ import {
   Slice,
 } from "../types";
 import { SavedSessionMeta } from "../store/persistence";
+import { evalModController } from "../audio/DawTransport";
 import { IconDownload, IconPlay, IconRecord, IconStop, IconTrash } from "./Icons";
 import { SynthStudio } from "./SynthStudio";
 
@@ -81,6 +82,97 @@ interface DawSequencerProps {
   onClearSynthSteps: (trackId: string) => void;
   onBounceWav: () => void;
 }
+
+const MOD_CURVE_POINTS = 17;
+
+function makeDefaultModCurve(ctrl: ModController): number[] {
+  const rate = Math.max(0.25, ctrl.rateBeats || 4);
+  const base: ModController = {
+    ...ctrl,
+    wave: ctrl.wave === "custom" ? "sine" : ctrl.wave,
+    curve: undefined,
+  };
+  return Array.from({ length: MOD_CURVE_POINTS }, (_, i) =>
+    evalModController(base, (i / (MOD_CURVE_POINTS - 1)) * rate)
+  );
+}
+
+const ModCurveEditor: React.FC<{
+  ctrl: ModController;
+  onUpdate: (patch: Partial<ModController>) => void;
+}> = ({ ctrl, onUpdate }) => {
+  const pts = ctrl.curve && ctrl.curve.length >= 2 ? ctrl.curve : makeDefaultModCurve(ctrl);
+  const [drag, setDrag] = useState<number | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const W = 240;
+  const H = 58;
+  const pad = 4;
+  const x = (i: number) => pad + (i / (pts.length - 1)) * (W - pad * 2);
+  const y = (v: number) => H - pad - Math.max(0, Math.min(1, v)) * (H - pad * 2);
+
+  const commitPoint = (i: number, value: number) => {
+    const next = pts.slice();
+    next[i] = Math.max(0, Math.min(1, value));
+    onUpdate({ wave: "custom", curve: next });
+  };
+
+  return (
+    <div className="cl-mod-curve-wrap">
+      <div className="cl-mod-curve-hdr">
+        <span>Custom LFO Graph</span>
+        <span>{pts.length} points · drag to shape</span>
+      </div>
+      <svg
+        ref={svgRef}
+        viewBox={`0 0 ${W} ${H}`}
+        className="cl-mod-curve"
+        onPointerMove={(e) => {
+          if (drag === null) return;
+          const rect = svgRef.current?.getBoundingClientRect();
+          if (!rect) return;
+          commitPoint(drag, 1 - (e.clientY - rect.top) / rect.height);
+        }}
+        onPointerUp={() => setDrag(null)}
+        onPointerLeave={() => setDrag(null)}
+      >
+        {[0.25, 0.5, 0.75].map((g) => (
+          <line key={g} x1={pad} x2={W - pad} y1={H * g} y2={H * g} className="cl-mod-grid" />
+        ))}
+        <polyline
+          points={pts.map((v, i) => `${x(i)},${y(v)}`).join(" ")}
+          className="cl-mod-line"
+        />
+        {pts.map((v, i) => (
+          <circle
+            key={i}
+            cx={x(i)}
+            cy={y(v)}
+            r={3.4}
+            className={`cl-mod-point ${drag === i ? "active" : ""}`}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              setDrag(i);
+              (e.currentTarget.ownerSVGElement as SVGSVGElement | null)?.setPointerCapture?.(
+                e.pointerId
+              );
+            }}
+          />
+        ))}
+      </svg>
+      <div className="cl-mod-curve-actions">
+        <button className="cl-chip" onClick={() => onUpdate({ wave: "custom", curve: makeDefaultModCurve({ ...ctrl, wave: "sine" }) })}>
+          Sine
+        </button>
+        <button className="cl-chip" onClick={() => onUpdate({ wave: "custom", curve: makeDefaultModCurve({ ...ctrl, wave: "pump" }) })}>
+          Pump
+        </button>
+        <button className="cl-chip" onClick={() => onUpdate({ wave: "custom", curve: Array.from({ length: MOD_CURVE_POINTS }, () => 1) })}>
+          Flat
+        </button>
+      </div>
+    </div>
+  );
+};
 
 export const DawSequencer: React.FC<DawSequencerProps> = ({
   isPlaying,
@@ -163,12 +255,18 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
 
   const rulerRef = useRef<HTMLDivElement | null>(null);
   const dragModeRef = useRef<"none" | "playhead" | "loopStart" | "loopEnd" | "loopMove">("none");
+  const windowDragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => {
+    windowDragCleanupRef.current?.();
+  }, []);
   const loopMoveOffsetRef = useRef<{ offsetBeats: number; spanBeats: number }>({ offsetBeats: 0, spanBeats: 4 });
 
   // Interactive Chop Timeline Selection, Copy/Paste/Duplicate/Delete, Drag-Move & Drag-Resize
   const timelineRef = useRef<HTMLDivElement | null>(null);
   const [selectedClipIds, setSelectedClipIds] = useState<Set<string>>(new Set());
   const [clipboardClips, setClipboardClips] = useState<SequencerEvent[]>([]);
+  const [curveEditorId, setCurveEditorId] = useState<string | null>(null);
   const clipDragHappenedRef = useRef(false);
 
   const snapStepBeats = quantize === "off" ? 0.125 : quantize === "1/16" ? 0.25 : quantize === "1/8" ? 0.5 : 1.0;
@@ -311,7 +409,10 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
     const onUp = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      windowDragCleanupRef.current = null;
     };
+    windowDragCleanupRef.current?.();
+    windowDragCleanupRef.current = onUp;
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
   };
@@ -353,7 +454,10 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
       dragModeRef.current = "none";
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      windowDragCleanupRef.current = null;
     };
+    windowDragCleanupRef.current?.();
+    windowDragCleanupRef.current = onUp;
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
   };
@@ -908,8 +1012,8 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
               {controllers.map((ctrl) => (
+                <div key={ctrl.id} className="cl-mod-item">
                 <div
-                  key={ctrl.id}
                   style={{
                     display: "flex",
                     alignItems: "center",
@@ -930,13 +1034,21 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                   <select
                     className="cl-select cl-select-xs"
                     value={ctrl.wave}
-                    onChange={(e) => onUpdateController(ctrl.id, { wave: e.target.value as ModControllerWave })}
+                    onChange={(e) => {
+                      const wave = e.target.value as ModControllerWave;
+                      const patch: Partial<ModController> = { wave };
+                      if (wave === "custom" && (!ctrl.curve || ctrl.curve.length < 2)) {
+                        patch.curve = makeDefaultModCurve(ctrl);
+                      }
+                      onUpdateController(ctrl.id, patch);
+                    }}
                   >
                     <option value="pump">Sidechain Pump</option>
                     <option value="sine">Sine LFO</option>
                     <option value="triangle">Triangle LFO</option>
                     <option value="saw">Saw Ramp</option>
                     <option value="square">Gate Square</option>
+                    <option value="custom">Custom Graph</option>
                   </select>
                   <select
                     className="cl-select cl-select-xs"
@@ -968,7 +1080,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                   >
                     <option value="volume">Vol</option>
                     <option value="pan">Pan</option>
-                    <option value="filterCutoff">Filter</option>
+                    <option value="filterCutoff">Filter (synth)</option>
                   </select>
                   <input
                     type="range"
@@ -980,9 +1092,28 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                     title={`Depth: ${Math.round(ctrl.depth * 100)}%`}
                     onChange={(e) => onUpdateController(ctrl.id, { depth: Number(e.target.value) })}
                   />
+                  <button
+                    className="cl-btn cl-btn-xs"
+                    onClick={() => {
+                      if (!ctrl.curve || ctrl.curve.length < 2) {
+                        onUpdateController(ctrl.id, { wave: "custom", curve: makeDefaultModCurve(ctrl) });
+                      }
+                      setCurveEditorId((id) => (id === ctrl.id ? null : ctrl.id));
+                    }}
+                    title="Draw a custom modulation curve"
+                  >
+                    Curve
+                  </button>
                   <button className="cl-icon-mini danger" onClick={() => onRemoveController(ctrl.id)}>
                     <IconTrash size={10} />
                   </button>
+                </div>
+                {curveEditorId === ctrl.id && (
+                  <ModCurveEditor
+                    ctrl={ctrl}
+                    onUpdate={(patch) => onUpdateController(ctrl.id, patch)}
+                  />
+                )}
                 </div>
               ))}
             </div>

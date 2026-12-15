@@ -163,6 +163,7 @@ export const NodeEditor: React.FC<NodeEditorProps> = ({
     origX: number;
     origY: number;
   } | null>(null);
+  const [dragPos, setDragPos] = useState<{ id: string; x: number; y: number } | null>(null);
   const [panning, setPanning] = useState<{
     startX: number;
     startY: number;
@@ -278,12 +279,13 @@ export const NodeEditor: React.FC<NodeEditorProps> = ({
     if (draggingNode) {
       const dx = (e.clientX - draggingNode.startMouseX) / zoom;
       const dy = (e.clientY - draggingNode.startMouseY) / zoom;
-      const nextNodes = graph.nodes.map((n) =>
-        n.id === draggingNode.id
-          ? { ...n, x: Math.round(draggingNode.origX + dx), y: Math.round(draggingNode.origY + dy) }
-          : n
-      );
-      onGraphChange({ nodes: nextNodes, connections: graph.connections }, false);
+      // Keep drag positions local; committing every mousemove re-rendered the
+      // whole studio shell + reset autosave/SSE debounces dozens of times/sec.
+      setDragPos({
+        id: draggingNode.id,
+        x: Math.round(draggingNode.origX + dx),
+        y: Math.round(draggingNode.origY + dy),
+      });
     } else if (panning) {
       setPan({
         x: panning.origPanX + (e.clientX - panning.startX),
@@ -296,7 +298,14 @@ export const NodeEditor: React.FC<NodeEditorProps> = ({
   };
 
   const handleStageMouseUp = () => {
+    if (draggingNode && dragPos) {
+      const nextNodes = graph.nodes.map((n) =>
+        n.id === dragPos.id ? { ...n, x: dragPos.x, y: dragPos.y } : n
+      );
+      onGraphChange({ nodes: nextNodes, connections: graph.connections }, false);
+    }
     setDraggingNode(null);
+    setDragPos(null);
     setPanning(null);
     setWiring(null);
   };
@@ -544,8 +553,8 @@ export const NodeEditor: React.FC<NodeEditorProps> = ({
                   key={node.id}
                   className={`cl-fx-node ${isSelected ? "selected" : ""} ${node.bypassed ? "bypassed" : ""}`}
                   style={{
-                    left: node.x,
-                    top: node.y,
+                    left: dragPos?.id === node.id ? dragPos.x : node.x,
+                    top: dragPos?.id === node.id ? dragPos.y : node.y,
                     width: NODE_WIDTH,
                     height: h,
                     borderColor: isSelected ? "#fff" : def.color,

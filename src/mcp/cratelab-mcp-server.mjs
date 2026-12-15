@@ -669,6 +669,56 @@ const TOOLS = [
     },
   },
   {
+    name: "add_mod_controller",
+    description:
+      "Add an LMMS-style modulation controller (LFO, sidechain pump, or custom curve) targeting a track's volume, pan, or synth filter cutoff.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        enabled: { type: "boolean" },
+        wave: { type: "string", enum: ["pump", "sine", "triangle", "saw", "square", "custom"] },
+        curve: {
+          type: "array",
+          items: { type: "number", minimum: 0, maximum: 1 },
+          description: "Custom 0..1 cycle points (2-64). Setting this forces wave=custom.",
+        },
+        rateBeats: { type: "number", minimum: 0.25, description: "Cycle length in beats (1 = 1/4, 4 = 1 bar)." },
+        depth: { type: "number", minimum: 0, maximum: 1 },
+        targetTrackId: { type: "string" },
+        targetParam: { type: "string", enum: ["volume", "pan", "filterCutoff"] },
+      },
+    },
+  },
+  {
+    name: "update_mod_controller",
+    description: "Update an existing MOD controller: wave, custom curve, rate, depth, target track/param, or enable state.",
+    inputSchema: {
+      type: "object",
+      required: ["controllerId"],
+      properties: {
+        controllerId: { type: "string" },
+        name: { type: "string" },
+        enabled: { type: "boolean" },
+        wave: { type: "string", enum: ["pump", "sine", "triangle", "saw", "square", "custom"] },
+        curve: { type: "array", items: { type: "number", minimum: 0, maximum: 1 } },
+        rateBeats: { type: "number", minimum: 0.25 },
+        depth: { type: "number", minimum: 0, maximum: 1 },
+        targetTrackId: { type: "string" },
+        targetParam: { type: "string", enum: ["volume", "pan", "filterCutoff"] },
+      },
+    },
+  },
+  {
+    name: "remove_mod_controller",
+    description: "Remove a MOD controller by id.",
+    inputSchema: {
+      type: "object",
+      required: ["controllerId"],
+      properties: { controllerId: { type: "string" } },
+    },
+  },
+  {
     name: "connect_fx_nodes",
     description: "Connect an output of one Fusion FX node to an input port (0 or 1 for Wet/Dry Merge) of another node.",
     inputSchema: {

@@ -67,6 +67,8 @@ import {
   KeyboardLayout,
   LoopRegion,
   ModController,
+  ModControllerParam,
+  ModControllerWave,
   NodeType,
   PlayMode,
   QuantizeGrid,
@@ -1844,17 +1846,84 @@ export const AppShell: React.FC = () => {
           }
 
           case "remove_fx_bus": {
+            pushUndoSnapshot();
             const busId = String(args.busId || "");
             if (cur.fxBuses.length <= 1) throw new Error("Cannot remove the last FX bus.");
             const remaining = cur.fxBuses.filter((b) => b.id !== busId);
+            const fallbackBus = remaining[0];
             setFxBuses(remaining);
-            if (cur.activeFxBusId === busId && remaining[0]) {
-              setActiveFxBusId(remaining[0].id);
-              setFxGraph(remaining[0].graph);
-              audioEngine.compileGraph(remaining[0].graph, cur.projectBpm);
+            // Never leave tracks pointing at a bus that no longer exists.
+            setDawTracks((prev) =>
+              prev.map((t) => {
+                if (t.fxBusId !== busId) return t;
+                return t.sendToFx && fallbackBus
+                  ? { ...t, fxBusId: fallbackBus.id }
+                  : { ...t, fxBusId: "dry" };
+              })
+            );
+            if (cur.activeFxBusId === busId && fallbackBus) {
+              setActiveFxBusId(fallbackBus.id);
+              setFxGraph(fallbackBus.graph);
+              audioEngine.compileGraph(fallbackBus.graph, cur.projectBpm);
             }
             flashStatus(`MCP: removed FX bus ${busId}`);
             return { busId, removed: true, remaining: remaining.map((b) => b.id) };
+          }
+
+          case "add_mod_controller": {
+            pushUndoSnapshot();
+            const wave = String(args.wave || "sine") as ModControllerWave;
+            const targetParam = String(args.targetParam || "volume") as ModControllerParam;
+            const curve = Array.isArray(args.curve)
+              ? args.curve.map((v: any) => Math.max(0, Math.min(1, Number(v)))).filter((v: number) => Number.isFinite(v))
+              : undefined;
+            const ctrl: ModController = {
+              id: `ctrl-${Date.now().toString(36)}`,
+              name: String(args.name || `LFO ${cur.controllers.length + 1}`),
+              enabled: args.enabled !== false,
+              wave,
+              curve: curve && curve.length >= 2 ? curve : undefined,
+              rateBeats: Math.max(0.25, Number(args.rateBeats || 4)),
+              depth: Math.max(0, Math.min(1, Number(args.depth ?? 0.3))),
+              targetTrackId: String(args.targetTrackId || cur.dawTracks[0]?.id || ""),
+              targetParam,
+            };
+            setControllers((prev) => [...prev, ctrl]);
+            flashStatus(`MCP: added MOD controller ${ctrl.name}`);
+            return { controller: ctrl };
+          }
+
+          case "update_mod_controller": {
+            pushUndoSnapshot();
+            const id = String(args.controllerId || args.id || "");
+            const patch: Partial<ModController> = {};
+            if (typeof args.name === "string") patch.name = args.name;
+            if (typeof args.enabled === "boolean") patch.enabled = args.enabled;
+            if (typeof args.wave === "string") patch.wave = args.wave as ModControllerWave;
+            if (typeof args.rateBeats === "number") patch.rateBeats = Math.max(0.25, args.rateBeats);
+            if (typeof args.depth === "number") patch.depth = Math.max(0, Math.min(1, args.depth));
+            if (typeof args.targetTrackId === "string") patch.targetTrackId = args.targetTrackId;
+            if (typeof args.targetParam === "string") patch.targetParam = args.targetParam as ModControllerParam;
+            if (Array.isArray(args.curve)) {
+              const curve = args.curve
+                .map((v: any) => Math.max(0, Math.min(1, Number(v))))
+                .filter((v: number) => Number.isFinite(v));
+              if (curve.length >= 2) {
+                patch.curve = curve;
+                patch.wave = "custom";
+              }
+            }
+            setControllers((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+            flashStatus("MCP: updated MOD controller");
+            return { controllerId: id, updated: true, patch };
+          }
+
+          case "remove_mod_controller": {
+            pushUndoSnapshot();
+            const id = String(args.controllerId || args.id || "");
+            setControllers((prev) => prev.filter((c) => c.id !== id));
+            flashStatus("MCP: removed MOD controller");
+            return { controllerId: id, removed: true };
           }
 
           case "add_fx_node": {
