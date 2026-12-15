@@ -92,3 +92,27 @@ Never guess tempo or key after speeding up or slowing down a sample:
 3. **ALWAYS Listen & Verify**:
    - Call `bounce_beat_wav` or `listen_and_analyze(target: "arrangement", saveWav: true)` and **actually listen to the saved `.wav`** (e.g., via multimodal audio `view_file`) before presenting it to the user.
    - Check for clipping (`isClipping: false`), harmonic clashes, timing drift, and groove match. Iterate until it genuinely sounds good.
+
+---
+
+## 7. Project BPM, FX Buses, MOD Controllers & Slice Editing (new)
+
+- **Project tempo is independent of the sample's source BPM**:
+  - `track.bpm` is Spotify/source metadata. The DAW tempo is `projectBpm`.
+  - Set it with `set_arrangement({ bpm: 96 })`; do not assume it follows the Spotify track.
+- **FX Return Buses**:
+  - `select_fx_bus({ busId })` makes the Fusion Node editor edit that bus.
+  - `update_fx_bus`, `add_fx_bus`, `remove_fx_bus` manage the rack. Removing a bus now re-routes tracks that referenced it.
+  - A track's `fxBusId` wins over `sendToFx`; `"dry"` bypasses FX.
+  - Prefer one bus for simple sessions; the editor writes to the selected bus.
+- **MOD Controllers** (LMMS-style):
+  - `add_mod_controller`, `update_mod_controller`, `remove_mod_controller`.
+  - Targets: `volume`, `pan`, or `filterCutoff` (filter only affects synth cutoff).
+  - `wave`: `pump | sine | triangle | saw | square | custom`.
+  - `curve`: 2–64 normalized 0..1 points for `custom`; linearly interpolated over one `rateBeats` cycle.
+  - Humans can open **Sequencer → Mod Controllers → Curve** to drag the graph.
+- **Slice identity**:
+  - Slices have a stable `ordinal` (#1, #2, …) that does not renumber on insert/delete.
+  - Inserting inside a slice splits it; the new right-hand slice gets the next ordinal and a free key, existing slices keep their numbers/keys.
+  - DAW events reference slices by array `sliceIndex`; the UI remaps them on insert/delete, but MCP clients editing slices directly should re-check event indices.
+  - In dense slices, only selected/hovered slices show badges; use the Slice list in the inspector for precise select/edit/delete.
