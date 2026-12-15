@@ -18,6 +18,7 @@ import { evalModController } from "../audio/DawTransport";
 import { IconDownload, IconPlay, IconRecord, IconStop, IconTrash } from "./Icons";
 import { SynthStudio } from "./SynthStudio";
 import { Tip } from "./Tooltip";
+import { announce } from "./a11y";
 
 interface DawSequencerProps {
   isPlaying: boolean;
@@ -748,11 +749,13 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
                     onSelectTrack(trk.id);
+                    announce(`${trk.name} selected`);
                     return;
                   }
                   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                     e.preventDefault();
                     onSelectTrack(trk.id);
+                    announce(`${trk.name} selected`);
                     const rows = Array.from(
                       e.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="listitem"]') || []
                     );

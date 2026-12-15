@@ -3167,15 +3167,17 @@ export const AppShell: React.FC = () => {
           </div>
           <div className="cl-bpm-box">
             <label htmlFor="cl-project-bpm">BPM</label>
-            <input
-              id="cl-project-bpm"
-              type="number"
-              min={40}
-              max={240}
-              value={projectBpm}
-              aria-label="Project tempo in beats per minute"
-              onChange={(e) => setProjectBpm(Number(e.target.value) || 120)}
-            />
+            <Tip label="Project tempo — independent of the sampled track's BPM">
+              <input
+                id="cl-project-bpm"
+                type="number"
+                min={40}
+                max={240}
+                value={projectBpm}
+                aria-label="Project tempo in beats per minute"
+                onChange={(e) => setProjectBpm(Number(e.target.value) || 120)}
+              />
+            </Tip>
           </div>
         </div>
 

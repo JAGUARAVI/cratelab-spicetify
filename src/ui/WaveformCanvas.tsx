@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { announce } from "./a11y";
 import { audioEngine } from "../audio/AudioEngine";
 import { Slice } from "../types";
 
@@ -436,12 +437,14 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
       const delta = e.key === "ArrowRight" ? 1 : -1;
       const next = (selectedIndex + delta + slices.length) % slices.length;
       onSelectSlice(slices[next].id);
+      announce(`Chop ${next + 1} of ${slices.length}: ${slices[next].name}`);
       return;
     }
     if (e.key === "Home" || e.key === "End") {
       e.preventDefault();
       const next = e.key === "Home" ? 0 : slices.length - 1;
       onSelectSlice(slices[next].id);
+      announce(`Chop ${next + 1} of ${slices.length}: ${slices[next].name}`);
       return;
     }
     if (e.key === "Enter" || e.key === " ") {
