@@ -1,6 +1,6 @@
 # CrateLab — Professional DAW, Sampler & AI Stem Studio for Spotify (Spicetify)
 
-**CrateLab** turns Spotify Desktop into a full-fledged, multi-track Digital Audio Workstation (DAW) and hardware-style sampler — styled with a clean **Spicetify Lucid** acrylic interface and equipped with a bundled background Hub, **AI Vocal Isolation**, **NovaSynth**, **Fusion-style Node FX**, **Multi-FX Buses**, **Modulation Controllers**, **Standalone Popout Window**, **Auto-Save & Session Manager**, and a **35-tool MCP v2.0 server** for AI-assisted beatmaking.
+**CrateLab** turns Spotify Desktop into a full-fledged, multi-track Digital Audio Workstation (DAW) and hardware-style sampler — styled with a clean **Spicetify Lucid** acrylic interface and equipped with a bundled background Hub, **AI Vocal Isolation**, **NovaSynth**, **Fusion-style Node FX**, **Multi-FX Buses**, **Modulation Controllers**, **Standalone Popout Window**, **Auto-Save & Session Manager**, and a **47-tool MCP v2.0 server** for AI-assisted beatmaking.
 
 ---
 
@@ -40,6 +40,7 @@
 - **Full Timeline Clip Editing**: multi-select (`Shift+Click`, `Ctrl+A`), drag to move, drag right edge to stretch/trim length, `Ctrl+C` Copy, `Ctrl+V` Paste at playhead, `Ctrl+D` Duplicate, `Delete`/`Backspace` Remove.
 - **60-Step Undo / Redo** (`Ctrl+Z` / `Ctrl+Y` or `Ctrl+Shift+Z`), **Space** Play/Pause, **Shift+Space** Stop & Rewind, **MPC Swing (`0–65%`)**, **Metronome Click (`M`)**, and **Tap Tempo**.
 - **Real WAV Studio Drum Kits + Custom Sample / Kit Import**: bundled `TR-808 Trap`, `Graduation Stadium`, and `Boom-Bap MPC` kits, plus **Import Kit Samples** (auto-maps multiple WAV/MP3/OGG files to Kick, 808, Snare, Closed Hat, Open Hat, Perc) and per-lane sample swap.
+- **Multi-Sample Clip Engine**: every sampler track has its own default sample asset and independent timeline clips (per-clip trim/offset, gain, fades, transpose, loop/reverse). Drag a sample from the browser onto a track header (assign) or clip lane (create clip); old projects load unchanged via the `legacy-main` asset. Verified live + bounce — see [docs/MULTISAMPLE.md](docs/MULTISAMPLE.md).
 
 ### 3. NovaSynth — Flagship Built-In Polyphonic Synthesizer
 - **Dual Oscillators** + **7-Voice Stereo Unison** + **2-Op FM** + **Sub (-1 oct)** + **Air Noise**.
@@ -60,7 +61,7 @@
 - **Standalone Popout Window (`Popout ↗`)**: open CrateLab full-screen in its own browser window at `http://127.0.0.1:47891/app`.
 - **Master WAV Bounce**: offline multi-track WAV export with transparent brickwall limiting.
 
-### 6. Bundled MCP v2.0 Server (35 Tools) & Agent Skill
+### 6. Bundled MCP v2.0 Server (47 Tools) & Agent Skill
 - Self-contained background Hub (`systemd --user` service `cratelab-hub.service`) and stdio MCP server (`server/cratelab-mcp-server.mjs`) enabling AI agents to control Spotify playback, capture audio, isolate vocals, slice, design FX chains, program multi-track arrangements, analyze audio acoustics (`listen_and_analyze`), and bounce WAV masters.
 - **Built-In Agent Skill & Pitfall Guide**: Includes [`.agents/skills/cratelab-producer/SKILL.md`](.agents/skills/cratelab-producer/SKILL.md) and MCP resource `cratelab://agent-guide` (plus `initialize.instructions`) covering `seekSeconds` capture discipline, AI vocal isolation, varispeed/BPM/key transposition math, `beatStart` schema rules, and mixing best practices.
 
@@ -90,6 +91,21 @@ This builds the Spicetify Custom App, Companion Extension, Standalone Popout Web
 | `L` / `M` | Toggle Loop Region / Toggle Metronome Click |
 | `Ctrl + S` | Export `.cratelab.json` project |
 | `Escape` | Panic (stop all voices) |
+
+---
+
+## Verification
+
+```bash
+npm test              # 27-check Node harness (generated WAVs, scheduling, migration, cache)
+npm run build
+npm run test:engine   # headless Chrome: real live transport + OfflineAudioContext bounce proof
+```
+
+The engine test generates two tones, assigns them to two sampler tracks, plays
+them through the live transport (MediaRecorder capture) and bounces them
+offline, asserting both render independently. See
+[docs/MULTISAMPLE.md](docs/MULTISAMPLE.md).
 
 ---
 
