@@ -140,8 +140,6 @@ export function normalizeChannelStrip(
 ): ChannelStrip {
   const d = defaultChannelStrip(trackId);
   if (!partial) return d;
-  const num = (v: unknown, fallback: number) =>
-    typeof v === "number" && Number.isFinite(v) ? v : fallback;
   const eq: Partial<ChannelStrip["eq"]> = partial.eq || {};
   const comp: Partial<ChannelStrip["comp"]> = partial.comp || {};
   const sends: Partial<ChannelStrip["sends"]> = partial.sends || {};
@@ -149,35 +147,35 @@ export function normalizeChannelStrip(
     ...d,
     ...partial,
     trackId,
-    inputTrimDb: clamp(num(partial.inputTrimDb, d.inputTrimDb), -24, 12),
-    outputTrimDb: clamp(num(partial.outputTrimDb, d.outputTrimDb), -24, 12),
+    inputTrimDb: clamp(numOr(partial.inputTrimDb, d.inputTrimDb), -24, 12),
+    outputTrimDb: clamp(numOr(partial.outputTrimDb, d.outputTrimDb), -24, 12),
     eq: {
       enabled: typeof eq.enabled === "boolean" ? eq.enabled : d.eq.enabled,
-      low: clamp(num(eq.low, d.eq.low), -18, 18),
-      mid: clamp(num(eq.mid, d.eq.mid), -18, 18),
-      high: clamp(num(eq.high, d.eq.high), -18, 18),
-      midFreq: clamp(num(eq.midFreq, d.eq.midFreq), 200, 6000),
+      low: clamp(numOr(eq.low, d.eq.low), -18, 18),
+      mid: clamp(numOr(eq.mid, d.eq.mid), -18, 18),
+      high: clamp(numOr(eq.high, d.eq.high), -18, 18),
+      midFreq: clamp(numOr(eq.midFreq, d.eq.midFreq), 200, 6000),
     },
     comp: {
       enabled: typeof comp.enabled === "boolean" ? comp.enabled : d.comp.enabled,
-      threshold: clamp(num(comp.threshold, d.comp.threshold), -60, 0),
-      ratio: clamp(num(comp.ratio, d.comp.ratio), 1, 20),
-      attack: clamp(num(comp.attack, d.comp.attack), 0.001, 0.2),
-      release: clamp(num(comp.release, d.comp.release), 0.02, 1),
-      makeupDb: clamp(num(comp.makeupDb, d.comp.makeupDb), 0, 18),
-      mix: clamp01(num(comp.mix, d.comp.mix)),
+      threshold: clamp(numOr(comp.threshold, d.comp.threshold), -60, 0),
+      ratio: clamp(numOr(comp.ratio, d.comp.ratio), 1, 20),
+      attack: clamp(numOr(comp.attack, d.comp.attack), 0.001, 0.2),
+      release: clamp(numOr(comp.release, d.comp.release), 0.02, 1),
+      makeupDb: clamp(numOr(comp.makeupDb, d.comp.makeupDb), 0, 18),
+      mix: clamp01(numOr(comp.mix, d.comp.mix)),
       sidechainTrackId:
         comp.sidechainTrackId === null
           ? null
           : typeof comp.sidechainTrackId === "string" && comp.sidechainTrackId
             ? comp.sidechainTrackId
             : d.comp.sidechainTrackId,
-      sidechainDepth: clamp(num(comp.sidechainDepth, d.comp.sidechainDepth), 0, 0.95),
-      sidechainRelease: clamp(num(comp.sidechainRelease, d.comp.sidechainRelease), 0.03, 1.2),
+      sidechainDepth: clamp(numOr(comp.sidechainDepth, d.comp.sidechainDepth), 0, 0.95),
+      sidechainRelease: clamp(numOr(comp.sidechainRelease, d.comp.sidechainRelease), 0.03, 1.2),
     },
     sends: {
-      reverb: clamp01(num(sends.reverb, d.sends.reverb)),
-      delay: clamp01(num(sends.delay, d.sends.delay)),
+      reverb: clamp01(numOr(sends.reverb, d.sends.reverb)),
+      delay: clamp01(numOr(sends.delay, d.sends.delay)),
     },
   };
 }
