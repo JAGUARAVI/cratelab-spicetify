@@ -3082,3 +3082,11 @@
 .cl-section-resize:hover {
   background: rgba(56, 189, 248, 0.45);
 }
+
+.cl-auto-row.disabled .cl-auto-lane {
+  opacity: 0.45;
+}
+
+.cl-auto-row.disabled .cl-auto-point {
+  background: #64748b;
+}

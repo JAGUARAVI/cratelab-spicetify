@@ -282,7 +282,7 @@ export const AutomationLanes: React.FC<AutomationLanesProps> = ({
             }
             const isSelectedLane = selected?.laneId === lane.id;
             return (
-              <div key={lane.id} className={`cl-auto-row ${isSelectedLane ? "selected" : ""}`}>
+              <div key={lane.id} className={`cl-auto-row ${isSelectedLane ? "selected" : ""} ${lane.enabled ? "" : "disabled"}`}>
                 <div className="cl-auto-head">
                   <span
                     className="cl-track-color"

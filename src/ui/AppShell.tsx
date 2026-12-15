@@ -2781,6 +2781,16 @@ export const AppShell: React.FC = () => {
                     }
                   }
                 }
+                // Align all lanes to the longest so multi-bar patterns stay in sync.
+                const maxLen = Math.max(
+                  16,
+                  ...Object.values(nextGrid).map((a) => a?.length || 0)
+                );
+                for (const lane of Object.keys(nextGrid) as DrumLaneId[]) {
+                  const arr = (nextGrid[lane] || []).slice();
+                  while (arr.length < maxLen) arr.push(false);
+                  nextGrid[lane] = arr;
+                }
                 return {
                   ...t,
                   drumGrid: nextGrid,
@@ -3860,9 +3870,29 @@ export const AppShell: React.FC = () => {
               setDawTracks((prev) =>
                 prev.map((t) => {
                   if (t.id !== trackId || !t.drumGrid) return t;
-                  const row = [...(t.drumGrid[lane] || Array(16).fill(false))];
-                  row[step] = !row[step];
-                  return { ...t, drumGrid: { ...t.drumGrid, [lane]: row } };
+                  const current = (t.drumGrid[lane] || Array(16).fill(false)).slice();
+                  const toggled = !current[step];
+                  // Keep all lanes the same length so multi-bar patterns stay
+                  // aligned when editing a bar past a shorter lane's end.
+                  const barSteps = Math.max(
+                    1,
+                    Math.round(beatsPerBar(dawRef.current.timeSignature) * 4)
+                  );
+                  const targetLen = Math.max(
+                    Math.ceil((step + 1) / barSteps) * barSteps,
+                    ...Object.values(t.drumGrid).map((a) => a?.length || 0)
+                  );
+                  const next: typeof t.drumGrid = { ...t.drumGrid };
+                  for (const l of Object.keys(t.drumGrid) as DrumLaneId[]) {
+                    const srcA = (t.drumGrid[l] || []).slice();
+                    const out = srcA.slice();
+                    while (out.length < targetLen) out.push(false);
+                    next[l] = out;
+                  }
+                  const row = next[lane] || [];
+                  row[step] = toggled;
+                  next[lane] = row;
+                  return { ...t, drumGrid: next };
                 })
               );
             }}
