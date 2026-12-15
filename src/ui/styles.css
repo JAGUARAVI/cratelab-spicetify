@@ -2954,3 +2954,25 @@
 .cl-mix-status.error {
   color: #fca5a5;
 }
+
+/* Wide, readable pan/width sliders in the narrow strip body column. */
+.cl-mix-strip-mini .cl-mix-slider {
+  grid-template-columns: 1fr auto;
+  row-gap: 1px;
+}
+
+.cl-mix-strip-mini .cl-mix-slider-label {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.cl-mix-strip-mini .cl-mix-slider-value {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.cl-mix-strip-mini .cl-mix-slider input[type="range"] {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  height: 3px;
+}

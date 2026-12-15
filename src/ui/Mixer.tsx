@@ -453,6 +453,12 @@ export const Mixer: React.FC<MixerProps> = ({
     : meters.master.integratedLufs;
   const truePeak = lastReport ? lastReport.truePeakDb : meters.master.peakDb;
   const isLiveReadout = !lastReport;
+  const showLufs = Number.isFinite(intLufs) && intLufs > -69.9 ? fmt(intLufs, 1) : "—";
+  const showPeak = Number.isFinite(truePeak) && truePeak > -119 ? fmt(truePeak, 1, " dB") : "—";
+  const showMomentary =
+    Number.isFinite(meters.master.momentaryLufs) && meters.master.momentaryLufs > -69.9
+      ? fmt(meters.master.momentaryLufs, 1)
+      : "—";
 
   return (
     <div className="cl-mixer">
@@ -528,17 +534,17 @@ export const Mixer: React.FC<MixerProps> = ({
               <Meter wide peakDb={meters.master.peakDb} rmsDb={meters.master.rmsDb} />
               <div className="cl-mix-loudness">
                 <div className="cl-mix-loudness-big">
-                  {fmt(intLufs, 1)}
-                  <span>LUFS-I</span>
+                  {showLufs}
+                  <span>LUFS-I {isLiveReadout ? "(live)" : ""}</span>
                 </div>
                 <div className={`cl-mix-loudness-row ${isLiveReadout ? "live" : ""}`}>
                   <span>TP</span>
-                  <b>{fmt(truePeak, 1, " dB")}</b>
+                  <b>{showPeak}</b>
                   <span>{isLiveReadout ? "live peak" : "last bounce"}</span>
                 </div>
                 <div className="cl-mix-loudness-row">
                   <span>M</span>
-                  <b>{fmt(meters.master.momentaryLufs, 1)}</b>
+                  <b>{showMomentary}</b>
                   <span>momentary</span>
                 </div>
                 {lastReport && (

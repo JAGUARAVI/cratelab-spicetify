@@ -511,10 +511,16 @@ export const AppShell: React.FC = () => {
   const samplerRoutingKey = liveSampler
     ? `${liveSampler.id}:${liveSampler.fxBusId || ""}:${liveSampler.sendToFx ? 1 : 0}:${liveSampler.stereoWidth ?? 1}`
     : "";
+  const busIdKey = fxBuses.map((b) => b.id).join(",");
   const manualBusRef = useRef<LiveTrackBus | null>(null);
 
+  // Keep the live multi-bus graph in sync with the bus rack. Offline bounce
+  // already routed per fxBusId; this makes live playback match it.
   useEffect(() => {
     audioEngine.syncFxBuses(fxBuses, projectBpm);
+  }, [fxBuses, projectBpm]);
+
+  useEffect(() => {
     const sampler = dawRef.current.tracks.find((t) => t.type === "sampler");
     if (manualBusRef.current) {
       disposeLiveTrackBus(manualBusRef.current);
@@ -556,9 +562,10 @@ export const AppShell: React.FC = () => {
       audioEngine.setDefaultDest(audioEngine.getMasterOutput());
     };
     // Routing/width changes rebuild; fader/strip edits are applied below without
-    // tearing down the chain (avoids clicks while performing).
+    // tearing down the chain. FX graph param edits reuse the same bus input, so
+    // only the bus count participates here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fxBuses, projectBpm, samplerRoutingKey]);
+  }, [busIdKey, projectBpm, samplerRoutingKey]);
 
   // Keep the performance bus level/pan and channel strip in sync with the mix.
   useEffect(() => {
