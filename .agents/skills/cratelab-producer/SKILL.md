@@ -128,7 +128,7 @@ Never guess tempo or key after speeding up or slowing down a sample:
   - `sends: { reverb, delay }` feed dedicated returns (`set_send_return({ returnId: "verb" | "delay", ... })`).
   - **Sidechain pump**: `set_channel_strip({ trackId: bassId, comp: { enabled: true, sidechainTrackId: kickTrackId, sidechainDepth: 0.6, sidechainRelease: 0.18, mix: 1 } })`. Keys come from the source track's kick lane (or 808 / sampler clips / synth notes). The duck curve is identical live and in every bounce.
 - **Master strip** — `set_master_strip({ limiterEnabled, ceilingDb, limiterRelease, mono, dim, dimDb, inputTrimDb, targetLufs })`.
-  - **Mono check** and **dim** are monitoring-only changes to the live master; both are also written into master bounces exactly as heard.
+  - **Mono check** and **dim** are monitor controls that are printed into master bounces exactly as heard (so `get_mix_report(render:true)` always matches the delivered file). Turn them off before a stereo master delivery.
 - **A/B snapshots** — `create_mix_snapshot({ slot: "A" | "B" })` and `recall_mix_snapshot({ name: "A" })`. Snapshots store faders, pans, widths, mute/solo, all channel strips, master and returns.
 - **Measure before delivery** — `get_mix_report({ render: true })` returns per-track strip settings plus master `integratedLufs`, `truePeakDb`, `samplePeakDb`, `rmsDb`, `crestDb`, `clippedSamples`. LUFS-I is ITU-R BS.1770-4 with absolute/relative gating; true peak is a 4x oversampled estimate.
 - **Delivery**:
