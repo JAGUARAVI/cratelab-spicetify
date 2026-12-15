@@ -1,6 +1,6 @@
 ---
 name: cratelab-producer
-description: Battle-tested workflow, MCP usage guide, musical math, and common-pitfall checklist for AI agents producing beats and controlling CrateLab (Spicetify DAW, Sampler, AI Vocal Isolation, NovaSynth & Fusion Node FX) via its MCP v2.0 server.
+description: Battle-tested workflow, MCP usage guide, musical math, and common-pitfall checklist for AI agents producing beats and controlling CrateLab (Spicetify DAW, Sampler, AI Vocal Isolation, NovaSynth, Fusion Node FX, mix console, mastering and stem delivery) via its MCP v2.0 server.
 ---
 
 # CrateLab Producer Skill — AI Agent Guide & Pitfall Reference
