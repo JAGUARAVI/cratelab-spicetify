@@ -35,6 +35,7 @@ test("benchmark runs all pure metrics within budget and reports renderer-only ga
   for (const label of [
     "scheduling.math",
     "scheduling.grid",
+    "bounce.voice-plan",
     "midi.encode+parse",
     "wav.encode-60s-stereo",
     "project.validate",
@@ -51,7 +52,7 @@ test("benchmark runs all pure metrics within budget and reports renderer-only ga
   assert.ok(report.memory.heapUsedMb > 0);
   assert.equal(report.memory.audioNodeCount, null);
   const unavailable = report.unavailable.map((u) => u.metric);
-  for (const metric of ["ui.idle-cpu", "ui.playback-cpu", "offline.bounce-time", "audio.node-count"]) {
+  for (const metric of ["ui.idle-cpu", "ui.playback-cpu", "offline.bounce-dsp-time", "audio.node-count"]) {
     assert.ok(unavailable.includes(metric));
   }
   assert.ok(report.budgets.every((b) => typeof b.ok === "boolean"));

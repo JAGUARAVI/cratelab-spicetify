@@ -56,9 +56,11 @@ runtime dependency is installed.
 | File | Covers |
 |---|---|
 | `tests/unit/timing.test.ts` | bar/beat clamps, BPM↔seconds, quantize grids, loop bounds, loop wrap mapping, swing (odd 16ths), MOD wave/custom curve evaluation, transport re-export parity |
-| `tests/unit/master-and-wav.test.ts` | 16-bit WAV RIFF header, interleaving, DC/clipping fixtures, master DC-blocker + limiter spec, live/offline master-chain drift guard |
+| `tests/unit/master-and-wav.test.ts` | 16-bit WAV RIFF header, interleaving, DC/clipping fixtures, master DC-blocker + limiter spec, live/offline master-chain drift guard, fresh-context runtime census |
+| `tests/unit/bounce-smoke.test.ts` | executes the real offline bounce against a minimal Web Audio mock: master chain, sampler voice scheduling, valid WAV output, silent empty arrangement |
 | `tests/unit/smf.test.ts` | SMF encode/decode round-trip, tempo/time signature, running status, note-on-vel-0, malformed/truncated/SMPTE files, base64, arrangement→SMF, SMF→synth/drums |
 | `tests/unit/catalog-validation.test.ts` | catalogue uniqueness/licences, search ranking/filters/limits, kit lanes, bundled-file declarations, templates, capability flags, structured errors, project validation errors/warnings |
+| `tests/unit/slicer.test.ts` | keyboard layouts, equal/BPM slicing bounds, stable ordinals, drum presets |
 | `tests/unit/persistence.test.ts` | autosave mirror round-trip + audio stripping, corrupt/legacy sessions, per-track projects, user FX chains, IndexedDB-unavailable failure modes, JSON losslessness |
 | `tests/integration/mcp-parity.test.mjs` | spawns the stdio server; initialize/tools/resources/prompts; schema well-formedness; exact tool↔AppShell handler parity; argument validation; unknown tools; `FEATURE_UNAVAILABLE` passthrough; `target` routing; missing UI; timeout; malformed stdin |
 | `tests/integration/build-smoke.test.mjs` | runs the real build; verifies app/extension/popout/hub/MCP artefacts, manifest, server syntax, tool count in the dist copy, zero runtime dependencies |
@@ -103,6 +105,7 @@ as **unavailable** rather than approximated.
 |---|---|---|
 | scheduling math (200k ops) | < 1500 ms | ~23 ms full / ~4.6 ms quick |
 | scheduling grid (4000 iterations) | < 1500 ms | ~54 ms full / ~11 ms quick |
+| bounce voice plan (20 bars, 8 tracks) | < 1000 ms | ~10 ms full (448 voices) |
 | SMF encode+parse (2000 notes) | < 500 ms | ~2.6 ms |
 | WAV encode 60 s stereo | < 2000 ms | ~66 ms (165 MB/s) |
 | project validation | < 50 ms/run | ~0.014 ms |
@@ -122,7 +125,7 @@ popout with DevTools:
    Budget: < 5% average on the reference machine, no long tasks.
 2. **Playback CPU** — 8-track arrangement, 16 bars, Fusion bus + NovaSynth:
    no dropped frames in the Performance monitor and no audio glitches.
-3. **Bounce time** — 20-bar song via `bounce_beat_wav`: < 1.5× song duration.
+3. **Bounce time** — 20-bar song via `bounce_beat_wav`: < 1.5× song duration (the benchmark's `bounce.voice-plan` covers scheduling overhead only).
 4. **Audio node count** — Chrome DevTools → WebAudio panel; ensure voices and
    per-track buses are disposed after stop/seek (node count returns to baseline).
 5. **Memory** — Chrome memory heap snapshot before/after 10 play/stop cycles;
@@ -136,7 +139,7 @@ Run before merging any workstream or releasing:
 
 - [ ] `npx tsc --noEmit` clean.
 - [ ] `npm run build` clean; app, extension, popout, Hub and MCP server present.
-- [ ] `npm test` green (currently 72 tests).
+- [ ] `npm test` green (currently 74 tests).
 - [ ] `npm run audit:licenses` PASS; no undeclared audio.
 - [ ] `npm run bench -- --assert` PASS.
 - [ ] `tools/list` count matches AppShell cases and `cratelab://tool-catalog`.

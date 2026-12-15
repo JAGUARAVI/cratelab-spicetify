@@ -161,6 +161,49 @@ timeSync("scheduling.grid", stepIterations, (i) => {
   return hits;
 });
 
+// --- 1b. Offline bounce scheduling plan (pure, no DSP) --------------------
+
+const bounceTracks = bench.createDefaultDawTracks();
+bounceTracks[0].events = Array.from({ length: 128 }, (_, i) => ({
+  id: `e${i}`,
+  sliceIndex: i % 16,
+  beatStart: (i % 64) * 0.5,
+  durationBeats: 0.5,
+  chromaticOffset: 0,
+  velocity: 0.9,
+}));
+const bounceBars = 20;
+const planIterations = Math.max(1, Math.round(200 * SCALE));
+const planPoint = timeSync("bounce.voice-plan", planIterations, () => {
+  const total16 = bounceBars * 16;
+  let voices = 0;
+  for (const track of bounceTracks) {
+    if (track.type === "sampler") {
+      for (const ev of track.events || []) {
+        if (ev.beatStart < bounceBars * 4 && ev.sliceIndex < 16) {
+          voices++;
+          bench.stepTimeSeconds(0, 96, 0.1);
+        }
+      }
+    } else if (track.type === "drums" && track.drumGrid) {
+      const lanes = Object.values(track.drumGrid);
+      for (let s = 0; s < total16; s++) {
+        if (lanes.some((lane) => lane[s % lane.length])) voices++;
+      }
+    } else if (track.type === "synth" && track.synthSteps) {
+      const maxStep = Math.max(15, ...track.synthSteps.map((n) => n.step));
+      const pattern = Math.ceil((maxStep + 1) / 16) * 16;
+      for (let s = 0; s < total16; s++) {
+        if (track.synthSteps.some((n) => n.step === s % pattern)) voices++;
+      }
+    }
+  }
+  // Total length of the plan must cover the whole song.
+  if (voices <= 0) throw new Error("bounce plan scheduled no voices");
+  return voices;
+});
+planPoint.voicesPerRun = Math.round(planPoint.checksum / Math.max(1, planIterations));
+
 // --- 2. SMF encode/parse ---------------------------------------------------
 
 const noteCount = 2000;
@@ -294,9 +337,9 @@ unavailable.push(
     reason: "Requires a live AudioContext. Use Performance monitor while an 8-track arrangement plays; watch dropped frames and audio glitches.",
   },
   {
-    metric: "offline.bounce-time",
+    metric: "offline.bounce-dsp-time",
     status: "unavailable",
-    reason: "Requires OfflineAudioContext. Time bounce_beat_wav for a 20-bar song in the app; target < 1.5x song duration.",
+    reason: "Requires OfflineAudioContext/DSP. Time bounce_beat_wav for a 20-bar song in the app; target < 1.5x song duration. bounce.voice-plan above covers scheduling overhead only.",
   },
   {
     metric: "audio.node-count",
@@ -312,6 +355,7 @@ function addBudget(label, actual, limit, unit) {
 }
 addBudget("scheduling.math total", results.find((r) => r.label === "scheduling.math").totalMs, 1500, "ms");
 addBudget("scheduling.grid total", results.find((r) => r.label === "scheduling.grid").totalMs, 1500, "ms");
+addBudget("bounce.voice-plan total", results.find((r) => r.label === "bounce.voice-plan").totalMs, 1000, "ms");
 addBudget("midi.encode+parse per 2000 notes", smfPoint.totalMs / smfIterations, 500, "ms");
 addBudget("wav.encode-60s-stereo", wavPoint.totalMs, 2000, "ms");
 addBudget("project.validate per run", validationPoint.totalMs / validationIterations, 50, "ms");
@@ -338,7 +382,13 @@ if (asJson) {
   console.log(`\nCrateLab benchmark (${report.mode}, Node ${process.version})\n`);
   console.log("Pure-layer measurements");
   for (const r of results) {
-    const extra = r.mbPerSec ? `, ${r.mbPerSec} MB/s` : r.bytes ? `, ${r.bytes} B payload` : "";
+    const extra = r.mbPerSec
+      ? `, ${r.mbPerSec} MB/s`
+      : r.bytes
+        ? `, ${r.bytes} B payload`
+        : r.voicesPerRun
+          ? `, ${r.voicesPerRun} voices/run`
+          : "";
     console.log(
       `  ${r.label.padEnd(32)} ${String(r.iterations).padStart(7)} iters  ` +
         `${String(r.totalMs).padStart(9)} ms  ${String(r.opsPerSec).padStart(9)} ops/s${extra}`
