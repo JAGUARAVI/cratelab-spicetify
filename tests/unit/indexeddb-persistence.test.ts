@@ -186,6 +186,16 @@ test("IndexedDB session save/load/list/delete round-trip preserves audio, marker
   assert.equal(await loadSessionRecord(AUTOSAVE_SESSION_ID), null);
 });
 
+test("session listing reports the project tempo, not the Spotify source BPM", async () => {
+  (globalThis as any).indexedDB = new MockIndexedDB();
+  const s = session("tempo", 100);
+  s.track.bpm = 74; // sampled source
+  s.projectBpm = 128; // DAW tempo
+  assert.equal(await saveSessionRecord(s), true);
+  const list = await listSavedSessions();
+  assert.equal(list[0].bpm, 128);
+});
+
 test("a stale autosave cannot overwrite a newer record of the same session", async () => {
   (globalThis as any).indexedDB = new MockIndexedDB();
   assert.equal(await saveSessionRecord(session("high", 500, "Newer")), true);

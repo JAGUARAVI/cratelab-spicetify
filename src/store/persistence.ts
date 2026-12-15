@@ -148,7 +148,8 @@ export async function listSavedSessions(): Promise<SavedSessionMeta[]> {
         name: s.name,
         savedAt: s.savedAt,
         trackName: s.track?.name || "Untitled",
-        bpm: s.track?.bpm || 94,
+        // Session metadata is the project tempo, not the sampled track's source BPM.
+        bpm: s.projectBpm ?? s.track?.bpm ?? 94,
         bars: s.bars || 4,
         hasAudio: Boolean(s.audioWav && s.audioWav.byteLength > 44),
       }));
