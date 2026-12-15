@@ -299,6 +299,9 @@ export class DawTransport {
       bus = createLiveTrackBus(ctx, target, track.id, volume, pan, width, strip, busKey);
       this.liveBuses.set(key, bus);
     }
+    // Strip edits (EQ/comp/sends) apply to the next scheduled hit without a
+    // rebuild; the chain itself smooths parameter changes.
+    bus.chain.update(strip, volume);
     // Schedule the level/pan at the hit time so lookahead-scheduled steps are
     // modulated where they actually sound (offline bounce automates the same way).
     const at = Math.max(ctx.currentTime, when ?? ctx.currentTime);
