@@ -238,6 +238,16 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
 }) => {
   const totalBeats = bars * 4;
   const [timelineZoom, setTimelineZoom] = useState(1);
+  // Finer multiplicative steps + a much deeper range for sample-level editing.
+  const ZOOM_MIN = 1;
+  const ZOOM_MAX = 64;
+  const ZOOM_BUTTON_STEP = 1.15;
+  const ZOOM_WHEEL_STEP = 1.08;
+  const setZoomStep = (direction: 1 | -1, step = ZOOM_BUTTON_STEP) => {
+    setTimelineZoom((z) =>
+      Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z * Math.pow(step, direction)))
+    );
+  };
   const [timelineView, setTimelineView] = useState(0); // 0..1 fraction of the full timeline
   const maxTimelineView = Math.max(0, 1 - 1 / timelineZoom);
   const viewStart = Math.min(timelineView, maxTimelineView);
@@ -284,8 +294,8 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
         e.stopPropagation();
-        const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
-        setTimelineZoom((z) => Math.max(1, Math.min(16, z * factor)));
+        const factor = e.deltaY < 0 ? ZOOM_WHEEL_STEP : 1 / ZOOM_WHEEL_STEP;
+        setTimelineZoom((z) => Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z * factor)));
       } else if (e.shiftKey) {
         e.preventDefault();
         e.stopPropagation();
@@ -691,16 +701,25 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
           <div className="cl-timeline-zoom">
             <button
               className="cl-icon-mini"
-              title="Zoom timeline out"
-              onClick={() => setTimelineZoom((z) => Math.max(1, z / 1.5))}
+              title="Zoom timeline out (fine step)"
+              onClick={() => setZoomStep(-1)}
             >
               −
             </button>
-            <span className="cl-zoom-label">{timelineZoom.toFixed(2)}×</span>
+            <span
+              className="cl-zoom-label"
+              title="Double-click to reset zoom and pan"
+              onDoubleClick={() => {
+                setTimelineZoom(1);
+                setTimelineView(0);
+              }}
+            >
+              {timelineZoom.toFixed(2)}×
+            </span>
             <button
               className="cl-icon-mini"
-              title="Zoom timeline in"
-              onClick={() => setTimelineZoom((z) => Math.min(16, z * 1.5))}
+              title="Zoom timeline in (fine step)"
+              onClick={() => setZoomStep(1)}
             >
               +
             </button>
