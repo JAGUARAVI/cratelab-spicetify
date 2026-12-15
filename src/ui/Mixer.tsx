@@ -641,7 +641,7 @@ export const Mixer: React.FC<MixerProps> = ({
                   <input type="number" min={0} max={30} step={0.1} value={fadeOutSec} onChange={(e) => setFadeOutSec(Math.max(0, Number(e.target.value)))} />
                 </label>
                 <label>
-                  <span>Range start</span>
+                  <span>Range start (beats)</span>
                   <input
                     type="number"
                     min={0}
@@ -655,7 +655,7 @@ export const Mixer: React.FC<MixerProps> = ({
                   />
                 </label>
                 <label>
-                  <span>Range end</span>
+                  <span>Range end (beats)</span>
                   <input
                     type="number"
                     min={0.25}

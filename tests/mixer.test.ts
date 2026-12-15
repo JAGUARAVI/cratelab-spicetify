@@ -17,6 +17,7 @@ import {
   normalizeMasterStrip,
   normalizeMixReturn,
   mergeMixSnapshots,
+  renderArrangementAudio,
   sanitizeBuffer,
 } from "../src/audio/MixerEngine";
 import { extractSidechainHits, getActiveTracks, evalModController } from "../src/audio/mixUtils";
@@ -343,6 +344,19 @@ test("mod controller pump curve ducks at the start of a beat", () => {
   };
   assert.ok(evalModController(ctrl, 0) < 0.05);
   assert.ok(evalModController(ctrl, 0.95) > 0.9);
+});
+
+test("pathological render lengths are rejected before allocating an AudioContext", async () => {
+  await assert.rejects(
+    () =>
+      renderArrangementAudio(
+        null,
+        { nodes: [], connections: [] },
+        { bpm: 94, bars: 9999, slices: [], tracks: [], fxBuses: [] } as any,
+        {}
+      ),
+    /too long/i
+  );
 });
 
 test("WAV encoder writes valid 16-bit and 24-bit PCM headers", async () => {

@@ -65,7 +65,7 @@
 - **Master strip**: input trim, brickwall limiter with ceiling/release, **mono check**, **dim**, LUFS-I / true-peak readout, per-channel + master meters.
 - **A/B mix snapshots** capture faders, pans, widths, mute/solo, all strips, master and returns.
 - **Routing** beyond FX buses: dry/master or any FX return bus per track, plus two send returns with level/mute/size/damping/feedback.
-- **Delivery**: master bounce, selected-beat-range bounce (with pre-roll so tails survive the cut), per-track stems, per-bus stems, 16/24-bit WAV, peak or LUFS normalization, fades, and a ZIP package when the Hub is offline (Hub-online renders land in the CrateLab renders folder).
+- **Delivery**: master bounce, selected-beat-range bounce (with pre-roll so tails survive the cut), per-track stems, per-bus stems, 16/24-bit WAV, peak or LUFS normalization, fades, and a ZIP package when the Hub is offline (Hub-online renders land in the CrateLab renders folder). Tracks that share a nonlinear FX bus should be delivered as **bus stems** when an exact reconstruction of the master is required.
 - **Live/offline parity**: live playback and every bounce build the same EQ3 → compressor/parallel → width/pan → FX bus → send-return → master chain; sidechain duck curves and ModControllers are shared code.
 - **MP3 is intentionally not offered** — no zero-dependency encoder is bundled; delivery is WAV.
 

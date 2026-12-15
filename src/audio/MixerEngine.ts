@@ -438,14 +438,28 @@ export function createSendReturnChain(
     input.connect(convolver).connect(trim).connect(output);
     nodes.push(convolver, trim);
     let sig = "";
+    let pendingIr: ReturnType<typeof setTimeout> | null = null;
+    const buildIr = (r: MixReturn) => {
+      try {
+        convolver.buffer = generateReverbIR(ctx, "hall", clamp(r.decay, 0.3, 8), clamp(r.tone, 0, 1));
+      } catch {}
+    };
     const apply = (r: MixReturn) => {
       const nextSig = `${r.decay.toFixed(1)}:${r.tone.toFixed(2)}`;
       if (nextSig !== sig) {
         sig = nextSig;
-        const damping = clamp(r.tone, 0, 1);
-        try {
-          convolver.buffer = generateReverbIR(ctx, "hall", clamp(r.decay, 0.3, 8), damping);
-        } catch {}
+        // Live sliders can fire dozens of times per second; regenerate the
+        // impulse response on a short debounce so dragging stays smooth.
+        if (ctx instanceof AudioContext) {
+          if (pendingIr !== null) clearTimeout(pendingIr);
+          const snapshot = { ...r };
+          pendingIr = setTimeout(() => {
+            pendingIr = null;
+            buildIr(snapshot);
+          }, 120);
+        } else {
+          buildIr(r);
+        }
       }
       setParam(ctx, output.gain, r.muted ? 0 : clamp(r.level, 0, 1.4));
     };
@@ -455,6 +469,7 @@ export function createSendReturnChain(
       output,
       update: apply,
       dispose() {
+        if (pendingIr !== null) clearTimeout(pendingIr);
         for (const n of nodes) {
           try {
             n.disconnect();
@@ -975,17 +990,33 @@ export async function renderArrangementAudio(
   opts: RenderArrangementOptions = {}
 ): Promise<RenderedMix> {
   const sr = sourceBuffer?.sampleRate || 48000;
-  const bpm = Math.max(40, Math.min(240, state.bpm || 94));
+  const bpm = Number.isFinite(state.bpm) ? Math.max(40, Math.min(240, state.bpm)) : 94;
   const secPerBeat = 60 / bpm;
-  const totalBeats = Math.max(4, state.bars * 4);
-  const startBeat = clamp(opts.startBeat ?? 0, 0, totalBeats - 0.25);
-  const endBeat = clamp(opts.endBeat ?? totalBeats, startBeat + 0.25, totalBeats);
-  const preRollBeats = Math.max(0, opts.preRollBeats ?? 0);
+  const bars = Number.isFinite(state.bars) ? Math.max(1, state.bars) : 4;
+  const totalBeats = Math.max(4, bars * 4);
+  const requestedStart = Number.isFinite(opts.startBeat) ? (opts.startBeat as number) : 0;
+  const requestedEnd = Number.isFinite(opts.endBeat) ? (opts.endBeat as number) : totalBeats;
+  const startBeat = clamp(requestedStart, 0, totalBeats - 0.25);
+  const endBeat = clamp(requestedEnd, startBeat + 0.25, totalBeats);
+  const preRollBeats = Number.isFinite(opts.preRollBeats)
+    ? Math.max(0, opts.preRollBeats as number)
+    : 0;
   const renderStartBeat = Math.max(0, startBeat - preRollBeats);
   const rangeBeats = endBeat - renderStartBeat;
   const durationSec = rangeBeats * secPerBeat;
   const mix = ensureMixState(opts.mix ?? state.mix, state.tracks);
   const tailSec = Math.max(0, opts.tailSeconds ?? estimateTailSeconds(state, mix));
+  const totalSeconds = durationSec + tailSec;
+  if (!Number.isFinite(totalSeconds) || totalSeconds <= 0) {
+    throw new Error("Cannot render an empty arrangement range.");
+  }
+  // Guard against pathological bar counts (e.g. an agent setting 9999 bars):
+  // an OfflineAudioContext that long would exhaust browser memory.
+  if (totalSeconds > 900) {
+    throw new Error(
+      `Render is too long (${(totalSeconds / 60).toFixed(1)} min). Bounce a shorter beat range or reduce bars.`
+    );
+  }
   const swing = Math.max(0, Math.min(0.65, state.swing || 0));
   const applyMaster = opts.applyMaster !== false;
   const includeReturns = opts.includeReturns !== false;
