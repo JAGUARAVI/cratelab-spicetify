@@ -219,6 +219,7 @@ export const AppShell: React.FC = () => {
   const dawTransportRef = useRef<DawTransport | null>(null);
   const lastDawUiRef = useRef(0);
   const defaultFxBusIdRef = useRef("fx-1");
+  const lastFxMirrorRef = useRef<{ busId: string; graph: FxGraphState } | null>(null);
   const activeSlicesTimerRef = useRef<number | null>(null);
   const pendingActiveSlicesRef = useRef<Set<string>>(new Set());
   const audioWavCacheRef = useRef<{ buffer: AudioBuffer | null; wav: ArrayBuffer | null }>({
@@ -453,9 +454,19 @@ export const AppShell: React.FC = () => {
   // target the current default bus instead of a stale id.
   if (fxBuses[0]) defaultFxBusIdRef.current = fxBuses[0].id;
 
-  // Sync edits in Fusion Node Editor back into the active FX Return Bus
+  // Sync edits in Fusion Node Editor back into the active FX Return Bus.
+  // Never mirror across a bus switch: switching buses updates `activeFxBusId`
+  // and `fxGraph` in one batch, and writing the previous graph into the newly
+  // selected bus is what stranded chains on the wrong bus.
   useEffect(() => {
-    setFxBuses((prev) => prev.map((b) => (b.id === activeFxBusId ? { ...b, graph: fxGraph } : b)));
+    const prev = lastFxMirrorRef.current;
+    lastFxMirrorRef.current = { busId: activeFxBusId, graph: fxGraph };
+    if (!prev || prev.busId !== activeFxBusId) return;
+    setFxBuses((prevBuses) =>
+      prevBuses.map((b) =>
+        b.id === activeFxBusId && b.graph !== fxGraph ? { ...b, graph: fxGraph } : b
+      )
+    );
   }, [fxGraph, activeFxBusId]);
 
   // Keep the live multi-bus graph in sync with the bus rack. Offline bounce
