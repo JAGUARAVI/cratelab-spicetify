@@ -35,7 +35,7 @@ The goal of this roadmap is a DAW that can finish a real song inside Spotify: **
 | MIDI | Web MIDI input | No MIDI file import/export, no MIDI clock, no MPE, no CC mapping UI |
 | UX | Dark Lucid UI, tabs, popout, sessions, undo/redo, autosave | No command palette, shortcut cheat-sheet, onboarding, tooltips, resizable panels, theme options, accessibility pass, empty-state guidance |
 | Content licensing | None | No asset manifest/license/source; risk when redistributing packs |
-| Agent/MCP | 42 tools, resources, prompts, skill | No library/MIDI/automation/mixer tools, no batch project tools, no test harness |
+| Agent/MCP | 51 tools (incl. mixer/mastering/stems), resources, prompts, skill, mixer DSP/render test harness | No library/MIDI/automation/batch project tools; broader project-wide test suite still pending |
 | Quality | Typecheck/build | No unit/integration tests, no DSP regression fixtures, no performance budget |
 | Performance | Cached waveform, throttled meters, bus caching, node cleanup | Large AppShell re-render surface, no virtualization for long lists, no lazy tabs |
 
