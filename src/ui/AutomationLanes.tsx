@@ -309,12 +309,16 @@ export const AutomationLanes: React.FC<AutomationLanesProps> = ({
                   <span className="cl-auto-readout">
                     now {formatParamValue(lane.param, evalAutomationLane(lane, currentBeat) ?? baseValue)}
                   </span>
-                  <button className="cl-btn cl-btn-xs" onClick={() => fadePreset(lane, "in")} title="Two-point fade in">
-                    Fade In
-                  </button>
-                  <button className="cl-btn cl-btn-xs" onClick={() => fadePreset(lane, "out")} title="Two-point fade out">
-                    Fade Out
-                  </button>
+                  {lane.param !== "pan" && (
+                    <>
+                      <button className="cl-btn cl-btn-xs" onClick={() => fadePreset(lane, "in")} title="Two-point fade in">
+                        Fade In
+                      </button>
+                      <button className="cl-btn cl-btn-xs" onClick={() => fadePreset(lane, "out")} title="Two-point fade out">
+                        Fade Out
+                      </button>
+                    </>
+                  )}
                   <button
                     className="cl-btn cl-btn-xs"
                     onClick={() => {

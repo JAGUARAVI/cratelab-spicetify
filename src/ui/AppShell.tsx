@@ -1323,6 +1323,20 @@ export const AppShell: React.FC = () => {
       }
       if (plan.timeSignature) setTimeSignature(plan.timeSignature);
       setDawBars(targetBars);
+      const newTotalBeats = meterTotalBeats(targetBars, sig);
+      const hiddenClips = d.tracks.reduce(
+        (acc, t) =>
+          acc +
+          (t.type === "sampler"
+            ? (t.events || []).filter((ev) => ev.beatStart >= newTotalBeats - 1e-6).length
+            : 0),
+        0
+      );
+      if (hiddenClips > 0) {
+        warnings.push(
+          `${hiddenClips} existing clip(s) lie past the imported length and will not play until you extend the bar count`
+        );
+      }
 
       // Drums
       for (const drumPlan of plan.drumTracks) {
@@ -1351,6 +1365,7 @@ export const AppShell: React.FC = () => {
           target.drumGrid = drumPlan.grid;
           target.mutedBars = [];
           target.mutedDrums = [];
+          if (/^Drums \d+$/.test(target.name) && drumPlan.name) target.name = drumPlan.name;
         }
       }
 
@@ -1432,6 +1447,18 @@ export const AppShell: React.FC = () => {
   const handleImportMidiFile = useCallback(
     async (file: File) => {
       try {
+        const hasSynthNotes = dawRef.current.tracks.some(
+          (t) => t.type === "synth" && (t.synthSteps?.length || 0) > 0
+        );
+        if (hasSynthNotes) {
+          const proceed = window.confirm(
+            "Replace the current synth tracks with the MIDI file?\n\nOK = replace · Cancel = keep the project (agents can use import_midi mode:'merge' to append)."
+          );
+          if (!proceed) {
+            flashStatus("MIDI import cancelled");
+            return;
+          }
+        }
         const bytes = new Uint8Array(await file.arrayBuffer());
         importMidiBytes({ bytes, mode: "replace" });
       } catch (err: any) {
