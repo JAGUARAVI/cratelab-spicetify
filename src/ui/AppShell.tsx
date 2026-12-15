@@ -89,6 +89,7 @@ import {
   FxNodeData,
   KeyboardLayout,
   LoopRegion,
+  Marker,
   ModController,
   ModControllerParam,
   ModControllerWave,
@@ -99,9 +100,22 @@ import {
   Slice,
   SynthPatch,
   SynthVoiceType,
+  TimeSignature,
   TrackMetadata,
+  AutomationLane,
 } from "../types";
 import { DawSequencer } from "./DawSequencer";
+import { beatsPerBar, normalizeTimeSignature, stepInBar, totalBeats as meterTotalBeats } from "../arrangement/meter";
+import {
+  defaultParamValue,
+  isAutomationParam,
+  makeAutomationPoint,
+  setAutomationLane,
+} from "../automation/automation";
+import { parseSmf, writeSmf } from "../midi/smf";
+import { buildArrangementSmf, planMidiImport } from "../midi/arrangementMidi";
+import { base64ToBytes, bytesToBase64, saveMidiViaBridge } from "../midi/midiBridge";
+import { ARRANGEMENT_TEMPLATES, findTemplate } from "../arrangement/templates";
 import {
   IconGrid,
   IconLibrary,
@@ -222,6 +236,12 @@ export const AppShell: React.FC = () => {
   );
   const lastClipUndoRef = useRef(0);
 
+  // Arrangement structure & drawn automation (workstream C)
+  const [automation, setAutomation] = useState<AutomationLane[]>([]);
+  const [markers, setMarkers] = useState<Marker[]>([]);
+  const [timeSignature, setTimeSignature] = useState<TimeSignature>({ numerator: 4, denominator: 4 });
+  const [countInBars, setCountInBars] = useState<number>(0);
+
   // 60-step DAW Undo / Redo History Stack
   type HistorySnapshot = {
     dawTracks: DawTrack[];
@@ -236,6 +256,10 @@ export const AppShell: React.FC = () => {
     controllers: ModController[];
     drumKit: string;
     selectedTrackId: string;
+    automation: AutomationLane[];
+    markers: Marker[];
+    timeSignature: TimeSignature;
+    countInBars: number;
   };
   const [undoStack, setUndoStack] = useState<HistorySnapshot[]>([]);
   const [redoStack, setRedoStack] = useState<HistorySnapshot[]>([]);
@@ -244,6 +268,7 @@ export const AppShell: React.FC = () => {
   const audioRestorePendingRef = useRef(true);
   const mirrorQuotaWarnedRef = useRef(false);
   const tapTimesRef = useRef<number[]>([]);
+  const lastAutoUndoRef = useRef(0);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const heldKeysRef = useRef<Map<string, { voiceKey: string; triggerMode: Slice["triggerMode"] }>>(
@@ -526,6 +551,10 @@ export const AppShell: React.FC = () => {
     controllers,
     activeFxBusId,
     drumKit,
+    timeSignature,
+    automation,
+    markers,
+    countInBars,
   });
   dawRef.current = {
     bpm: projectBpm,
@@ -543,6 +572,10 @@ export const AppShell: React.FC = () => {
     controllers,
     activeFxBusId,
     drumKit,
+    timeSignature,
+    automation,
+    markers,
+    countInBars,
   };
 
   // First return bus = the bus tracks route to when no explicit bus is set.
@@ -610,6 +643,10 @@ export const AppShell: React.FC = () => {
       controllers: JSON.parse(JSON.stringify(d.controllers)) as ModController[],
       drumKit: d.drumKit,
       selectedTrackId: d.selectedTrackId,
+      automation: JSON.parse(JSON.stringify(d.automation)) as AutomationLane[],
+      markers: JSON.parse(JSON.stringify(d.markers)) as Marker[],
+      timeSignature: { ...d.timeSignature },
+      countInBars: d.countInBars,
     };
   }, []);
 
@@ -623,6 +660,10 @@ export const AppShell: React.FC = () => {
     setFxBuses(snap.fxBuses);
     setActiveFxBusId(snap.activeFxBusId);
     setControllers(snap.controllers);
+    setAutomation(snap.automation || []);
+    setMarkers(snap.markers || []);
+    setTimeSignature(snap.timeSignature || { numerator: 4, denominator: 4 });
+    setCountInBars(snap.countInBars ?? 0);
     setPlaybackSpeed(snap.playbackSpeed);
     audioEngine.setPlaybackSpeed(snap.playbackSpeed);
     if (snap.drumKit && snap.drumKit !== dawRef.current.drumKit) {
@@ -643,10 +684,23 @@ export const AppShell: React.FC = () => {
   }, [restoreDrumKit]);
 
   const pushUndoSnapshot = useCallback(() => {
+    lastAutoUndoRef.current = Date.now();
     const snap = captureHistorySnapshot();
     setUndoStack((prev) => [...prev.slice(-59), snap]);
     setRedoStack([]);
   }, [captureHistorySnapshot]);
+
+  /**
+   * Coalesced undo for continuous gestures (clip/piano-roll drags, velocity
+   * painting, automation points). Components already push one snapshot when a
+   * gesture starts; this bounds the stack for the auto-pushes that continuous
+   * onUpdateTrack calls trigger, instead of recording every mousemove.
+   */
+  const pushAutoUndo = useCallback(() => {
+    const now = Date.now();
+    if (now - lastAutoUndoRef.current < 700) return;
+    pushUndoSnapshot();
+  }, [pushUndoSnapshot]);
 
   const handleUndo = useCallback(() => {
     if (undoStack.length === 0) return;
@@ -691,9 +745,10 @@ export const AppShell: React.FC = () => {
 
   const recordSliceHit = useCallback((sliceIndex: number, chromaticOffset = 0, velocity = 1) => {
     const d = dawRef.current;
-    if (!d.isRecordingPattern || !dawTransportRef.current?.isRunning()) return;
-    const rawBeat = dawTransportRef.current.getCurrentBeat();
-    const snapped = quantizeBeat(rawBeat, d.quantize, d.bars * 4);
+    const transport = dawTransportRef.current;
+    if (!d.isRecordingPattern || !transport?.isRunning() || transport.isCountingIn()) return;
+    const rawBeat = transport.getCurrentBeat();
+    const snapped = quantizeBeat(rawBeat, d.quantize, meterTotalBeats(d.bars, d.timeSignature));
     const ev: SequencerEvent = {
       id: `ev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
       sliceIndex,
@@ -722,7 +777,7 @@ export const AppShell: React.FC = () => {
       // left the playhead visually ahead of the actual paused position.
       lastDawUiRef.current = 0;
       setDawBeat(t.getCurrentBeat());
-      setDawStep16(Math.floor((t.getCurrentBeat() % 4) * 4) % 16);
+      setDawStep16(stepInBar(t.getCurrentBeat(), dawRef.current.timeSignature));
       setIsDawPlaying(false);
       setIsRecordingPattern(false);
       audioEngine.stopAllVoices();
@@ -730,7 +785,13 @@ export const AppShell: React.FC = () => {
     } else {
       t.start();
       setIsDawPlaying(true);
-      flashStatus("Playing arrangement");
+      const countIn = dawRef.current.countInBars;
+      const atStart = t.getCurrentBeat() <= (dawRef.current.loopRegion?.enabled ? dawRef.current.loopRegion.startBeat : 0) + 0.001;
+      flashStatus(
+        countIn > 0 && atStart
+          ? `Count-in: ${countIn} bar${countIn > 1 ? "s" : ""} — playing arrangement`
+          : "Playing arrangement"
+      );
     }
   }, [flashStatus]);
 
@@ -742,7 +803,7 @@ export const AppShell: React.FC = () => {
     // callback may drop that emit — force the UI playhead back explicitly.
     lastDawUiRef.current = 0;
     setDawBeat(t.getCurrentBeat());
-    setDawStep16(Math.floor((t.getCurrentBeat() % 4) * 4) % 16);
+    setDawStep16(stepInBar(t.getCurrentBeat(), dawRef.current.timeSignature));
     setIsDawPlaying(false);
     setIsRecordingPattern(false);
     audioEngine.stopAllVoices();
@@ -752,7 +813,7 @@ export const AppShell: React.FC = () => {
   const handleSeekBeat = useCallback((beat: number) => {
     dawTransportRef.current?.seekToBeat(beat);
     setDawBeat(beat);
-    setDawStep16(Math.floor((beat % 4) * 4) % 16);
+    setDawStep16(stepInBar(beat, dawRef.current.timeSignature));
   }, []);
 
   const handleTapTempo = useCallback(() => {
@@ -802,6 +863,10 @@ export const AppShell: React.FC = () => {
         fxBuses: d.fxBuses,
         activeFxBusId: d.activeFxBusId,
         controllers: d.controllers,
+        automation: d.automation,
+        markers: d.markers,
+        timeSignature: d.timeSignature,
+        countInBars: d.countInBars,
         assets,
         assetAudio,
       };
@@ -905,6 +970,18 @@ export const AppShell: React.FC = () => {
           audioEngine.compileGraph(data.fxGraph, data.track?.bpm || track.bpm);
         }
         if (Array.isArray(data.controllers)) setControllers(data.controllers);
+        setAutomation(Array.isArray(data.automation) ? data.automation : []);
+        setMarkers(Array.isArray(data.markers) ? data.markers : []);
+        setTimeSignature(
+          data.timeSignature && typeof data.timeSignature === "object"
+            ? normalizeTimeSignature(data.timeSignature)
+            : { numerator: 4, denominator: 4 }
+        );
+        setCountInBars(
+          typeof data.countInBars === "number"
+            ? Math.max(0, Math.min(2, data.countInBars))
+            : 0
+        );
         if (typeof data.drumKit === "string" && data.drumKit) {
           setDrumKit(data.drumKit);
           restoreDrumKit(data.drumKit).catch(() => {});
@@ -979,6 +1056,10 @@ export const AppShell: React.FC = () => {
         controllers: d.controllers,
         assets: projectAssets.list(),
         assetAudio,
+        automation: d.automation,
+        markers: d.markers,
+        timeSignature: d.timeSignature,
+        countInBars: d.countInBars,
         audioWav,
       };
     },
@@ -1058,6 +1139,16 @@ export const AppShell: React.FC = () => {
       }
       if (Array.isArray(sess.fxBuses) && sess.fxBuses.length > 0) setFxBuses(sess.fxBuses);
       if (Array.isArray(sess.controllers)) setControllers(sess.controllers);
+      setAutomation(Array.isArray(sess.automation) ? sess.automation : []);
+      setMarkers(Array.isArray(sess.markers) ? sess.markers : []);
+      setTimeSignature(
+        sess.timeSignature && typeof sess.timeSignature === "object"
+          ? normalizeTimeSignature(sess.timeSignature)
+          : { numerator: 4, denominator: 4 }
+      );
+      setCountInBars(
+        typeof sess.countInBars === "number" ? Math.max(0, Math.min(2, sess.countInBars)) : 0
+      );
       if (sess.fxGraph || (sess.fxBuses && sess.fxBuses.length > 0)) {
         // Make the Node FX editor open the bus that actually carries the sampler
         // track, not a stale `activeFxBusId` pointing at an unused bus.
@@ -1234,7 +1325,7 @@ export const AppShell: React.FC = () => {
       if (saved) hasSavedSinceBootRef.current = true;
     }, 1800);
     return () => window.clearTimeout(timer);
-  }, [persistenceReady, track, projectBpm, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, buildFullSession, flashStatus]);
+  }, [persistenceReady, track, projectBpm, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, automation, markers, timeSignature, countInBars, buildFullSession, flashStatus]);
 
   const handleSaveNamedSession = useCallback(async () => {
     const defaultName = `${track.name} (${projectBpm} BPM)`;
@@ -1580,7 +1671,348 @@ export const AppShell: React.FC = () => {
     flashStatus("Exported full arrangement WAV");
   }, [buffer, fxGraph, track.name, projectBpm, flashStatus]);
 
-  // Real-time Live FX on unrecorded live Spotify playback
+  // ---------------------------------------------------------------------------
+  // Arrangement structure, drawn automation and MIDI I/O (workstream C)
+  // ---------------------------------------------------------------------------
+
+  const handleUpdateAutomation = useCallback((lanes: AutomationLane[]) => {
+    setAutomation(lanes);
+  }, []);
+
+  const handleAddMarker = useCallback(
+    (kind: Marker["kind"], beatOverride?: number, nameOverride?: string) => {
+      const d = dawRef.current;
+      const perBar = beatsPerBar(d.timeSignature);
+      const requested =
+        typeof beatOverride === "number" && Number.isFinite(beatOverride)
+          ? beatOverride
+          : Math.round(dawTransportRef.current?.getCurrentBeat() ?? 0);
+      const beat = Math.max(
+        0,
+        Math.min(meterTotalBeats(d.bars, d.timeSignature) - 0.25, requested)
+      );
+      const count = d.markers.filter((m) => m.kind === kind).length + 1;
+      const marker: Marker = {
+        id: `mk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        beat,
+        name: nameOverride || (kind === "section" ? `Section ${count}` : `Marker ${count}`),
+        kind,
+        color:
+          kind === "section"
+            ? ["#38bdf8", "#a78bfa", "#34d399", "#fb923c", "#f472b6", "#facc15"][
+                (count - 1) % 6
+              ]
+            : undefined,
+        endBeat:
+          kind === "section"
+            ? Math.min(meterTotalBeats(d.bars, d.timeSignature), beat + perBar * 4)
+            : undefined,
+      };
+      pushUndoSnapshot();
+      setMarkers((prev) => [...prev, marker].sort((a, b) => a.beat - b.beat));
+      flashStatus(`Added ${kind} "${marker.name}"`);
+      return marker;
+    },
+    [pushUndoSnapshot, flashStatus]
+  );
+
+  const handleChangeTimeSignature = useCallback(
+    (sig: TimeSignature) => {
+      const next = {
+        numerator: Math.max(1, Math.min(16, Math.round(sig.numerator))),
+        denominator: [4, 8, 16].includes(sig.denominator) ? sig.denominator : 4,
+      };
+      pushUndoSnapshot();
+      setTimeSignature(next);
+      const newTotal = meterTotalBeats(dawRef.current.bars, next);
+      setLoopRegion((prev) => ({
+        ...prev,
+        startBeat: Math.max(0, Math.min(newTotal - 0.5, prev.startBeat)),
+        endBeat: Math.max(1, Math.min(newTotal, prev.endBeat)),
+      }));
+      flashStatus(`Time signature ${next.numerator}/${next.denominator}`);
+    },
+    [pushUndoSnapshot, flashStatus]
+  );
+
+  const handleApplyTemplate = useCallback(
+    (id: string) => {
+      const template = findTemplate(id);
+      if (!template) {
+        flashStatus(`⚠ Unknown template "${id}"`);
+        return;
+      }
+      if (
+        !window.confirm(
+          `Apply "${template.name}"? This replaces the current tracks and arrangement (undo is available).`
+        )
+      ) {
+        return;
+      }
+      pushUndoSnapshot();
+      const tracks = template.build();
+      setDawTracks(tracks);
+      setSelectedTrackId(tracks[0]?.id || "");
+      setDawBars(template.bars);
+      setProjectBpm(template.bpm);
+      audioEngine.setBpm(template.bpm, fxGraph);
+      setSwing(template.swing);
+      setTimeSignature({ ...template.timeSignature });
+      setMarkers(template.markers.map((m) => ({ ...m })));
+      setAutomation([]);
+      if (template.drumKit) {
+        setDrumKit(template.drumKit);
+        const ctx = audioEngine.ensureContext();
+        loadDrumKitFromHub(ctx, BRIDGE_URL, template.drumKit).catch(() => {});
+      }
+      const perBar = beatsPerBar(template.timeSignature);
+      setLoopRegion({ enabled: false, startBeat: 0, endBeat: Math.min(template.bars * perBar, 16) });
+      dawTransportRef.current?.seekToBeat(0);
+      setDawBeat(0);
+      setDawStep16(0);
+      flashStatus(`Applied template "${template.name}"`);
+    },
+    [pushUndoSnapshot, flashStatus, fxGraph]
+  );
+
+  const buildMidiForProject = useCallback(() => {
+    const d = dawRef.current;
+    return buildArrangementSmf({
+      bpm: d.bpm,
+      bars: d.bars,
+      slices: d.slices,
+      tracks: d.tracks,
+      timeSignature: d.timeSignature,
+      markers: d.markers,
+      respectMute: true,
+      conductorTrack: true,
+    });
+  }, []);
+
+  const handleExportMidi = useCallback(async (download = true) => {
+    const { file, trackNotes, warnings } = buildMidiForProject();
+    const bytes = writeSmf(file);
+    const safeName = (track.name || "cratelab").replace(/[^a-z0-9]+/gi, "_");
+    const filename = `${safeName}_${projectBpm}bpm.mid`;
+    if (download) {
+      triggerDownload(new Blob([bytes as unknown as BlobPart], { type: "audio/midi" }), filename);
+    }
+    const savedPath = await saveMidiViaBridge(bytes, filename);
+    const notes = Object.values(trackNotes).reduce((a, b) => a + b, 0);
+    flashStatus(
+      `Exported MIDI (${notes} notes, ${file.tracks.length} tracks)${savedPath ? ` → ${savedPath}` : ""}${
+        warnings.length ? ` · ${warnings[0]}` : ""
+      }`
+    );
+    return { filename, bytes, savedPath, notes, trackNotes, warnings: [...file.warnings, ...warnings] };
+  }, [buildMidiForProject, track.name, projectBpm, flashStatus]);
+
+  interface MidiImportOptionsInternal {
+    bytes: Uint8Array;
+    mode?: "replace" | "merge";
+    trackId?: string;
+    useFileTempo?: boolean;
+    maxBars?: number;
+    /** Ask before replacing existing melodic material (UI imports only). */
+    confirmReplace?: boolean;
+  }
+
+  const importMidiBytes = useCallback(
+    (opts: MidiImportOptionsInternal) => {
+      const d = dawRef.current;
+      const parsed = parseSmf(opts.bytes);
+      const plan = planMidiImport(parsed, {
+        maxBars: Number.isFinite(Number(opts.maxBars))
+          ? Math.min(32, Math.max(1, Math.round(Number(opts.maxBars))))
+          : 32,
+        defaultBpm: d.bpm,
+        fallbackTimeSignature: d.timeSignature,
+      });
+      if (plan.synthTracks.length === 0 && plan.drumTracks.length === 0) {
+        flashStatus("⚠ MIDI file has no importable notes");
+        return {
+          ok: false,
+          error: "No importable notes found in the MIDI file.",
+          bpm: plan.bpm ?? d.bpm,
+          warnings: plan.warnings,
+          stats: plan.stats,
+        };
+      }
+      const hasExistingSynth = d.tracks.some(
+        (t) => t.type === "synth" && (t.synthSteps?.length || 0) > 0
+      );
+      if (
+        opts.confirmReplace &&
+        (opts.mode || "replace") === "replace" &&
+        plan.synthTracks.length > 0 &&
+        hasExistingSynth
+      ) {
+        const proceed = window.confirm(
+          "Replace the current synth tracks with the MIDI file?\n\nOK = replace · Cancel = keep the project (agents can use import_midi mode:'merge' to append)."
+        );
+        if (!proceed) {
+          flashStatus("MIDI import cancelled");
+          return { ok: false, cancelled: true };
+        }
+      }
+      pushUndoSnapshot();
+      const mode = opts.mode || "replace";
+      // A drum-only import should not truncate existing melodic content.
+      const preserveLength = mode === "merge" || plan.synthTracks.length === 0;
+      const targetBars = Math.max(
+        1,
+        Math.min(32, Math.max(plan.bars, preserveLength ? d.bars : 1))
+      );
+      const sig = plan.timeSignature || d.timeSignature;
+      const perBarSteps = Math.round(beatsPerBar(sig) * 4);
+
+      // Rebuild track list: replace/append synth tracks, reuse or create drums.
+      let nextTracks = d.tracks.map((t) => ({ ...t }));
+      const warnings = [...plan.warnings];
+
+      // Tempo / meter / length
+      if (opts.useFileTempo !== false && plan.bpm) {
+        const bpm = Math.round(plan.bpm);
+        setProjectBpm(bpm);
+        audioEngine.setBpm(bpm, d.fxBuses.find((b) => b.id === d.activeFxBusId)?.graph || latestRef.current.fxGraph);
+      }
+      if (plan.timeSignature) setTimeSignature(plan.timeSignature);
+      setDawBars(targetBars);
+      const newTotalBeats = meterTotalBeats(targetBars, sig);
+      const hiddenClips = d.tracks.reduce(
+        (acc, t) =>
+          acc +
+          (t.type === "sampler"
+            ? (t.events || []).filter((ev) => ev.beatStart >= newTotalBeats - 1e-6).length
+            : 0),
+        0
+      );
+      if (hiddenClips > 0) {
+        warnings.push(
+          `${hiddenClips} existing clip(s) lie past the imported length and will not play until you extend the bar count`
+        );
+      }
+
+      // Drums
+      for (const drumPlan of plan.drumTracks) {
+        let target = opts.trackId
+          ? nextTracks.find((t) => t.id === opts.trackId && t.type === "drums")
+          : undefined;
+        if (!target) target = nextTracks.find((t) => t.type === "drums");
+        if (!target) {
+          target = createNewDawTrack("drums", nextTracks.length, drumPlan.name);
+          nextTracks.push(target);
+          warnings.push(`Created drum track "${target.name}"`);
+        }
+        if (mode === "merge" && target.drumGrid) {
+          const lanes: DrumLaneId[] = ["kick", "sub808", "snare", "hatClosed", "hatOpen", "perc"];
+          const merged: typeof target.drumGrid = { ...target.drumGrid };
+          for (const lane of lanes) {
+            const a = target.drumGrid[lane] || [];
+            const b = drumPlan.grid[lane] || [];
+            const len = Math.max(a.length, b.length);
+            const out = new Array<boolean>(len).fill(false);
+            for (let i = 0; i < len; i++) out[i] = Boolean(a[i] || b[i]);
+            merged[lane] = out;
+          }
+          target.drumGrid = merged;
+        } else {
+          target.drumGrid = drumPlan.grid;
+          target.mutedBars = [];
+          target.mutedDrums = [];
+          if (/^Drums \d+$/.test(target.name) && drumPlan.name) target.name = drumPlan.name;
+        }
+      }
+
+      // Melodic tracks
+      const synthTarget = opts.trackId
+        ? nextTracks.find((t) => t.id === opts.trackId && t.type === "synth")
+        : undefined;
+      const synthPlans = plan.synthTracks;
+      if (synthTarget && synthPlans.length === 1 && mode === "replace") {
+        synthTarget.synthSteps = synthPlans[0].steps;
+        if (!synthTarget.name || /^Synth \d+$/.test(synthTarget.name)) synthTarget.name = synthPlans[0].name;
+      } else {
+        if (mode === "replace" && synthPlans.length > 0) {
+          nextTracks = nextTracks.filter((t) => t.type !== "synth");
+        }
+        synthPlans.forEach((sp, i) => {
+          const avg =
+            sp.steps.length > 0
+              ? sp.steps.reduce((acc, n) => acc + n.midi, 0) / sp.steps.length
+              : 60;
+          const voice: SynthVoiceType =
+            avg < 45 ? "moog808" : avg < 58 ? "rhodes" : avg < 70 ? "junoPad" : "crystalBell";
+          const created = createNewDawTrack("synth", nextTracks.length + i, sp.name);
+          created.synthVoice = voice;
+          created.synthSteps = sp.steps;
+          created.muted = false;
+          nextTracks.push(created);
+        });
+      }
+
+      setDawTracks(nextTracks);
+      setSelectedTrackId((cur) =>
+        nextTracks.some((t) => t.id === cur) ? cur : nextTracks[0]?.id || cur
+      );
+
+      // Merge markers, deduped by beat+name.
+      if (plan.markers.length > 0) {
+        const seen = new Set(d.markers.map((m) => `${m.beat}:${m.name}`));
+        const additions: Marker[] = plan.markers
+          .filter((m) => !seen.has(`${m.beat}:${m.name}`))
+          .map((m, i) => ({
+            id: `mk-imp-${Date.now().toString(36)}-${i}-${Math.random().toString(36).slice(2, 5)}`,
+            beat: m.beat,
+            name: m.name,
+            kind: m.kind,
+            color: m.kind === "section" ? "#38bdf8" : undefined,
+          }));
+        if (additions.length > 0) {
+          setMarkers((prev) => [...prev, ...additions].sort((a, b) => a.beat - b.beat));
+        }
+      }
+
+      // Automation for removed tracks is meaningless; prune it.
+      setAutomation((prev) => prev.filter((l) => nextTracks.some((t) => t.id === l.trackId)));
+
+      const summary = {
+        ok: true,
+        bpm: opts.useFileTempo === false ? d.bpm : plan.bpm ?? d.bpm,
+        bars: targetBars,
+        timeSignature: `${(plan.timeSignature || sig).numerator}/${(plan.timeSignature || sig).denominator}`,
+        ppq: parsed.ppq,
+        fileFormat: parsed.format,
+        tempoMap: plan.tempoMap,
+        synthTracks: synthPlans.length,
+        drumTracks: plan.drumTracks.length,
+        importedNotes: plan.stats.importedNotes,
+        droppedNotes: plan.stats.droppedNotes,
+        markers: plan.markers.length,
+        markerNames: plan.markers.map((m) => m.name),
+        stepsPerBar: perBarSteps,
+        warnings,
+      };
+      flashStatus(
+        `Imported MIDI: ${plan.stats.importedNotes} notes · ${summary.synthTracks} synth / ${summary.drumTracks} drum track(s)`
+      );
+      return summary;
+    },
+    [pushUndoSnapshot, flashStatus]
+  );
+
+  const handleImportMidiFile = useCallback(
+    async (file: File) => {
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        importMidiBytes({ bytes, mode: "replace", confirmReplace: true });
+      } catch (err: any) {
+        flashStatus(`⚠ MIDI import failed: ${err?.message || err}`);
+      }
+    },
+    [importMidiBytes, flashStatus]
+  );
+
   const handleToggleLiveFx = useCallback(async () => {
     if (isLiveFx) {
       audioEngine.stopLiveFx();
@@ -2113,6 +2545,11 @@ export const AppShell: React.FC = () => {
     playbackSpeed,
     activeFxBusId,
     projectBpm,
+    timeSignature,
+    automation,
+    markers,
+    countInBars,
+    selectedTrackId,
   });
   latestRef.current = {
     track,
@@ -2136,6 +2573,11 @@ export const AppShell: React.FC = () => {
     playbackSpeed,
     activeFxBusId,
     projectBpm,
+    timeSignature,
+    automation,
+    markers,
+    countInBars,
+    selectedTrackId,
   };
 
   // --- Sample library integration -------------------------------------
@@ -2329,6 +2771,10 @@ export const AppShell: React.FC = () => {
           graphNodes: b.graph.nodes.map((n) => `${n.id}:${n.type}`),
         })),
         controllers: s.controllers,
+        automation: s.automation,
+        markers: s.markers,
+        timeSignature: s.timeSignature,
+        countInBars: s.countInBars,
       },
     };
   }, []);
@@ -2340,7 +2786,7 @@ export const AppShell: React.FC = () => {
       agentClientRef.current?.pushState(buildStateSnapshot());
     }, 150);
     return () => window.clearTimeout(t);
-  }, [agentConnected, track, buffer, slices, fxGraph, activeTab, playMode, layout, drumPattern, drumVol, dawTracks, dawBars, swing, loopRegion, fxBuses, controllers, playbackSpeed, projectAssetList, buildStateSnapshot]);
+  }, [agentConnected, track, buffer, slices, fxGraph, activeTab, playMode, layout, drumPattern, drumVol, dawTracks, dawBars, swing, loopRegion, fxBuses, controllers, playbackSpeed, projectAssetList, automation, markers, timeSignature, countInBars, buildStateSnapshot]);
 
   // Connect SSE AgentBridgeClient
   useEffect(() => {
@@ -2999,6 +3445,15 @@ export const AppShell: React.FC = () => {
                 durationBeats: Number(ev.durationBeats ?? 0.5),
                 chromaticOffset: Number(ev.chromaticOffset ?? 0),
                 velocity: Number(ev.velocity ?? 1),
+                gain: typeof ev.gain === "number" ? Math.max(0, Math.min(4, ev.gain)) : undefined,
+                fadeInBeats:
+                  typeof ev.fadeInBeats === "number"
+                    ? Math.max(0, Math.min(64, ev.fadeInBeats))
+                    : undefined,
+                fadeOutBeats:
+                  typeof ev.fadeOutBeats === "number"
+                    ? Math.max(0, Math.min(64, ev.fadeOutBeats))
+                    : undefined,
               }));
             }
             if (Array.isArray(args.synthSteps) && target.type === "synth") {
@@ -3039,6 +3494,16 @@ export const AppShell: React.FC = () => {
                       (nextGrid as any)[lane] = Array.from({ length: len }, (_, i) => Boolean(steps[i]));
                     }
                   }
+                }
+                // Align all lanes to the longest so multi-bar patterns stay in sync.
+                const maxLen = Math.max(
+                  16,
+                  ...Object.values(nextGrid).map((a) => a?.length || 0)
+                );
+                for (const lane of Object.keys(nextGrid) as DrumLaneId[]) {
+                  const arr = (nextGrid[lane] || []).slice();
+                  while (arr.length < maxLen) arr.push(false);
+                  nextGrid[lane] = arr;
                 }
                 return {
                   ...t,
@@ -3316,6 +3781,15 @@ export const AppShell: React.FC = () => {
                   durationBeats: Number(ev.durationBeats ?? 0.5),
                   chromaticOffset: Number(ev.chromaticOffset ?? 0),
                   velocity: Number(ev.velocity ?? 1),
+                  gain: typeof ev.gain === "number" ? Math.max(0, Math.min(4, ev.gain)) : undefined,
+                  fadeInBeats:
+                    typeof ev.fadeInBeats === "number"
+                      ? Math.max(0, Math.min(64, ev.fadeInBeats))
+                      : undefined,
+                  fadeOutBeats:
+                    typeof ev.fadeOutBeats === "number"
+                      ? Math.max(0, Math.min(64, ev.fadeOutBeats))
+                      : undefined,
                 }));
                 setDawTracks((prev) =>
                   prev.map((t) => (t.id === targetId ? { ...t, events: nextEvents } : t))
@@ -3331,7 +3805,7 @@ export const AppShell: React.FC = () => {
                 t.stop();
                 lastDawUiRef.current = 0;
                 setDawBeat(t.getCurrentBeat());
-                setDawStep16(Math.floor((t.getCurrentBeat() % 4) * 4) % 16);
+                setDawStep16(stepInBar(t.getCurrentBeat(), dawRef.current.timeSignature));
                 setIsDawPlaying(false);
                 setIsRecordingPattern(false);
               }
@@ -3392,6 +3866,260 @@ export const AppShell: React.FC = () => {
             audioEngine.setPlaybackSpeed(spd);
             flashStatus(`MCP: set sample speed to ${spd.toFixed(2)}x`);
             return { playbackSpeed: spd };
+          }
+
+          case "import_midi": {
+            let bytes: Uint8Array;
+            if (typeof args.dataBase64 === "string" && args.dataBase64.length > 0) {
+              bytes = base64ToBytes(args.dataBase64);
+            } else if (Array.isArray(args.data)) {
+              bytes = Uint8Array.from(args.data.map((n: any) => Number(n) & 0xff));
+            } else {
+              throw new Error(
+                "import_midi requires dataBase64 (Standard MIDI File bytes) or a data byte array."
+              );
+            }
+            const result = importMidiBytes({
+              bytes,
+              mode: args.mode === "merge" ? "merge" : "replace",
+              trackId: args.trackId ? String(args.trackId) : undefined,
+              useFileTempo: args.useFileTempo !== false,
+              maxBars: typeof args.maxBars === "number" ? args.maxBars : 32,
+            });
+            return result;
+          }
+
+          case "export_midi": {
+            const result = await handleExportMidi(args.download !== false);
+            return {
+              filename: result.filename,
+              savedPath: result.savedPath,
+              notes: result.notes,
+              trackNotes: result.trackNotes,
+              warnings: result.warnings,
+              mimeType: "audio/midi",
+              dataBase64:
+                args.includeData === false ? undefined : bytesToBase64(result.bytes),
+            };
+          }
+
+          case "set_automation": {
+            const trackId = String(args.trackId || cur.selectedTrackId || "");
+            const track = cur.dawTracks.find((t) => t.id === trackId);
+            if (!track) throw new Error(`Track '${trackId}' not found.`);
+            if (args.param !== undefined && !isAutomationParam(args.param)) {
+              throw new Error(
+                `Unknown automation param '${args.param}'. Use volume, pan, filterCutoff or send.`
+              );
+            }
+            const param = isAutomationParam(args.param) ? args.param : "volume";
+            if (param === "filterCutoff" && track.type !== "synth") {
+              throw new Error(
+                "Filter cutoff automation applies to synth tracks; sampler/drum tracks support volume, pan and send."
+              );
+            }
+            pushUndoSnapshot();
+            if (args.clear) {
+              setAutomation((prev) =>
+                prev.filter((l) => !(l.trackId === trackId && l.param === param))
+              );
+              return { cleared: true, trackId, param };
+            }
+            const curve = args.curve === "ease" || args.curve === "hold" ? args.curve : "linear";
+            let points = Array.isArray(args.points)
+              ? args.points.map((p: any) =>
+                  makeAutomationPoint(
+                    Number(p.beat ?? 0),
+                    Number(p.value ?? 0),
+                    param,
+                    p.curve === "ease" || p.curve === "hold" ? p.curve : curve
+                  )
+                )
+              : [];
+            if (points.length === 0 && typeof args.beat === "number") {
+              points = [
+                makeAutomationPoint(
+                  Number(args.beat),
+                  Number(args.value ?? defaultParamValue(param, track)),
+                  param,
+                  curve
+                ),
+              ];
+            }
+            if (points.length === 0) {
+              throw new Error("set_automation requires points[] or beat+value.");
+            }
+            const nextLanes = setAutomationLane(
+              cur.automation,
+              trackId,
+              param,
+              points,
+              args.enabled !== false
+            );
+            setAutomation((prev) =>
+              setAutomationLane(prev, trackId, param, points, args.enabled !== false)
+            );
+            const lane = nextLanes.find((l) => l.trackId === trackId && l.param === param);
+            flashStatus(`MCP: automation ${param} on ${track.name} (${lane?.points.length || 0} points)`);
+            return {
+              trackId,
+              param,
+              enabled: lane?.enabled ?? false,
+              pointCount: lane?.points.length ?? 0,
+              points: lane?.points ?? [],
+            };
+          }
+
+          case "add_marker": {
+            const kind = args.kind === "section" ? "section" : "marker";
+            const marker = handleAddMarker(
+              kind,
+              typeof args.beat === "number" ? Number(args.beat) : undefined,
+              args.name ? String(args.name) : undefined
+            );
+            if (typeof args.endBeat === "number" && Number.isFinite(args.endBeat) && kind === "section") {
+              const endBeat = Math.max(marker.beat + 0.25, Number(args.endBeat));
+              setMarkers((prev) =>
+                prev.map((m) => (m.id === marker.id ? { ...m, endBeat } : m))
+              );
+            }
+            if (args.color) {
+              setMarkers((prev) =>
+                prev.map((m) => (m.id === marker.id ? { ...m, color: String(args.color) } : m))
+              );
+            }
+            return { marker: { ...marker, endBeat: args.endBeat ?? marker.endBeat } };
+          }
+
+          case "remove_marker": {
+            pushUndoSnapshot();
+            const id = args.id ? String(args.id) : "";
+            const name = args.name ? String(args.name).toLowerCase() : "";
+            const beat = typeof args.beat === "number" ? Number(args.beat) : null;
+            const matches = cur.markers.filter((m) =>
+              id
+                ? m.id === id
+                : name
+                  ? m.name.toLowerCase() === name
+                  : beat !== null
+                    ? Math.abs(m.beat - beat) < 0.01
+                    : false
+            );
+            if (matches.length === 0) throw new Error("No marker matched id/name/beat.");
+            const removeIds = new Set(matches.map((m) => m.id));
+            setMarkers((prev) => prev.filter((m) => !removeIds.has(m.id)));
+            return { removed: matches.length, ids: Array.from(removeIds) };
+          }
+
+          case "set_time_signature": {
+            const numerator = Number(args.numerator);
+            const denominator = Number(args.denominator || 4);
+            if (!Number.isFinite(numerator) || numerator < 1) {
+              throw new Error("set_time_signature requires a positive numerator.");
+            }
+            handleChangeTimeSignature({ numerator, denominator });
+            const applied = normalizeTimeSignature({ numerator, denominator });
+            return {
+              timeSignature: applied,
+              beatsPerBar: beatsPerBar(applied),
+            };
+          }
+
+          case "set_count_in": {
+            const raw = Number(args.bars ?? args.countInBars ?? 0);
+            const bars = Number.isFinite(raw) ? Math.max(0, Math.min(2, Math.round(raw))) : 0;
+            pushUndoSnapshot();
+            setCountInBars(bars);
+            return { countInBars: bars };
+          }
+
+          case "set_clip_fades": {
+            const trackId = String(
+              args.trackId || cur.dawTracks.find((t) => t.type === "sampler")?.id || ""
+            );
+            const track = cur.dawTracks.find((t) => t.id === trackId);
+            if (!track || track.type !== "sampler") {
+              throw new Error(`Sampler track '${trackId}' not found.`);
+            }
+            const ids: string[] = Array.isArray(args.eventIds)
+              ? args.eventIds.map(String)
+              : [];
+            const inRange = (beat: number) => {
+              if (typeof args.fromBeat !== "number" && typeof args.toBeat !== "number") return true;
+              const from = typeof args.fromBeat === "number" ? args.fromBeat : -Infinity;
+              const to = typeof args.toBeat === "number" ? args.toBeat : Infinity;
+              return beat >= from && beat <= to;
+            };
+            const patch: Partial<SequencerEvent> = {};
+            if (typeof args.gain === "number" && Number.isFinite(args.gain))
+              patch.gain = Math.max(0, Math.min(4, args.gain));
+            if (typeof args.fadeInBeats === "number" && Number.isFinite(args.fadeInBeats))
+              patch.fadeInBeats = Math.max(0, Math.min(64, args.fadeInBeats));
+            if (typeof args.fadeOutBeats === "number" && Number.isFinite(args.fadeOutBeats))
+              patch.fadeOutBeats = Math.max(0, Math.min(64, args.fadeOutBeats));
+            if (Object.keys(patch).length === 0) {
+              throw new Error("set_clip_fades requires gain, fadeInBeats or fadeOutBeats.");
+            }
+            const affected = (cur.dawTracks.find((t) => t.id === trackId)?.events || []).filter(
+              (ev) => (ids.length > 0 ? ids.includes(ev.id) : inRange(ev.beatStart))
+            );
+            if (affected.length === 0) {
+              throw new Error("No clips matched eventIds/beat range on that track.");
+            }
+            const affectedIds = new Set(affected.map((ev) => ev.id));
+            pushUndoSnapshot();
+            setDawTracks((prev) =>
+              prev.map((t) => {
+                if (t.id !== trackId) return t;
+                return {
+                  ...t,
+                  events: (t.events || []).map((ev) =>
+                    affectedIds.has(ev.id) ? { ...ev, ...patch } : ev
+                  ),
+                };
+              })
+            );
+            return { trackId, updated: affected.length, patch };
+          }
+
+          case "apply_template": {
+            const templateId = String(args.templateId || args.id || "");
+            const template = findTemplate(templateId);
+            if (!template) {
+              return {
+                applied: false,
+                error: `Unknown template '${templateId}'.`,
+                templates: ARRANGEMENT_TEMPLATES.map((t) => ({ id: t.id, name: t.name })),
+              };
+            }
+            // Template application through MCP skips the confirm() dialog.
+            pushUndoSnapshot();
+            const tracks = template.build();
+            setDawTracks(tracks);
+            setSelectedTrackId(tracks[0]?.id || "");
+            setDawBars(template.bars);
+            setProjectBpm(template.bpm);
+            audioEngine.setBpm(template.bpm, cur.fxGraph);
+            setSwing(template.swing);
+            setTimeSignature({ ...template.timeSignature });
+            setMarkers(template.markers.map((m) => ({ ...m })));
+            setAutomation([]);
+            if (template.drumKit) {
+              setDrumKit(template.drumKit);
+              const ctx = audioEngine.ensureContext();
+              loadDrumKitFromHub(ctx, BRIDGE_URL, template.drumKit).catch(() => {});
+            }
+            setLoopRegion({ enabled: false, startBeat: 0, endBeat: Math.min(template.bars * beatsPerBar(template.timeSignature), 16) });
+            dawTransportRef.current?.seekToBeat(0);
+            flashStatus(`MCP: applied template "${template.name}"`);
+            return {
+              applied: true,
+              templateId,
+              bars: template.bars,
+              bpm: template.bpm,
+              timeSignature: template.timeSignature,
+              trackCount: tracks.length,
+            };
           }
 
           case "bounce_beat_wav": {
@@ -4030,6 +4758,26 @@ export const AppShell: React.FC = () => {
             loopRegion={loopRegion}
             swing={swing}
             metronome={metronome}
+            timeSignature={timeSignature}
+            markers={markers}
+            automation={automation}
+            countInBars={countInBars}
+            onUpdateAutomation={handleUpdateAutomation}
+            onUpdateMarkers={(next) => setMarkers(next)}
+            onAddMarker={(kind) => handleAddMarker(kind)}
+            onChangeTimeSignature={handleChangeTimeSignature}
+            onChangeCountIn={(n) => {
+              pushUndoSnapshot();
+              setCountInBars(Math.max(0, Math.min(2, n)));
+            }}
+            onApplyTemplate={handleApplyTemplate}
+            onBeginArrangementEdit={pushUndoSnapshot}
+            onImportMidi={(file) => {
+              handleImportMidiFile(file).catch(() => {});
+            }}
+            onExportMidi={() => {
+              handleExportMidi().catch((err) => flashStatus(`MIDI export failed: ${err?.message || err}`));
+            }}
             canUndo={undoStack.length > 0}
             canRedo={redoStack.length > 0}
             savedSessions={savedSessions}
@@ -4162,10 +4910,11 @@ export const AppShell: React.FC = () => {
                 if (selectedTrackId === id && next[0]) setSelectedTrackId(next[0].id);
                 return next;
               });
+              setAutomation((prev) => prev.filter((l) => l.trackId !== id));
             }}
             onUpdateTrack={(id, patch) => {
               if ("events" in patch || "synthSteps" in patch || "mutedBars" in patch || "drumGrid" in patch) {
-                pushUndoSnapshot();
+                pushAutoUndo();
               }
               setDawTracks((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
             }}
@@ -4187,7 +4936,7 @@ export const AppShell: React.FC = () => {
               setLoopRegion((lr) => ({
                 ...lr,
                 startBeat: Math.min(lr.startBeat, Math.max(0, nextBars * 4 - 4)),
-                endBeat: Math.min(lr.endBeat, nextBars * 4),
+                endBeat: Math.min(lr.endBeat, meterTotalBeats(nextBars, timeSignature)),
               }));
             }}
             onQuantizeChange={setQuantize}
@@ -4232,9 +4981,29 @@ export const AppShell: React.FC = () => {
               setDawTracks((prev) =>
                 prev.map((t) => {
                   if (t.id !== trackId || !t.drumGrid) return t;
-                  const row = [...(t.drumGrid[lane] || Array(16).fill(false))];
-                  row[step] = !row[step];
-                  return { ...t, drumGrid: { ...t.drumGrid, [lane]: row } };
+                  const current = (t.drumGrid[lane] || Array(16).fill(false)).slice();
+                  const toggled = !current[step];
+                  // Keep all lanes the same length so multi-bar patterns stay
+                  // aligned when editing a bar past a shorter lane's end.
+                  const barSteps = Math.max(
+                    1,
+                    Math.round(beatsPerBar(dawRef.current.timeSignature) * 4)
+                  );
+                  const targetLen = Math.max(
+                    Math.ceil((step + 1) / barSteps) * barSteps,
+                    ...Object.values(t.drumGrid).map((a) => a?.length || 0)
+                  );
+                  const next: typeof t.drumGrid = { ...t.drumGrid };
+                  for (const l of Object.keys(t.drumGrid) as DrumLaneId[]) {
+                    const srcA = (t.drumGrid[l] || []).slice();
+                    const out = srcA.slice();
+                    while (out.length < targetLen) out.push(false);
+                    next[l] = out;
+                  }
+                  const row = next[lane] || [];
+                  row[step] = toggled;
+                  next[lane] = row;
+                  return { ...t, drumGrid: next };
                 })
               );
             }}

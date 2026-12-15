@@ -1,6 +1,6 @@
 # CrateLab — Professional DAW, Sampler & AI Stem Studio for Spotify (Spicetify)
 
-**CrateLab** turns Spotify Desktop into a full-fledged, multi-track Digital Audio Workstation (DAW) and hardware-style sampler — styled with a clean **Spicetify Lucid** acrylic interface and equipped with a bundled background Hub, **AI Vocal Isolation**, **NovaSynth**, **Fusion-style Node FX**, **Multi-FX Buses**, **Modulation Controllers**, **Standalone Popout Window**, **Auto-Save & Session Manager**, a **126-asset Sample Library**, independent per-track samples and clips, and a bundled **MCP server** for agent-assisted production.
+**CrateLab** turns Spotify Desktop into a full-fledged, multi-track Digital Audio Workstation (DAW) and hardware-style sampler — styled with a clean **Spicetify Lucid** acrylic interface and equipped with a bundled background Hub, **AI Vocal Isolation**, **NovaSynth**, **Fusion-style Node FX**, **Multi-FX Buses**, **Modulation Controllers**, **MIDI import/export**, **drawn automation**, **Standalone Popout Window**, **Auto-Save & Session Manager**, a **126-asset Sample Library**, independent per-track samples and clips, and a bundled **MCP server** for agent-assisted production.
 
 ---
 
@@ -52,15 +52,22 @@
 - **Analog Drive Resonant Filter** (`Lowpass`, `Bandpass`, `Highpass`, `Notch`) with dedicated **Filter ADSR** + **Amp ADSR**.
 - **Interactive Filter XY Pad** (Cutoff × Resonance), **Multi-Destination LFO** (Filter, Pitch, Pan, Amp), **Portamento Glide**, **Stereo Chorus**, and **Octave Shimmer**.
 - **12 Studio Presets**: *Moog Sub 808, Don Reese Sub, 303 Acid Squelch, Juno-106 Lush Pad, Angel Halo Pad, CS-80 Cinema Swell, Vintage Rhodes Mk1, Tape Wurlitzer, FM Glass Bell, Graduation Pluck, Stadium Saw Brass, Utopia Glide Lead*.
-- **Octave-Navigable Scale-Highlighted Piano Roll**: `Oct -/+`, `1/2 Oct` view, `Shift+Scroll`, bar switcher, note length, `±12st` transpose, and playable audition keyboard.
+- **Octave-Navigable Scale-Highlighted Piano Roll** (see Arrangement/MIDI/Automation below), plus a playable audition keyboard.
 
-### 4. Fusion-Style Node FX Graph, Multi-FX Buses & Mod Controllers
+### 4. Arrangement, MIDI & Automation (pro editing)
+- **Zero-dependency Standard MIDI File I/O**: import format 0/1 `.mid` files (any PPQ, running status, overlapping notes) — GM percussion lands on the 6-lane drum grid, melodic tracks become NovaSynth tracks, and tempo/meter/markers/arrangement length are applied. Export the whole arrangement as a format-1 file with a conductor track (tempo, time signature, markers) plus sampler, drum and synth tracks.
+- **Professional Piano Roll**: draw / erase / select tools, multi-note drag, right-edge resize, marquee + shift-click multi-select, copy / paste / duplicate / duplicate-to-next-bar, arrow-key nudge, velocity lane with drag painting, scale lock + highlighting, ghost notes from other synth tracks, quantize and musical humanize.
+- **Drawn Automation Lanes**: per-track envelopes for Volume, Pan, Filter Cutoff (synth) and FX Send with add / move / delete points, linear / eased / hold segments, live continuous playback **and** sample-accurate offline rendering; LFO/pump controllers keep working for parameters without an envelope.
+- **Structure**: markers and colored sections on the ruler, project time signature (4/4, 3/4, 5/4, 6/8, 7/8, 12/8…), metronome count-in, per-clip gain + fade in/out, and complete one-click arrangement templates (boom-bap, trap, lo-fi, 3/4 waltz, empty).
+- **Tested core**: `npm test` runs 57 Node unit/render tests over SMF parsing/writing, MIDI mapping/round-trips, meter math, automation evaluation, templates, session persistence and the new arrangement UI components.
+
+### 5. Fusion-Style Node FX Graph, Multi-FX Buses & Mod Controllers
 - **18 Web Audio DSP Nodes**: Convolver Reverb (5 procedural IRs), BPM Ping-Pong Delay, Juno Chorus, Flanger, 4-Stage Phaser, SVF Filter, LFO Auto-Filter, 3-Band EQ, Vocal Mid-Side Matrix, Tape/Tube/Fuzz Saturation, SP-404 Vinyl & Bitcrush, Ring Mod, Tremolo/Auto-Pan, Punch Comp, BPM Sidechain Pump, Wet/Dry Merge, Gain/Pan, and inline Scope/FFT.
 - **8 Reworked Parallel/Serial Studio FX Chains** + **Save / Delete Custom FX Chains**.
 - **Multiple Independent FX Return Buses** (`+ FX Bus`): route any track to `Dry`, `FX 1`, `FX 2`, …, each with its own Node Graph.
 - **LMMS-Style Mod Controllers**: BPM-synced Sidechain Pump, Sine, Triangle, Saw, and Gate Square LFOs automating any track's Volume, Pan, or Filter Cutoff.
 
-### 5. Auto-Save, Session Manager & Standalone Popout Window
+### 6. Auto-Save, Session Manager & Standalone Popout Window
 - **Automatic IndexedDB Auto-Save & Restore**: saves your full session *including captured/AI-isolated WAV audio recordings* automatically so work is never lost on Spotify restarts.
 - **Named Sessions**: save, load, and switch between complete sessions with audio, or export/import `.cratelab.json` project files (`Ctrl+S`).
 - **Standalone Popout Window (`Popout ↗`)**: open CrateLab full-screen in its own browser window at `http://127.0.0.1:47891/app`.

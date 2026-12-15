@@ -286,6 +286,12 @@ export class AudioEngine {
        * that asset here instead of the legacy global buffer.
        */
       buffer?: AudioBuffer | null;
+      /** Per-clip gain multiplier applied to the slice peak (1 = unchanged). */
+      gain?: number;
+      /** Per-clip fade in (seconds) applied on top of the slice attack. */
+      fadeInSec?: number;
+      /** Per-clip fade out (seconds) applied before the clip gate ends. */
+      fadeOutSec?: number;
     }
   ): string | null {
     const sourceBuffer = options?.buffer ?? this.buffer;
@@ -353,10 +359,21 @@ export class AudioEngine {
     }
 
     const env = ctx.createGain();
-    const peakGain = Math.max(0.001, slice.gain * velocity);
+    const clipGain = Math.max(0, Math.min(4, options?.gain ?? 1));
+    const peakGain = Math.max(0.001, slice.gain * velocity * clipGain);
     const sustainGain = Math.max(0.0001, peakGain * slice.sustain);
-    const attack = Math.max(0.002, slice.attack);
-    const decay = Math.max(0.005, slice.decay);
+    const fadeIn = Math.max(0, options?.fadeInSec ?? 0);
+    const fadeOut = Math.max(0, options?.fadeOutSec ?? 0);
+    const intrinsicCap = Math.max(0.01, sliceDur / Math.max(0.01, rate));
+    const soundingCap =
+      slice.triggerMode === "loop"
+        ? Math.max(0.02, options?.gateSec ?? intrinsicCap)
+        : Math.min(intrinsicCap, options?.gateSec ? Math.max(0.02, options.gateSec) : intrinsicCap);
+    const attack = Math.max(
+      0.002,
+      Math.min(Math.max(slice.attack, Math.min(fadeIn, soundingCap * 0.95)), soundingCap * 0.95)
+    );
+    const decay = Math.max(0.005, Math.min(slice.decay, Math.max(0.005, soundingCap - attack)));
 
     env.gain.setValueAtTime(0.0001, when);
     env.gain.linearRampToValueAtTime(peakGain, when + attack);
@@ -372,7 +389,8 @@ export class AudioEngine {
       // A sequenced loop-mode slice still respects its clip length.
       if (options?.gateSec) {
         const gateEnd = when + Math.max(0.02, options.gateSec);
-        env.gain.setValueAtTime(sustainGain, Math.max(when + attack, gateEnd - 0.01));
+        const releaseStart = Math.max(when + attack, gateEnd - Math.max(0.01, fadeOut));
+        env.gain.setValueAtTime(sustainGain, releaseStart);
         env.gain.linearRampToValueAtTime(0.0001, gateEnd);
         src.stop(gateEnd + 0.02);
       }
@@ -383,8 +401,8 @@ export class AudioEngine {
         options?.gateSec ? Math.max(0.02, options.gateSec) : intrinsicSec
       );
       src.start(when, startOffset, sliceDur);
-      // Anti-click release ramp near end of oneshot
-      const rel = Math.min(slice.release, playSec * 0.5);
+      // Anti-click release ramp near end of oneshot, stretched by a clip fade-out.
+      const rel = Math.max(Math.min(slice.release, playSec * 0.5), Math.min(fadeOut, playSec * 0.95));
       const fadeStart = when + Math.max(attack, playSec - rel);
       env.gain.setValueAtTime(sustainGain, fadeStart);
       env.gain.linearRampToValueAtTime(0.0001, Math.max(fadeStart, when + playSec));

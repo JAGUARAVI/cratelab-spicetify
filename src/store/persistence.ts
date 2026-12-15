@@ -1,12 +1,15 @@
 import type { ProjectAsset } from "../samples/assetContract";
 import {
+  AutomationLane,
   DawTrack,
   FxBus,
   FxGraphState,
   LoopRegion,
+  Marker,
   ModController,
   SamplerProject,
   Slice,
+  TimeSignature,
   TrackMetadata,
 } from "../types";
 
@@ -22,13 +25,14 @@ export interface SavedFxChain {
 }
 
 /**
- * v4 adds the project asset registry + multi-sample clips. v3 and older
- * sessions load unchanged through `migrateProjectSession`.
+ * v4 adds the project asset registry + multi-sample clips, drawn automation,
+ * arrangement markers, meter and count-in. v3 and older sessions load unchanged
+ * through `migrateProjectSession`.
  */
 export const SESSION_SCHEMA_VERSION = 4;
 
 export interface FullDawSession {
-  /** Schema version of the serialized session (4 adds assets/clips). */
+  /** Schema version of the serialized session (4 adds assets/clips/automation/meter). */
   schemaVersion?: number;
   id: string;
   name: string;
@@ -55,6 +59,14 @@ export interface FullDawSession {
    * a reload (legacy-main keeps using `audioWav` for backwards compatibility).
    */
   assetAudio?: Record<string, ArrayBuffer>;
+  /** Drawn breakpoint automation (added in schema 4). */
+  automation?: AutomationLane[];
+  /** Arrangement markers/sections (added in schema 4). */
+  markers?: Marker[];
+  /** Project meter (added in schema 4, defaults to 4/4). */
+  timeSignature?: TimeSignature;
+  /** Metronome count-in bars (added in schema 4). */
+  countInBars?: number;
   audioWav?: ArrayBuffer | null; // Full captured / AI-isolated WAV recording!
 }
 
