@@ -792,12 +792,22 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                 }}
                 onDrop={(e) => {
                   if (trk.type !== "sampler") return;
-                  // Clip-lane drops stop propagation; a drop on the header area
-                  // only assigns the track's default sample asset.
                   e.preventDefault();
                   setDropTrackId(null);
                   const payload = readSampleDrop(e.dataTransfer);
-                  if (payload) onDropSampleOnTrack(trk.id, payload);
+                  if (!payload) return;
+                  // Clips dropped in the top band are handled by SampleClipLane
+                  // (which stops propagation). A drop elsewhere in the lane adds
+                  // a clip at that beat; a header drop assigns the default sample.
+                  const laneEl = (e.target as HTMLElement).closest(".cl-track-lane");
+                  if (laneEl) {
+                    const rect = laneEl.getBoundingClientRect();
+                    const rel = Math.max(0, Math.min(0.999, (e.clientX - rect.left) / rect.width));
+                    const beat = Math.round((rel * totalBeats) / 0.25) * 0.25;
+                    onDropSampleOnTrack(trk.id, payload, beat);
+                  } else {
+                    onDropSampleOnTrack(trk.id, payload);
+                  }
                 }}
               >
                 {/* Mixer Strip Header */}
