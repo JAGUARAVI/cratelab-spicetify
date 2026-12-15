@@ -121,6 +121,11 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
         return;
       }
       const r = el.getBoundingClientRect();
+      // Elements that are display:none / zero-sized fall back to a centred card.
+      if (r.width < 8 || r.height < 8) {
+        setRect(null);
+        return;
+      }
       const ox = rootRect?.left || 0;
       const oy = rootRect?.top || 0;
       setRect({

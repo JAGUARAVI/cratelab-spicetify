@@ -92,6 +92,8 @@ function createContext() {
     canUndo: true,
     canRedo: false,
     bounceWav: tick("bounceWav"),
+    keysLocked: true,
+    toggleKeysLock: tick("toggleKeysLock"),
     toggleControlsStrip: tick("toggleControlsStrip"),
     controlsCollapsed: false,
     toggleHelpPanel: tick("toggleHelpPanel"),

@@ -31,13 +31,21 @@ export function announce(message: string, assertive = false): void {
   if (assertive) {
     assertiveRegion = assertiveRegion || ensureRegion("assertive");
     politeRegion = politeRegion || ensureRegion("polite");
-    if (assertiveRegion) assertiveRegion.textContent = message;
+    if (assertiveRegion) assertiveRegion.textContent = nextText(assertiveRegion, message);
     // Clear the polite region so it does not repeat stale content on focus.
     if (politeRegion) politeRegion.textContent = "";
     return;
   }
   politeRegion = politeRegion || ensureRegion("polite");
-  if (politeRegion) politeRegion.textContent = message;
+  if (politeRegion) politeRegion.textContent = nextText(politeRegion, message);
+}
+
+/**
+ * Repeating the exact same string does not fire a change event, so identical
+ * consecutive messages would be silent. Alternate with a zero-width space.
+ */
+function nextText(region: HTMLElement, message: string): string {
+  return region.textContent === message ? `${message}\u200b` : message;
 }
 
 const ERROR_PATTERN =

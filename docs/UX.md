@@ -8,7 +8,7 @@ touches `src/ui/AppShell.tsx` or any of the `src/ui/` shell components.
 
 | Surface | Entry point | Module |
 |---|---|---|
-| Command palette (62 actions) | `Ctrl/Cmd+K`, top-bar **Commands** | `commands.ts`, `CommandPalette.tsx` |
+| Command palette (63 actions) | `Ctrl/Cmd+K`, top-bar **Commands** | `commands.ts`, `CommandPalette.tsx` |
 | Shortcut cheat-sheet | `?`, `Ctrl+/`, Help → Shortcuts | `shortcuts.ts`, `ShortcutSheet.tsx` |
 | First-run tour (5 steps) | auto once, Help → Replay tour, palette | `OnboardingTour.tsx` |
 | Contextual tips | one-line strip above tabs | `Tips.tsx` |
@@ -25,7 +25,7 @@ touches `src/ui/AppShell.tsx` or any of the `src/ui/` shell components.
 
 ## Command palette
 
-- 62 commands across Workspace, Transport, Capture, Sample, Slice, Library, FX, Mixer,
+- 63 commands across Workspace, Transport, Capture, Sample, Slice, Library, FX, Mixer,
   Session, Export, View and Help.
 - Fuzzy ranking: exact prefix > substring > scored subsequence over title, category and
   keywords (so "acapella" finds vocal isolation and "xport" finds export).
@@ -95,7 +95,7 @@ npm run test:ux
 
 `test:ux` bundles three suites with esbuild and runs them under `node:test`:
 
-1. `tests/ux.test.ts` — command catalogue integrity (62 unique ids, all categories),
+1. `tests/ux.test.ts` — command catalogue integrity (63 unique ids, all categories),
    disabled-state logic, fuzzy ranking/synonyms, highlight alignment, shortcut data,
    template isolation, preference sanitisation, panel-size memory, tip selection.
 2. `tests/render.test.tsx` — server-renders the whole shell in a new session and with a

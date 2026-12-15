@@ -104,6 +104,8 @@ export interface CommandContext {
 
   bounceWav: () => void;
 
+  keysLocked: boolean;
+  toggleKeysLock: () => void;
   toggleControlsStrip: () => void;
   controlsCollapsed: boolean;
   toggleHelpPanel: () => void;
@@ -327,6 +329,10 @@ export function buildCommands(ctx: CommandContext): CommandDef[] {
     }),
 
     /* View */
+    cmd("view.keysLock", "Toggle Spotify key lock", "View", ctx.toggleKeysLock, {
+      keywords: ["keyboard", "shortcuts", "mousetrap", "spotify"],
+      state: ctx.keysLocked ? "Locked" : "Free",
+    }),
     cmd("view.controls", "Toggle dense control strip", "View", ctx.toggleControlsStrip, {
       keywords: ["panels", "layout", "collapse", "slicer"],
       state: ctx.controlsCollapsed ? "Collapsed" : "Expanded",

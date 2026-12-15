@@ -47,7 +47,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     if (query.trim()) return [] as CommandDef[];
     return recentCommandIds
       .map((id) => commands.find((c) => c.id === id))
-      .filter((c): c is CommandDef => Boolean(c));
+      .filter((c): c is CommandDef => Boolean(c) && c!.enabled !== false);
   }, [commands, recentCommandIds, query]);
 
   const selectable = useMemo(() => {

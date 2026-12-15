@@ -361,6 +361,7 @@ export const AppShell: React.FC = () => {
     if (!tourOpen) return;
     setPaletteOpen(false);
     setShortcutsOpen(false);
+    setHelpOpen(false);
   }, [tourOpen]);
 
   // Opening the drawer moves focus into it; closing returns it to the trigger.
@@ -2991,6 +2992,7 @@ export const AppShell: React.FC = () => {
             isolateVocals: async () => {
               if (!buffer) return;
               setIsIsolating(true);
+              setBusyLabel("Isolating vocals (BS-RoFormer)");
               flashStatus("Isolating vocals with BS-RoFormer GPU...");
               try {
                 const wavBlob = encodeWav(buffer);
@@ -3009,6 +3011,7 @@ export const AppShell: React.FC = () => {
                 });
               } finally {
                 setIsIsolating(false);
+                setBusyLabel(null);
               }
             },
             loadDemo: handleLoadDemo,
@@ -3067,6 +3070,11 @@ export const AppShell: React.FC = () => {
             canUndo: undoStack.length > 0,
             canRedo: redoStack.length > 0,
             bounceWav: handleBounceBeatWav,
+            keysLocked: lockSpotifyKeys,
+            toggleKeysLock: () => {
+              setLockSpotifyKeys((v) => !v);
+              flashStatus(lockSpotifyKeys ? "Spotify shortcuts released" : "Spotify shortcuts locked to CrateLab");
+            },
             toggleControlsStrip: () => setCollapsed("controls", !controlsCollapsed),
             controlsCollapsed,
             toggleHelpPanel: () => setHelpOpen((open) => !open),
