@@ -64,6 +64,7 @@ runtime dependency is installed.
 | `tests/unit/catalog-validation.test.ts` | catalogue uniqueness/licences, search ranking/filters/limits, kit lanes, bundled-file declarations, templates, capability flags, structured errors, project validation errors/warnings |
 | `tests/unit/slicer.test.ts` | keyboard layouts, equal/BPM slicing bounds, stable ordinals, drum presets |
 | `tests/unit/persistence.test.ts` | autosave mirror round-trip + audio stripping, corrupt/legacy sessions, per-track projects, user FX chains, IndexedDB-unavailable failure modes, JSON losslessness |
+| `tests/unit/indexeddb-persistence.test.ts` | real IndexedDB path against an in-memory mock: save/load/list/delete, audio+marker round-trip, stale-write guard, quota failure, unopenable DB |
 | `tests/integration/mcp-parity.test.mjs` | spawns the stdio server; initialize/tools/resources/prompts; schema well-formedness; exact tool↔AppShell handler parity; argument validation; unknown tools; `FEATURE_UNAVAILABLE` passthrough; `target` routing; missing UI; timeout; malformed stdin |
 | `tests/integration/build-smoke.test.mjs` | runs the real build; verifies app/extension/popout/hub/MCP artefacts, manifest, server syntax, tool count in the dist copy, zero runtime dependencies |
 
@@ -141,7 +142,7 @@ Run before merging any workstream or releasing:
 
 - [ ] `npx tsc --noEmit` clean.
 - [ ] `npm run build` clean; app, extension, popout, Hub and MCP server present.
-- [ ] `npm test` green (currently 74 tests).
+- [ ] `npm test` green (currently 78 tests).
 - [ ] `npm run audit:licenses` PASS; no undeclared audio.
 - [ ] `npm run bench -- --assert` PASS.
 - [ ] `tools/list` count matches AppShell cases and `cratelab://tool-catalog`.
