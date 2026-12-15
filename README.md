@@ -1,6 +1,6 @@
 # CrateLab — Professional DAW, Sampler & AI Stem Studio for Spotify (Spicetify)
 
-**CrateLab** turns Spotify Desktop into a full-fledged, multi-track Digital Audio Workstation (DAW) and hardware-style sampler — styled with a clean **Spicetify Lucid** acrylic interface and equipped with a bundled background Hub, **AI Vocal Isolation**, **NovaSynth**, **Fusion-style Node FX**, **Multi-FX Buses**, **Modulation Controllers**, **Standalone Popout Window**, **Auto-Save & Session Manager**, and a **35-tool MCP v2.0 server** for AI-assisted beatmaking.
+**CrateLab** turns Spotify Desktop into a full-fledged, multi-track Digital Audio Workstation (DAW) and hardware-style sampler — styled with a clean **Spicetify Lucid** acrylic interface and equipped with a bundled background Hub, **AI Vocal Isolation**, **NovaSynth**, **Fusion-style Node FX**, **Multi-FX Buses**, **Modulation Controllers**, **Standalone Popout Window**, **Auto-Save & Session Manager**, and a **51-tool MCP v2.0 server** for AI-assisted beatmaking.
 
 ---
 
@@ -60,8 +60,17 @@
 - **Standalone Popout Window (`Popout ↗`)**: open CrateLab full-screen in its own browser window at `http://127.0.0.1:47891/app`.
 - **Master WAV Bounce**: offline multi-track WAV export with transparent brickwall limiting.
 
-### 6. Bundled MCP v2.0 Server (35 Tools) & Agent Skill
-- Self-contained background Hub (`systemd --user` service `cratelab-hub.service`) and stdio MCP server (`server/cratelab-mcp-server.mjs`) enabling AI agents to control Spotify playback, capture audio, isolate vocals, slice, design FX chains, program multi-track arrangements, analyze audio acoustics (`listen_and_analyze`), and bounce WAV masters.
+### 6. Mix Console, Mastering & Stem Delivery
+- **Channel strips** for every track: input/output trim, 3-band EQ (low shelf, sweepable mid bell, high shelf), compressor with attack/release/makeup and a **parallel mix** knob, **sidechain key selection** (kick → bass pump; keys derive from the kick lane, 808 lane, sampler clips or synth notes), and post-fader sends to dedicated **reverb and delay returns**.
+- **Master strip**: input trim, brickwall limiter with ceiling/release, **mono check**, **dim**, LUFS-I / true-peak readout, per-channel + master meters.
+- **A/B mix snapshots** capture faders, pans, widths, mute/solo, all strips, master and returns.
+- **Routing** beyond FX buses: dry/master or any FX return bus per track, plus two send returns with level/mute/size/damping/feedback.
+- **Delivery**: master bounce, selected-beat-range bounce (with pre-roll so tails survive the cut), per-track stems, per-bus stems, 16/24-bit WAV, peak or LUFS normalization, fades, and a ZIP package when the Hub is offline (Hub-online renders land in the CrateLab renders folder).
+- **Live/offline parity**: live playback and every bounce build the same EQ3 → compressor/parallel → width/pan → FX bus → send-return → master chain; sidechain duck curves and ModControllers are shared code.
+- **MP3 is intentionally not offered** — no zero-dependency encoder is bundled; delivery is WAV.
+
+### 7. Bundled MCP v2.0 Server (51 Tools) & Agent Skill
+- Self-contained background Hub (`systemd --user` service `cratelab-hub.service`) and stdio MCP server (`server/cratelab-mcp-server.mjs`) enabling AI agents to control Spotify playback, capture audio, isolate vocals, slice, design FX chains, program multi-track arrangements, mix (`set_channel_strip`, `set_master_strip`, `get_mix_report`, A/B snapshots), analyze audio acoustics (`listen_and_analyze`), and deliver masters, range bounces and stems (`bounce_master`, `bounce_selection`, `export_stems`).
 - **Built-In Agent Skill & Pitfall Guide**: Includes [`.agents/skills/cratelab-producer/SKILL.md`](.agents/skills/cratelab-producer/SKILL.md) and MCP resource `cratelab://agent-guide` (plus `initialize.instructions`) covering `seekSeconds` capture discipline, AI vocal isolation, varispeed/BPM/key transposition math, `beatStart` schema rules, and mixing best practices.
 
 ---

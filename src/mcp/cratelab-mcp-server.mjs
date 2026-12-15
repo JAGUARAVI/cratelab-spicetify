@@ -731,14 +731,201 @@ const TOOLS = [
       },
     },
   },
+  // --- Mix console, mastering & delivery ---
+  {
+    name: "set_channel_strip",
+    description:
+      "Set a track's channel strip: input/output trim, 3-band EQ, compressor (threshold/ratio/attack/release/makeup/parallel mix), sidechain key source + duck depth, and reverb/delay sends. Partial patches are merged over the current strip.",
+    inputSchema: {
+      type: "object",
+      required: ["trackId"],
+      properties: {
+        trackId: { type: "string" },
+        inputTrimDb: { type: "number", minimum: -24, maximum: 12 },
+        outputTrimDb: { type: "number", minimum: -24, maximum: 12 },
+        eq: {
+          type: "object",
+          properties: {
+            enabled: { type: "boolean" },
+            low: { type: "number", minimum: -18, maximum: 18 },
+            mid: { type: "number", minimum: -18, maximum: 18 },
+            high: { type: "number", minimum: -18, maximum: 18 },
+            midFreq: { type: "number", minimum: 200, maximum: 6000 },
+          },
+        },
+        comp: {
+          type: "object",
+          properties: {
+            enabled: { type: "boolean" },
+            threshold: { type: "number", minimum: -60, maximum: 0 },
+            ratio: { type: "number", minimum: 1, maximum: 20 },
+            attack: { type: "number", minimum: 0.001, maximum: 0.2 },
+            release: { type: "number", minimum: 0.02, maximum: 1 },
+            makeupDb: { type: "number", minimum: 0, maximum: 18 },
+            mix: { type: "number", minimum: 0, maximum: 1, description: "0=dry, 1=fully compressed; ~0.4 = parallel compression" },
+            sidechainTrackId: { type: ["string", "null"], description: "Key source track id (e.g. kick) or null" },
+            sidechainDepth: { type: "number", minimum: 0, maximum: 0.95 },
+            sidechainRelease: { type: "number", minimum: 0.03, maximum: 1.2 },
+          },
+        },
+        sends: {
+          type: "object",
+          properties: {
+            reverb: { type: "number", minimum: 0, maximum: 1 },
+            delay: { type: "number", minimum: 0, maximum: 1 },
+          },
+        },
+        eqLow: { type: "number", minimum: -18, maximum: 18 },
+        eqMid: { type: "number", minimum: -18, maximum: 18 },
+        eqHigh: { type: "number", minimum: -18, maximum: 18 },
+        midFreq: { type: "number", minimum: 200, maximum: 6000 },
+        compThreshold: { type: "number", minimum: -60, maximum: 0 },
+        compRatio: { type: "number", minimum: 1, maximum: 20 },
+        compAttack: { type: "number", minimum: 0.001, maximum: 0.2 },
+        compRelease: { type: "number", minimum: 0.02, maximum: 1 },
+        compMakeupDb: { type: "number", minimum: 0, maximum: 18 },
+        compMix: { type: "number", minimum: 0, maximum: 1 },
+        sidechainTrackId: { type: ["string", "null"] },
+        sidechainDepth: { type: "number", minimum: 0, maximum: 0.95 },
+        sidechainRelease: { type: "number", minimum: 0.03, maximum: 1.2 },
+        reverbSend: { type: "number", minimum: 0, maximum: 1 },
+        delaySend: { type: "number", minimum: 0, maximum: 1 },
+      },
+    },
+  },
+  {
+    name: "set_master_strip",
+    description:
+      "Set the master strip: input trim, limiter on/off + ceiling + release, mono check, dim + amount, and the LUFS normalization target.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        inputTrimDb: { type: "number", minimum: -24, maximum: 12 },
+        limiterEnabled: { type: "boolean" },
+        ceilingDb: { type: "number", minimum: -6, maximum: 0 },
+        limiterRelease: { type: "number", minimum: 0.02, maximum: 0.5 },
+        mono: { type: "boolean" },
+        dim: { type: "boolean" },
+        dimDb: { type: "number", minimum: 0, maximum: 24 },
+        targetLufs: { type: "number", minimum: -24, maximum: -6 },
+        master: { type: "object", description: "Optional object with any of the above fields" },
+      },
+    },
+  },
+  {
+    name: "set_send_return",
+    description:
+      "Adjust a send return beyond the FX buses ('verb' or 'delay'): level, mute, reverb size, damping / delay tone, and delay feedback.",
+    inputSchema: {
+      type: "object",
+      required: ["returnId"],
+      properties: {
+        returnId: { type: "string", enum: ["verb", "delay"] },
+        level: { type: "number", minimum: 0, maximum: 1.4 },
+        muted: { type: "boolean" },
+        decay: { type: "number", minimum: 0.05, maximum: 8, description: "Reverb size in seconds or delay time in seconds" },
+        tone: { type: "number", minimum: 0, maximum: 14000, description: "Reverb damping 0..1 or delay low-pass Hz" },
+        feedback: { type: "number", minimum: 0, maximum: 0.85 },
+      },
+    },
+  },
+  {
+    name: "get_mix_report",
+    description:
+      "Return the mix report: every track's fader/pan/width/bus and channel strip, master strip, send returns, A/B snapshots, and (optionally) a freshly rendered LUFS-I / true-peak / crest measurement for the master and each stem.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        render: { type: "boolean", description: "Render the mix to measure LUFS-I / true peak (default true; slower)" },
+        includeStems: { type: "boolean", description: "Also render and measure every track stem" },
+      },
+    },
+  },
+  {
+    name: "export_stems",
+    description:
+      "Export per-track and/or per-FX-bus WAV stems with the channel strips, bus FX and send returns, no master processing. Saves to the hub renders folder when online; otherwise downloads a ZIP. Optional normalization, fades and 16/24-bit depth.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        scope: { type: "string", enum: ["tracks", "buses", "both"] },
+        busId: { type: "string", description: "Limit bus stem export to one FX bus id" },
+        format: { type: "string", enum: ["wav16", "wav24"] },
+        normalize: { type: "string", enum: ["off", "peak", "lufs"] },
+        targetLufs: { type: "number", minimum: -24, maximum: -6 },
+        fadeInSec: { type: "number", minimum: 0, maximum: 30 },
+        fadeOutSec: { type: "number", minimum: 0, maximum: 30 },
+      },
+    },
+  },
+  {
+    name: "bounce_master",
+    description:
+      "Bounce the full mix through the master strip (limiter, mono/dim, trims) with optional LUFS/peak normalization, fades, and WAV 16/24-bit. Saves via the hub or downloads.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        format: { type: "string", enum: ["wav16", "wav24"] },
+        normalize: { type: "string", enum: ["off", "peak", "lufs"] },
+        targetLufs: { type: "number", minimum: -24, maximum: -6 },
+        fadeInSec: { type: "number", minimum: 0, maximum: 30 },
+        fadeOutSec: { type: "number", minimum: 0, maximum: 30 },
+        filename: { type: "string" },
+        download: { type: "boolean" },
+      },
+    },
+  },
+  {
+    name: "bounce_selection",
+    description:
+      "Bounce a selected beat range (bar/beat units, e.g. 16..32) through the master strip with normalize/fade options.",
+    inputSchema: {
+      type: "object",
+      required: ["startBeat", "endBeat"],
+      properties: {
+        startBeat: { type: "number", minimum: 0 },
+        endBeat: { type: "number", minimum: 0 },
+        format: { type: "string", enum: ["wav16", "wav24"] },
+        normalize: { type: "string", enum: ["off", "peak", "lufs"] },
+        targetLufs: { type: "number", minimum: -24, maximum: -6 },
+        fadeInSec: { type: "number", minimum: 0, maximum: 30 },
+        fadeOutSec: { type: "number", minimum: 0, maximum: 30 },
+        filename: { type: "string" },
+        download: { type: "boolean" },
+      },
+    },
+  },
+  {
+    name: "create_mix_snapshot",
+    description:
+      "Capture the current track faders/pans/widths/mutes/solos, channel strips and master strip as mix snapshot A or B (or a named snapshot).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        slot: { type: "string", enum: ["A", "B"] },
+        name: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "recall_mix_snapshot",
+    description: "Recall a saved mix snapshot by id, or by slot name A/B, restoring faders, strips and master.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        snapshotId: { type: "string" },
+        name: { type: "string", enum: ["A", "B"] },
+      },
+    },
+  },
   {
     name: "set_tab",
-    description: "Switch CrateLab's visible UI tab (sampler, sequencer, fusion, or split).",
+    description: "Switch CrateLab's visible UI tab (sampler, sequencer, mixer, fusion, or split).",
     inputSchema: {
       type: "object",
       required: ["tab"],
       properties: {
-        tab: { type: "string", enum: ["sampler", "sequencer", "fusion", "split"] },
+        tab: { type: "string", enum: ["sampler", "sequencer", "mixer", "fusion", "split"] },
       },
     },
   },
@@ -923,6 +1110,9 @@ async function handleRequest(req) {
         "5. Exact Varispeed Math: `speed = 2^(semitones/12)`, `newKey = origKey + semitones`, `BPM = 240 / ((sliceEnd - sliceStart) / speed)`.",
         "6. Build 16-20 bar songs using `mutedBars` on Drums/808 for Intro -> Drop 1 -> Drop 2 -> Outro dynamics, and use multi-bar `synthSteps` (`step: 0..63+`) & 32-step `drumGrid`.",
         "7. High-pass vocal FX around 240-290Hz, keep sub-808 tracks mono (`stereoWidth: 0`), widen pads (`stereoWidth: 1.5-1.8`), and ALWAYS listen to `bounce_beat_wav` / `listen_and_analyze` before finishing.",
+        "8. Mix console: set faders via `update_daw_track`, tone/dynamics via `set_channel_strip` (EQ3, compressor, parallel `comp.mix`, sends), and master via `set_master_strip`. Use `get_mix_report(render:true)` to check LUFS-I / true peak before delivery.",
+        "9. Sidechain pump: `set_channel_strip({trackId: bassId, comp:{enabled:true, sidechainTrackId: kickTrackId, sidechainDepth:0.6, sidechainRelease:0.18, mix:1}})`. Parallel compression: `comp.mix` around 0.4 with makeup.",
+        "10. Delivery: `export_stems(scope:'both')` for track + bus stems, `bounce_master` for the limited master, `bounce_selection` for a range. WAV 16/24-bit only (no bundled MP3 encoder). Hub-online renders land in the CrateLab renders folder.",
       ].join("\n");
       return reply(id, {
         contents: [{ uri, mimeType: "text/markdown", text: guideText }],
@@ -939,8 +1129,13 @@ async function handleRequest(req) {
         ? Math.max(15000, (Number(args.durationSeconds || 8) + 8) * 1000)
         : name === "isolate_stems"
         ? 120000
-        : name === "listen_and_analyze" || name === "bounce_beat_wav"
+        : name === "listen_and_analyze" ||
+          name === "bounce_beat_wav" ||
+          name === "bounce_master" ||
+          name === "bounce_selection"
         ? 90000
+        : name === "export_stems" || name === "get_mix_report"
+        ? 180000
         : 15000;
 
     const result = await callHubCommand(name, args, timeoutMs);

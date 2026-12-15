@@ -116,3 +116,25 @@ Never guess tempo or key after speeding up or slowing down a sample:
   - Inserting inside a slice splits it; the new right-hand slice gets the next ordinal and a free key, existing slices keep their numbers/keys.
   - DAW events reference slices by array `sliceIndex`; the UI remaps them on insert/delete, but MCP clients editing slices directly should re-check event indices.
   - In dense slices, only selected/hovered slices show badges; use the Slice list in the inspector for precise select/edit/delete.
+
+---
+
+## 8. Mix Console, Mastering & Delivery (Workstream D)
+
+- **Open the Mixer**: `set_tab({ tab: "mixer" })` (or click **Mixer**). You can mix entirely via MCP without touching the UI.
+- **Channel strips** — `set_channel_strip({ trackId, ... })`:
+  - `inputTrimDb` / `outputTrimDb` (−24..+12), `eq: { enabled, low, mid, high, midFreq }` (3-band: 120 Hz shelf / variable mid bell / 3.8 kHz shelf).
+  - `comp: { enabled, threshold, ratio, attack, release, makeupDb, mix }`; `mix: 1` is serial compression, `mix: 0.3–0.5` is **parallel compression**.
+  - `sends: { reverb, delay }` feed dedicated returns (`set_send_return({ returnId: "verb" | "delay", ... })`).
+  - **Sidechain pump**: `set_channel_strip({ trackId: bassId, comp: { enabled: true, sidechainTrackId: kickTrackId, sidechainDepth: 0.6, sidechainRelease: 0.18, mix: 1 } })`. Keys come from the source track's kick lane (or 808 / sampler clips / synth notes). The duck curve is identical live and in every bounce.
+- **Master strip** — `set_master_strip({ limiterEnabled, ceilingDb, limiterRelease, mono, dim, dimDb, inputTrimDb, targetLufs })`.
+  - **Mono check** and **dim** are monitoring-only changes to the live master; both are also written into master bounces exactly as heard.
+- **A/B snapshots** — `create_mix_snapshot({ slot: "A" | "B" })` and `recall_mix_snapshot({ name: "A" })`. Snapshots store faders, pans, widths, mute/solo, all channel strips, master and returns.
+- **Measure before delivery** — `get_mix_report({ render: true })` returns per-track strip settings plus master `integratedLufs`, `truePeakDb`, `samplePeakDb`, `rmsDb`, `crestDb`, `clippedSamples`. LUFS-I is ITU-R BS.1770-4 with absolute/relative gating; true peak is a 4x oversampled estimate.
+- **Delivery**:
+  - `bounce_master({ normalize: "lufs", targetLufs: -14, fadeOutSec: 1.5 })` → limited master.
+  - `export_stems({ scope: "both" })` → every track and FX-bus stem, strips + bus FX + sends, no master processing. Hub-online writes individual WAVs to the CrateLab renders folder; otherwise one ZIP downloads.
+  - `bounce_selection({ startBeat: 32, endBeat: 64 })` → range bounce (4 beats of pre-roll are rendered then trimmed, so 808/reverb tails survive the cut).
+  - Formats: **WAV 16-bit / 24-bit only** — no zero-dependency MP3 encoder is bundled.
+- **Pitfall — don't double-master stems**: track/bus stems intentionally bypass the master limiter. Master the mix, then sum stems with their faders if you need to recreate it; stems are not normalized to each other.
+- **Pitfall — muted buses**: a track routed to a muted FX bus renders silent in the master and its bus stem, exactly like live playback.

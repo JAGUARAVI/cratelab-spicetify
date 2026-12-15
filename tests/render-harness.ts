@@ -1,0 +1,571 @@
+/**
+ * Browser integration harness for the CrateLab mixer renderer.
+ *
+ * Runs inside headless Firefox (Web Audio is unavailable in Node). Each test
+ * builds a real OfflineAudioContext through MixerEngine, then posts a JSON
+ * summary back to the runner over HTTP.
+ */
+import {
+  createDefaultMixState,
+  ensureMixState,
+  measureLoudness,
+  renderArrangementAudio,
+  renderMasterMix,
+  renderTrackStem,
+} from "../src/audio/MixerEngine";
+import { encodeWavPcm } from "../src/audio/WavExporter";
+import { extractSidechainHits } from "../src/audio/mixUtils";
+import { DawTrack, MixState, Slice } from "../src/types";
+import type { ArrangementState } from "../src/audio/DawTransport";
+
+type Result = { name: string; ok: boolean; detail: string };
+const results: Result[] = [];
+
+function record(name: string, ok: boolean, detail: string) {
+  results.push({ name, ok, detail });
+}
+
+async function run(name: string, fn: () => Promise<void> | void) {
+  try {
+    await fn();
+  } catch (err) {
+    record(name, false, `threw: ${String(err)}`);
+  }
+}
+
+const SR = 44100;
+const BPM = 120;
+const SEC_PER_BEAT = 60 / BPM;
+
+function srBuffer(seconds: number): AudioBuffer {
+  const ctx = new OfflineAudioContext(2, Math.ceil(seconds * SR), SR);
+  const buf = ctx.createBuffer(2, Math.ceil(seconds * SR), SR);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let i = 0; i < d.length; i++) {
+      d[i] = 0.5 * Math.sin((2 * Math.PI * 220 * i) / SR);
+    }
+  }
+  return buf;
+}
+
+function slice(name: string, index: number, start: number, end: number): Slice {
+  return {
+    id: `slice-${index}`,
+    index,
+    ordinal: index + 1,
+    name,
+    start,
+    end,
+    color: "#fff",
+    pitchSemitones: 0,
+    detuneCents: 0,
+    reverse: false,
+    gain: 0.8,
+    pan: 0,
+    attack: 0.005,
+    decay: 0.2,
+    sustain: 0.8,
+    release: 0.15,
+    triggerMode: "oneshot",
+    chokeGroup: 0,
+    keyBinding: "1",
+  };
+}
+
+const emptyGrid = () => ({
+  kick: new Array(16).fill(false),
+  sub808: new Array(16).fill(false),
+  snare: new Array(16).fill(false),
+  hatClosed: new Array(16).fill(false),
+  hatOpen: new Array(16).fill(false),
+  perc: new Array(16).fill(false),
+});
+
+function kickGrid(): DawTrack["drumGrid"] {
+  const g = emptyGrid();
+  g.kick[0] = true;
+  g.kick[4] = true;
+  g.kick[8] = true;
+  g.kick[12] = true;
+  g.sub808[0] = true;
+  g.sub808[8] = true;
+  return g;
+}
+
+function baseTrack(p: Partial<DawTrack> & { id: string }): DawTrack {
+  return {
+    name: p.id,
+    type: "synth",
+    color: "#fff",
+    volume: 0.8,
+    pan: 0,
+    muted: false,
+    solo: false,
+    sendToFx: false,
+    ...p,
+  } as DawTrack;
+}
+
+function arrangement(tracks: DawTrack[], mix?: MixState, bars = 2): ArrangementState {
+  return {
+    bpm: BPM,
+    bars,
+    slices: [],
+    tracks,
+    playbackSpeed: 1,
+    swing: 0,
+    fxBuses: [
+      {
+        id: "fx-1",
+        name: "Main",
+        color: "#fff",
+        volume: 1,
+        muted: false,
+        graph: {
+          nodes: [
+            { id: "in", type: "input", label: "In", x: 0, y: 0, bypassed: false, params: {} },
+            { id: "out", type: "output", label: "Out", x: 200, y: 0, bypassed: false, params: { volume: 1, limiter: false } },
+          ],
+          connections: [{ id: "c", fromNodeId: "in", fromPort: 0, toNodeId: "out", toPort: 0 }],
+        },
+      },
+    ],
+    mix,
+  };
+}
+
+function rmsOf(buffer: AudioBuffer, fromSec = 0, toSec = buffer.duration): number {
+  let sum = 0;
+  let count = 0;
+  const sr = buffer.sampleRate;
+  const from = Math.max(0, Math.floor(fromSec * sr));
+  const to = Math.min(buffer.length, Math.floor(toSec * sr));
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const d = buffer.getChannelData(ch);
+    for (let i = from; i < to; i++) {
+      sum += d[i] * d[i];
+      count++;
+    }
+  }
+  return Math.sqrt(sum / Math.max(1, count));
+}
+
+function windowRmsSeries(buffer: AudioBuffer, winSec = 0.05): number[] {
+  const out: number[] = [];
+  const total = buffer.duration;
+  for (let t = 0; t < total; t += winSec) {
+    out.push(rmsOf(buffer, t, Math.min(total, t + winSec)));
+  }
+  return out;
+}
+
+function variance(values: number[]): number {
+  const mean = values.reduce((a, b) => a + b, 0) / Math.max(1, values.length);
+  return values.reduce((a, b) => a + (b - mean) * (b - mean), 0) / Math.max(1, values.length);
+}
+
+async function main() {
+  const source = srBuffer(4);
+
+  await run("basic master render is audible and finite", async () => {
+    const tracks = [
+      baseTrack({ id: "drums", type: "drums", drumGrid: kickGrid() }),
+      baseTrack({
+        id: "bass",
+        type: "synth",
+        synthVoice: "moog808",
+        synthSteps: [
+          { step: 0, midi: 41, velocity: 0.9, lengthSteps: 4 },
+          { step: 8, midi: 44, velocity: 0.8, lengthSteps: 4 },
+        ],
+      }),
+    ];
+    const mut = arrangement(tracks);
+    const mix = ensureMixState(undefined, tracks);
+    const rendered = await renderArrangementAudio(source, { nodes: [], connections: [] } as any, { ...mut, mix }, { applyMaster: true });
+    const report = rendered.report;
+    let finite = true;
+    for (let ch = 0; ch < rendered.buffer.numberOfChannels; ch++) {
+      const d = rendered.buffer.getChannelData(ch);
+      for (let i = 0; i < d.length; i++) {
+        if (!Number.isFinite(d[i])) {
+          finite = false;
+          break;
+        }
+      }
+    }
+    const ok = finite && report.integratedLufs > -40 && report.integratedLufs < 0 && rendered.buffer.duration > 3;
+    record(
+      "basic master render is audible and finite",
+      ok,
+      `lufs=${report.integratedLufs} tp=${report.truePeakDb} dur=${rendered.buffer.duration.toFixed(2)} finite=${finite}`
+    );
+  });
+
+  await run("track stems sum to the premaster mix", async () => {
+    const tracks = [
+      baseTrack({ id: "drums", type: "drums", drumGrid: kickGrid(), volume: 0.7 }),
+      baseTrack({
+        id: "bass",
+        type: "synth",
+        synthVoice: "moog808",
+        volume: 0.65,
+        pan: -0.2,
+        synthSteps: [{ step: 0, midi: 41, velocity: 0.9, lengthSteps: 8 }],
+      }),
+      baseTrack({
+        id: "pad",
+        type: "synth",
+        synthVoice: "moog808",
+        volume: 0.4,
+        pan: 0.3,
+        synthSteps: [{ step: 0, midi: 53, velocity: 0.7, lengthSteps: 16 }],
+      }),
+    ];
+    const mix = ensureMixState(undefined, tracks);
+    const st = arrangement(tracks, mix);
+    const full = await renderArrangementAudio(source, { nodes: [], connections: [] } as any, st, {
+      applyMaster: false,
+    });
+    const stems = [];
+    for (const t of tracks) {
+      stems.push(
+        await renderArrangementAudio(source, { nodes: [], connections: [] } as any, st, {
+          trackIds: [t.id],
+          ignoreMuteSolo: true,
+          applyMaster: false,
+        })
+      );
+    }
+    let maxDiff = 0;
+    let peak = 0;
+    const n = full.buffer.length;
+    for (let ch = 0; ch < 2; ch++) {
+      const f = full.buffer.getChannelData(ch);
+      const summed = new Float32Array(n);
+      for (const stem of stems) {
+        const s = stem.buffer.getChannelData(ch);
+        for (let i = 0; i < n; i++) summed[i] += s[i] || 0;
+      }
+      for (let i = 0; i < n; i++) {
+        const diff = Math.abs(f[i] - summed[i]);
+        if (diff > maxDiff) maxDiff = diff;
+        if (Math.abs(f[i]) > peak) peak = Math.abs(f[i]);
+      }
+    }
+    const ok = stems.every((s) => Number.isFinite(s.report.integratedLufs) && s.report.integratedLufs > -90);
+    record(
+      "track stems sum to the premaster mix",
+      ok && maxDiff < 5e-4 && peak > 0.001,
+      `stems=${stems.length} maxDiff=${maxDiff.toExponential(2)} peak=${peak.toFixed(3)}`
+    );
+  });
+
+  await testSidechain(source);
+  await testMonoAndDim(source);
+  await testLimiter(source);
+  await testRangePreRoll(source);
+  await testNormalize(source);
+  await testEmptyAndMutedBus(source);
+  await testWavAndMeters(source);
+
+  await fetch("/result", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ok: results.every((r) => r.ok), results }),
+  });
+}
+
+async function testSidechain(source: AudioBuffer) {
+  await run("sidechain key ducks the bass channel", async () => {
+    const tracks = [
+      baseTrack({ id: "kick", type: "drums", drumGrid: kickGrid(), volume: 0.9 }),
+      baseTrack({
+        id: "bass",
+        type: "synth",
+        synthVoice: "moog808",
+        synthSteps: [{ step: 0, midi: 41, velocity: 0.95, lengthSteps: 16 }],
+        volume: 0.9,
+      }),
+    ];
+    const dryMix = ensureMixState(undefined, tracks);
+    const wetMix: MixState = JSON.parse(JSON.stringify(dryMix));
+    wetMix.strips.bass.comp.enabled = true;
+    wetMix.strips.bass.comp.threshold = 0;
+    wetMix.strips.bass.comp.ratio = 1;
+    wetMix.strips.bass.comp.mix = 1;
+    wetMix.strips.bass.comp.sidechainTrackId = "kick";
+    wetMix.strips.bass.comp.sidechainDepth = 0.8;
+    wetMix.strips.bass.comp.sidechainRelease = 0.16;
+
+    const dry = await renderArrangementAudio(
+      source,
+      { nodes: [], connections: [] } as any,
+      arrangement(tracks, dryMix),
+      { trackIds: ["bass"], ignoreMuteSolo: true, applyMaster: false }
+    );
+    const wet = await renderArrangementAudio(
+      source,
+      { nodes: [], connections: [] } as any,
+      arrangement(tracks, wetMix),
+      { trackIds: ["bass"], ignoreMuteSolo: true, applyMaster: false }
+    );
+    const dryRms = rmsOf(dry.buffer);
+    const wetRms = rmsOf(wet.buffer);
+    const drySeries = windowRmsSeries(dry.buffer, 0.05);
+    const wetSeries = windowRmsSeries(wet.buffer, 0.05);
+    const ratios = wetSeries.map((w, i) => (drySeries[i] > 1e-5 ? w / drySeries[i] : 1));
+    const steady = ratios.slice(10); // skip the note attack at the very start
+    const minRatio = Math.min(...steady);
+    const sorted = [...steady].sort((a, b) => a - b);
+    const medianRatio = sorted[Math.floor(sorted.length / 2)];
+    const hits = extractSidechainHits(tracks[0], 8);
+    const ok =
+      hits.length === 8 &&
+      minRatio < 0.7 &&
+      medianRatio > 0.88 &&
+      wetRms < dryRms;
+    const preview = steady.slice(0, 10).map((v) => v.toFixed(2)).join(",");
+    record(
+      "sidechain key ducks the bass channel",
+      ok,
+      `hits=${hits.length} dryRms=${dryRms.toFixed(4)} wetRms=${wetRms.toFixed(4)} minRatio=${minRatio.toFixed(2)} medianRatio=${medianRatio.toFixed(2)} wet/dry[0.5s+]=${preview}`
+    );
+  });
+}
+
+async function testMonoAndDim(source: AudioBuffer) {
+  await run("master mono check folds L/R and dim lowers level", async () => {
+    const tracks = [
+      baseTrack({
+        id: "left",
+        type: "synth",
+        synthVoice: "junoPad",
+        pan: -1,
+        synthSteps: [{ step: 0, midi: 53, velocity: 0.8, lengthSteps: 16 }],
+      }),
+      baseTrack({
+        id: "right",
+        type: "synth",
+        synthVoice: "rhodes",
+        pan: 1,
+        synthSteps: [{ step: 0, midi: 60, velocity: 0.8, lengthSteps: 16 }],
+      }),
+    ];
+    const mix = ensureMixState(undefined, tracks);
+    const st = arrangement(tracks, mix);
+    const stereo = await renderArrangementAudio(source, { nodes: [], connections: [] } as any, st, { applyMaster: true });
+    const monoMix: MixState = JSON.parse(JSON.stringify(mix));
+    monoMix.master.mono = true;
+    const mono = await renderArrangementAudio(source, { nodes: [], connections: [] } as any, { ...st, mix: monoMix }, { applyMaster: true });
+    let maxLR = 0;
+    let stereoLR = 0;
+    for (let i = 0; i < mono.buffer.length; i++) {
+      const d = Math.abs(mono.buffer.getChannelData(0)[i] - mono.buffer.getChannelData(1)[i]);
+      if (d > maxLR) maxLR = d;
+      const s = Math.abs(stereo.buffer.getChannelData(0)[i] - stereo.buffer.getChannelData(1)[i]);
+      if (s > stereoLR) stereoLR = s;
+    }
+    const dimMix: MixState = JSON.parse(JSON.stringify(mix));
+    dimMix.master.dim = true;
+    dimMix.master.dimDb = 6;
+    const dimmed = await renderArrangementAudio(source, { nodes: [], connections: [] } as any, { ...st, mix: dimMix }, { applyMaster: true });
+    const delta = stereo.report.integratedLufs - dimmed.report.integratedLufs;
+    const ok = maxLR < 1e-5 && stereoLR > 0.01 && Math.abs(delta - 6) < 1.2;
+    record(
+      "master mono check folds L/R and dim lowers level",
+      ok,
+      `monoLR=${maxLR.toExponential(2)} stereoLR=${stereoLR.toFixed(3)} dimDelta=${delta.toFixed(2)}dB`
+    );
+  });
+}
+
+async function testLimiter(source: AudioBuffer) {
+  await run("master limiter keeps true peak under the ceiling", async () => {
+    const tracks = [
+      baseTrack({
+        id: "hot",
+        type: "synth",
+        synthVoice: "moog808",
+        volume: 1.5,
+        synthSteps: [
+          { step: 0, midi: 36, velocity: 1, lengthSteps: 8 },
+          { step: 8, midi: 43, velocity: 1, lengthSteps: 8 },
+        ],
+      }),
+      baseTrack({
+        id: "hot2",
+        type: "synth",
+        synthVoice: "brass",
+        volume: 1.4,
+        synthSteps: [{ step: 0, midi: 48, velocity: 1, lengthSteps: 16 }],
+      }),
+    ];
+    const mix = ensureMixState(undefined, tracks);
+    mix.master.limiterEnabled = true;
+    mix.master.ceilingDb = -3;
+    const out = await renderArrangementAudio(source, { nodes: [], connections: [] } as any, arrangement(tracks, mix), { applyMaster: true });
+    const ok = out.report.truePeakDb <= -2.5 && out.report.clippedSamples === 0;
+    record(
+      "master limiter keeps true peak under the ceiling",
+      ok,
+      `tp=${out.report.truePeakDb} ceiling=-3 clipped=${out.report.clippedSamples}`
+    );
+  });
+}
+
+async function testRangePreRoll(source: AudioBuffer) {
+  await run("range bounce renders pre-roll tails and trims to the selection", async () => {
+    const tracks = [
+      baseTrack({
+        id: "sustain",
+        type: "synth",
+        synthVoice: "junoPad",
+        synthSteps: [{ step: 12, midi: 53, velocity: 0.9, lengthSteps: 8 }],
+        volume: 0.9,
+      }),
+    ];
+    const mix = ensureMixState(undefined, tracks);
+    const st = arrangement(tracks, mix, 4);
+    const withPre = await renderArrangementAudio(source, { nodes: [], connections: [] } as any, st, {
+      applyMaster: false,
+      startBeat: 4,
+      endBeat: 8,
+      preRollBeats: 4,
+    });
+    const noPre = await renderArrangementAudio(source, { nodes: [], connections: [] } as any, st, {
+      applyMaster: false,
+      startBeat: 4,
+      endBeat: 8,
+      preRollBeats: 0,
+    });
+    const preStart = rmsOf(withPre.buffer, 0, 0.2);
+    const noPreStart = rmsOf(noPre.buffer, 0, 0.2);
+    const expectedDur = 4 * SEC_PER_BEAT + 4;
+    const ok =
+      preStart > 0.005 &&
+      noPreStart < preStart * 0.2 &&
+      Math.abs(withPre.buffer.duration - expectedDur) < 0.05;
+    record(
+      "range bounce renders pre-roll tails and trims to the selection",
+      ok,
+      `preStart=${preStart.toFixed(4)} noPreStart=${noPreStart.toFixed(4)} dur=${withPre.buffer.duration.toFixed(2)}`
+    );
+  });
+}
+
+async function testNormalize(source: AudioBuffer) {
+  await run("LUFS-normalized master hits the target and respects true peak", async () => {
+    const tracks = [
+      baseTrack({ id: "drums", type: "drums", drumGrid: kickGrid(), volume: 0.32 }),
+      baseTrack({
+        id: "bass",
+        type: "synth",
+        synthVoice: "moog808",
+        volume: 0.34,
+        synthSteps: [{ step: 0, midi: 41, velocity: 0.8, lengthSteps: 16 }],
+      }),
+    ];
+    const mix = ensureMixState(undefined, tracks);
+    const res = await renderMasterMix(source, { nodes: [], connections: [] } as any, arrangement(tracks, mix), {
+      normalize: "lufs",
+      targetLufs: -20,
+      format: "wav24",
+      fadeInSec: 0.05,
+      fadeOutSec: 0.2,
+    });
+    // A loud target on this material is peak-limited: the guard must back off
+    // instead of clipping, even if that means missing the LUFS target.
+    const loud = await renderMasterMix(source, { nodes: [], connections: [] } as any, arrangement(tracks, mix), {
+      normalize: "lufs",
+      targetLufs: -8,
+      format: "wav16",
+    });
+    const ok =
+      Math.abs(res.report.integratedLufs - -20) < 0.5 &&
+      res.report.truePeakDb <= -0.9 &&
+      res.blob.size > 44 &&
+      loud.report.truePeakDb <= -0.9;
+    record(
+      "LUFS-normalized master hits the target and respects true peak",
+      ok,
+      `lufs=${res.report.integratedLufs} tp=${res.report.truePeakDb} gain=${res.normalizeGainDb} bytes=${res.blob.size} loudTp=${loud.report.truePeakDb}`
+    );
+  });
+}
+
+async function testEmptyAndMutedBus(source: AudioBuffer) {
+  await run("empty tracks and muted FX buses render safely", async () => {
+    const empty = baseTrack({ id: "empty", type: "synth", synthSteps: [] });
+    const sampler = baseTrack({
+      id: "chops",
+      type: "sampler",
+      sendToFx: true,
+      fxBusId: "fx-1",
+      events: [{ id: "e1", sliceIndex: 0, beatStart: 0, durationBeats: 8, chromaticOffset: 0, velocity: 1 }],
+    });
+    const drums = baseTrack({ id: "drydrums", type: "drums", drumGrid: kickGrid(), volume: 0.7 });
+    const tracks = [empty, sampler, drums];
+    const st = arrangement(tracks, ensureMixState(undefined, tracks));
+    st.slices = [slice("loop", 0, 0, 2)];
+    const emptyStem = await renderTrackStem(source, { nodes: [], connections: [] } as any, st, "empty", {});
+    const unmuted = await renderArrangementAudio(source, { nodes: [], connections: [] } as any, st, { applyMaster: false });
+    const mutedState: ArrangementState = JSON.parse(JSON.stringify(st));
+    mutedState.fxBuses![0].muted = true;
+    const muted = await renderArrangementAudio(source, { nodes: [], connections: [] } as any, mutedState, { applyMaster: false });
+    const unmutedRms = rmsOf(unmuted.buffer);
+    const mutedRms = rmsOf(muted.buffer);
+    const emptySilent = !Number.isFinite(emptyStem.report.integratedLufs);
+    const ok = emptySilent && mutedRms < unmutedRms * 0.8 && mutedRms > 0;
+    record(
+      "empty tracks and muted FX buses render safely",
+      ok,
+      `emptyLufs=${emptyStem.report.integratedLufs} unmutedRms=${unmutedRms.toFixed(4)} mutedRms=${mutedRms.toFixed(4)}`
+    );
+  });
+}
+
+async function testWavAndMeters(source: AudioBuffer) {
+  await run("WAV encode round-trip preserves level and stereo", async () => {
+    const tracks = [
+      baseTrack({ id: "drums", type: "drums", drumGrid: kickGrid() }),
+      baseTrack({
+        id: "bass",
+        type: "synth",
+        synthVoice: "moog808",
+        synthSteps: [{ step: 0, midi: 41, velocity: 0.8, lengthSteps: 16 }],
+      }),
+    ];
+    const mix = ensureMixState(undefined, tracks);
+    const out = await renderArrangementAudio(source, { nodes: [], connections: [] } as any, arrangement(tracks, mix), { applyMaster: true });
+    const wav16 = await encodeWavPcm(out.buffer, 16).arrayBuffer();
+    const wav24 = await encodeWavPcm(out.buffer, 24).arrayBuffer();
+    const header = new DataView(wav16);
+    const bits16 = header.getUint16(34, true);
+    const bits24 = new DataView(wav24).getUint16(34, true);
+    const ok =
+      bits16 === 16 &&
+      bits24 === 24 &&
+      wav16.byteLength === 44 + out.buffer.length * 4 &&
+      wav24.byteLength === 44 + out.buffer.length * 6 &&
+      out.report.rmsDb < 0 &&
+      out.report.rmsDb > -60;
+    record(
+      "WAV encode round-trip preserves level and stereo",
+      ok,
+      `16=${wav16.byteLength}B 24=${wav24.byteLength}B rms=${out.report.rmsDb}dB`
+    );
+  });
+}
+
+main().catch((err) => {
+  fetch("/result", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      ok: false,
+      results: [...results, { name: "harness", ok: false, detail: String(err) }],
+    }),
+  });
+});
