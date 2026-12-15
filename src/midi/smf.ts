@@ -275,8 +275,9 @@ function parseTrack(
       }
     }
 
-    // System / meta events
+    // System / meta events. Meta and SysEx cancel running status (SMF spec).
     if (status === 0xff) {
+      runningStatus = 0;
       const metaType = reader.u8();
       const len = reader.vlq();
       const payload = reader.bytesOf(len);
@@ -320,12 +321,15 @@ function parseTrack(
       continue;
     }
     if (status === 0xf0 || status === 0xf7) {
+      runningStatus = 0;
       const len = reader.vlq();
       reader.skip(len);
       continue;
     }
     if (status >= 0xf1) {
-      // System common (clock, song position, etc.) — ignore payload.
+      // System common (clock, song position, etc.) — ignore payload and cancel
+      // running status.
+      runningStatus = 0;
       const extra = status === 0xf2 ? 2 : status === 0xf1 || status === 0xf3 ? 1 : 0;
       reader.skip(extra);
       continue;

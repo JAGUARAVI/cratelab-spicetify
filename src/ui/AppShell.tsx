@@ -1408,7 +1408,7 @@ export const AppShell: React.FC = () => {
 
       const summary = {
         ok: true,
-        bpm: plan.bpm ?? d.bpm,
+        bpm: opts.useFileTempo === false ? d.bpm : plan.bpm ?? d.bpm,
         bars: targetBars,
         timeSignature: `${(plan.timeSignature || sig).numerator}/${(plan.timeSignature || sig).denominator}`,
         ppq: parsed.ppq,
@@ -3004,7 +3004,9 @@ export const AppShell: React.FC = () => {
               points,
               args.enabled !== false
             );
-            setAutomation(nextLanes);
+            setAutomation((prev) =>
+              setAutomationLane(prev, trackId, param, points, args.enabled !== false)
+            );
             const lane = nextLanes.find((l) => l.trackId === trackId && l.param === param);
             flashStatus(`MCP: automation ${param} on ${track.name} (${lane?.points.length || 0} points)`);
             return {
