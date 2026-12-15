@@ -106,7 +106,7 @@ export interface SequencerEvent {
 
 export type DrumLaneId = "kick" | "sub808" | "snare" | "hatClosed" | "hatOpen" | "perc";
 
-export type DrumStepGrid = Record<DrumLaneId, boolean[]>; // 16 steps per bar (or bars*16)
+export type DrumStepGrid = Record<DrumLaneId, boolean[]>; // 16th steps, per-bar aligned (stepsPerBar per bar)
 
 export type SynthVoiceType =
   | "moog808"

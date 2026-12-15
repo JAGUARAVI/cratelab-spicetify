@@ -1277,6 +1277,8 @@ export const AppShell: React.FC = () => {
     trackId?: string;
     useFileTempo?: boolean;
     maxBars?: number;
+    /** Ask before replacing existing melodic material (UI imports only). */
+    confirmReplace?: boolean;
   }
 
   const importMidiBytes = useCallback(
@@ -1299,6 +1301,23 @@ export const AppShell: React.FC = () => {
           warnings: plan.warnings,
           stats: plan.stats,
         };
+      }
+      const hasExistingSynth = d.tracks.some(
+        (t) => t.type === "synth" && (t.synthSteps?.length || 0) > 0
+      );
+      if (
+        opts.confirmReplace &&
+        (opts.mode || "replace") === "replace" &&
+        plan.synthTracks.length > 0 &&
+        hasExistingSynth
+      ) {
+        const proceed = window.confirm(
+          "Replace the current synth tracks with the MIDI file?\n\nOK = replace · Cancel = keep the project (agents can use import_midi mode:'merge' to append)."
+        );
+        if (!proceed) {
+          flashStatus("MIDI import cancelled");
+          return { ok: false, cancelled: true };
+        }
       }
       pushUndoSnapshot();
       const mode = opts.mode || "replace";
@@ -1428,11 +1447,13 @@ export const AppShell: React.FC = () => {
         timeSignature: `${(plan.timeSignature || sig).numerator}/${(plan.timeSignature || sig).denominator}`,
         ppq: parsed.ppq,
         fileFormat: parsed.format,
+        tempoMap: plan.tempoMap,
         synthTracks: synthPlans.length,
         drumTracks: plan.drumTracks.length,
         importedNotes: plan.stats.importedNotes,
         droppedNotes: plan.stats.droppedNotes,
         markers: plan.markers.length,
+        markerNames: plan.markers.map((m) => m.name),
         stepsPerBar: perBarSteps,
         warnings,
       };
@@ -1447,20 +1468,8 @@ export const AppShell: React.FC = () => {
   const handleImportMidiFile = useCallback(
     async (file: File) => {
       try {
-        const hasSynthNotes = dawRef.current.tracks.some(
-          (t) => t.type === "synth" && (t.synthSteps?.length || 0) > 0
-        );
-        if (hasSynthNotes) {
-          const proceed = window.confirm(
-            "Replace the current synth tracks with the MIDI file?\n\nOK = replace · Cancel = keep the project (agents can use import_midi mode:'merge' to append)."
-          );
-          if (!proceed) {
-            flashStatus("MIDI import cancelled");
-            return;
-          }
-        }
         const bytes = new Uint8Array(await file.arrayBuffer());
-        importMidiBytes({ bytes, mode: "replace" });
+        importMidiBytes({ bytes, mode: "replace", confirmReplace: true });
       } catch (err: any) {
         flashStatus(`⚠ MIDI import failed: ${err?.message || err}`);
       }
