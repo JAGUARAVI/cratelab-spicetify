@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 dist/
 .ai-venv/
 .ai-models/
@@ -7,3 +7,5 @@ dist/
 .DS_Store
 *.wav
 *.cratelab.json
+.test-dist/
+.bench/

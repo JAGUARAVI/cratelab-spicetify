@@ -10,7 +10,10 @@
     "bridge": "node src/bridge/audio-capture-server.mjs",
     "mcp": "node src/mcp/cratelab-mcp-server.mjs",
     "install:spicetify": "bash scripts/install-spicetify.sh",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node scripts/run-tests.mjs",
+    "bench": "node scripts/benchmark.mjs",
+    "audit:licenses": "node scripts/audit-licenses.mjs"
   },
   "dependencies": {},
   "devDependencies": {
