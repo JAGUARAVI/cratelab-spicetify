@@ -460,11 +460,11 @@ export function midiToFreq(midi: number): number {
 const lastFreqByTrack = new Map<string, number>();
 
 function makeDriveCurve(amount: number): Float32Array<ArrayBuffer> {
-  const n = 256;
+  const n = 257; // Odd length guarantees exact center sample x=0 -> 0.0 (zero DC offset)
   const curve = new Float32Array(new ArrayBuffer(n * 4));
   const k = 1 + amount * 14;
   for (let i = 0; i < n; i++) {
-    const x = (i * 2) / n - 1;
+    const x = (i * 2) / (n - 1) - 1;
     curve[i] = Math.tanh(x * k) / Math.tanh(k);
   }
   return curve;
@@ -543,6 +543,7 @@ export function triggerProSynthVoice(
   const atk = Math.max(0.002, p.ampAttack);
   const dec = Math.max(0.015, p.ampDecay);
 
+  amp.gain.setValueAtTime(0, 0);
   amp.gain.setValueAtTime(0.0001, t);
   amp.gain.linearRampToValueAtTime(peakGain, t + atk);
   amp.gain.exponentialRampToValueAtTime(susGain, t + atk + dec);
