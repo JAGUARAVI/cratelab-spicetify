@@ -1599,6 +1599,9 @@ class MixerEngine {
   private sendConnected = new Set<string>();
   private liveEnergySum = 0;
   private liveEnergyBlocks = 0;
+  private liveChunkEnergies: number[] = [];
+  private liveMeterFilters: [BiquadState, BiquadState] | null = null;
+  private liveMeterSampleRate = 0;
   private meterBufs = new Map<number, Float32Array<ArrayBuffer>>();
 
   /**
@@ -1712,6 +1715,9 @@ class MixerEngine {
   resetMeters() {
     this.liveEnergySum = 0;
     this.liveEnergyBlocks = 0;
+    this.liveChunkEnergies = [];
+    this.liveMeterFilters = null;
+    this.liveMeterSampleRate = 0;
   }
 
   private readAnalyser(analyser: AnalyserNode): { peak: number; rms: number } {
@@ -1753,9 +1759,32 @@ class MixerEngine {
       const { peak, rms } = this.readAnalyser(masterAnalyser);
       peakDb = Number(gainToDb(peak || 1e-9).toFixed(1));
       rmsDb = Number(gainToDb(rms || 1e-9).toFixed(1));
-      // 0.691 offset + BS.1770 style energy integration (display-grade, chunked).
-      const energy = rms * rms * 2; // stereo sum approximation
-      momentaryLufs = Number((-0.691 + 10 * Math.log10(Math.max(1e-12, energy))).toFixed(1));
+
+      const sr = masterAnalyser.context.sampleRate;
+      if (!this.liveMeterFilters || this.liveMeterSampleRate !== sr) {
+        this.liveMeterFilters = kWeightFilters(sr);
+        this.liveMeterSampleRate = sr;
+      }
+      const data = this.meterBufs.get(masterAnalyser.fftSize);
+      let energy = 0;
+      if (data) {
+        const [shelf, hp] = this.liveMeterFilters;
+        let sum = 0;
+        for (let i = 0; i < data.length; i++) {
+          const v = biquadSample(hp, biquadSample(shelf, data[i]));
+          sum += v * v;
+        }
+        // The analyser downmixes stereo; x2 approximates the BS.1770 channel sum.
+        energy = (sum / Math.max(1, data.length)) * 2;
+      }
+      this.liveChunkEnergies.push(energy);
+      if (this.liveChunkEnergies.length > 8) this.liveChunkEnergies.shift(); // ~400 ms
+      const momentaryEnergy =
+        this.liveChunkEnergies.reduce((a, b) => a + b, 0) /
+        Math.max(1, this.liveChunkEnergies.length);
+      momentaryLufs = Number(
+        (-0.691 + 10 * Math.log10(Math.max(1e-12, momentaryEnergy))).toFixed(1)
+      );
       if (momentaryLufs > -70) {
         this.liveEnergySum += energy;
         this.liveEnergyBlocks++;

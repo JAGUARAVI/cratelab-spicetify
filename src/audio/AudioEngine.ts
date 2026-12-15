@@ -72,7 +72,8 @@ export class AudioEngine {
       this.graph = new NodeGraphEngine(this.ctx);
       this.masterOut = this.ctx.createGain();
       this.masterAnalyser = this.ctx.createAnalyser();
-      this.masterAnalyser.fftSize = 256;
+      // ~43 ms window: enough for a stable momentary loudness read in the Mixer.
+      this.masterAnalyser.fftSize = 2048;
       this.recordStreamDest = this.ctx.createMediaStreamDestination();
 
       // Live master strip mirrors the offline master chain (trim -> DC blocker
