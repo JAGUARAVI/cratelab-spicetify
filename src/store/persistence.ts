@@ -11,6 +11,7 @@ import {
 
 const STORAGE_KEY = "cratelab_projects_v1";
 const CHAINS_KEY = "cratelab_user_fx_chains_v1";
+const MIRROR_KEY = "cratelab_autosave_mirror_v1";
 
 export interface SavedFxChain {
   id: string;
@@ -137,8 +138,31 @@ export async function deleteSessionRecord(id: string): Promise<void> {
   } catch {}
 }
 
-export function loadAllProjects(): Record<string, SamplerProject> {
+/**
+ * Synchronous localStorage mirror of the auto-saved session (without the audio
+ * buffer). IndexedDB can stall or fail on some Chromium reloads; this guarantees
+ * the arrangement, FX chains and synth patches always survive a restart.
+ */
+export function saveSessionMirror(session: FullDawSession): void {
   try {
+    const { audioWav: _audio, ...rest } = session;
+    localStorage.setItem(MIRROR_KEY, JSON.stringify(rest));
+  } catch {}
+}
+
+export function loadSessionMirror(): FullDawSession | null {
+  try {
+    const raw = localStorage.getItem(MIRROR_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as FullDawSession;
+    if (!parsed || !Array.isArray(parsed.tracks)) return null;
+    return { ...parsed, audioWav: null };
+  } catch {
+    return null;
+  }
+}
+
+export function loadAllProjects(): Record<string, SamplerProject> {  try {
     const raw = localStorage.getItem(STORAGE_KEY);
     return raw ? JSON.parse(raw) : {};
   } catch {

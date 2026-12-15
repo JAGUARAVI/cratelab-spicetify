@@ -48,10 +48,12 @@ import {
   FullDawSession,
   listSavedSessions,
   loadProject,
+  loadSessionMirror,
   loadSessionRecord,
   SavedSessionMeta,
   saveProject,
   saveSessionRecord,
+  saveSessionMirror,
 } from "../store/persistence";
 import {
   DawTrack,
@@ -202,6 +204,10 @@ export const AppShell: React.FC = () => {
   const lastDawUiRef = useRef(0);
   const activeSlicesTimerRef = useRef<number | null>(null);
   const pendingActiveSlicesRef = useRef<Set<string>>(new Set());
+  const audioWavCacheRef = useRef<{ buffer: AudioBuffer | null; wav: ArrayBuffer | null }>({
+    buffer: null,
+    wav: null,
+  });
 
   const flashStatus = useCallback((msg: string) => {
     setStatusMsg(msg);
@@ -623,9 +629,16 @@ export const AppShell: React.FC = () => {
       const d = dawRef.current;
       let audioWav: ArrayBuffer | null = null;
       if (buffer && buffer.length > 0) {
-        try {
-          audioWav = await encodeWav(buffer).arrayBuffer();
-        } catch {}
+        // Encoding the full sample on every 1.8 s autosave burned serious CPU.
+        // Cache the WAV and only re-encode when the loaded buffer actually changes.
+        if (audioWavCacheRef.current.buffer === buffer && audioWavCacheRef.current.wav) {
+          audioWav = audioWavCacheRef.current.wav;
+        } else {
+          try {
+            audioWav = await encodeWav(buffer).arrayBuffer();
+            audioWavCacheRef.current = { buffer, wav: audioWav };
+          } catch {}
+        }
       }
       return {
         id,
@@ -691,19 +704,39 @@ export const AppShell: React.FC = () => {
 
   // Restore last Auto-Saved session (including audio recording!) + load saved session list on startup
   useEffect(() => {
+    let cancelled = false;
+
+    // 1. Instant synchronous restore of the arrangement from the localStorage mirror.
+    //    This cannot hang on IndexedDB and guarantees tracks survive a restart.
+    const mirror = loadSessionMirror();
+    if (mirror && mirror.tracks && mirror.tracks.length > 0) {
+      applyFullSession(mirror, `Restored last arrangement (${mirror.track?.name || "Untitled"})`).catch(() => {});
+    }
+
+    // 2. Full IndexedDB restore (adds the captured/isolated audio recording).
     listSavedSessions().then(setSavedSessions).catch(() => {});
+    const readyTimer = window.setTimeout(() => {
+      if (!cancelled) hasRestoredAutosaveRef.current = true;
+    }, 2500);
     loadSessionRecord(AUTOSAVE_SESSION_ID)
       .then(async (saved) => {
-        if (saved && saved.tracks && saved.tracks.length > 0) {
+        if (!cancelled && saved && saved.tracks && saved.tracks.length > 0) {
           await applyFullSession(
             saved,
             `Restored auto-saved session (${saved.track?.name || "Untitled"}${saved.audioWav ? " + audio" : ""})`
           );
         }
       })
+      .catch(() => {})
       .finally(() => {
-        hasRestoredAutosaveRef.current = true;
+        window.clearTimeout(readyTimer);
+        if (!cancelled) hasRestoredAutosaveRef.current = true;
       });
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(readyTimer);
+    };
   }, [applyFullSession]);
 
   // Debounced Auto-Save whenever session state or audio recording changes
@@ -711,6 +744,7 @@ export const AppShell: React.FC = () => {
     if (!hasRestoredAutosaveRef.current) return;
     const timer = window.setTimeout(async () => {
       const snap = await buildFullSession(AUTOSAVE_SESSION_ID, "Auto-Save");
+      saveSessionMirror(snap);
       await saveSessionRecord(snap);
     }, 1800);
     return () => window.clearTimeout(timer);
