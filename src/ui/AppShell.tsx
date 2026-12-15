@@ -1255,12 +1255,14 @@ export const AppShell: React.FC = () => {
     });
   }, []);
 
-  const handleExportMidi = useCallback(async () => {
+  const handleExportMidi = useCallback(async (download = true) => {
     const { file, trackNotes, warnings } = buildMidiForProject();
     const bytes = writeSmf(file);
     const safeName = (track.name || "cratelab").replace(/[^a-z0-9]+/gi, "_");
     const filename = `${safeName}_${projectBpm}bpm.mid`;
-    triggerDownload(new Blob([bytes as unknown as BlobPart], { type: "audio/midi" }), filename);
+    if (download) {
+      triggerDownload(new Blob([bytes as unknown as BlobPart], { type: "audio/midi" }), filename);
+    }
     const savedPath = await saveMidiViaBridge(bytes, filename);
     const notes = Object.values(trackNotes).reduce((a, b) => a + b, 0);
     flashStatus(
@@ -2984,7 +2986,7 @@ export const AppShell: React.FC = () => {
           }
 
           case "export_midi": {
-            const result = await handleExportMidi();
+            const result = await handleExportMidi(args.download !== false);
             return {
               filename: result.filename,
               savedPath: result.savedPath,

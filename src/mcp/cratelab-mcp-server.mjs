@@ -773,6 +773,7 @@ const TOOLS = [
           description: "Absolute path for the MCP process to write the .mid file",
         },
         includeData: { type: "boolean", description: "Include base64 bytes in the response (default true)" },
+        download: { type: "boolean", description: "Also trigger a browser download (default true)" },
       },
     },
   },
