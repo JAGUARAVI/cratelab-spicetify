@@ -424,6 +424,33 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
     }
   };
 
+  const selectedIndex = Math.max(
+    0,
+    slices.findIndex((s) => s.id === selectedSliceId)
+  );
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (slices.length === 0) return;
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      const delta = e.key === "ArrowRight" ? 1 : -1;
+      const next = (selectedIndex + delta + slices.length) % slices.length;
+      onSelectSlice(slices[next].id);
+      return;
+    }
+    if (e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      const next = e.key === "Home" ? 0 : slices.length - 1;
+      onSelectSlice(slices[next].id);
+      return;
+    }
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      const slice = slices[selectedIndex];
+      if (slice) onTriggerSlice(slice);
+    }
+  };
+
   return (
     <div
       className={`cl-waveform-wrap ${isDragOver ? "cl-drag-over" : ""}`}
@@ -442,6 +469,14 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
       <div
         ref={containerRef}
         className="cl-waveform-canvas-box"
+        role="group"
+        tabIndex={0}
+        aria-label={
+          slices.length > 0
+            ? `Waveform with ${slices.length} chops. Use left and right arrows to select a chop, Enter to play it.`
+            : "Waveform. Load or capture audio to begin chopping."
+        }
+        onKeyDown={handleKeyDown}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}

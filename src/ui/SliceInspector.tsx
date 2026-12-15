@@ -182,7 +182,8 @@ export const SliceInspector: React.FC<SliceInspectorProps> = ({
               max={24}
               step={1}
               value={slice.pitchSemitones}
-              onChange={(e) => onUpdate({ pitchSemitones: Number(e.target.value) })}
+              aria-label="Slice pitch in semitones"
+                onChange={(e) => onUpdate({ pitchSemitones: Number(e.target.value) })}
             />
           </div>
           <div className="cl-quick-pitch">
@@ -207,7 +208,8 @@ export const SliceInspector: React.FC<SliceInspectorProps> = ({
               max={100}
               step={1}
               value={slice.detuneCents}
-              onChange={(e) => onUpdate({ detuneCents: Number(e.target.value) })}
+              aria-label="Slice detune in cents"
+                onChange={(e) => onUpdate({ detuneCents: Number(e.target.value) })}
             />
           </div>
         </div>
@@ -225,7 +227,8 @@ export const SliceInspector: React.FC<SliceInspectorProps> = ({
               max={2}
               step={0.02}
               value={slice.gain}
-              onChange={(e) => onUpdate({ gain: Number(e.target.value) })}
+              aria-label="Slice gain"
+                onChange={(e) => onUpdate({ gain: Number(e.target.value) })}
             />
           </div>
           <div className="cl-param-row">
@@ -245,12 +248,14 @@ export const SliceInspector: React.FC<SliceInspectorProps> = ({
               max={1}
               step={0.05}
               value={slice.pan}
-              onChange={(e) => onUpdate({ pan: Number(e.target.value) })}
+              aria-label="Slice pan"
+                onChange={(e) => onUpdate({ pan: Number(e.target.value) })}
             />
           </div>
           <div className="cl-toggle-row">
             <button
               className={`cl-btn cl-btn-sm ${slice.reverse ? "cl-btn-active" : ""}`}
+              aria-pressed={slice.reverse}
               onClick={() => onUpdate({ reverse: !slice.reverse })}
             >
               <IconReverse size={12} /> Reverse
@@ -258,6 +263,7 @@ export const SliceInspector: React.FC<SliceInspectorProps> = ({
             <select
               className="cl-select"
               value={slice.triggerMode}
+              aria-label="Trigger mode"
               onChange={(e) => onUpdate({ triggerMode: e.target.value as TriggerMode })}
             >
               <option value="oneshot">One-Shot</option>
@@ -267,6 +273,7 @@ export const SliceInspector: React.FC<SliceInspectorProps> = ({
             <select
               className="cl-select"
               value={slice.chokeGroup}
+              aria-label="Choke group"
               onChange={(e) => onUpdate({ chokeGroup: Number(e.target.value) })}
             >
               <option value={0}>Polyphonic</option>
@@ -292,6 +299,7 @@ export const SliceInspector: React.FC<SliceInspectorProps> = ({
                 max={0.5}
                 step={0.002}
                 value={slice.attack}
+                aria-label="Envelope attack"
                 onChange={(e) => onUpdate({ attack: Number(e.target.value) })}
               />
             </div>
@@ -306,6 +314,7 @@ export const SliceInspector: React.FC<SliceInspectorProps> = ({
                 max={1.5}
                 step={0.01}
                 value={slice.decay}
+                aria-label="Envelope decay"
                 onChange={(e) => onUpdate({ decay: Number(e.target.value) })}
               />
             </div>
@@ -320,6 +329,7 @@ export const SliceInspector: React.FC<SliceInspectorProps> = ({
                 max={1}
                 step={0.02}
                 value={slice.sustain}
+                aria-label="Envelope sustain"
                 onChange={(e) => onUpdate({ sustain: Number(e.target.value) })}
               />
             </div>
@@ -334,6 +344,7 @@ export const SliceInspector: React.FC<SliceInspectorProps> = ({
                 max={2.0}
                 step={0.01}
                 value={slice.release}
+                aria-label="Envelope release"
                 onChange={(e) => onUpdate({ release: Number(e.target.value) })}
               />
             </div>

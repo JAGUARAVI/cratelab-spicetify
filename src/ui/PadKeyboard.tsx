@@ -72,23 +72,26 @@ export const PadKeyboard: React.FC<PadKeyboardProps> = ({
   const padCount = layout === "mpc16" ? 16 : 32;
 
   return (
-    <div className="cl-pads-panel">
+    <div className="cl-pads-panel" role="region" aria-label="Slice pads">
       <div className="cl-pads-toolbar">
-        <div className="cl-segmented">
+        <div className="cl-segmented" role="group" aria-label="Pad mode">
           <button
             className={playMode === "slice" ? "active" : ""}
+            aria-pressed={playMode === "slice"}
             onClick={() => onPlayModeChange("slice")}
           >
             Slice Pads
           </button>
           <button
             className={playMode === "chromatic" ? "active" : ""}
+            aria-pressed={playMode === "chromatic"}
             onClick={() => onPlayModeChange("chromatic")}
           >
             Chromatic
           </button>
           <button
             className={playMode === "cue" ? "active" : ""}
+            aria-pressed={playMode === "cue"}
             onClick={() => onPlayModeChange("cue")}
           >
             Spotify Cue
@@ -96,15 +99,17 @@ export const PadKeyboard: React.FC<PadKeyboardProps> = ({
         </div>
 
         {playMode === "slice" && (
-          <div className="cl-segmented">
+          <div className="cl-segmented" role="group" aria-label="Pad layout">
             <button
               className={layout === "qwerty32" ? "active" : ""}
+              aria-pressed={layout === "qwerty32"}
               onClick={() => onLayoutChange("qwerty32")}
             >
               32-Key
             </button>
             <button
               className={layout === "mpc16" ? "active" : ""}
+              aria-pressed={layout === "mpc16"}
               onClick={() => onLayoutChange("mpc16")}
             >
               16-Pad
@@ -115,10 +120,18 @@ export const PadKeyboard: React.FC<PadKeyboardProps> = ({
         {playMode === "chromatic" && (
           <div className="cl-octave-bar">
             <span>Octave {octaveShift >= 0 ? `+${octaveShift}` : octaveShift}</span>
-            <button className="cl-btn cl-btn-sm" onClick={() => onOctaveShiftChange(Math.max(-2, octaveShift - 1))}>
+            <button
+              className="cl-btn cl-btn-sm"
+              aria-label="Octave down"
+              onClick={() => onOctaveShiftChange(Math.max(-2, octaveShift - 1))}
+            >
               −
             </button>
-            <button className="cl-btn cl-btn-sm" onClick={() => onOctaveShiftChange(Math.min(2, octaveShift + 1))}>
+            <button
+              className="cl-btn cl-btn-sm"
+              aria-label="Octave up"
+              onClick={() => onOctaveShiftChange(Math.min(2, octaveShift + 1))}
+            >
               +
             </button>
           </div>
@@ -142,7 +155,7 @@ export const PadKeyboard: React.FC<PadKeyboardProps> = ({
             const slice = slices[idx];
             if (!slice) {
               return (
-                <div key={idx} className="cl-pad cl-pad-empty">
+                <div key={idx} className="cl-pad cl-pad-empty" aria-hidden="true">
                   <span className="cl-pad-idx">{idx + 1}</span>
                 </div>
               );
@@ -156,9 +169,23 @@ export const PadKeyboard: React.FC<PadKeyboardProps> = ({
                 style={{
                   ["--pad-accent" as any]: slice.color,
                 }}
+                aria-label={`Pad ${idx + 1}: ${slice.name}, key ${slice.keyBinding ? slice.keyBinding.toUpperCase() : idx + 1}, ${(slice.end - slice.start).toFixed(2)} seconds`}
+                aria-pressed={isActive}
                 onMouseDown={() => onPadDown(slice)}
                 onMouseUp={() => onPadUp(slice)}
                 onMouseLeave={() => onPadUp(slice)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onPadDown(slice);
+                  }
+                }}
+                onKeyUp={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onPadUp(slice);
+                  }
+                }}
               >
                 <span className="cl-pad-bar" style={{ background: slice.color }} />
                 <div className="cl-pad-top">
@@ -185,7 +212,7 @@ export const PadKeyboard: React.FC<PadKeyboardProps> = ({
       {playMode === "chromatic" && (
         <div className="cl-piano-wrap">
           <div className="cl-piano-hint">
-            Play the selected chop across two octaves (Z–M lower, Q–U upper).
+            Play the selected chop across two octaves (Z–M lower, Q–P upper).
           </div>
           <div className="cl-piano-keys">
             {CHROMATIC_NOTES.map((n) => {
@@ -195,9 +222,23 @@ export const PadKeyboard: React.FC<PadKeyboardProps> = ({
                 <button
                   key={n.semi}
                   className={`cl-piano-key ${n.black ? "black" : "white"} ${lit ? "lit" : ""}`}
+                  aria-label={`Note ${n.label}, key ${n.key}${lit ? ", playing" : ""}`}
+                  aria-pressed={lit}
                   onMouseDown={() => onChromaticDown(offset)}
                   onMouseUp={() => onChromaticUp(offset)}
                   onMouseLeave={() => onChromaticUp(offset)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onChromaticDown(offset);
+                    }
+                  }}
+                  onKeyUp={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onChromaticUp(offset);
+                    }
+                  }}
                 >
                   <span className="cl-piano-note">{n.label}</span>
                   <kbd>{n.key}</kbd>
