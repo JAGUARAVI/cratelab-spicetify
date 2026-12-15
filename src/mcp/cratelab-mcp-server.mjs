@@ -5,6 +5,7 @@
  * Full-featured AI Beatmaker & Producer MCP Server for CrateLab inside Spotify Desktop:
  *  - Spotify Crate-Digging: search_spotify, play_spotify_track, control_spotify_playback, get_spotify_track_sections
  *  - AI Listening & DSP Ears: analyze_slices, listen_and_analyze (6-band spectrum, loudness, pitch, stereo width, mix notes + saved WAV path)
+ *  - Sample Library: list_sample_packs, search_samples, get_sample_info, load_sample, get_library_stats
  *  - Sampling & Slicing: capture_spotify_audio, load_demo_sample, auto_slice, edit_slice, batch_edit_slices, trigger_slice, play_sequence
  *  - Full Multi-Track DAW: set_arrangement, set_drum_pattern, set_synth_pattern, bounce_beat_wav
  *  - Fusion Node FX & Live FX: apply_fx_preset, add_fx_node, update_fx_node, remove_fx_node, connect_fx_nodes, toggle_live_fx
@@ -192,6 +193,77 @@ const TOOLS = [
         bpm: { type: "number", description: "Optional BPM (default 94)" },
       },
     },
+  },
+
+  // --- Sample Library & Asset Platform ---
+  {
+    name: "list_sample_packs",
+    description:
+      "List every pack in the CrateLab sample library (built-in original packs plus local user imports) with license, author, asset counts and audio size. Use this to discover drums, instruments, loops, FX and vocal chops before loading them.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "search_samples",
+    description:
+      "Search the sample library by name/tag text and filter by type, category, pack, musical key, BPM range, tags or favorites. Returns stable asset ids plus BPM/key/duration/license metadata for each match. Example: search_samples(query: 'rhodes', type: 'keys', bpmMax: 100).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Free-text query over names, tags, packs, keys and descriptions" },
+        type: {
+          type: "string",
+          enum: ["kick", "snare", "hat", "perc", "808", "bass", "keys", "pluck", "pad", "brass", "vocal", "fx", "loop", "drumkit", "other"],
+          description: "Exact sample type filter",
+        },
+        category: {
+          type: "string",
+          enum: ["drums", "kits", "bass", "melodic", "vocals", "loops", "fx", "other"],
+          description: "High-level category filter",
+        },
+        packId: { type: "string", description: "Only search one pack (e.g. 'cratelab-core-drums')" },
+        key: { type: "string", description: "Exact musical key or root note (e.g. 'F Minor', 'C3')" },
+        bpmMin: { type: "number", description: "Minimum BPM (loops only; tempo-less one-shots are excluded)" },
+        bpmMax: { type: "number", description: "Maximum BPM" },
+        tags: { type: "array", items: { type: "string" }, description: "Require all of these tags" },
+        favoritesOnly: { type: "boolean", description: "Only return favorited samples" },
+        limit: { type: "integer", minimum: 1, maximum: 500, description: "Max results (default 40)" },
+      },
+    },
+  },
+  {
+    name: "get_sample_info",
+    description:
+      "Get the full record for one library sample by id or name: type, BPM, key, duration, tags, license, author, source, waveform peaks, drum lane and (for kits) the lane-to-asset mapping.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sampleId: { type: "string", description: "Stable asset id from search_samples/list_sample_packs" },
+        name: { type: "string", description: "Sample name (used when sampleId is omitted; fuzzy match)" },
+      },
+    },
+  },
+  {
+    name: "load_sample",
+    description:
+      "Load a library sample into CrateLab. Without `lane`: one-shots replace the sampler source as one chop and loops are sliced on the bar grid at their native BPM. With `lane`: assign the sample to that drum lane. Passing a drum-kit asset loads all six lanes and switches the live drum bank. Use search_samples first to find ids.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sampleId: { type: "string", description: "Stable asset id from search_samples" },
+        name: { type: "string", description: "Sample name (used when sampleId is omitted)" },
+        lane: {
+          type: "string",
+          enum: ["kick", "sub808", "snare", "hatClosed", "hatOpen", "perc"],
+          description: "Optional drum lane to assign the sample to instead of loading the sampler",
+        },
+      },
+    },
+  },
+  {
+    name: "get_library_stats",
+    description:
+      "Report library totals (assets, built-in vs imported audio, favorites, counts by type/category), storage quota usage and the pack list. Useful before/after importing packs.",
+    inputSchema: { type: "object", properties: {} },
   },
 
   // --- AI Listening & Acoustic Analysis ("AI Ears") ---
@@ -923,6 +995,7 @@ async function handleRequest(req) {
         "5. Exact Varispeed Math: `speed = 2^(semitones/12)`, `newKey = origKey + semitones`, `BPM = 240 / ((sliceEnd - sliceStart) / speed)`.",
         "6. Build 16-20 bar songs using `mutedBars` on Drums/808 for Intro -> Drop 1 -> Drop 2 -> Outro dynamics, and use multi-bar `synthSteps` (`step: 0..63+`) & 32-step `drumGrid`.",
         "7. High-pass vocal FX around 240-290Hz, keep sub-808 tracks mono (`stereoWidth: 0`), widen pads (`stereoWidth: 1.5-1.8`), and ALWAYS listen to `bounce_beat_wav` / `listen_and_analyze` before finishing.",
+        "8. Prefer the licensed built-in library over re-capturing Spotify: `list_sample_packs` -> `search_samples` (type/category/BPM/tags) -> `get_sample_info` -> `load_sample`. Loading a drum-kit asset registers all six lanes; pass `lane` to load_sample to replace a single drum lane. All built-in audio is original CrateLab synthesis (license: original); user imports are local-only (`user-import`).",
       ].join("\n");
       return reply(id, {
         contents: [{ uri, mimeType: "text/markdown", text: guideText }],

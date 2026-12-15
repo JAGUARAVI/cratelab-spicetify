@@ -64,6 +64,36 @@ export function getCustomDrumKitNames(): string[] {
   return Object.keys(customDrumKits);
 }
 
+/**
+ * Registers an already-decoded kit (used by the sample library) and switches
+ * the live drum bank to it. Kept separate from file import so the library can
+ * load built-in kit assets without going through the hub.
+ */
+export function registerCustomDrumKit(
+  kitName: string,
+  buffers: Partial<Record<DrumLaneId, AudioBuffer>>,
+  names: Partial<Record<DrumLaneId, string>>
+): string {
+  const safeName = kitName.trim() || `User Kit ${Object.keys(customDrumKits).length + 1}`;
+  customDrumKits[safeName] = { buffers, names };
+  clearDrumSampleBank();
+  for (const lane of DRUM_LANES) {
+    if (buffers[lane.id]) {
+      drumSampleBank[lane.id] = buffers[lane.id];
+      drumSampleNames[lane.id] = names[lane.id] || `${safeName}/${lane.id}.wav`;
+    }
+  }
+  activeDrumKitName = safeName;
+  return safeName;
+}
+
+/** Replaces a single drum lane with a library asset (custom kit mode). */
+export function setDrumLaneSample(lane: DrumLaneId, buffer: AudioBuffer, name: string): void {
+  drumSampleBank[lane] = buffer;
+  drumSampleNames[lane] = name;
+  activeDrumKitName = "custom";
+}
+
 export function clearDrumSampleBank() {
   for (const lane of DRUM_LANES) {
     delete drumSampleBank[lane.id];

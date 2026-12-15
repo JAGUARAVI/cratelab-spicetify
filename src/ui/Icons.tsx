@@ -141,3 +141,11 @@ export const IconRadio: React.FC<IconProps> = ({ size = 13 }) => (
     <path d="M4.93 19.07a10 10 0 0 1 0-14.14" />
   </svg>
 );
+
+export const IconLibrary: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H19v16H6.5A2.5 2.5 0 0 0 4 21z" />
+    <path d="M4 18.5A2.5 2.5 0 0 1 6.5 16H19" />
+    <path d="M8 7.5h7M8 11h5" />
+  </svg>
+);
