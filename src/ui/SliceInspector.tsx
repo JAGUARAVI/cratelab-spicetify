@@ -4,14 +4,47 @@ import { IconDownload, IconPlay, IconReverse, IconTrash } from "./Icons";
 
 interface SliceInspectorProps {
   slice: Slice | null;
+  maxTime?: number;
   onUpdate: (patch: Partial<Slice>) => void;
   onDelete: (id: string) => void;
   onExportSlice: (slice: Slice) => void;
   onTrigger: (slice: Slice) => void;
 }
 
+const clampNum = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+
+const TimeField: React.FC<{
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  onCommit: (v: number) => void;
+}> = ({ label, value, min, max, onCommit }) => {
+  const [text, setText] = React.useState(value.toFixed(2));
+  React.useEffect(() => setText(value.toFixed(2)), [value]);
+  return (
+    <label>
+      <span>{label}</span>
+      <input
+        type="number"
+        min={min}
+        max={max}
+        step={0.01}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          const n = parseFloat(e.target.value);
+          if (Number.isFinite(n)) onCommit(clampNum(n, min, max));
+        }}
+        onBlur={() => setText(value.toFixed(2))}
+      />
+    </label>
+  );
+};
+
 export const SliceInspector: React.FC<SliceInspectorProps> = ({
   slice,
+  maxTime,
   onUpdate,
   onDelete,
   onExportSlice,
@@ -54,6 +87,48 @@ export const SliceInspector: React.FC<SliceInspectorProps> = ({
       </div>
 
       <div className="cl-inspector-grid">
+        {/* Slice Bounds — human-editable start / end / duration */}
+        <div className="cl-param-group cl-slice-bounds">
+          <div className="cl-bounds-title">Slice Bounds</div>
+          <div className="cl-time-edit-grid">
+            <TimeField
+              label="Start (s)"
+              value={slice.start}
+              min={0}
+              max={Math.max(0, slice.end - 0.01)}
+              onCommit={(v) => onUpdate({ start: v })}
+            />
+            <TimeField
+              label="End (s)"
+              value={slice.end}
+              min={slice.start + 0.01}
+              max={maxTime || Math.max(slice.end, 60)}
+              onCommit={(v) => onUpdate({ end: v })}
+            />
+            <TimeField
+              label="Length (s)"
+              value={Math.max(0, slice.end - slice.start)}
+              min={0.01}
+              max={Math.max(0.01, (maxTime || slice.end) - slice.start)}
+              onCommit={(v) => onUpdate({ end: slice.start + v })}
+            />
+          </div>
+          <div className="cl-bounds-nudge">
+            <button className="cl-chip" onClick={() => onUpdate({ start: Math.max(0, slice.start - 0.05) })}>
+              Start −.05
+            </button>
+            <button className="cl-chip" onClick={() => onUpdate({ start: Math.min(slice.end - 0.01, slice.start + 0.05) })}>
+              Start +.05
+            </button>
+            <button className="cl-chip" onClick={() => onUpdate({ end: Math.max(slice.start + 0.01, slice.end - 0.05) })}>
+              End −.05
+            </button>
+            <button className="cl-chip" onClick={() => onUpdate({ end: Math.min(maxTime || slice.end + 0.05, slice.end + 0.05) })}>
+              End +.05
+            </button>
+          </div>
+        </div>
+
         {/* Pitch & Tone */}
         <div className="cl-param-group">
           <div className="cl-param-row">

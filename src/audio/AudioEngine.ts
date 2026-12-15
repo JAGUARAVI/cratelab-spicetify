@@ -18,6 +18,23 @@ interface ActiveVoice {
   release: number;
 }
 
+/**
+ * Structural fingerprint of a Fusion graph. Param/position edits keep the same
+ * signature, so buses can update values in place instead of rebuilding the whole
+ * DSP chain on every node drag or slider tick.
+ */
+function graphStructureSignature(g: FxGraphState): string {
+  const nodes = g.nodes
+    .map((n) => `${n.id}:${n.type}:${n.bypassed ? 1 : 0}`)
+    .sort()
+    .join("|");
+  const conns = g.connections
+    .map((c) => `${c.fromNodeId}>${c.toNodeId}:${c.fromPort}:${c.toPort}`)
+    .sort()
+    .join("|");
+  return `${nodes}||${conns}`;
+}
+
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private graph: NodeGraphEngine | null = null;
@@ -78,13 +95,21 @@ export class AudioEngine {
   // but live playback used to send every FX track through one graph.
   private busState = new Map<
     string,
-    { engine: NodeGraphEngine; gain: GainNode; graphRef: FxGraphState | null }
+    {
+      engine: NodeGraphEngine;
+      gain: GainNode;
+      graphRef: FxGraphState | null;
+      sig: string;
+      bpm: number;
+    }
   >();
   private defaultDest: AudioNode | null = null;
 
   /**
    * Compiles/updates one live graph per FX Return Bus and keeps bus gain/mute
-   * in sync. Only recompiles a bus when its graph object actually changes.
+   * in sync. Recompiles only when the graph structure (or BPM) changes; param and
+   * position edits are applied in place so dragging a node or a knob does not
+   * tear down and rebuild the bus DSP chain on every render.
    */
   syncFxBuses(buses: FxBus[], bpm: number) {
     const ctx = this.ensureContext();
@@ -97,13 +122,21 @@ export class AudioEngine {
         const engine = new NodeGraphEngine(ctx);
         const gain = ctx.createGain();
         engine.output.connect(gain).connect(this.masterOut);
-        st = { engine, gain, graphRef: null };
+        st = { engine, gain, graphRef: null, sig: "", bpm };
         this.busState.set(b.id, st);
       }
-      if (st.graphRef !== b.graph) {
+      const sig = graphStructureSignature(b.graph);
+      if (st.sig !== sig) {
         st.engine.compile(b.graph, bpm);
-        st.graphRef = b.graph;
+      } else if (st.bpm !== bpm) {
+        st.engine.setBpm(bpm, b.graph);
+      } else if (st.graphRef !== b.graph) {
+        // Same topology, new params: push values without re-instantiating nodes.
+        for (const n of b.graph.nodes) st.engine.updateNodeParams(n.id, n.params);
       }
+      st.graphRef = b.graph;
+      st.sig = sig;
+      st.bpm = bpm;
       const targetGain = b.muted ? 0 : Math.max(0, Math.min(1.4, b.volume ?? 1));
       st.gain.gain.setTargetAtTime(targetGain, ctx.currentTime, 0.02);
     }
@@ -120,6 +153,20 @@ export class AudioEngine {
   getBusInput(busId: string | null | undefined): AudioNode | null {
     if (!busId || busId === "dry") return null;
     return this.busState.get(busId)?.engine.input ?? null;
+  }
+
+  updateBusNodeParams(
+    busId: string | null | undefined,
+    nodeId: string,
+    params: Record<string, number | string | boolean>
+  ) {
+    if (!busId || busId === "dry") return;
+    this.busState.get(busId)?.engine.updateNodeParams(nodeId, params);
+  }
+
+  getBusNodeAnalyser(busId: string | null | undefined, nodeId: string): AnalyserNode | undefined {
+    if (!busId || busId === "dry") return undefined;
+    return this.busState.get(busId)?.engine.getAnalyser(nodeId);
   }
 
   setDefaultDest(dest: AudioNode | null) {

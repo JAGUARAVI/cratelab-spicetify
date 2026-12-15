@@ -205,6 +205,7 @@ export const AppShell: React.FC = () => {
   const seqTimersRef = useRef<number[]>([]);
   const dawTransportRef = useRef<DawTransport | null>(null);
   const lastDawUiRef = useRef(0);
+  const defaultFxBusIdRef = useRef("fx-1");
   const activeSlicesTimerRef = useRef<number | null>(null);
   const pendingActiveSlicesRef = useRef<Set<string>>(new Set());
   const audioWavCacheRef = useRef<{ buffer: AudioBuffer | null; wav: ArrayBuffer | null }>({
@@ -248,6 +249,10 @@ export const AppShell: React.FC = () => {
           if (saved) {
             setFxGraph(saved.fxGraph);
             audioEngine.compileGraph(saved.fxGraph, saved.bpm);
+            // Legacy per-track projects only persist one FX chain. Apply it to
+            // the default return bus (the bus DAW tracks route to by default)
+            // and select it, instead of writing into whichever bus was active.
+            setActiveFxBusId(defaultFxBusIdRef.current);
           }
         }
       });
@@ -422,6 +427,11 @@ export const AppShell: React.FC = () => {
     activeFxBusId,
   };
 
+  // First return bus = the bus tracks route to when no explicit bus is set.
+  // Kept in a ref so async callbacks (e.g. the Spotify per-track project load)
+  // target the current default bus instead of a stale id.
+  if (fxBuses[0]) defaultFxBusIdRef.current = fxBuses[0].id;
+
   // Sync edits in Fusion Node Editor back into the active FX Return Bus
   useEffect(() => {
     setFxBuses((prev) => prev.map((b) => (b.id === activeFxBusId ? { ...b, graph: fxGraph } : b)));
@@ -441,9 +451,21 @@ export const AppShell: React.FC = () => {
     const dest =
       defaultBusId === "dry"
         ? audioEngine.getMasterOutput()
-        : audioEngine.getBusInput(defaultBusId) ?? audioEngine.getMasterOutput();
+        : audioEngine.getBusInput(defaultBusId) ??
+          (sampler?.sendToFx ? audioEngine.getFxInput() : audioEngine.getMasterOutput());
     audioEngine.setDefaultDest(dest);
   }, [fxBuses, projectBpm, dawTracks]);
+
+  // Guard against a stale active bus id (e.g. a restored session whose active
+  // bus was later removed): edits would otherwise be mirrored into no bus at all.
+  useEffect(() => {
+    if (fxBuses.length === 0) return;
+    if (fxBuses.some((b) => b.id === activeFxBusId)) return;
+    const fallback = fxBuses[0];
+    setActiveFxBusId(fallback.id);
+    setFxGraph(fallback.graph);
+    audioEngine.compileGraph(fallback.graph, projectBpm);
+  }, [fxBuses, activeFxBusId, projectBpm]);
 
   const pushUndoSnapshot = useCallback(() => {
     const d = dawRef.current;
@@ -1206,7 +1228,18 @@ export const AppShell: React.FC = () => {
   };
 
   const handleUpdateSlice = (id: string, patch: Partial<Slice>) => {
-    setSlices((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+    const max = buffer?.duration ?? Number.POSITIVE_INFINITY;
+    setSlices((prev) =>
+      prev.map((s) => {
+        if (s.id !== id) return s;
+        const next = { ...s, ...patch };
+        if (patch.start !== undefined || patch.end !== undefined) {
+          next.start = Math.max(0, Math.min(next.start, next.end - 0.01));
+          next.end = Math.min(max, Math.max(next.end, next.start + 0.01));
+        }
+        return next;
+      })
+    );
   };
 
   const handleDeleteSlice = (id: string) => {
@@ -1268,6 +1301,9 @@ export const AppShell: React.FC = () => {
     params: Record<string, number | string | boolean>
   ) => {
     audioEngine.updateNodeParams(nodeId, params);
+    // The bus engine owns the audio for the bus being edited; the main graph is
+    // only a fallback path. Push the new values straight into the active bus.
+    audioEngine.updateBusNodeParams(activeFxBusId, nodeId, params);
   };
 
   // --- AI Agent / MCP Live Control Bridge ---
@@ -2899,6 +2935,7 @@ export const AppShell: React.FC = () => {
             {activeTab === "sampler" && (
               <SliceInspector
                 slice={selectedSlice}
+                maxTime={buffer?.duration}
                 onUpdate={(patch) => {
                   if (selectedSlice) handleUpdateSlice(selectedSlice.id, patch);
                 }}

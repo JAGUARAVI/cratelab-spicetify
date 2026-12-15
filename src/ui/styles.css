@@ -825,6 +825,56 @@
   gap: 8px;
 }
 
+/* Human-editable slice bounds */
+.cl-bounds-title {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--cl-text-dim);
+}
+
+.cl-time-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cl-time-edit-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  color: var(--cl-text-dim);
+}
+
+.cl-time-edit-grid input {
+  width: 100%;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--cl-border);
+  background: rgba(0, 0, 0, 0.24);
+  color: var(--cl-text);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+
+.cl-time-edit-grid input:focus {
+  border-color: var(--cl-accent);
+}
+
+.cl-bounds-nudge {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.cl-bounds-nudge .cl-chip {
+  font-size: 9px;
+  padding: 2px 5px;
+}
+
 .cl-param-row {
   display: flex;
   flex-direction: column;
