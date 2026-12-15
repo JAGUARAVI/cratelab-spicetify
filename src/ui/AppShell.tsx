@@ -2782,7 +2782,11 @@ export const AppShell: React.FC = () => {
               invalidArg("MIDI payload exceeds the 2 MB import limit.");
             }
             if (typeof dataArg === "string") {
-              bytes = base64ToBytes(dataArg);
+              try {
+                bytes = base64ToBytes(dataArg);
+              } catch {
+                invalidArg("base64 is not valid MIDI data.");
+              }
             } else if (Array.isArray(dataArg)) {
               const nums = dataArg.map((n: any) => Number(n));
               if (nums.length === 0 || nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
