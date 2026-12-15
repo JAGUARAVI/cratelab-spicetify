@@ -273,6 +273,31 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
     windowDragCleanupRef.current?.();
   }, []);
   const loopMoveOffsetRef = useRef<{ offsetBeats: number; spanBeats: number }>({ offsetBeats: 0, spanBeats: 4 });
+  const arrangementRef = useRef<HTMLDivElement | null>(null);
+
+  // Native non-passive wheel handler: React's onWheel is passive in Chromium,
+  // so preventDefault there cannot stop Spotify from page-zooming on Ctrl+wheel.
+  useEffect(() => {
+    const el = arrangementRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
+        setTimelineZoom((z) => Math.max(1, Math.min(16, z * factor)));
+      } else if (e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        setTimelineView((v) =>
+          Math.max(0, Math.min(1 - 1 / timelineZoom, v + e.deltaY / 900))
+        );
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [timelineZoom]);
+
 
   // Interactive Chop Timeline Selection, Copy/Paste/Duplicate/Delete, Drag-Move & Drag-Resize
   const timelineRef = useRef<HTMLDivElement | null>(null);
@@ -660,23 +685,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
       </div>
 
       {/* Multi-Track Arrangement & Mixer Stack */}
-      <div
-        className="cl-daw-section"
-        onWheel={(e) => {
-          if (!(e.target as HTMLElement).closest(".cl-timeline-zoom")) {
-            if (e.ctrlKey || e.metaKey) {
-              e.preventDefault();
-              const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
-              setTimelineZoom((z) => Math.max(1, Math.min(16, z * factor)));
-            } else if (e.shiftKey) {
-              e.preventDefault();
-              setTimelineView((v) =>
-                Math.max(0, Math.min(1 - 1 / timelineZoom, v + e.deltaY / 900))
-              );
-            }
-          }
-        }}
-      >
+      <div className="cl-daw-section" ref={arrangementRef}>
         <div className="cl-daw-sec-hdr">
           <span className="cl-daw-sec-title">Arrangement &amp; Playlist ({tracks.length} tracks · {bars} bars)</span>
           <div className="cl-timeline-zoom">
