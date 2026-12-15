@@ -87,6 +87,10 @@ export function createDspNode(
 
     case "output": {
       const input = ctx.createGain();
+      const dcBlock = ctx.createBiquadFilter();
+      dcBlock.type = "highpass";
+      dcBlock.frequency.value = 20;
+      dcBlock.Q.value = 0.707;
       const masterGain = ctx.createGain();
       const limiter = ctx.createDynamicsCompressor();
       limiter.threshold.value = -1.5;
@@ -96,7 +100,7 @@ export function createDspNode(
       limiter.release.value = 0.08;
 
       const out = ctx.createGain();
-      input.connect(masterGain);
+      input.connect(dcBlock).connect(masterGain);
 
       const apply = (params: Record<string, number | string | boolean>) => {
         smooth(ctx, masterGain.gain, Number(params.volume ?? 0.9));
@@ -119,6 +123,7 @@ export function createDspNode(
         updateParams: (params) => apply(params),
         dispose: () => {
           input.disconnect();
+          dcBlock.disconnect();
           masterGain.disconnect();
           limiter.disconnect();
           out.disconnect();

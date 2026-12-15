@@ -116,19 +116,23 @@ export function generateVinylNoiseBuffer(ctx: BaseAudioContext, seconds = 6): Au
  * Generates a Float32Array waveshaper transfer curve for saturation/distortion.
  */
 export function makeSaturationCurve(mode: SaturationMode, drive: number): Float32Array<ArrayBuffer> {
-  const samples = 2048;
+  // Odd length guarantees an exact x = 0 center sample.
+  const samples = 2049;
   const curve = new Float32Array(new ArrayBuffer(samples * 4));
   const k = Math.max(0.5, drive * 24);
 
   for (let i = 0; i < samples; i++) {
-    const x = (i * 2) / samples - 1;
+    const x = (i * 2) / (samples - 1) - 1;
     if (mode === "tape") {
       // Smooth warm tanh saturation
       curve[i] = Math.tanh(x * (1 + k * 0.35));
     } else if (mode === "tube") {
-      // Asymmetric even-harmonic tube warmth
-      const biased = x + 0.12 * drive;
-      curve[i] = Math.tanh(biased * (1 + k * 0.5)) - Math.tanh(0.12 * drive);
+      // Asymmetric even-harmonic tube warmth.
+      // The curve MUST be zero at x = 0, otherwise a WaveShaper injects DC
+      // into the mix (which eats headroom and makes the master sound flat).
+      const bias = 0.12 * drive;
+      const gain = 1 + k * 0.5;
+      curve[i] = Math.tanh((x + bias) * gain) - Math.tanh(bias * gain);
     } else if (mode === "fuzz") {
       // Aggressive folded fuzz
       const v = x * (1 + k * 1.4);
