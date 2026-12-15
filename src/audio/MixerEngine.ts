@@ -1429,7 +1429,9 @@ export async function renderMasterMix(
     renderOptionsFromExport(opts, {
       startBeat: opts.startBeat,
       endBeat: opts.endBeat,
-      preRollBeats: opts.startBeat && opts.startBeat > 0 ? 4 : 0,
+      // Two bars of pre-roll keeps sustained 808s/chords/reverb that began before
+      // the selection audible after the trim.
+      preRollBeats: opts.startBeat && opts.startBeat > 0 ? 8 : 0,
       applyMaster: true,
       includeReturns: true,
     })
