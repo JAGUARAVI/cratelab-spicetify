@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node scripts/test.mjs",
     "test:render": "node scripts/test-render.mjs",
-    "test:all": "npm test && npm run test:render"
+    "test:all": "npm run build && npm test && npm run test:render && npm run test:ui",
+    "test:ui": "node scripts/test-ui.mjs"
   },
   "dependencies": {},
   "devDependencies": {
