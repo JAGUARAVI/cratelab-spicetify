@@ -28,15 +28,16 @@ interface SynthStudioProps {
   track: DawTrack;
   bars: number;
   currentStep16: number;
-  currentBeat: number;
+  currentBar: number;
   isPlaying: boolean;
   onUpdateTrack: (patch: Partial<DawTrack>) => void;
 }
 
-export const SynthStudio: React.FC<SynthStudioProps> = ({
+const SynthStudioInner: React.FC<SynthStudioProps> = ({
   track,
   bars,
-  currentBeat,
+  currentStep16,
+  currentBar,
   isPlaying,
   onUpdateTrack,
 }) => {
@@ -161,8 +162,8 @@ export const SynthStudio: React.FC<SynthStudioProps> = ({
   const xyNormX = Math.max(0, Math.min(1, Math.log(Math.max(80, patch.filterCutoff) / 80) / Math.log(14000 / 80)));
   const xyNormY = Math.max(0, Math.min(1, (patch.filterRes - 0.4) / 11.6));
 
-  const activeBarNow = Math.floor(currentBeat / 4);
-  const activeLocalStep = Math.floor((currentBeat % 4) * 4) % 16;
+  const activeBarNow = currentBar;
+  const activeLocalStep = currentStep16;
 
   return (
     <div className="cl-synth-studio">
@@ -598,6 +599,10 @@ export const SynthStudio: React.FC<SynthStudioProps> = ({
     </div>
   );
 };
+
+// Memoized so the 384-cell piano roll does not re-render on every 30 fps
+// playhead tick of the parent sequencer (only bar/step/track changes matter).
+export const SynthStudio = React.memo(SynthStudioInner);
 
 const SliderRow: React.FC<{
   label: string;

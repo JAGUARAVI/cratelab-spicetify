@@ -207,19 +207,48 @@ let activeProc = null;
 let pcmChunks = [];
 
 // --- Agent Control Hub state ---
-const sseClients = new Set();
+// res -> surface ("spotify" | "web" | "unknown"). A command is routed to a
+// single UI surface so two open windows (Spotify app + standalone /app tab)
+// can't both execute it and race for the result.
+const sseClients = new Map();
+const uiStates = new Map();
 let latestUiState = null;
 let latestUiStateAt = 0;
 const pendingCommands = new Map();
 
-function broadcastCommand(cmdObj) {
+function pickCommandTargets(preferred) {
+  if (preferred === "first") {
+    const first = sseClients.keys().next();
+    return first.done ? [] : [first.value];
+  }
+  const targets = [];
+  for (const [res, surface] of sseClients) {
+    if (preferred === "all" || surface === preferred || surface === "unknown") targets.push(res);
+  }
+  if (targets.length === 0) {
+    for (const res of sseClients.keys()) targets.push(res);
+  }
+  return targets;
+}
+
+function sendCommand(cmdObj, preferred) {
   const payload = `data: ${JSON.stringify(cmdObj)}\n\n`;
-  for (const res of sseClients) {
+  const targets = pickCommandTargets(preferred);
+  for (const res of targets) {
     try {
       res.write(payload);
     } catch {
       sseClients.delete(res);
     }
+  }
+  return targets.length;
+}
+
+function rejectPendingCommands(reason) {
+  for (const [id, pending] of pendingCommands) {
+    clearTimeout(pending.timer);
+    pendingCommands.delete(id);
+    pending.resolve({ ok: false, error: reason });
   }
 }
 
@@ -280,8 +309,57 @@ function stopRecording() {
   });
 }
 
+// --- Local-only request guard -------------------------------------------------
+// The hub can drive the DAW, spawn stem separation and write files, so it stays
+// loopback-only: reject DNS-rebinding Host headers and cross-site browser
+// Origins instead of answering every page with `Access-Control-Allow-Origin: *`.
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+
+function hostHeaderAllowed(req) {
+  const raw = String(req.headers.host || "");
+  if (!raw) return true; // non-browser clients / HTTP 1.0
+  const hostname = raw.replace(/:\d+$/, "").toLowerCase();
+  return LOOPBACK_HOSTS.has(hostname);
+}
+
+function isLoopbackHostname(hostname) {
+  return LOOPBACK_HOSTS.has(hostname.toLowerCase());
+}
+
+function originAllowed(origin) {
+  if (!origin || origin === "null") return true;
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol === "spotify:" || parsed.protocol === "spicetify:") return true;
+    if (isLoopbackHostname(parsed.hostname)) return true;
+    // Spicetify Custom Apps run inside Spotify's CEF webview.
+    return parsed.hostname === "xpui.app.spotify.com" || parsed.hostname.endsWith(".spotify.com");
+  } catch {
+    return false;
+  }
+}
+
 const server = http.createServer(async (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+  const requestOrigin = req.headers.origin;
+  if (!hostHeaderAllowed(req)) {
+    res.writeHead(403, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: false, error: "CrateLab Hub only accepts loopback requests." }));
+    return;
+  }
+  if (!originAllowed(requestOrigin)) {
+    res.writeHead(403, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: false, error: "Origin not allowed for the local CrateLab Hub." }));
+    return;
+  }
+  if (requestOrigin && requestOrigin !== "null") {
+    res.setHeader("Access-Control-Allow-Origin", requestOrigin);
+    res.setHeader("Vary", "Origin");
+  } else if (requestOrigin === "null") {
+    // file:// dev preview
+    res.setHeader("Access-Control-Allow-Origin", "null");
+  } else {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+  }
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
 
@@ -324,6 +402,7 @@ const server = http.createServer(async (req, res) => {
         isolatedTapActive: Boolean(tapModuleId),
         uiConnected: sseClients.size > 0,
         uiClientCount: sseClients.size,
+        uiSurfaces: Array.from(new Set(sseClients.values())),
       })
     );
     return;
@@ -427,8 +506,10 @@ const server = http.createServer(async (req, res) => {
       "Cache-Control": "no-cache",
       Connection: "keep-alive",
     });
-    res.write(`event: connected\ndata: {"ok":true}\n\n`);
-    sseClients.add(res);
+    const surfaceParam = String(url.searchParams.get("surface") || "").toLowerCase();
+    const surface = surfaceParam === "spotify" || surfaceParam === "web" ? surfaceParam : "unknown";
+    res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, surface })}\n\n`);
+    sseClients.set(res, surface);
 
     const keepAlive = setInterval(() => {
       try {
@@ -439,17 +520,33 @@ const server = http.createServer(async (req, res) => {
       }
     }, 15000);
 
-    req.on("close", () => {
+    const unregister = () => {
       clearInterval(keepAlive);
       sseClients.delete(res);
-    });
+      // Don't leave a caller waiting the full timeout when the only UI closed.
+      if (sseClients.size === 0 && pendingCommands.size > 0) {
+        rejectPendingCommands(
+          "The CrateLab UI disconnected before answering. Reopen CrateLab inside Spotify Desktop."
+        );
+      }
+    };
+    req.on("close", unregister);
+    res.on("close", unregister);
     return;
   }
 
   if (url.pathname === "/agent/state" && req.method === "POST") {
     try {
-      latestUiState = await readJsonBody(req);
-      latestUiStateAt = Date.now();
+      const body = await readJsonBody(req);
+      const surfaceParam = String(url.searchParams.get("surface") || "").toLowerCase();
+      const surface = surfaceParam === "spotify" || surfaceParam === "web" ? surfaceParam : "unknown";
+      uiStates.set(surface, { state: body, at: Date.now() });
+      // Spotify Desktop is the authoritative studio; a standalone /app tab must
+      // not overwrite its snapshot (that made `get_studio_state` report an empty
+      // studio while the Spotify window had audio loaded).
+      const authoritative = uiStates.get("spotify") || uiStates.get("unknown") || uiStates.get("web");
+      latestUiState = authoritative?.state ?? body;
+      latestUiStateAt = authoritative?.at ?? Date.now();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ ok: true }));
     } catch (err) {
@@ -652,6 +749,13 @@ const server = http.createServer(async (req, res) => {
       const id = crypto.randomUUID();
       const timeoutMs = Math.min(120000, Number(body.timeoutMs || 15000));
 
+      const surfaces = new Set(sseClients.values());
+      const requestedTarget =
+        body.target === "spotify" || body.target === "web" || body.target === "all"
+          ? body.target
+          : null;
+      const preferredTarget = requestedTarget || (surfaces.has("spotify") ? "spotify" : "first");
+
       const resultPromise = new Promise((resolve) => {
         const timer = setTimeout(() => {
           pendingCommands.delete(id);
@@ -660,7 +764,13 @@ const server = http.createServer(async (req, res) => {
         pendingCommands.set(id, { resolve, timer });
       });
 
-      broadcastCommand({ id, action: body.action, args: body.args || {} });
+      const sent = sendCommand({ id, action: body.action, args: body.args || {} }, preferredTarget);
+      if (sent === 0) {
+        pendingCommands.delete(id);
+        res.writeHead(503, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: "No CrateLab UI accepted the command." }));
+        return;
+      }
       const result = await resultPromise;
 
       res.writeHead(result.ok === false ? 500 : 200, { "Content-Type": "application/json" });

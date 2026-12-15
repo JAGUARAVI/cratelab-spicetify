@@ -335,6 +335,7 @@ export class DawTransport {
   private anchorSongBeat = 0; // Song beat corresponding to startCtxTime
   private playheadBeat = 0;
   private lastTickElapsedBeats = -0.001;
+  private lastBpm = 0;
   private timerId: number | null = null;
   private getState: () => ArrangementState;
   private onBeatUpdate?: (beat: number, step16: number) => void;
@@ -478,7 +479,17 @@ export class DawTransport {
 
     const st = this.getState();
     const totalBeats = Math.max(4, st.bars * 4);
-    const secPerBeat = 60 / Math.max(40, Math.min(240, st.bpm || 94));
+    const bpmNow = Math.max(40, Math.min(240, st.bpm || 94));
+    const secPerBeat = 60 / bpmNow;
+    // Live BPM change (tap tempo / MCP) while playing: re-anchor the clock at the
+    // current playhead so the position doesn't jump and the lookahead window
+    // doesn't replay or skip 16th steps.
+    if (this.lastBpm !== 0 && bpmNow !== this.lastBpm && this.running) {
+      this.startCtxTime = ctx.currentTime;
+      this.anchorSongBeat = this.playheadBeat;
+      this.lastTickElapsedBeats = -0.001;
+    }
+    this.lastBpm = bpmNow;
     const nowElapsedBeats = (ctx.currentTime - this.startCtxTime) / secPerBeat;
     if (nowElapsedBeats < 0) return;
 
