@@ -294,7 +294,7 @@ Storage details:
 ```bash
 npm test                    # node smoke tests + browser integration tests
 npm run test:library        # 20 manifest/content/WAV/MCP smoke tests
-npm run test:library:browser # 20 headless-Firefox tests (IndexedDB, decode, kits, imports)
+npm run test:library:browser # 21 headless-Firefox tests (IndexedDB, decode, kits, imports, quota)
 npx tsc --noEmit
 npm run build
 ```

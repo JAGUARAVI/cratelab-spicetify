@@ -335,6 +335,48 @@ async function main() {
     await libraryClient.deletePack(result.pack.id);
   });
 
+  await test("quota failures keep the pack usable with a clear warning", async () => {
+    const dataUrl = sampleDataUrl();
+    const manifest = JSON.stringify({
+      id: "user.quota-test",
+      name: "Quota Test",
+      version: "1.0.0",
+      license: "user-import",
+      assets: [
+        {
+          id: "user.quota-test.tone",
+          name: "Quota Tone",
+          type: "fx",
+          file: "tone.wav",
+          tags: ["quota"],
+          license: "user-import",
+        },
+      ],
+      audio: { "tone.wav": dataUrl },
+    });
+    const proto = IDBObjectStore.prototype;
+    const originalPut = proto.put;
+    let result;
+    try {
+      proto.put = function () {
+        throw new DOMException("simulated full disk", "QuotaExceededError");
+      };
+      result = await libraryClient.importPackManifest(manifest);
+    } finally {
+      proto.put = originalPut;
+    }
+    assertEqual(result.persisted, false, "persistence failure is reported");
+    assert(
+      result.warnings.some((w) => /storage is full/i.test(w)),
+      `friendly quota warning: ${result.warnings.join(" | ")}`
+    );
+    assert(
+      libraryClient.getAsset("user.quota-test.tone"),
+      "pack stays available in memory for the session"
+    );
+    await libraryClient.deletePack(result.pack.id);
+  });
+
   await test("invalid manifests and corrupt audio are rejected cleanly", async () => {
     let threw = false;
     try {
