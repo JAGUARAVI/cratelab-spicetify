@@ -237,6 +237,18 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   onBounceWav,
 }) => {
   const totalBeats = bars * 4;
+  const [timelineZoom, setTimelineZoom] = useState(1);
+  const [timelineView, setTimelineView] = useState(0); // 0..1 fraction of the full timeline
+  const maxTimelineView = Math.max(0, 1 - 1 / timelineZoom);
+  const viewStart = Math.min(timelineView, maxTimelineView);
+  const visibleBeats = totalBeats / timelineZoom;
+  const timelineInnerStyle: React.CSSProperties = {
+    width: `${timelineZoom * 100}%`,
+    transform: `translateX(-${viewStart * 100}%)`,
+  };
+  useEffect(() => {
+    setTimelineView((v) => Math.min(v, Math.max(0, 1 - 1 / timelineZoom)));
+  }, [timelineZoom]);
   const playheadPct = totalBeats > 0 ? Math.max(0, Math.min(100, (currentBeat / totalBeats) * 100)) : 0;
   const selectedTrack = tracks.find((t) => t.id === selectedTrackId) || tracks[0] || null;
 
@@ -389,7 +401,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
       const dx = me.clientX - startX;
       if (Math.abs(dx) > 3) clipDragHappenedRef.current = true;
       if (!clipDragHappenedRef.current) return;
-      const deltaBeatsRaw = (dx / rect.width) * totalBeats;
+      const deltaBeatsRaw = (dx / rect.width) * visibleBeats;
       const deltaBeats = Math.round(deltaBeatsRaw / snapStepBeats) * snapStepBeats;
 
       const updated = origEvents.map((item) => {
@@ -422,7 +434,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
     if (!el) return 0;
     const rect = el.getBoundingClientRect();
     const rel = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    const raw = rel * totalBeats;
+    const raw = (viewStart + rel / timelineZoom) * totalBeats;
     return Math.round(raw / snapStep) * snapStep;
   };
 
@@ -591,22 +603,36 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
             Save Session
           </button>
           {savedSessions.length > 0 && (
-            <select
-              className="cl-select"
-              style={{ maxWidth: 130 }}
-              value=""
-              title="Load a saved session (with its audio recording)"
-              onChange={(e) => {
-                if (e.target.value) onLoadNamedSession(e.target.value);
-              }}
-            >
-              <option value="">Sessions ({savedSessions.length})</option>
-              {savedSessions.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name} ({s.bars}b{s.hasAudio ? " · WAV" : ""})
-                </option>
-              ))}
-            </select>
+            <details className="cl-session-menu">
+              <summary className="cl-btn cl-btn-sm">Sessions ({savedSessions.length})</summary>
+              <div className="cl-session-popover">
+                {savedSessions.map((s) => (
+                  <div key={s.id} className="cl-session-row">
+                    <button
+                      className="cl-session-load"
+                      title={`Load "${s.name}"`}
+                      onClick={() => onLoadNamedSession(s.id)}
+                    >
+                      <span className="cl-session-name">{s.name}</span>
+                      <span className="cl-session-meta">
+                        {s.bars} bars · {s.bpm} BPM{s.hasAudio ? " · WAV" : ""}
+                      </span>
+                    </button>
+                    <button
+                      className="cl-icon-mini danger"
+                      title={`Delete "${s.name}"`}
+                      onClick={() => {
+                        if (window.confirm(`Delete saved session "${s.name}"? This cannot be undone.`)) {
+                          onDeleteNamedSession(s.id);
+                        }
+                      }}
+                    >
+                      <IconTrash size={10} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </details>
           )}
           <button className="cl-btn cl-btn-sm" onClick={onSaveProject} title="Export project JSON file (Ctrl+S)">
             Export
@@ -634,12 +660,66 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
       </div>
 
       {/* Multi-Track Arrangement & Mixer Stack */}
-      <div className="cl-daw-section">
+      <div
+        className="cl-daw-section"
+        onWheel={(e) => {
+          if (!(e.target as HTMLElement).closest(".cl-timeline-zoom")) {
+            if (e.ctrlKey || e.metaKey) {
+              e.preventDefault();
+              const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
+              setTimelineZoom((z) => Math.max(1, Math.min(16, z * factor)));
+            } else if (e.shiftKey) {
+              e.preventDefault();
+              setTimelineView((v) =>
+                Math.max(0, Math.min(1 - 1 / timelineZoom, v + e.deltaY / 900))
+              );
+            }
+          }
+        }}
+      >
         <div className="cl-daw-sec-hdr">
           <span className="cl-daw-sec-title">Arrangement &amp; Playlist ({tracks.length} tracks · {bars} bars)</span>
-          <span className="cl-daw-sec-hint">
-            Drag ruler to scrub playhead · Drag loop handles to loop section · Click bar blocks to mute/unmute clips
-          </span>
+          <div className="cl-timeline-zoom">
+            <button
+              className="cl-icon-mini"
+              title="Zoom timeline out"
+              onClick={() => setTimelineZoom((z) => Math.max(1, z / 1.5))}
+            >
+              −
+            </button>
+            <span className="cl-zoom-label">{timelineZoom.toFixed(2)}×</span>
+            <button
+              className="cl-icon-mini"
+              title="Zoom timeline in"
+              onClick={() => setTimelineZoom((z) => Math.min(16, z * 1.5))}
+            >
+              +
+            </button>
+            <input
+              type="range"
+              className="cl-timeline-pan"
+              min={0}
+              max={Math.max(0, maxTimelineView * 100)}
+              step={0.5}
+              value={viewStart * 100}
+              disabled={maxTimelineView <= 0}
+              title="Pan the zoomed timeline (or Shift + wheel)"
+              onChange={(e) => setTimelineView(Number(e.target.value) / 100)}
+            />
+            <button
+              className="cl-btn cl-btn-xs"
+              title="Fit the whole timeline"
+              onClick={() => {
+                setTimelineZoom(1);
+                setTimelineView(0);
+              }}
+            >
+              Fit
+            </button>
+            <span className="cl-daw-sec-hint" style={{ marginLeft: 4 }}>
+              Ctrl+wheel zoom · Shift+wheel pan
+            </span>
+          </div>
         </div>
 
         {/* Interactive Timeline Ruler with Draggable Playhead & Loop Region Handles */}
@@ -658,6 +738,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
             }}
             onDoubleClick={() => onLoopRegionChange({ ...loopRegion, enabled: !loopRegion.enabled })}
           >
+            <div className="cl-timeline-inner" style={timelineInnerStyle}>
             {/* Bar Numbers */}
             {Array.from({ length: bars }, (_, b) => (
               <div
@@ -714,6 +795,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
               style={{ left: `${playheadPct}%` }}
               title="Drag playhead to scrub"
             />
+            </div>
           </div>
         </div>
 
@@ -831,6 +913,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
 
                 {/* Arrangement Overview Lane + Clickable Per-Bar Playlist Clips */}
                 <div className="cl-track-lane">
+                  <div className="cl-lane-inner" style={timelineInnerStyle}>
                   {/* Shaded Loop Region Overlay */}
                   {loopRegion.enabled && (
                     <div
@@ -928,6 +1011,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
 
                   {/* Playhead Line (Always visible so scrubbing is clear) */}
                   <div className="cl-tl-playhead" style={{ left: `${playheadPct}%` }} />
+                  </div>
                 </div>
               </div>
             );
@@ -1196,10 +1280,12 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
               }
               const rect = e.currentTarget.getBoundingClientRect();
               const rel = Math.max(0, Math.min(0.999, (e.clientX - rect.left) / rect.width));
-              const snapped = Math.floor((rel * totalBeats) / snapStepBeats) * snapStepBeats;
+              const rawBeat = (viewStart + rel / timelineZoom) * totalBeats;
+              const snapped = Math.floor(rawBeat / snapStepBeats) * snapStepBeats;
               onAddSamplerEvent(selectedTrack.id, snapped, selectedSliceIndex);
             }}
           >
+            <div className="cl-timeline-inner" style={timelineInnerStyle}>
             {Array.from({ length: totalBeats }, (_, beat) => {
               const isBar = beat % 4 === 0;
               return (
@@ -1266,6 +1352,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
             })}
 
             <div className="cl-tl-playhead" style={{ left: `${playheadPct}%` }} />
+            </div>
           </div>
         </div>
       )}
