@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { analyzeAudioBuffer, analyzeSlicesAcoustic } from "../audio/AudioAnalyzer";
+import { AGENT_CAPABILITIES, capabilitySnapshot } from "../agent/capabilities";
+import { validateProjectState } from "../agent/validation";
 import { audioEngine } from "../audio/AudioEngine";
 import {
   bounceArrangementToWav,
@@ -121,6 +123,7 @@ import {
   ModControllerWave,
   NodeType,
   PlayMode,
+  ProjectMarker,
   QuantizeGrid,
   SequencerEvent,
   Slice,
@@ -560,28 +563,46 @@ export const AppShell: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [track, slices, fxGraph]);
 
-  // Load Demo Sample
+  // Load the procedural demo sample (UI + MCP share this path so they cannot drift).
+  const loadDemoSample = useCallback(
+    (
+      bpm = 94,
+      status = "Loaded Fm9 Soul Demo (16 beat chops) — tap 1–8 / Q–I on your keyboard!",
+      layoutOverride?: KeyboardLayout,
+      fxGraphOverride?: FxGraphState
+    ) => {
+      // The MCP bridge is connected once, so it must pass the live layout/graph
+      // explicitly; otherwise a handler captured at mount would slice with a
+      // stale keyboard layout and compile a stale FX chain.
+      const activeLayout = layoutOverride || layout;
+      const activeGraph = fxGraphOverride || fxGraph;
+      const ctx = audioEngine.ensureContext();
+      const demoBuf = generateDemoSampleBuffer(ctx, bpm);
+      audioEngine.setBuffer(demoBuf);
+      audioEngine.compileGraph(activeGraph, bpm);
+      setBuffer(demoBuf);
+      setTrack({
+        uri: "cratelab:demo",
+        name: "Demo — Lush Fm9 Vocal Soul Loop",
+        artist: "CrateLab Studio",
+        bpm,
+        key: "F Minor",
+        durationSec: demoBuf.duration,
+        beats: [],
+        bars: [],
+      });
+      const newSlices = sliceByBpm(demoBuf.duration, bpm, 1, activeLayout);
+      setSlices(newSlices);
+      setSelectedSliceId(newSlices[0]?.id || null);
+      flashStatus(status);
+      return { durationSec: demoBuf.duration, sliceCount: newSlices.length, bpm };
+    },
+    [fxGraph, layout, flashStatus]
+  );
+
   const handleLoadDemo = useCallback(() => {
-    const ctx = audioEngine.ensureContext();
-    const demoBuf = generateDemoSampleBuffer(ctx, 94);
-    audioEngine.setBuffer(demoBuf);
-    audioEngine.compileGraph(fxGraph, 94);
-    setBuffer(demoBuf);
-    setTrack({
-      uri: "cratelab:demo",
-      name: "Demo — Lush Fm9 Vocal Soul Loop",
-      artist: "CrateLab Studio",
-      bpm: 94,
-      key: "F Minor",
-      durationSec: demoBuf.duration,
-      beats: [],
-      bars: [],
-    });
-    const newSlices = sliceByBpm(demoBuf.duration, 94, 1, layout);
-    setSlices(newSlices);
-    setSelectedSliceId(newSlices[0]?.id || null);
-    flashStatus("Loaded Fm9 Soul Demo (16 beat chops) — tap 1–8 / Q–I on your keyboard!");
-  }, [fxGraph, layout, flashStatus]);
+    loadDemoSample();
+  }, [loadDemoSample]);
 
   // Load Audio File (File picker or drag-and-drop)
   const handleLoadFile = useCallback(
@@ -3269,6 +3290,8 @@ export const AppShell: React.FC = () => {
     markers,
     countInBars,
     selectedTrackId,
+    drumKit,
+    quantize,
 
     mix,
   });
@@ -3299,6 +3322,8 @@ export const AppShell: React.FC = () => {
     markers,
     countInBars,
     selectedTrackId,
+    drumKit,
+    quantize,
 
     mix,
   };
@@ -3399,6 +3424,8 @@ export const AppShell: React.FC = () => {
   const buildStateSnapshot = useCallback(() => {
     const s = latestRef.current;
     return {
+      capabilities: AGENT_CAPABILITIES,
+      catalogVersion: libraryClient.isInitialized() ? libraryClient.getStats().builtinPackCount : null,
       track: {
         uri: s.track.uri,
         name: s.track.name,
@@ -3537,27 +3564,12 @@ export const AppShell: React.FC = () => {
 
           case "load_demo_sample": {
             pushUndoSnapshot();
-            const ctx = audioEngine.ensureContext();
-            const bpm = Number(args.bpm || 94);
-            const demoBuf = generateDemoSampleBuffer(ctx, bpm);
-            audioEngine.setBuffer(demoBuf);
-            audioEngine.compileGraph(cur.fxGraph, bpm);
-            setBuffer(demoBuf);
-            setTrack({
-              uri: "cratelab:demo",
-              name: "Demo — Lush Fm9 Vocal Soul Loop",
-              artist: "CrateLab Studio",
-              bpm,
-              key: "F Minor",
-              durationSec: demoBuf.duration,
-              beats: [],
-              bars: [],
-            });
-            const newSlices = sliceByBpm(demoBuf.duration, bpm, 1, cur.layout);
-            setSlices(newSlices);
-            setSelectedSliceId(newSlices[0]?.id || null);
-            flashStatus("MCP: loaded Fm9 Demo Sample");
-            return { message: `Loaded demo sample (${demoBuf.duration.toFixed(2)}s, ${bpm} BPM) with ${newSlices.length} slices.` };
+            const bpm = Math.max(40, Math.min(240, Number(args.bpm || 94)));
+            const loaded = loadDemoSample(bpm, "MCP: loaded Fm9 Demo Sample", cur.layout, cur.fxGraph);
+            return {
+              ...loaded,
+              message: `Loaded demo sample (${loaded.durationSec.toFixed(2)}s, ${bpm} BPM) with ${loaded.sliceCount} slices.`,
+            };
           }
 
           case "sync_spotify_track": {
@@ -4107,8 +4119,10 @@ export const AppShell: React.FC = () => {
               wavBlob = await renderSliceToWav(cur.buffer, fullSlice, cur.fxGraph, cur.projectBpm, 1.0);
               decoded = await ctx.decodeAudioData(await wavBlob.arrayBuffer());
             } else {
-              // Render full multi-track arrangement (Chops + Fusion FX + 6-lane Drums + Bass/Synth)
-              wavBlob = await bounceArrangementToWav(cur.buffer, cur.fxGraph, dawRef.current);
+              // Render the full arrangement through the mix console/master path so
+              // analysis hears exactly what the app and stem exports hear.
+              const mixResult = await renderMasterMix(cur.buffer, cur.fxGraph, dawRef.current, {});
+              wavBlob = mixResult.blob;
               decoded = await ctx.decodeAudioData(await wavBlob.arrayBuffer());
             }
 
@@ -4860,13 +4874,18 @@ export const AppShell: React.FC = () => {
           }
 
           case "bounce_beat_wav": {
-            const wav = await bounceArrangementToWav(cur.buffer, cur.fxGraph, dawRef.current);
+            const mixResult = await renderMasterMix(cur.buffer, cur.fxGraph, dawRef.current, {});
             const safeName = cur.track.name.replace(/[^a-z0-9]+/gi, "_");
             const filename = String(args.filename || `${safeName}_Beat_${cur.projectBpm}bpm.wav`);
-            const savedPath = await saveWavViaBridge(wav, filename);
-            if (args.download !== false) triggerDownload(wav, filename);
+            const savedPath = await saveWavViaBridge(mixResult.blob, filename);
+            if (args.download !== false) triggerDownload(mixResult.blob, filename);
             flashStatus(`MCP: bounced full beat -> ${filename}`);
-            return { filename, savedPath };
+            return {
+              filename,
+              savedPath,
+              loudness: mixResult.report,
+              format: mixResult.format,
+            };
           }
 
           // --- Sample library (MCP) -----------------------------------
@@ -5305,6 +5324,104 @@ export const AppShell: React.FC = () => {
             flashStatus(`MCP: recalled mix snapshot "${snapshot.name}"`);
             return { snapshotId: snapshot.id, name: snapshot.name, master: snapshot.master };
           }
+
+
+          case "get_capabilities": {
+            await libraryClient.init();
+            return {
+              ...capabilitySnapshot(),
+              catalog: libraryClient.getStats(),
+              route: { activeTab: cur.activeTab, projectBpm: cur.projectBpm, bars: cur.dawBars },
+            };
+          }
+
+          case "get_runtime_stats":
+            return {
+              ...audioEngine.getRuntimeStats(),
+              arrangement: {
+                tracks: cur.dawTracks.length,
+                events: cur.dawTracks.reduce((n, t) => n + (t.events?.length || 0), 0),
+                synthNotes: cur.dawTracks.reduce((n, t) => n + (t.synthSteps?.length || 0), 0),
+                clips: cur.dawTracks.reduce((n, t) => n + (t.clips?.length || 0), 0),
+                automationLanes: cur.automation.length,
+                markers: cur.markers.length,
+              },
+            };
+
+          case "get_project_summary": {
+            const totalBeats = meterTotalBeats(cur.dawBars, cur.timeSignature);
+            return {
+              projectBpm: cur.projectBpm,
+              bars: cur.dawBars,
+              timeSignature: cur.timeSignature,
+              totalBeats,
+              audioDurationSec: cur.buffer ? Number(cur.buffer.duration.toFixed(3)) : 0,
+              sliceCount: cur.slices.length,
+              drumKit: cur.drumKit,
+              swing: cur.swing,
+              tracks: cur.dawTracks.map((t) => ({
+                id: t.id,
+                name: t.name,
+                type: t.type,
+                volume: t.volume,
+                pan: t.pan,
+                muted: t.muted,
+                solo: t.solo,
+                fxBusId: t.fxBusId || "dry",
+                events: t.events?.length || 0,
+                synthNotes: t.synthSteps?.length || 0,
+                clips: t.clips?.length || 0,
+              })),
+              fxBuses: cur.fxBuses.map((b) => ({ id: b.id, name: b.name, muted: b.muted, nodes: b.graph.nodes.length })),
+              controllers: cur.controllers.length,
+              automationLanes: cur.automation.length,
+              markers: cur.markers.length,
+              templates: ARRANGEMENT_TEMPLATES.length,
+            };
+          }
+
+          case "validate_project":
+            return validateProjectState({
+              bpm: cur.projectBpm,
+              bars: cur.dawBars,
+              slices: cur.slices,
+              tracks: cur.dawTracks,
+              fxBuses: cur.fxBuses,
+              controllers: cur.controllers,
+              markers: cur.markers,
+              loopRegion: cur.loopRegion,
+              quantize: cur.quantize,
+              hasAudio: Boolean(cur.buffer),
+            });
+
+          case "get_automation":
+            return {
+              controllers: cur.controllers,
+              automation: cur.automation,
+              lanesAvailable: true,
+              params: ["volume", "pan", "filterCutoff", "send"],
+            };
+
+          case "list_markers":
+            return {
+              markers: [...cur.markers].sort((a, b) => a.beat - b.beat),
+              totalBeats: meterTotalBeats(cur.dawBars, cur.timeSignature),
+            };
+
+          case "list_templates":
+            return {
+              templates: ARRANGEMENT_TEMPLATES.map((t) => ({
+                id: t.id,
+                name: t.name,
+                description: t.description,
+                bpm: t.bpm,
+                bars: t.bars,
+                swing: t.swing,
+                timeSignature: t.timeSignature,
+                markers: t.markers.length,
+                drumKit: t.drumKit,
+              })),
+            };
 
           default:
             throw new Error(`Unknown action '${action}'`);

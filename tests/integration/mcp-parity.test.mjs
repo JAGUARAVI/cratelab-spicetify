@@ -1,0 +1,478 @@
+import test, { before, after } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import http from "node:http";
+import readline from "node:readline";
+import { spawn } from "node:child_process";
+
+const root = process.cwd();
+const serverPath = path.join(root, "src/mcp/cratelab-mcp-server.mjs");
+const appShellPath = path.join(root, "src/ui/AppShell.tsx");
+
+// ---------- helpers ---------------------------------------------------------
+
+function readBody(req) {
+  return new Promise((resolve) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => resolve(body));
+  });
+}
+
+function startFakeHub() {
+  const calls = [];
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, "http://127.0.0.1");
+    if (url.pathname === "/health") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+    if (url.pathname === "/agent/state" && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ uiConnected: true, bpm: 96, capabilities: { midiExport: { available: true } } }));
+      return;
+    }
+    if (url.pathname === "/agent/command" && req.method === "POST") {
+      const raw = await readBody(req);
+      let body = {};
+      try {
+        body = JSON.parse(raw);
+      } catch {}
+      calls.push(body);
+      if (body.args && body.args.simulateNoUi) {
+        res.writeHead(503, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: "No CrateLab UI is currently connected." }));
+        return;
+      }
+      if (body.action === "export_stems") {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            ok: false,
+            code: "FEATURE_UNAVAILABLE",
+            feature: "Stem export",
+            hint: "Use bounce_beat_wav",
+            details: { capability: "stems" },
+            error: "Stem export is not available in this build.",
+          })
+        );
+        return;
+      }
+      if (body.args && body.args.simulateTimeout) {
+        // Intentionally never respond; MCP server's AbortController must fire.
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          ok: true,
+          echo: body.action,
+          args: body.args,
+          routedTarget: body.target || null,
+        })
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end("not found");
+  });
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      resolve({ server, calls, port: server.address().port });
+    });
+  });
+}
+
+function startMcpServer(hubUrl) {
+  const child = spawn(process.execPath, [serverPath], {
+    cwd: root,
+    stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, CRATELAB_HUB_URL: hubUrl },
+  });
+  const waiters = new Map();
+  let nextId = 1;
+  let stderr = "";
+  child.stderr.on("data", (d) => (stderr += d.toString()));
+  const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
+  rl.on("line", (line) => {
+    let msg;
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (msg.id !== undefined && waiters.has(msg.id)) {
+      const { resolve, reject, timer } = waiters.get(msg.id);
+      waiters.delete(msg.id);
+      clearTimeout(timer);
+      if (msg.error) reject(new Error(msg.error.message || "JSON-RPC error"));
+      else resolve(msg.result);
+    }
+  });
+  return {
+    child,
+    stderr: () => stderr,
+    notify(method, params) {
+      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method, params })}\n`);
+    },
+    rpc(method, params, timeout = 8000) {
+      const id = nextId++;
+      const payload = JSON.stringify({ jsonrpc: "2.0", id, method, params });
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          waiters.delete(id);
+          reject(new Error(`RPC timeout: ${method}`));
+        }, timeout);
+        waiters.set(id, { resolve, reject, timer });
+        child.stdin.write(`${payload}\n`);
+      });
+    },
+    raw(line) {
+      child.stdin.write(`${line}\n`);
+    },
+    stop() {
+      rl.close();
+      child.kill();
+      return new Promise((resolve) => child.once("exit", resolve));
+    },
+  };
+}
+
+function extractTools() {
+  const src = fs.readFileSync(serverPath, "utf8");
+  const start = src.indexOf("const TOOLS = [");
+  const end = src.indexOf("\n];", start);
+  return [...src.slice(start, end).matchAll(/\n    name: "([^"]+)"/g)].map((m) => m[1]);
+}
+
+function extractHandlers() {
+  const src = fs.readFileSync(appShellPath, "utf8");
+  return [...src.matchAll(/\n          case "([^"]+)":/g)].map((m) => m[1]);
+}
+
+// ---------- shared fixtures ------------------------------------------------
+
+let hub;
+let mcp;
+const BASELINE_TOOLS = [
+  "get_studio_state",
+  "search_spotify",
+  "play_spotify_track",
+  "control_spotify_playback",
+  "get_spotify_track_sections",
+  "sync_spotify_track",
+  "capture_spotify_audio",
+  "load_demo_sample",
+  "analyze_slices",
+  "listen_and_analyze",
+  "auto_slice",
+  "edit_slice",
+  "batch_edit_slices",
+  "set_playback_speed",
+  "trigger_slice",
+  "play_sequence",
+  "stop_audio",
+  "add_daw_track",
+  "update_daw_track",
+  "remove_daw_track",
+  "set_arrangement",
+  "set_drum_pattern",
+  "set_synth_pattern",
+  "set_groove",
+  "bounce_beat_wav",
+  "export_slice_wav",
+  "isolate_stems",
+  "load_drum_kit",
+  "toggle_live_fx",
+  "apply_fx_preset",
+  "add_fx_node",
+  "update_fx_node",
+  "remove_fx_node",
+  "select_fx_bus",
+  "update_fx_bus",
+  "add_fx_bus",
+  "remove_fx_bus",
+  "add_mod_controller",
+  "update_mod_controller",
+  "remove_mod_controller",
+  "connect_fx_nodes",
+  "set_tab",
+];
+
+const NEW_TOOLS = [
+  "get_capabilities",
+  "get_runtime_stats",
+  "get_project_summary",
+  "validate_project",
+  "list_sample_packs",
+  "search_samples",
+  "get_sample_info",
+  "load_sample",
+  "assign_sample_to_track",
+  "add_sample_clip",
+  "export_midi",
+  "import_midi",
+  "set_automation",
+  "get_automation",
+  "add_marker",
+  "list_markers",
+  "remove_marker",
+  "set_channel_strip",
+  "get_mix_report",
+  "export_stems",
+  "list_templates",
+  "apply_template",
+];
+
+before(async () => {
+  hub = await startFakeHub();
+  mcp = startMcpServer(`http://127.0.0.1:${hub.port}`);
+});
+
+after(async () => {
+  if (mcp) await mcp.stop();
+  if (hub) await new Promise((resolve) => hub.server.close(resolve));
+});
+
+// ---------- protocol / schema tests ---------------------------------------
+
+test("initialize advertises tools/resources/prompts and capability guidance", async () => {
+  const result = await mcp.rpc("initialize", {
+    protocolVersion: "2024-11-05",
+    capabilities: {},
+    clientInfo: { name: "cratelab-tests", version: "1.0.0" },
+  });
+  assert.equal(result.serverInfo.name, "cratelab-mcp");
+  assert.equal(result.serverInfo.version, "2.1.0");
+  assert.equal(result.protocolVersion, "2024-11-05");
+  assert.deepEqual(Object.keys(result.capabilities).sort(), ["prompts", "resources", "tools"]);
+  assert.match(result.instructions, /get_capabilities/);
+  assert.match(result.instructions, /FEATURE_UNAVAILABLE/);
+});
+
+test("tools/list exposes the full deterministic, well-formed catalog", async () => {
+  const { tools } = await mcp.rpc("tools/list", {});
+  assert.equal(tools.length, extractTools().length);
+  assert.deepEqual(tools.map((t) => t.name), extractTools());
+  assert.equal(new Set(tools.map((t) => t.name)).size, tools.length);
+  for (const tool of tools) {
+    assert.match(tool.name, /^[a-z][a-z0-9_]*$/);
+    assert.ok(tool.description && tool.description.length >= 20, `${tool.name} description`);
+    assert.equal(tool.inputSchema.type, "object");
+    assert.equal(typeof tool.inputSchema.properties, "object");
+    for (const required of tool.inputSchema.required || []) {
+      assert.ok(required in tool.inputSchema.properties, `${tool.name}.${required} must exist in properties`);
+    }
+    for (const [key, prop] of Object.entries(tool.inputSchema.properties)) {
+      assert.ok(prop && typeof prop === "object", `${tool.name}.${key} schema`);
+      if (prop.enum) assert.ok(Array.isArray(prop.enum) && prop.enum.length > 0, `${tool.name}.${key} enum`);
+      if (prop.type === "number" || prop.type === "integer") {
+        assert.equal(typeof prop.minimum === "number" || typeof prop.minimum === "undefined", true);
+      }
+    }
+  }
+  for (const name of NEW_TOOLS) assert.ok(tools.some((t) => t.name === name), `missing ${name}`);
+  for (const name of BASELINE_TOOLS) {
+    assert.ok(tools.some((t) => t.name === name), `existing tool removed: ${name}`);
+  }
+  for (const name of [...BASELINE_TOOLS, ...NEW_TOOLS]) {
+    assert.ok(tools.some((t) => t.name === name), `missing catalog tool ${name}`);
+  }
+});
+
+test("MCP tool list and AppShell handlers have exact parity", () => {
+  const tools = extractTools();
+  const handlers = extractHandlers();
+  assert.equal(handlers.length, tools.length, `handlers=${handlers.length} tools=${tools.length}`);
+  assert.deepEqual(tools.filter((t) => !handlers.includes(t)), [], "tools without handlers");
+  assert.deepEqual(handlers.filter((h) => !tools.includes(h)), [], "handlers without tools");
+  assert.equal(new Set(handlers).size, handlers.length, "duplicate case labels would shadow handlers");
+});
+
+test("resources include the live tool catalog and agent guide", async () => {
+  const { resources } = await mcp.rpc("resources/list", {});
+  const uris = resources.map((r) => r.uri);
+  for (const uri of ["cratelab://state", "cratelab://fx-catalog", "cratelab://agent-guide", "cratelab://tool-catalog"]) {
+    assert.ok(uris.includes(uri), `missing ${uri}`);
+  }
+  const catalog = await mcp.rpc("resources/read", { uri: "cratelab://tool-catalog" });
+  const parsed = JSON.parse(catalog.contents[0].text);
+  assert.equal(parsed.count, extractTools().length);
+  assert.equal(parsed.tools.length, extractTools().length);
+  const guide = await mcp.rpc("resources/read", { uri: "cratelab://agent-guide" });
+  assert.match(guide.contents[0].text, /FEATURE_UNAVAILABLE/);
+  assert.match(guide.contents[0].text, /import_midi/);
+  assert.match(guide.contents[0].text, /validate_project/);
+  const state = await mcp.rpc("resources/read", { uri: "cratelab://state" });
+  assert.equal(JSON.parse(state.contents[0].text).uiConnected, true);
+});
+
+test("prompts/list and prompts/get provide producer workflows", async () => {
+  const { prompts } = await mcp.rpc("prompts/list", {});
+  assert.deepEqual(prompts.map((p) => p.name).sort(), ["flip-spotify-track", "live-fx-remix"]);
+  const prompt = await mcp.rpc("prompts/get", { name: "flip-spotify-track", arguments: { query: "Les Fleurs" } });
+  assert.match(prompt.messages[0].content.text, /Les Fleurs/);
+  await assert.rejects(
+    mcp.rpc("prompts/get", { name: "missing-prompt" }),
+    /Unknown prompt/
+  );
+});
+
+test("malformed JSON on stdin does not kill the server", async () => {
+  mcp.raw("{this is not json");
+  const pong = await mcp.rpc("ping", {});
+  assert.deepEqual(pong, {});
+});
+
+// ---------- argument validation edge cases --------------------------------
+
+test("invalid arguments fail fast with INVALID_ARGUMENT and never reach the UI", async () => {
+  const before = hub.calls.length;
+  const cases = [
+    { name: "set_tab", arguments: { tab: "nowhere" }, field: /tab/ },
+    { name: "search_samples", arguments: { limit: "lots" }, field: /limit/ },
+    { name: "load_sample", arguments: { sampleId: "x", lane: "bogus" }, field: /lane/ },
+    { name: "add_marker", arguments: { name: "x", beat: -1 }, field: /beat/ },
+  ];
+  for (const item of cases) {
+    const result = await mcp.rpc("tools/call", { name: item.name, arguments: item.arguments });
+    assert.equal(result.isError, true, `${item.name} rejects invalid args`);
+    const payload = JSON.parse(result.content[0].text);
+    assert.equal(payload.code, "INVALID_ARGUMENT", `${item.name} code`);
+    assert.match(payload.error, item.field, `${item.name} names the bad field`);
+  }
+
+  assert.equal(hub.calls.length, before, "validation must short-circuit before the hub");
+});
+
+test("unknown tools return UNKNOWN_TOOL without a hub round-trip", async () => {
+  const before = hub.calls.length;
+  const result = await mcp.rpc("tools/call", { name: "definitely_not_a_tool", arguments: {} });
+  assert.equal(result.isError, true);
+  const payload = JSON.parse(result.content[0].text);
+  assert.equal(payload.code, "UNKNOWN_TOOL");
+  assert.equal(hub.calls.length, before);
+});
+
+// ---------- hub integration edge cases ------------------------------------
+
+test("structured FEATURE_UNAVAILABLE errors survive the hub boundary", async () => {
+  const result = await mcp.rpc("tools/call", { name: "export_stems", arguments: { format: "wav24" } });
+  assert.equal(result.isError, true);
+  const payload = JSON.parse(result.content[0].text);
+  assert.equal(payload.ok, false);
+  assert.equal(payload.code, "FEATURE_UNAVAILABLE");
+  assert.equal(payload.feature, "Stem export");
+  assert.equal(payload.hint, "Use bounce_beat_wav");
+  assert.deepEqual(payload.details, { capability: "stems" });
+});
+
+test("target routing is forwarded as a control field, not as feature args", async () => {
+  const before = hub.calls.length;
+  const result = await mcp.rpc("tools/call", {
+    name: "get_project_summary",
+    arguments: { target: "web" },
+  });
+  assert.equal(result.isError, false);
+  assert.equal(hub.calls.length, before + 1);
+  const call = hub.calls[hub.calls.length - 1];
+  assert.equal(call.target, "web");
+  assert.equal(call.action, "get_project_summary");
+  assert.equal("target" in call.args, false);
+  const payload = JSON.parse(result.content[0].text);
+  assert.equal(payload.routedTarget, "web");
+});
+
+test("no-connected-UI errors are surfaced as a tool error, not a crash", async () => {
+  const result = await mcp.rpc("tools/call", {
+    name: "stop_audio",
+    arguments: { simulateNoUi: true },
+  });
+  assert.equal(result.isError, true);
+  const payload = JSON.parse(result.content[0].text);
+  assert.match(payload.error, /No CrateLab UI/);
+  const pong = await mcp.rpc("ping", {});
+  assert.deepEqual(pong, {});
+});
+
+test("wedged hub commands abort with a TIMEOUT error instead of hanging", async () => {
+  const slowWithCap = spawn(process.execPath, [serverPath], {
+    cwd: root,
+    stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, CRATELAB_HUB_URL: `http://127.0.0.1:${hub.port}`, CRATELAB_MCP_TIMEOUT_MS: "500" },
+  });
+  // Reuse the same JSON-RPC plumbing as startMcpServer, but on our capped child.
+  const rl = readline.createInterface({ input: slowWithCap.stdout, crlfDelay: Infinity });
+  const waiters = new Map();
+  let nextId = 1;
+  rl.on("line", (line) => {
+    let msg;
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (msg.id !== undefined && waiters.has(msg.id)) {
+      const { resolve, timer } = waiters.get(msg.id);
+      waiters.delete(msg.id);
+      clearTimeout(timer);
+      resolve(msg.result);
+    }
+  });
+  const rpc = (method, params) => {
+    const id = nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("timeout test RPC timeout")), 10000);
+      waiters.set(id, { resolve, timer });
+      slowWithCap.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+    });
+  };
+  try {
+    const result = await rpc("tools/call", { name: "get_studio_state", arguments: { simulateTimeout: true } });
+    assert.equal(result.isError, true);
+    const payload = JSON.parse(result.content[0].text);
+    assert.equal(payload.code, "TIMEOUT");
+    assert.match(payload.error, /timed out/);
+  } finally {
+    rl.close();
+    slowWithCap.kill();
+    await new Promise((resolve) => slowWithCap.once("exit", resolve));
+  }
+});
+
+test("agent handlers implement multi-sample, stems and drawn automation for real", () => {
+  const src = fs.readFileSync(appShellPath, "utf8");
+  for (const tool of [
+    "assign_sample_to_track",
+    "add_sample_clip",
+    "export_stems",
+    "set_automation",
+    "get_automation",
+    "validate_project",
+  ]) {
+    assert.ok(src.indexOf(`case "${tool}"`) >= 0, `${tool} handler exists`);
+  }
+  const automation = src.slice(src.indexOf('case "set_automation"'), src.indexOf('case "get_automation"'));
+  assert.match(automation, /points/);
+  assert.doesNotMatch(automation, /featureUnavailable\(/);
+});
+
+test("the agent bridge serializes structured error fields to the hub", () => {
+  const src = fs.readFileSync(path.join(root, "src/bridge/agentBridge.ts"), "utf8");
+  for (const field of ["code", "feature", "hint", "details"]) {
+    assert.match(src, new RegExp(`${field}: String\\(e\\.${field}\\)|\\{ ${field}:`), `bridge must forward ${field}`);
+  }
+  assert.match(src, /ok: false/);
+});
+
+test("state snapshots expose capabilities, catalogue metadata and markers", () => {
+  const src = fs.readFileSync(appShellPath, "utf8");
+  assert.match(src, /capabilities: AGENT_CAPABILITIES/);
+  assert.match(src, /catalogVersion:/);
+  assert.match(src, /markers: s\.markers/);
+  assert.match(src, /markers: d\.markers/);
+  assert.match(src, /getRuntimeStats\(\)/);
+  assert.match(src, /setMarkers\(Array\.isArray\(sess\.markers\)/);
+});

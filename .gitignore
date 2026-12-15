@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 dist/
 .ai-venv/
 .ai-models/
@@ -13,3 +13,5 @@ dist/
 tests/.tmp/
 # Symlinked dependency tree in worktrees
 node_modules
+.test-dist/
+.bench/

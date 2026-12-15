@@ -40,6 +40,8 @@ await esbuild.build({
   platform: "node",
   format: "esm",
   target: ["node18"],
+  jsx: "automatic",
+  loader: { ".wav": "dataurl", ".css": "text" },
   sourcemap: "inline",
   logLevel: "warning",
   // React is CJS; keep it external so Node's loader handles the interop instead

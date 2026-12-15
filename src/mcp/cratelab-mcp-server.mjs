@@ -24,8 +24,11 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const HUB_URL = process.env.CRATELAB_HUB_URL || "http://127.0.0.1:47891";
-const SERVER_INFO = { name: "cratelab-mcp", version: "2.0.0" };
+const SERVER_INFO = { name: "cratelab-mcp", version: "2.1.0" };
 const PROTOCOL_VERSION = "2024-11-05";
+// Test/ops escape hatch: caps the per-command timeout so a wedged hub cannot
+// hold an agent call for the full two-minute audio-render window.
+const MAX_COMMAND_TIMEOUT_MS = Math.max(500, Number(process.env.CRATELAB_MCP_TIMEOUT_MS) || 120000);
 
 let hubSpawnAttempted = false;
 
@@ -115,14 +118,13 @@ const SYNTH_VOICE_IDS = [
 ];
 
 const TOOLS = [
-  // --- Studio & Spotify Crate-Digging ---
-  {
+{
     name: "get_studio_state",
     description:
       "Get the full live state of CrateLab inside Spotify: current track, BPM, key, all slices, active Fusion FX node graph, and DAW arrangement status.",
     inputSchema: { type: "object", properties: {} },
   },
-  {
+{
     name: "search_spotify",
     description:
       "Search Spotify tracks directly inside Spotify Desktop for crate-digging (e.g. 'Minnie Riperton', 'Julee Cruise', 'Japanese city pop'). Returns URIs, artists, albums, and durations.",
@@ -135,7 +137,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "play_spotify_track",
     description:
       "Play a Spotify track URI directly in Spotify Desktop and optionally seek to a starting timestamp (seconds).",
@@ -148,7 +150,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "control_spotify_playback",
     description: "Control Spotify Desktop playback: play, pause, toggle, next, previous, seek, or volume.",
     inputSchema: {
@@ -161,7 +163,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "get_spotify_track_sections",
     description:
       "Fetch Spotify's musical analysis map for a track (BPM, Key, Mode, and every Section's startSec, durationSec, loudnessDb, tempo) so you can intelligently choose the best vocal/melodic passage to capture.",
@@ -172,12 +174,12 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "sync_spotify_track",
     description: "Sync CrateLab with the currently playing Spotify track's title, artist, BPM, and musical key.",
     inputSchema: { type: "object", properties: {} },
   },
-  {
+{
     name: "capture_spotify_audio",
     description:
       "Capture live lossless audio directly from Spotify playback for N seconds (optionally seeking first), load the waveform into CrateLab, and auto-slice it by BPM.",
@@ -189,7 +191,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "load_demo_sample",
     description: "Load the built-in lush Fm9 soul/vocal demo loop into CrateLab and auto-slice it.",
     inputSchema: {
@@ -199,15 +201,13 @@ const TOOLS = [
       },
     },
   },
-
-  // --- Sample Library & Asset Platform ---
-  {
+{
     name: "list_sample_packs",
     description:
       "List every pack in the CrateLab sample library (built-in original packs plus local user imports) with license, author, asset counts and audio size. Use this to discover drums, instruments, loops, FX and vocal chops before loading them.",
     inputSchema: { type: "object", properties: {} },
   },
-  {
+{
     name: "search_samples",
     description:
       "Search the sample library by name/tag text and filter by type, category, pack, musical key, BPM range, tags or favorites. Returns stable asset ids plus BPM/key/duration/license metadata for each match. Example: search_samples(query: 'rhodes', type: 'keys', bpmMax: 100).",
@@ -235,7 +235,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "get_sample_info",
     description:
       "Get the full record for one library sample by id or name: type, BPM, key, duration, tags, license, author, source, waveform peaks, drum lane and (for kits) the lane-to-asset mapping.",
@@ -247,7 +247,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "load_sample",
     description:
       "Load a library sample into CrateLab. Without `lane`: one-shots replace the sampler source as one chop and loops are sliced on the bar grid at their native BPM. With `lane`: assign the sample to that drum lane. Passing a drum-kit asset loads all six lanes and switches the live drum bank. Use search_samples first to find ids.",
@@ -264,21 +264,19 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "get_library_stats",
     description:
       "Report library totals (assets, built-in vs imported audio, favorites, counts by type/category), storage quota usage and the pack list. Useful before/after importing packs.",
     inputSchema: { type: "object", properties: {} },
   },
-
-  // --- AI Listening & Acoustic Analysis ("AI Ears") ---
-  {
+{
     name: "analyze_slices",
     description:
       "Inspect every slice acoustically: returns RMS loudness, silence flag, spectral brightness (Hz), estimated musical pitch/note (e.g. F4, Ab4), and character ('bright / vocal-air', 'dark / bass-heavy', 'warm / melodic', 'silent') so you can pick the best melodic chops to sequence.",
     inputSchema: { type: "object", properties: {} },
   },
-  {
+{
     name: "listen_and_analyze",
     description:
       "Render and LISTEN to what you are making! Computes a full DSP acoustic report (Peak/RMS dBFS, clipping check, crest factor, stereo width %, 6-band spectral energy balance from Sub to Air, spectral centroid, tonal summary, actionable mix notes) AND saves a real .wav file to /tmp/cratelab-renders/ (wavPath) so multimodal agents can directly inspect/listen to the audio.",
@@ -295,9 +293,7 @@ const TOOLS = [
       },
     },
   },
-
-  // --- Slicing & Sampler Performance ---
-  {
+{
     name: "auto_slice",
     description: "Auto-slice the loaded audio buffer using transient detection, musical BPM grid, or equal divisions.",
     inputSchema: {
@@ -312,7 +308,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "edit_slice",
     description: "Edit a specific chop by its 0-based sliceIndex (pitch, reverse, trim start/end, ADSR, gain, pan, choke group).",
     inputSchema: {
@@ -337,7 +333,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "batch_edit_slices",
     description: "Apply pitch shift, reverse, choke group, or ADSR across ALL slices at once (e.g. +2st Graduation or -2st Don Toliver).",
     inputSchema: {
@@ -351,7 +347,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "set_playback_speed",
     description: "Speed up or slow down the recorded sample & all slices globally (0.5x half-time to 1.5x sped-up/chipmunk, default 1.0x).",
     inputSchema: {
@@ -362,7 +358,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "trigger_slice",
     description: "Audition a single chop immediately through the Fusion FX graph.",
     inputSchema: {
@@ -375,7 +371,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "play_sequence",
     description: "Quickly audition a live chop sequence (steps with sliceIndex & beatOffset) without overwriting the DAW arrangement.",
     inputSchema: {
@@ -401,7 +397,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "stop_audio",
     description: "Stop all playing slices, sequences, preview playback, and optionally backing drums.",
     inputSchema: {
@@ -411,9 +407,7 @@ const TOOLS = [
       },
     },
   },
-
-  // --- Full Unlimited Multi-Track DAW Arrangement ---
-  {
+{
     name: "add_daw_track",
     description:
       "Add a new track to the multi-track DAW (unlimited Sampler, Drums, or Synth tracks). Returns trackId.",
@@ -433,7 +427,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "update_daw_track",
     description:
       "Update any track in the multi-track DAW by trackId (volume, pan, stereoWidth, fxBusId, muted, solo, sendToFx, synthVoice, synthPatch, synthSteps, drum preset, mutedBars, or sampler chop events).",
@@ -473,7 +467,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "remove_daw_track",
     description: "Remove a track from the multi-track DAW by trackId.",
     inputSchema: {
@@ -484,7 +478,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "assign_sample_to_track",
     description:
       "Assign an independent sample asset to a sampler track (its default sample). Unlike the legacy single-buffer model, every sampler track can point at a different asset. Omit assetId and pass source:'tone' to synthesize a test sample, or source:'demo' to load the built-in demo loop as a new asset.",
@@ -500,7 +494,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "add_sample_clip",
     description:
       "Place an independent sample clip on a sampler track's timeline. Clips carry their own assetId, timeline start/end (beats), source offset (seconds), gain and fade in/out (seconds). Use create_test_sample + add_sample_clip twice to prove two sampler tracks play different audio live and in the bounce.",
@@ -523,7 +517,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "list_track_samples",
     description:
       "List every sampler track with its default sample asset and sample clips, plus all project assets (duration, sample rate, decoded/loaded state) and decoded-buffer cache usage.",
@@ -534,7 +528,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "create_test_sample",
     description:
       "Synthesize a deterministic, license-free tone/noise sample and register it as a project asset. Useful for verifying multi-sample playback (e.g. 220 Hz on track A, 660 Hz on track B) without external files.",
@@ -550,7 +544,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "verify_multisample_engine",
     description:
       "End-to-end self-test inside the live CrateLab engine: synthesizes two tones, assigns them to two sampler tracks, renders the offline bounce (mix + one solo stem per track) and reports Goertzel power ratios proving both tracks play different audio. Does not modify the user's arrangement.",
@@ -567,7 +561,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "set_arrangement",
     description:
       "Program a Sampler track's chop timeline (defaults to first Sampler track or specified trackId), set bar length (1-32 bars) / BPM / quantize / swing / loop region / playhead, and start or stop full multi-track arrangement playback.",
@@ -615,7 +609,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "set_drum_pattern",
     description:
       "Program a Drum track (defaults to first Drum track or specified trackId) with a preset or custom grids across 6 lanes (16-step default, multi-bar up to 512 steps).",
@@ -631,7 +625,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "set_synth_pattern",
     description:
       "Program a Synth track (moog808, donSub, acidBass, junoPad, angelChoir, bladeRunner, rhodes, lofiKeys, crystalBell, pluck, brass, travisLead) with 16th-note MIDI steps across multiple bars (step 0..63+).",
@@ -665,7 +659,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "set_groove",
     description: "Quickly toggle the simple top-strip backing groove (off, metronome, graduation, dontoliver, boombap).",
     inputSchema: {
@@ -677,7 +671,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "bounce_beat_wav",
     description:
       "Render the ENTIRE multi-track DAW arrangement (Chops through Fusion FX + 6-lane Drums + Bass/Synth) offline to a 16-bit WAV file, save it to disk, and optionally trigger browser download.",
@@ -689,7 +683,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "export_slice_wav",
     description: "Render a single slice offline through the Fusion FX graph and save/download as WAV.",
     inputSchema: {
@@ -701,9 +695,7 @@ const TOOLS = [
       },
     },
   },
-
-  // --- Fusion Node FX & Real-Time Live FX ---
-  {
+{
     name: "isolate_stems",
     description:
       "Run frontier GPU AI stem separation (BS-RoFormer 12.97 dB SDR on RTX 4060) on the currently loaded sample to cleanly isolate pure Vocals (removing all original drums/instruments) or Instrumental.",
@@ -714,7 +706,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "load_drum_kit",
     description:
       "Load a real studio WAV drum kit (trap-808, graduation-stadium, boombap-mpc) or switch back to 'synth' drums.",
@@ -726,7 +718,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "toggle_live_fx",
     description:
       "Enable or disable feedback-free Real-Time Live FX on the unrecorded Spotify song currently playing (routes Spotify's native playback through the isolated PipeWire null-sink into your Fusion Node FX graph).",
@@ -739,7 +731,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "apply_fx_preset",
     description:
       "Load a 1-click Fusion Node FX preset: stadium_soul (Graduation), midnight_haze (Mike Dean / Don Toliver), ethereal_halo (vocal shimmer), sp404_crate (dusty crate), ghost_drill (UK drill), neon_tokyo (city pop), acid_swirl, or dry.",
@@ -754,7 +746,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "add_fx_node",
     description:
       "Add any Fusion FX node (reverb, delay, chorus, flanger, phaser, filter, autofilter, eq3, midside, saturation, lofi, ringmod, tremolo, compressor, sidechain, gain, mixer, meter). Auto-positions and splices inline before Master Out by default.",
@@ -770,7 +762,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "update_fx_node",
     description: "Update live parameters or toggle bypass on an existing Fusion FX node by nodeId.",
     inputSchema: {
@@ -783,7 +775,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "remove_fx_node",
     description: "Delete a Fusion FX node and heal the cable between its neighbors.",
     inputSchema: {
@@ -795,7 +787,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "select_fx_bus",
     description:
       "Select which FX Return Bus the Fusion Node Editor is editing. Use this to make the visible node graph match the bus a track is routed to.",
@@ -805,7 +797,7 @@ const TOOLS = [
       properties: { busId: { type: "string" } },
     },
   },
-  {
+{
     name: "update_fx_bus",
     description: "Rename, mute, unmute, recolor, or set the return volume of an FX bus.",
     inputSchema: {
@@ -820,7 +812,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "add_fx_bus",
     description: "Add a new FX Return Bus (optionally initialized from a preset graph) and select it in the Node Editor.",
     inputSchema: {
@@ -832,7 +824,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "remove_fx_bus",
     description: "Remove an FX Return Bus. Tracks should be re-routed before or after removal.",
     inputSchema: {
@@ -841,7 +833,7 @@ const TOOLS = [
       properties: { busId: { type: "string" } },
     },
   },
-  {
+{
     name: "add_mod_controller",
     description:
       "Add an LMMS-style modulation controller (LFO, sidechain pump, or custom curve) targeting a track's volume, pan, or synth filter cutoff.",
@@ -863,7 +855,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "update_mod_controller",
     description: "Update an existing MOD controller: wave, custom curve, rate, depth, target track/param, or enable state.",
     inputSchema: {
@@ -882,7 +874,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "remove_mod_controller",
     description: "Remove a MOD controller by id.",
     inputSchema: {
@@ -891,7 +883,7 @@ const TOOLS = [
       properties: { controllerId: { type: "string" } },
     },
   },
-  {
+{
     name: "connect_fx_nodes",
     description: "Connect an output of one Fusion FX node to an input port (0 or 1 for Wet/Dry Merge) of another node.",
     inputSchema: {
@@ -904,8 +896,7 @@ const TOOLS = [
       },
     },
   },
-  // --- Mix console, mastering & delivery ---
-  {
+{
     name: "set_channel_strip",
     description:
       "Set a track's channel strip: input/output trim, 3-band EQ, compressor (threshold/ratio/attack/release/makeup/parallel mix), sidechain key source + duck depth, and reverb/delay sends. Partial patches are merged over the current strip.",
@@ -966,7 +957,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "set_master_strip",
     description:
       "Set the master strip: input trim, limiter on/off + ceiling + release, mono check, dim + amount, and the LUFS normalization target.",
@@ -985,7 +976,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "set_send_return",
     description:
       "Adjust a send return beyond the FX buses ('verb' or 'delay'): level, mute, reverb size, damping / delay tone, and delay feedback.",
@@ -1002,7 +993,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "get_mix_report",
     description:
       "Return the mix report: every track's fader/pan/width/bus and channel strip, master strip, send returns, A/B snapshots, and (optionally) a freshly rendered LUFS-I / true-peak / crest measurement for the master and each stem.",
@@ -1014,7 +1005,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "export_stems",
     description:
       "Export per-track and/or per-FX-bus WAV stems with the channel strips, bus FX and send returns, no master processing. Saves to the hub renders folder when online; otherwise downloads a ZIP. Optional normalization, fades and 16/24-bit depth.",
@@ -1031,7 +1022,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "bounce_master",
     description:
       "Bounce the full mix through the master strip (limiter, mono/dim, trims) with optional LUFS/peak normalization, fades, and WAV 16/24-bit. Saves via the hub or downloads.",
@@ -1048,7 +1039,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "bounce_selection",
     description:
       "Bounce a selected beat range (bar/beat units, e.g. 16..32) through the master strip with normalize/fade options.",
@@ -1068,7 +1059,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "create_mix_snapshot",
     description:
       "Capture the current track faders/pans/widths/mutes/solos, channel strips and master strip as mix snapshot A or B (or a named snapshot).",
@@ -1080,7 +1071,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "recall_mix_snapshot",
     description: "Recall a saved mix snapshot by id, or by slot name A/B, restoring faders, strips and master.",
     inputSchema: {
@@ -1091,7 +1082,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "import_midi",
     description:
       "Import a Standard MIDI File (format 0/1, PPQ-based) into the arrangement. Melodic tracks become NovaSynth tracks (auto voice by register), channel-10/GM percussion becomes a 6-lane drum grid, tempo/meter/markers are applied, and the arrangement grows to cover the file (max 32 bars). Reads a local .mid file when filePath is given, or accepts dataBase64.",
@@ -1114,7 +1105,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "export_midi",
     description:
       "Export the whole arrangement as a Standard MIDI File (format 1: conductor track with tempo/meter/markers + sampler/drum/synth tracks). Returns the file as base64, downloads it in the UI, saves it to the local Hub renders folder, and writes it to outputPath when provided.",
@@ -1131,7 +1122,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "set_automation",
     description:
       "Create/edit a drawn automation lane for a track parameter ('volume' | 'pan' | 'filterCutoff' | 'send'). Points are {beat, value, curve?} with curve linear|ease|hold. Replaces the lane's points unless clear:true. Values are raw parameter units (volume 0-1.4, pan -1..1, cutoff Hz 40-18000, send 0-1). Automation is heard live and in the WAV bounce.",
@@ -1161,7 +1152,7 @@ const TOOLS = [
       required: ["param"],
     },
   },
-  {
+{
     name: "add_marker",
     description:
       "Add an arrangement marker or section (kind 'section' shows as a colored band). Beat defaults to the playhead.",
@@ -1176,7 +1167,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "remove_marker",
     description: "Remove a marker/section by id, exact name, or beat.",
     inputSchema: {
@@ -1188,7 +1179,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "set_time_signature",
     description: "Set the project meter (e.g. 4/4, 3/4, 6/8, 7/8). Bar length and the drum/synth grids follow the meter.",
     inputSchema: {
@@ -1200,7 +1191,7 @@ const TOOLS = [
       required: ["numerator"],
     },
   },
-  {
+{
     name: "set_count_in",
     description: "Set metronome count-in bars before playback starts (0, 1 or 2).",
     inputSchema: {
@@ -1211,7 +1202,7 @@ const TOOLS = [
       required: ["bars"],
     },
   },
-  {
+{
     name: "set_clip_fades",
     description:
       "Set per-clip gain and fade in/out (in beats) for sampler clips, on one track and optional eventIds or beat range. Affects live playback and the WAV bounce.",
@@ -1228,7 +1219,7 @@ const TOOLS = [
       },
     },
   },
-  {
+{
     name: "apply_template",
     description:
       "Replace the arrangement with a complete starter template (boombap-90, trap-808-140, lofi-82, empty-8, waltz-3-4). Undoable.",
@@ -1240,17 +1231,57 @@ const TOOLS = [
       required: ["templateId"],
     },
   },
-  {
+{
     name: "set_tab",
-    description: "Switch CrateLab's visible UI tab (sampler, sequencer, mixer, fusion, or split).",
+    description: "Switch CrateLab's visible UI tab (sampler, library, sequencer, mixer, fusion, or split).",
     inputSchema: {
       type: "object",
       required: ["tab"],
       properties: {
-        tab: { type: "string", enum: ["sampler", "sequencer", "mixer", "fusion", "split"] },
+        tab: { type: "string", enum: ["sampler", "library", "sequencer", "mixer", "fusion", "split"] },
       },
     },
   },
+// --- Agent capabilities, QA & summaries ---
+{
+    name: "get_capabilities",
+    description:
+      "Return this build's feature flags (library browser, multi-sample clips, MIDI, automation lanes, markers, mixer strips, stems, templates) plus the built-in catalog summary. Call this before planning: unavailable features return code=FEATURE_UNAVAILABLE instead of mutating state.",
+    inputSchema: { type: "object", properties: {} },
+  },
+{
+    name: "get_runtime_stats",
+    description:
+      "Runtime census for QA: AudioContext state/sample rate/latency, active voices, FX-bus graph node counts, master graph nodes, heap usage (Chromium), plus arrangement step/note counts. Call after stop_audio to verify voices and graph nodes return to baseline.",
+    inputSchema: { type: "object", properties: {} },
+  },
+{
+    name: "get_project_summary",
+    description:
+      "Compact project overview: BPM, bars, audio duration, slice count, tracks (type/volume/mute/solo/bus/note counts), FX buses, controller and marker counts, drum kit.",
+    inputSchema: { type: "object", properties: {} },
+  },
+{
+    name: "validate_project",
+    description:
+      "Run structural QA on the current project and return { ok, errors, warnings, stats }: stale slice indices, events past the song end, dangling FX buses, invalid loop regions, empty tracks, bad MIDI notes and controller targets.",
+    inputSchema: { type: "object", properties: {} },
+  },
+{
+    name: "get_automation",
+    description: "List MOD-controller automation (track, param, wave, rate, depth, curve) and report whether drawn automation lanes are available.",
+    inputSchema: { type: "object", properties: {} },
+  },
+{
+    name: "list_markers",
+    description: "List arrangement markers sorted by beat, plus the arrangement length in beats.",
+    inputSchema: { type: "object", properties: {} },
+  },
+{
+    name: "list_templates",
+    description: "List built-in arrangement templates (empty, boom-bap, graduation, drill, synth beat) with BPM, bars, swing and track summaries.",
+    inputSchema: { type: "object", properties: {} },
+  }
 ];
 
 const PROMPTS = [
@@ -1276,23 +1307,97 @@ const PROMPTS = [
 
 async function callHubCommand(action, args = {}, timeoutMs = 20000) {
   await ensureHubRunning();
+  // The Hub can route a command to one UI surface. Accept the routing hint as a
+  // top-level control field instead of forwarding it into the feature handler.
+  const target =
+    args && (args.target === "spotify" || args.target === "web" || args.target === "all")
+      ? args.target
+      : undefined;
+  const forwardedArgs = { ...(args || {}) };
+  delete forwardedArgs.target;
+
+  const controller = new AbortController();
+  const abortTimer = setTimeout(() => controller.abort(), Math.max(2500, timeoutMs + 1500));
   try {
     const res = await fetch(`${HUB_URL}/agent/command`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, args, timeoutMs }),
+      body: JSON.stringify({ action, args: forwardedArgs, timeoutMs, ...(target ? { target } : {}) }),
+      signal: controller.signal,
     });
     const data = await res.json();
     if (!res.ok || data.ok === false) {
-      return { ok: false, error: data.error || `Hub returned HTTP ${res.status}` };
+      // Preserve structured details (code/feature/hint/details) so MCP clients can
+      // distinguish FEATURE_UNAVAILABLE from a genuine command failure.
+      if (data && typeof data === "object") {
+        return { ...data, ok: false, error: data.error || `Hub returned HTTP ${res.status}` };
+      }
+      return { ok: false, error: `Hub returned HTTP ${res.status}` };
     }
     return data;
   } catch (err) {
+    if (err?.name === "AbortError") {
+      return {
+        ok: false,
+        code: "TIMEOUT",
+        error: `Command '${action}' timed out after ${timeoutMs}ms (Hub did not respond).`,
+      };
+    }
     return {
       ok: false,
       error: `Cannot reach CrateLab Hub at ${HUB_URL}. Open CrateLab in Spotify Desktop and ensure cratelab-hub.service is running. Details: ${err.message}`,
     };
+  } finally {
+    clearTimeout(abortTimer);
   }
+}
+
+/**
+ * Minimal JSON-Schema guard so malformed calls fail fast with INVALID_ARGUMENT
+ * instead of relying on the UI. Covers required/type/enum/min/max: enough to
+ * catch agent mistakes without shipping a schema validator dependency.
+ */
+function validateToolArguments(tool, args) {
+  const schema = tool?.inputSchema;
+  if (!schema || schema.type !== "object") return null;
+  const value = args && typeof args === "object" && !Array.isArray(args) ? args : {};
+  if (args !== undefined && (typeof args !== "object" || Array.isArray(args))) {
+    return "arguments must be an object";
+  }
+  const props = schema.properties || {};
+  for (const required of schema.required || []) {
+    if (value[required] === undefined || value[required] === null) {
+      return `missing required argument '${required}'`;
+    }
+  }
+  for (const [key, raw] of Object.entries(value)) {
+    const prop = props[key];
+    if (!prop) continue; // forward-compatible: unknown keys are ignored
+    if (raw === undefined || raw === null) continue;
+    const type = prop.type;
+    if (type === "string" && typeof raw !== "string") return `'${key}' must be a string`;
+    if (type === "boolean" && typeof raw !== "boolean") return `'${key}' must be a boolean`;
+    if (type === "number" && (typeof raw !== "number" || !Number.isFinite(raw))) {
+      return `'${key}' must be a finite number`;
+    }
+    if (type === "integer" && (!Number.isInteger(raw))) return `'${key}' must be an integer`;
+    if (type === "array" && !Array.isArray(raw)) return `'${key}' must be an array`;
+    if (type === "object" && (typeof raw !== "object" || Array.isArray(raw))) {
+      return `'${key}' must be an object`;
+    }
+    if (Array.isArray(prop.enum) && !prop.enum.includes(raw)) {
+      return `'${key}' must be one of: ${prop.enum.join(", ")}`;
+    }
+    if (typeof raw === "number") {
+      if (typeof prop.minimum === "number" && raw < prop.minimum) {
+        return `'${key}' must be >= ${prop.minimum}`;
+      }
+      if (typeof prop.maximum === "number" && raw > prop.maximum) {
+        return `'${key}' must be <= ${prop.maximum}`;
+      }
+    }
+  }
+  return null;
 }
 
 async function fetchHubState() {
@@ -1334,7 +1439,7 @@ async function handleRequest(req) {
       },
       serverInfo: SERVER_INFO,
       instructions:
-        "CrateLab MCP Rules: (1) ALWAYS pass explicit seekSeconds to play_spotify_track and capture_spotify_audio — Spotify resumes from the last pause/end timestamp if omitted. (2) Run isolate_stems(mode:'vocals') on any non-acapella sample so original drums never clash. (3) In set_arrangement events, ALWAYS use 'beatStart' (NOT 'startBeat'). (4) Lock BPM to varispeed phrase length and transpose 808/synth keys by 12*log2(playbackSpeed). (5) The hub routes each command to a single UI surface (Spotify Desktop preferred), so you do not need to close standalone windows. (6) Sampler tracks are multi-sample: use create_test_sample / assign_sample_to_track / add_sample_clip / list_track_samples. `legacy-main` is the main captured sample, so existing projects keep working. (7) Prefer the licensed built-in library (list_sample_packs / search_samples / load_sample). (8) MIDI: import_midi(filePath|dataBase64) maps GM percussion to drums and melodic tracks to NovaSynth; export_midi(outputPath) writes a format-1 file with tempo/meter/markers. (9) set_automation creates drawn envelopes (volume/pan/filterCutoff/send) that play live and in bounce_beat_wav. (10) Read resource cratelab://agent-guide for full workflow & pitfalls.",
+        "CrateLab MCP Rules: (1) ALWAYS pass explicit seekSeconds to play_spotify_track and capture_spotify_audio — Spotify resumes from the last pause/end timestamp if omitted. (2) Run isolate_stems(mode:'vocals') on any non-acapella sample so original drums never clash. (3) In set_arrangement events, ALWAYS use 'beatStart' (NOT 'startBeat'). (4) Lock BPM to varispeed phrase length and transpose 808/synth keys by 12*log2(playbackSpeed). (5) The hub routes each command to a single UI surface (Spotify Desktop preferred), so you do not need to close standalone windows. (6) Sampler tracks are multi-sample: use create_test_sample / assign_sample_to_track / add_sample_clip / list_track_samples. `legacy-main` is the main captured sample, so existing projects keep working. (7) Prefer the licensed built-in library (list_sample_packs / search_samples / load_sample). (8) MIDI: import_midi(filePath|dataBase64) maps GM percussion to drums and melodic tracks to NovaSynth; export_midi(outputPath) writes a format-1 file with tempo/meter/markers. (9) set_automation creates drawn envelopes (volume/pan/filterCutoff/send) that play live and in bounce_beat_wav. (10) Call get_capabilities and validate_project before planning or delivering; unavailable features fail closed with code=FEATURE_UNAVAILABLE. (11) Read resource cratelab://agent-guide for full workflow & pitfalls.",
     });
   }
 
@@ -1402,8 +1507,14 @@ async function handleRequest(req) {
         {
           uri: "cratelab://agent-guide",
           name: "CrateLab Producer Agent Guide & Common Pitfalls",
-          description: "Essential MCP usage rules, seekSeconds discipline, AI vocal isolation, varispeed/BPM/key math, beatStart schema, and mixing tips",
+          description: "Essential MCP usage rules, seekSeconds discipline, AI vocal isolation, varispeed/BPM/key math, beatStart schema, capability errors, MIDI/automation/mixer workflows and mixing tips",
           mimeType: "text/markdown",
+        },
+        {
+          uri: "cratelab://tool-catalog",
+          name: "Live MCP Tool Catalog",
+          description: "Generated from the running server: every tool name and description, grouped by domain",
+          mimeType: "application/json",
         },
       ],
     });
@@ -1420,6 +1531,24 @@ async function handleRequest(req) {
       const state = await fetchHubState();
       return reply(id, {
         contents: [{ uri, mimeType: "application/json", text: JSON.stringify(state, null, 2) }],
+      });
+    }
+    if (uri === "cratelab://tool-catalog") {
+      return reply(id, {
+        contents: [
+          {
+            uri,
+            mimeType: "application/json",
+            text: JSON.stringify(
+              {
+                count: TOOLS.length,
+                tools: TOOLS.map((t) => ({ name: t.name, description: t.description })),
+              },
+              null,
+              2
+            ),
+          },
+        ],
       });
     }
     if (uri === "cratelab://agent-guide") {
@@ -1440,6 +1569,7 @@ async function handleRequest(req) {
         "13. Mix console: set faders via `update_daw_track`, tone/dynamics via `set_channel_strip` (EQ3, compressor, parallel `comp.mix`, sends), and master via `set_master_strip`. Use `get_mix_report(render:true)` to check LUFS-I / true peak before delivery.",
         "14. Sidechain pump: `set_channel_strip({trackId: bassId, comp:{enabled:true, sidechainTrackId: kickTrackId, sidechainDepth:0.6, sidechainRelease:0.18, mix:1}})`. Parallel compression: `comp.mix` around 0.4 with makeup.",
         "15. Delivery: `export_stems(scope:'both')` for track + bus stems, `bounce_master` for the limited master, `bounce_selection` for a range. WAV 16/24-bit only (no bundled MP3 encoder). Hub-online renders land in the CrateLab renders folder.",
+        "16. Capabilities & QA: call `get_capabilities` before planning. Features that are absent return `code: FEATURE_UNAVAILABLE` and never mutate state; do not retry them. Use `get_runtime_stats` after `stop_audio` to verify voices and graph nodes return to baseline, and `validate_project` before a bounce or hand-off. `get_project_summary`, `get_automation`, `list_markers` and `list_templates` are read-only.",
       ].join("\n");
       return reply(id, {
         contents: [{ uri, mimeType: "text/markdown", text: guideText }],
@@ -1451,6 +1581,39 @@ async function handleRequest(req) {
   if (method === "tools/call") {
     const name = params?.name;
     const args = { ...(params?.arguments || {}) };
+
+    const tool = TOOLS.find((t) => t.name === name);
+    if (!tool) {
+      return reply(id, {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(
+              { ok: false, code: "UNKNOWN_TOOL", error: `Unknown tool '${name}'.` },
+              null,
+              2
+            ),
+          },
+        ],
+        isError: true,
+      });
+    }
+    const argError = validateToolArguments(tool, params?.arguments);
+    if (argError) {
+      return reply(id, {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(
+              { ok: false, code: "INVALID_ARGUMENT", tool: name, error: argError },
+              null,
+              2
+            ),
+          },
+        ],
+        isError: true,
+      });
+    }
 
     // Node-side file bridging for MIDI: the browser UI cannot read local paths,
     // so the MCP process reads the file and forwards base64.
@@ -1478,7 +1641,7 @@ async function handleRequest(req) {
       delete args.includeData;
     }
 
-    const timeoutMs =
+    const toolTimeoutMs =
       name === "capture_spotify_audio"
         ? Math.max(15000, (Number(args.durationSeconds || 8) + 8) * 1000)
         : name === "isolate_stems"
@@ -1491,6 +1654,7 @@ async function handleRequest(req) {
         : name === "export_stems" || name === "get_mix_report"
         ? 180000
         : 15000;
+    const timeoutMs = Math.min(toolTimeoutMs, MAX_COMMAND_TIMEOUT_MS);
 
     const result = await callHubCommand(name, args, timeoutMs);
 
@@ -1529,4 +1693,4 @@ rl.on("line", async (line) => {
   }
 });
 
-process.stderr.write("[CrateLab MCP] Server v2.0 started on stdio.\n");
+process.stderr.write("[CrateLab MCP] Server v2.1 started on stdio.\n");

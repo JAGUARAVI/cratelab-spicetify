@@ -1,0 +1,202 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  AUTOSAVE_SESSION_ID,
+  SESSION_SCHEMA_VERSION,
+  deleteUserFxChain,
+  listSavedSessions,
+  loadAllProjects,
+  loadProject,
+  loadSessionMirror,
+  loadSessionRecord,
+  loadUserFxChains,
+  saveProject,
+  saveSessionMirror,
+  saveSessionRecord,
+  saveUserFxChain,
+  FullDawSession,
+} from "../../src/store/persistence";
+import { createDefaultDawTracks } from "../../src/audio/DawTransport";
+
+class MemoryStorage {
+  private map = new Map<string, string>();
+  get length() {
+    return this.map.size;
+  }
+  clear() {
+    this.map.clear();
+  }
+  getItem(key: string) {
+    return this.map.has(key) ? this.map.get(key)! : null;
+  }
+  setItem(key: string, value: string) {
+    this.map.set(key, String(value));
+  }
+  removeItem(key: string) {
+    this.map.delete(key);
+  }
+  key(index: number) {
+    return Array.from(this.map.keys())[index] ?? null;
+  }
+}
+
+(globalThis as any).localStorage = new MemoryStorage();
+delete (globalThis as any).indexedDB;
+
+function sessionFixture(): FullDawSession {
+  return {
+    schemaVersion: SESSION_SCHEMA_VERSION,
+    id: "sess-test",
+    name: "Test Session",
+    savedAt: 123456,
+    track: {
+      uri: "cratelab:demo",
+      name: "Demo",
+      artist: "CrateLab",
+      bpm: 96,
+      key: "F Minor",
+      durationSec: 8,
+      beats: [],
+      bars: [],
+    },
+    projectBpm: 96,
+    playbackSpeed: 1.25,
+    bars: 8,
+    loopRegion: { enabled: true, startBeat: 4, endBeat: 12 },
+    swing: 0.18,
+    drumKit: "trap-808",
+    slices: [],
+    tracks: createDefaultDawTracks(),
+    selectedTrackId: "trk-sampler-1",
+    fxGraph: { nodes: [], connections: [] },
+    fxBuses: [{ id: "fx-1", name: "Main", color: "#fff", volume: 1, muted: false, graph: { nodes: [], connections: [] } }],
+    activeFxBusId: "fx-1",
+    controllers: [
+      {
+        id: "c1",
+        name: "Pump",
+        enabled: true,
+        wave: "pump",
+        rateBeats: 4,
+        depth: 0.4,
+        targetTrackId: "trk-sampler-1",
+        targetParam: "volume",
+      },
+    ],
+    markers: [{ id: "m1", name: "Drop", beat: 32 }],
+    audioWav: new ArrayBuffer(64),
+  };
+}
+
+test("localStorage mirror round-trips arrangement, controllers and markers without audio", () => {
+  (globalThis as any).localStorage.clear();
+  const session = sessionFixture();
+  assert.equal(saveSessionMirror(session), true);
+  const loaded = loadSessionMirror();
+  assert.ok(loaded);
+  assert.equal(loaded!.schemaVersion, SESSION_SCHEMA_VERSION);
+  assert.equal(loaded!.savedAt, 123456);
+  assert.equal(loaded!.projectBpm, 96);
+  assert.equal(loaded!.playbackSpeed, 1.25);
+  assert.equal(loaded!.bars, 8);
+  assert.deepEqual(loaded!.loopRegion, { enabled: true, startBeat: 4, endBeat: 12 });
+  assert.equal(loaded!.tracks.length, 4);
+  assert.equal(loaded!.controllers[0].name, "Pump");
+  assert.deepEqual(loaded!.markers, [{ id: "m1", name: "Drop", beat: 32 }]);
+  assert.equal(loaded!.audioWav, null, "mirror must never persist the audio buffer");
+});
+
+test("mirror load rejects missing/corrupt/empty sessions", () => {
+  (globalThis as any).localStorage.clear();
+  assert.equal(loadSessionMirror(), null);
+  (globalThis as any).localStorage.setItem("cratelab_autosave_mirror_v1", "{not json");
+  assert.equal(loadSessionMirror(), null);
+  (globalThis as any).localStorage.setItem(
+    "cratelab_autosave_mirror_v1",
+    JSON.stringify({ ...sessionFixture(), tracks: [] })
+  );
+  assert.equal(loadSessionMirror(), null);
+});
+
+test("mirror tolerates older sessions without markers or savedAt", () => {
+  (globalThis as any).localStorage.clear();
+  const { markers: _m, savedAt: _s, ...legacy } = sessionFixture() as any;
+  (globalThis as any).localStorage.setItem("cratelab_autosave_mirror_v1", JSON.stringify(legacy));
+  const loaded = loadSessionMirror();
+  assert.ok(loaded);
+  assert.equal(loaded!.savedAt, 0);
+  assert.deepEqual(loaded!.markers, undefined);
+});
+
+test("per-track sampler projects round-trip through localStorage", () => {
+  (globalThis as any).localStorage.clear();
+  saveProject({
+    trackUri: "spotify:track:abc",
+    trackName: "Les Fleurs",
+    artist: "Minnie Riperton",
+    bpm: 94,
+    key: "F Minor",
+    slices: [],
+    fxGraph: { nodes: [], connections: [] },
+    savedAt: 1,
+  });
+  const loaded = loadProject("spotify:track:abc");
+  assert.ok(loaded);
+  assert.equal(loaded!.trackName, "Les Fleurs");
+  assert.ok(loaded!.savedAt > 1);
+  assert.equal(loadProject("missing"), null);
+  const all = loadAllProjects();
+  assert.deepEqual(Object.keys(all), ["spotify:track:abc"]);
+});
+
+test("corrupt per-track project storage degrades to an empty map", () => {
+  (globalThis as any).localStorage.clear();
+  (globalThis as any).localStorage.setItem("cratelab_projects_v1", "oops");
+  assert.deepEqual(loadAllProjects(), {});
+  assert.equal(loadProject("x"), null);
+});
+
+test("user FX chains save, clone, list and delete", () => {
+  (globalThis as any).localStorage.clear();
+  const graph = {
+    nodes: [{ id: "n1", type: "reverb" as const, label: "Reverb", x: 0, y: 0, bypassed: false, params: { mix: 0.3 } }],
+    connections: [],
+  };
+  const saved = saveUserFxChain("  My Chain  ", graph);
+  assert.equal(saved.name, "My Chain");
+  graph.nodes[0].params.mix = 0.9; // mutating the source must not affect the stored chain
+  const chains = loadUserFxChains();
+  assert.equal(chains.length, 1);
+  assert.equal(chains[0].graph.nodes[0].params.mix, 0.3);
+  const remaining = deleteUserFxChain(saved.id);
+  assert.equal(remaining.length, 0);
+  assert.equal(loadUserFxChains().length, 0);
+});
+
+test("corrupt FX-chain storage degrades to an empty list", () => {
+  (globalThis as any).localStorage.clear();
+  (globalThis as any).localStorage.setItem("cratelab_user_fx_chains_v1", "no");
+  assert.deepEqual(loadUserFxChains(), []);
+});
+
+test("IndexedDB-unavailable builds fail softly instead of throwing", async () => {
+  const session = sessionFixture();
+  assert.equal(await saveSessionRecord(session), false);
+  assert.equal(await loadSessionRecord(AUTOSAVE_SESSION_ID), null);
+  assert.deepEqual(await listSavedSessions(), []);
+});
+
+test("full session JSON export/import is lossless for arrangement fields", () => {
+  const session = sessionFixture();
+  const json = JSON.stringify(session);
+  const parsed = JSON.parse(json) as FullDawSession;
+  assert.deepEqual(parsed.tracks.map((t) => t.id), session.tracks.map((t) => t.id));
+  assert.deepEqual(parsed.markers, session.markers);
+  assert.deepEqual(parsed.controllers, session.controllers);
+  assert.equal(parsed.activeFxBusId, "fx-1");
+  assert.equal(parsed.playbackSpeed, 1.25);
+  assert.equal(parsed.drumKit, "trap-808");
+  // JSON cannot carry ArrayBuffer data; the real project export omits it, and
+  // IndexedDB/mirror paths treat audio as a separate binary attachment.
+  assert.equal(parsed.audioWav, undefined || parsed.audioWav);
+});

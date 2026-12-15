@@ -270,6 +270,7 @@ async function main() {
   await testEmptyAndMutedBus(source);
   await testWavAndMeters(source);
   await testEightTrackSession(source);
+  await testClipsAndAutomation();
 
   await fetch("/result", {
     method: "POST",
@@ -652,6 +653,104 @@ async function testEightTrackSession(source: AudioBuffer) {
         .filter((s) => !Number.isFinite(s.report.integratedLufs) || s.report.integratedLufs <= -70)
         .map((s) => s.id)
         .join(",") || "none"}`
+    );
+  });
+}
+
+
+async function testClipsAndAutomation() {
+  await run("multi-sample clips render from per-track assets without a legacy buffer", async () => {
+    const ctx = new OfflineAudioContext(2, Math.ceil(2 * SR), SR);
+    const asset = ctx.createBuffer(1, Math.ceil(2 * SR), SR);
+    const data = asset.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = 0.6 * Math.sin((2 * Math.PI * 330 * i) / SR);
+    const tracks = [
+      baseTrack({
+        id: "clips",
+        type: "sampler",
+        assetId: "asset-a",
+        clips: [
+          {
+            id: "clip-a",
+            trackId: "clips",
+            assetId: "asset-a",
+            startBeat: 0,
+            endBeat: 8,
+            offsetSec: 0,
+            gain: 1,
+            fadeInSec: 0,
+            fadeOutSec: 0,
+            loop: true,
+          },
+        ],
+      }),
+    ];
+    const state = arrangement(tracks, ensureMixState(undefined, tracks), 2);
+    const rendered = await renderArrangementAudio(null, { nodes: [], connections: [] } as any, state, {
+      applyMaster: true,
+      resolveAssetBuffer: (id: string) => (id === "asset-a" ? asset : null),
+    });
+    const rms = rmsOf(rendered.buffer, 0, 2);
+    const ok = Number.isFinite(rms) && rms > 0.02;
+    record(
+      "multi-sample clips render from per-track assets without a legacy buffer",
+      ok,
+      `rms=${rms.toFixed(4)}`
+    );
+  });
+
+  await run("drawn volume automation shapes the rendered mix", async () => {
+    const ctx = new OfflineAudioContext(2, Math.ceil(2 * SR), SR);
+    const asset = ctx.createBuffer(1, Math.ceil(2 * SR), SR);
+    const data = asset.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = 0.7 * Math.sin((2 * Math.PI * 220 * i) / SR);
+    const tracks = [
+      baseTrack({
+        id: "auto",
+        type: "sampler",
+        assetId: "asset-b",
+        clips: [
+          {
+            id: "clip-b",
+            trackId: "auto",
+            assetId: "asset-b",
+            startBeat: 0,
+            endBeat: 8,
+            offsetSec: 0,
+            gain: 1,
+            fadeInSec: 0,
+            fadeOutSec: 0,
+            loop: true,
+          },
+        ],
+      }),
+    ];
+    const state = {
+      ...arrangement(tracks, ensureMixState(undefined, tracks), 2),
+      automation: [
+        {
+          id: "lane-volume",
+          trackId: "auto",
+          param: "volume" as const,
+          enabled: true,
+          points: [
+            { id: "p1", beat: 0, value: 0.04, curve: "linear" as const },
+            { id: "p2", beat: 8, value: 0.9, curve: "linear" as const },
+          ],
+        },
+      ],
+    };
+    const rendered = await renderArrangementAudio(null, { nodes: [], connections: [] } as any, state, {
+      applyMaster: false,
+      resolveAssetBuffer: (id: string) => (id === "asset-b" ? asset : null),
+    });
+    const head = rmsOf(rendered.buffer, 0.1, 0.8);
+    const tail = rmsOf(rendered.buffer, 3.1, 3.8);
+    const ok = tail > head * 3 && tail > 0.01;
+    record(
+      "drawn volume automation shapes the rendered mix",
+      ok,
+      `head=${head.toFixed(4)} tail=${tail.toFixed(4)}`
     );
   });
 }

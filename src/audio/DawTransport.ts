@@ -9,7 +9,6 @@ import {
   LoopRegion,
   MixState,
   ModController,
-  QuantizeGrid,
   Slice,
   TimeSignature,
 } from "../types";
@@ -27,6 +26,7 @@ import { extractSidechainHits } from "./mixUtils";
 import { resetSynthGlideState } from "./ProSynthEngine";
 import { NodeGraphEngine } from "./NodeGraphEngine";
 import { encodeWav } from "./WavExporter";
+import { buildMasterChain } from "./masterSpec";
 import { projectAssets } from "../samples/assetRegistry";
 import { clipsInFlightAt, clipsStartingInWindow, eventDeltaBeats, resolveClipPlay } from "../samples/clipScheduler";
 import { LEGACY_ASSET_ID, SampleClip } from "../samples/clipModel";
@@ -42,12 +42,7 @@ import {
 export { evalModController };
 
 
-export function quantizeBeat(beat: number, grid: QuantizeGrid, totalBeats: number): number {
-  if (grid === "off") return ((beat % totalBeats) + totalBeats) % totalBeats;
-  const step = grid === "1/16" ? 0.25 : grid === "1/8" ? 0.5 : 1.0;
-  const snapped = Math.round(beat / step) * step;
-  return ((snapped % totalBeats) + totalBeats) % totalBeats;
-}
+export { quantizeBeat } from "./timing";
 
 const TRACK_COLORS = ["#e2e8f0", "#38bdf8", "#a78bfa", "#34d399", "#fb923c", "#f472b6", "#facc15"];
 
@@ -630,12 +625,18 @@ export class DawTransport {
     const st = this.getState();
     const sig = st.timeSignature;
     const { loopStart } = this.getLoopBounds(st);
-    const startAt =
+    const candidate =
       typeof fromBeat === "number"
         ? fromBeat
         : this.playheadBeat > 0
           ? this.playheadBeat
           : loopStart;
+    // A playhead parked outside the loop (seek before/after the brace) must not
+    // schedule a tick outside it and then jump on the first frame.
+    const startAt =
+      candidate >= loopStart && candidate < this.getLoopBounds(st).loopEnd
+        ? candidate
+        : loopStart;
 
     const bpm = Math.max(40, Math.min(240, st.bpm || 94));
     const secPerBeat = 60 / bpm;
@@ -1030,27 +1031,11 @@ export async function bounceArrangementToWav(
   // bounce's last pitch.
   resetSynthGlideState();
 
-  // Transparent Master Brickwall Limiter to prevent digital clipping on hot multi-track sums
-  const masterLimiter = offline.createDynamicsCompressor();
-  masterLimiter.threshold.value = -1.8;
-  masterLimiter.knee.value = 3.0;
-  masterLimiter.ratio.value = 18;
-  masterLimiter.attack.value = 0.002;
-  masterLimiter.release.value = 0.09;
-  masterLimiter.connect(offline.destination);
-
-  // Brickwall DC blocker before the limiter so no asymmetric saturation or
-  // convolver tail can bias the master and eat headroom.
-  const masterHighpass = offline.createBiquadFilter();
-  masterHighpass.type = "highpass";
-  masterHighpass.frequency.value = 20;
-  masterHighpass.Q.value = 0.707;
-  masterHighpass.connect(masterLimiter);
-
-  // Compile main FX graph + any extra FX Buses
+  // Compile main FX graph, then attach the shared master chain (20 Hz DC
+  // blocker -> brickwall limiter) exactly as live playback does.
   const fxEngine = new NodeGraphEngine(offline);
   fxEngine.compile(fxGraph, state.bpm);
-  fxEngine.output.connect(masterHighpass);
+  const { dcBlocker: masterHighpass } = buildMasterChain(offline, fxEngine.output);
 
   const busEngines = new Map<string, NodeGraphEngine>();
   if (state.fxBuses && state.fxBuses.length > 0) {

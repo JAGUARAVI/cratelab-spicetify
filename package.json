@@ -20,6 +20,9 @@
     "test:render": "node scripts/test-render.mjs",
     "test:ui": "node scripts/test-ui.mjs",
     "test:ux": "node scripts/test-ux.mjs",
+    "test:qa": "node scripts/run-tests.mjs",
+    "bench": "node scripts/benchmark.mjs",
+    "audit:licenses": "node scripts/audit-licenses.mjs",
     "test:all": "npm run build && npm test && npm run test:render && npm run test:ui && npm run test:ux"
   },
   "dependencies": {},

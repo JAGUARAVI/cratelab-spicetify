@@ -18,10 +18,14 @@ import { encodeWavForFormat } from "./WavExporter";
 import {
   extractSidechainHits,
   getActiveTracks,
-  getModulatedParams,
   getSynthPatternSteps,
-  routeTrackOutput,
+  routeTrackOutputSplit,
 } from "./mixUtils";
+import { resolveTrackParams } from "../automation/automation";
+import { projectAssets } from "../samples/assetRegistry";
+import { resolveClipPlay } from "../samples/clipScheduler";
+import { triggerClipVoice } from "./ClipVoice";
+import { getReversedBuffer } from "./bufferUtils";
 import type { ArrangementState } from "./DawTransport";
 
 // ---------------------------------------------------------------------------
@@ -942,6 +946,8 @@ export interface RenderArrangementOptions {
   /** Ignore mute/solo (defaults to true for stems/bus renders). */
   ignoreMuteSolo?: boolean;
   tailSeconds?: number;
+  /** Resolves a project asset id to a decoded buffer (defaults to projectAssets). */
+  resolveAssetBuffer?: (assetId: string) => AudioBuffer | null;
   normalize?: MixNormalizeMode;
   targetLufs?: number;
   fadeInSec?: number;
@@ -1024,6 +1030,7 @@ export async function renderArrangementAudio(
     );
   }
   const swing = Math.max(0, Math.min(0.65, state.swing || 0));
+  const resolveAsset = opts.resolveAssetBuffer ?? ((id: string) => projectAssets.getBuffer(id));
   const applyMaster = opts.applyMaster !== false;
   const includeReturns = opts.includeReturns !== false;
   const ignoreMuteSolo = opts.ignoreMuteSolo ?? Boolean(opts.trackIds || opts.busId);
@@ -1121,23 +1128,23 @@ export async function renderArrangementAudio(
     // A muted FX bus is inaudible live (return gain 0) and here (bus gain 0).
     if (busId !== "dry" && busDef && busDef.muted) continue;
 
-    const targetBus = selectedBusEngine
+    const busNode = selectedBusEngine
       ? selectedBusEngine.input
-      : track.sendToFx
-        ? needsMainFx
-          ? fxEngine.input
-          : masterIn
-        : masterIn;
+      : track.sendToFx && needsMainFx
+        ? fxEngine.input
+        : null;
 
     const strip = mix.strips[track.id] || defaultChannelStrip(track.id);
     const chain = createChannelChain(offline, strip, false);
     chain.update(strip, track.volume);
-    const routed = routeTrackOutput(
+    const routed = routeTrackOutputSplit(
       offline,
-      targetBus,
+      masterIn,
+      busNode,
       track.volume,
       track.pan,
-      track.stereoWidth ?? 1
+      track.stereoWidth ?? 1,
+      track.fxSendLevel ?? 1
     );
     chain.output.connect(routed.node);
 
@@ -1148,28 +1155,30 @@ export async function renderArrangementAudio(
       if (delay) chain.sendDelay.connect(delay.input);
     }
 
-    // Per-track ModControllers (volume/pan) automated across the render range.
+    // Per-track ModControllers and drawn automation (volume/pan/send) across
+    // the render range. resolveTrackParams is the live resolver, so bounces
+    // reproduce fades, pumps and send moves instead of only static values.
     const trackCtrls = (state.controllers || []).filter(
       (c) => c.enabled && c.targetTrackId === track.id
     );
-    if (trackCtrls.length > 0) {
-      const firstStep = Math.ceil(renderStartBeat * 4);
-      const lastStep = Math.floor(endBeat * 4);
-      const hasVolumeMod = trackCtrls.some((c) => c.targetParam === "volume");
-      for (let s = firstStep; s <= lastStep; s++) {
-        const beat = s * 0.25;
+    const trackLanes = (state.automation || []).filter(
+      (l) => l.enabled && l.trackId === track.id && l.points.length > 0
+    );
+    if (trackCtrls.length > 0 || trackLanes.length > 0) {
+      const samples = Math.max(2, Math.ceil((endBeat - renderStartBeat) * 32));
+      for (let i = 0; i <= samples; i++) {
+        const beat = renderStartBeat + (i / samples) * (endBeat - renderStartBeat);
         const t = (beat - renderStartBeat) * secPerBeat;
-        const mod = getModulatedParams(track, beat, trackCtrls);
-        routed.node.gain.setValueAtTime(Math.max(0.0001, mod.volume), t);
-        if (trackCtrls.some((c) => c.targetParam === "pan")) {
-          routed.panner.pan.setValueAtTime(Math.max(-1, Math.min(1, mod.pan)), t);
+        const params = resolveTrackParams(track, beat, trackCtrls, trackLanes);
+        routed.node.gain.setValueAtTime(Math.max(0.0001, params.volume), t);
+        routed.panner.pan.setValueAtTime(Math.max(-1, Math.min(1, params.pan)), t);
+        if (routed.dryGain && routed.wetGain) {
+          routed.dryGain.gain.setValueAtTime(1 - params.send, t);
+          routed.wetGain.gain.setValueAtTime(params.send, t);
         }
-        // Sends follow the same volume modulation so live and offline pump match.
-        if (hasVolumeMod) {
-          const vol = Math.max(0.0001, mod.volume);
-          chain.sendReverb.gain.setValueAtTime(strip.sends.reverb * vol, t);
-          chain.sendDelay.gain.setValueAtTime(strip.sends.delay * vol, t);
-        }
+        const vol = Math.max(0.0001, params.volume);
+        chain.sendReverb.gain.setValueAtTime(strip.sends.reverb * vol, t);
+        chain.sendDelay.gain.setValueAtTime(strip.sends.delay * vol, t);
       }
     }
 
@@ -1188,9 +1197,14 @@ export async function renderArrangementAudio(
       }
     }
 
-    if (track.type === "sampler" && sourceBuffer && track.events) {
-      const sortedEvents = [...track.events].sort((a, b) => a.beatStart - b.beatStart);
+    if (track.type === "sampler") {
+      const trackBuffer = track.assetId ? resolveAsset(track.assetId) : sourceBuffer;
+      const trackSr = trackBuffer?.sampleRate || sr;
+      const sortedEvents = trackBuffer
+        ? [...(track.events || [])].sort((a, b) => a.beatStart - b.beatStart)
+        : [];
       for (let evIdx = 0; evIdx < sortedEvents.length; evIdx++) {
+        if (!trackBuffer) continue;
         const ev = sortedEvents[evIdx];
         if (ev.beatStart < renderStartBeat || ev.beatStart >= endBeat) continue;
         const barIdx = Math.floor(ev.beatStart / 4);
@@ -1198,13 +1212,13 @@ export async function renderArrangementAudio(
         const slice = state.slices[ev.sliceIndex];
         if (!slice) continue;
         const startTime = (ev.beatStart - renderStartBeat) * secPerBeat;
-        const startSample = Math.floor(slice.start * sr);
-        const endSample = Math.min(sourceBuffer.length, Math.floor(slice.end * sr));
+        const startSample = Math.floor(slice.start * trackSr);
+        const endSample = Math.min(trackBuffer.length, Math.floor(slice.end * trackSr));
         const frameCount = Math.max(1, endSample - startSample);
 
-        const sliceBuf = offline.createBuffer(sourceBuffer.numberOfChannels, frameCount, sr);
-        for (let ch = 0; ch < sourceBuffer.numberOfChannels; ch++) {
-          const src = sourceBuffer.getChannelData(ch);
+        const sliceBuf = offline.createBuffer(trackBuffer.numberOfChannels, frameCount, trackSr);
+        for (let ch = 0; ch < trackBuffer.numberOfChannels; ch++) {
+          const src = trackBuffer.getChannelData(ch);
           const dst = sliceBuf.getChannelData(ch);
           if (slice.reverse) {
             for (let i = 0; i < frameCount; i++) dst[i] = src[endSample - 1 - i];
@@ -1268,6 +1282,28 @@ export async function renderArrangementAudio(
         srcNode.start(startTime);
         srcNode.stop(startTime + playSec + endFade + 0.02);
       }
+
+      // Multi-sample clips: each clip resolves its own asset and uses the same
+      // ClipVoice envelope as live playback, so stems and master bounces carry
+      // imported samples and timeline clips, not just the legacy chop buffer.
+      for (const clip of track.clips || []) {
+        if (clip.endBeat <= clip.startBeat + 0.0001) continue;
+        if (clip.endBeat <= renderStartBeat || clip.startBeat >= endBeat) continue;
+        if (mutedBars.has(Math.floor(clip.startBeat / 4))) continue;
+        const clipBuffer = resolveAsset(clip.assetId);
+        if (!clipBuffer) continue;
+        const atBeat = Math.max(clip.startBeat, renderStartBeat);
+        const play = resolveClipPlay(clip, {
+          bpm,
+          playbackSpeed: state.playbackSpeed,
+          assetDurationSec: clipBuffer.duration,
+          atBeat,
+        });
+        if (!play || play.durationSec <= 0.001) continue;
+        const sourceForClip = clip.reverse ? getReversedBuffer(offline, clipBuffer) : clipBuffer;
+        const when = (atBeat - renderStartBeat) * secPerBeat;
+        triggerClipVoice(offline, sourceForClip, play, chain.input, when);
+      }
     } else if (track.type === "drums" && track.drumGrid) {
       const mutedSet = new Set(track.mutedDrums || []);
       const firstStep = Math.ceil(renderStartBeat * 4);
@@ -1298,16 +1334,14 @@ export async function renderArrangementAudio(
         const patStep = s % patLen;
         const swingOffset = s % 2 === 1 ? swing * 0.125 * secPerBeat : 0;
         const t = (beat - renderStartBeat) * secPerBeat + swingOffset;
-        const mod = getModulatedParams(track, beat, state.controllers);
+        const params = resolveTrackParams(track, beat, state.controllers, state.automation);
+        const baseCutoff = track.synthPatch?.filterCutoff ?? 1200;
+        const cutoff =
+          params.filterCutoffHz ??
+          Math.max(60, Math.min(18000, baseCutoff * params.filterCutoffMult));
         const modPatch =
-          mod.filterCutoffMult !== 1 && track.synthPatch
-            ? {
-                ...track.synthPatch,
-                filterCutoff: Math.max(
-                  60,
-                  Math.min(18000, track.synthPatch.filterCutoff * mod.filterCutoffMult)
-                ),
-              }
+          track.synthPatch && Math.abs(cutoff - baseCutoff) > 0.5
+            ? { ...track.synthPatch, filterCutoff: cutoff }
             : track.synthPatch;
         for (const note of track.synthSteps) {
           if (note.step === patStep) {

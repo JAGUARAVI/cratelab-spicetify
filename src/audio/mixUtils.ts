@@ -155,3 +155,73 @@ export function extractSidechainHits(track: DawTrack | undefined, totalBeats: nu
   }
   return hits;
 }
+
+export interface RoutedTrackOutputSplit {
+  node: GainNode;
+  panner: StereoPannerNode;
+  dryGain: GainNode | null;
+  wetGain: GainNode | null;
+  extras: AudioNode[];
+}
+
+/**
+ * Full routing chain used by offline renders: gain -> pan -> optional width ->
+ * FX send split. With a bus, the signal splits into a dry path to master and a
+ * wet path to the bus, so `fxSendLevel` and drawn send automation match live
+ * playback. Without a bus it goes straight to master.
+ */
+export function routeTrackOutputSplit(
+  ctx: BaseAudioContext,
+  master: AudioNode,
+  bus: AudioNode | null,
+  volume: number,
+  pan: number,
+  stereoWidth = 1.0,
+  send = 1
+): RoutedTrackOutputSplit {
+  const g = ctx.createGain();
+  g.gain.value = Math.max(0, Math.min(1.5, volume));
+  const p = ctx.createStereoPanner();
+  p.pan.value = Math.max(-1, Math.min(1, pan));
+
+  let terminal: AudioNode = p;
+  const extras: AudioNode[] = [];
+  const w = Math.max(0, Math.min(2, stereoWidth));
+  if (Math.abs(w - 1) >= 0.03) {
+    const splitter = ctx.createChannelSplitter(2);
+    const merger = ctx.createChannelMerger(2);
+    const sameGain = (1 + w) * 0.5;
+    const crossGain = (1 - w) * 0.5;
+    const lToL = ctx.createGain();
+    lToL.gain.value = sameGain;
+    const rToL = ctx.createGain();
+    rToL.gain.value = crossGain;
+    const lToR = ctx.createGain();
+    lToR.gain.value = crossGain;
+    const rToR = ctx.createGain();
+    rToR.gain.value = sameGain;
+    p.connect(splitter);
+    splitter.connect(lToL, 0).connect(merger, 0, 0);
+    splitter.connect(rToL, 1).connect(merger, 0, 0);
+    splitter.connect(lToR, 0).connect(merger, 0, 1);
+    splitter.connect(rToR, 1).connect(merger, 0, 1);
+    terminal = merger;
+    extras.push(splitter, merger, lToL, rToL, lToR, rToR);
+  }
+
+  g.connect(p);
+  if (!bus) {
+    terminal.connect(master);
+    return { node: g, panner: p, dryGain: null, wetGain: null, extras };
+  }
+
+  const wet = Math.max(0, Math.min(1, send));
+  const dryGain = ctx.createGain();
+  dryGain.gain.value = 1 - wet;
+  const wetGain = ctx.createGain();
+  wetGain.gain.value = wet;
+  terminal.connect(dryGain).connect(master);
+  terminal.connect(wetGain).connect(bus);
+  extras.push(dryGain, wetGain);
+  return { node: g, panner: p, dryGain, wetGain, extras };
+}

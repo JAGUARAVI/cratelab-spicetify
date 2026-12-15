@@ -15,6 +15,10 @@ Use this skill whenever controlling **CrateLab** via the `cratelab-mcp-server.mj
    - Call `get_studio_state` (or `GET http://127.0.0.1:47891/health`).
    - Confirm `uiConnected: true`. If `false`, ask the user to click **CrateLab** in Spotify's left sidebar (running `spicetify apply` restarts Spotify onto the Home page).
    - **Pitfall — Standalone Popout vs Spotify Desktop**: `Spicetify.Player` (`play_spotify_track`, `sync_spotify_track`) ONLY exists inside Spotify Desktop. Do not leave `http://127.0.0.1:47891/app` open in a browser while calling `play_spotify_track`, or the browser client may answer the SSE command first and return an error.
+2. **Check build capabilities**:
+   - Call `get_capabilities` before planning. It lists library, multi-sample, MIDI, automation, markers, mixer, stems and templates with `available: true/false` plus details.
+   - Tools whose feature is not merged return `{ ok:false, code:"FEATURE_UNAVAILABLE", feature, hint }` and **do not change project state**. Read the `hint` and use the documented fallback; never retry the same call.
+   - Read `cratelab://tool-catalog` for the live tool list instead of relying on a memorised count.
 
 ---
 

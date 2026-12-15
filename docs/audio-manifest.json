@@ -1,0 +1,34 @@
+{
+  "updatedAt": "2026-12-16",
+  "note": "Audio files that are not part of a bundled sample pack. Bundled pack audio is declared by src/library/packs/*/manifest.ts and its generated asset table.",
+  "files": [
+    {
+      "path": "docs/demo/les_fleurs_user_tweaked_demo.mp3",
+      "license": "documentation-demo",
+      "source": "CrateLab bounce of a Spotify capture (Minnie Riperton - Les Fleurs)",
+      "author": "CrateLab user session",
+      "redistributable": false
+    },
+    {
+      "path": "docs/demo/user-tweaked-les-fleurs.wav",
+      "license": "documentation-demo",
+      "source": "CrateLab 48 kHz master bounce of the user-tweaked Les Fleurs session",
+      "author": "CrateLab user session",
+      "redistributable": false
+    },
+    {
+      "path": "tests/fixtures/multisample-220hz.wav",
+      "license": "original",
+      "source": "Generated sine tone fixture for multi-sample tests",
+      "author": "CrateLab",
+      "redistributable": true
+    },
+    {
+      "path": "tests/fixtures/multisample-660hz.wav",
+      "license": "original",
+      "source": "Generated sine tone fixture for multi-sample tests",
+      "author": "CrateLab",
+      "redistributable": true
+    }
+  ]
+}

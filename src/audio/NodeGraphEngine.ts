@@ -830,6 +830,11 @@ export function createDspNode(
 export class NodeGraphEngine {
   private ctx: BaseAudioContext;
   private instances = new Map<string, DspNodeInstance>();
+
+  /** Number of live DSP nodes in this graph (QA/leak checks). */
+  getNodeCount(): number {
+    return this.instances.size;
+  }
   private entryNode: GainNode;
   private exitNode: GainNode;
   private bpm = 120;
