@@ -29,6 +29,8 @@ import { SynthStudio } from "./SynthStudio";
 import { beatsPerBar, stepsPerBar } from "../arrangement/meter";
 import { SectionStrip, ArrangementSettings } from "./ArrangementExtras";
 import { AutomationLanes } from "./AutomationLanes";
+import { Tip } from "./Tooltip";
+import { announce } from "./a11y";
 
 interface DawSequencerProps {
   isPlaying: boolean;
@@ -672,6 +674,8 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
           <button
             className={`cl-btn cl-btn-sm ${isPlaying ? "cl-btn-active" : "cl-btn-primary"}`}
             onClick={onTogglePlay}
+            aria-pressed={isPlaying}
+            aria-label={isPlaying ? "Pause playback" : "Play from playhead"}
             title="Play / Pause from Playhead (Space)"
           >
             {isPlaying ? <IconStop size={11} /> : <IconPlay size={11} />}
@@ -680,6 +684,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
           <button
             className="cl-btn cl-btn-sm"
             onClick={onStopRewind}
+            aria-label="Stop and return to loop start"
             title="Stop & return to Loop Start (Shift+Space)"
           >
             ⏮
@@ -690,6 +695,8 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
           <button
             className={`cl-btn cl-btn-sm ${isRecordingPattern ? "cl-btn-rec-active" : ""}`}
             onClick={onToggleRecordPattern}
+            aria-pressed={isRecordingPattern}
+            aria-label="Arm keystroke recording onto the active sampler track"
             title="Arm keystroke recording onto the active Sampler track"
           >
             <IconRecord size={11} /> {isRecordingPattern ? "Rec..." : "Rec"}
@@ -698,6 +705,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
           <button
             className={`cl-btn cl-btn-sm ${loopRegion.enabled ? "cl-btn-active" : ""}`}
             onClick={() => onLoopRegionChange({ ...loopRegion, enabled: !loopRegion.enabled })}
+            aria-pressed={loopRegion.enabled}
             title="Toggle Loop Region (L)"
           >
             Loop
@@ -705,6 +713,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
           <button
             className={`cl-btn cl-btn-sm ${metronome ? "cl-btn-active" : ""}`}
             onClick={onToggleMetronome}
+            aria-pressed={metronome}
             title="Toggle Metronome Click (M)"
           >
             Click
@@ -714,20 +723,23 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
           </button>
 
           <span className="cl-strip-label" style={{ marginLeft: 4 }}>Swing</span>
-          <input
-            type="range"
-            className="cl-mini-slider"
-            min={0}
-            max={0.65}
-            step={0.05}
-            value={swing}
-            title={`MPC Swing: ${Math.round(swing * 100)}%`}
-            onChange={(e) => onSwingChange(Number(e.target.value))}
-          />
+          <Tip label={`MPC swing ${Math.round(swing * 100)}% — delays every second 16th`}>
+            <input
+              type="range"
+              className="cl-mini-slider"
+              min={0}
+              max={0.65}
+              step={0.05}
+              value={swing}
+              aria-label="MPC swing amount"
+              onChange={(e) => onSwingChange(Number(e.target.value))}
+            />
+          </Tip>
 
           <span className="cl-strip-label" style={{ marginLeft: 4 }}>Bars</span>
           <select
             className="cl-select"
+            aria-label="Arrangement length in bars"
             value={bars}
             onChange={(e) => onBarsChange(Number(e.target.value))}
           >
@@ -745,6 +757,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
           <span className="cl-strip-label" style={{ marginLeft: 4 }}>Snap</span>
           <select
             className="cl-select"
+            aria-label="Recording quantize grid"
             value={quantize}
             onChange={(e) => onQuantizeChange(e.target.value as QuantizeGrid)}
           >
@@ -781,7 +794,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
           </button>
           {savedSessions.length > 0 && (
             <details className="cl-session-menu">
-              <summary className="cl-btn cl-btn-sm">Sessions ({savedSessions.length})</summary>
+              <summary className="cl-btn cl-btn-sm" aria-label={`Saved sessions (${savedSessions.length})`}>Sessions ({savedSessions.length})</summary>
               <div className="cl-session-popover">
                 {savedSessions.map((s) => (
                   <div key={s.id} className="cl-session-row">
@@ -810,6 +823,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                 ))}
               </div>
             </details>
+
           )}
           <button className="cl-btn cl-btn-sm" onClick={onSaveProject} title="Export project JSON file (Ctrl+S)">
             Export
@@ -1021,17 +1035,40 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
           </div>
         </div>
 
-        <div className="cl-track-stack">
+        <div className="cl-track-stack" role="list" aria-label="Arrangement tracks">
           {tracks.map((trk) => {
             const isSel = trk.id === selectedTrack?.id;
             const mutedBarsSet = new Set(trk.mutedBars || []);
             return (
               <div
                 key={trk.id}
+                role="listitem"
+                aria-current={isSel ? "true" : undefined}
+                aria-label={`${trk.name}, ${trk.type} track${trk.muted ? ", muted" : ""}${trk.solo ? ", soloed" : ""}`}
+                tabIndex={isSel ? 0 : -1}
                 className={`cl-track-row ${isSel ? "selected" : ""} ${trk.muted ? "muted" : ""} ${
                   trk.type === "sampler" && dropTrackId === trk.id ? "drop-target" : ""
                 }`}
                 onClick={() => onSelectTrack(trk.id)}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onSelectTrack(trk.id);
+                    announce(`${trk.name} selected`);
+                    return;
+                  }
+                  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                    e.preventDefault();
+                    onSelectTrack(trk.id);
+                    announce(`${trk.name} selected`);
+                    const rows = Array.from(
+                      e.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="listitem"]') || []
+                    );
+                    const index = rows.indexOf(e.currentTarget);
+                    rows[index + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
+                  }
+                }}
                 onDragOver={(e) => {
                   if (trk.type !== "sampler" || !hasSampleDrag(e.dataTransfer)) return;
                   e.preventDefault();
@@ -1064,11 +1101,12 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
               >
                 {/* Mixer Strip Header */}
                 <div className="cl-track-hdr">
-                  <span className="cl-track-color" style={{ background: trk.color }} />
+                  <span className="cl-track-color" style={{ background: trk.color }} aria-hidden="true" />
                   <div className="cl-track-info">
                     <input
                       className="cl-track-name-input"
                       value={trk.name}
+                      aria-label={`Rename ${trk.type} track`}
                       onClick={(e) => e.stopPropagation()}
                       onChange={(e) => onUpdateTrack(trk.id, { name: e.target.value })}
                     />
@@ -1106,6 +1144,8 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                     <button
                       className={`cl-mute-btn ${trk.muted ? "active" : ""}`}
                       onClick={() => onUpdateTrack(trk.id, { muted: !trk.muted })}
+                      aria-pressed={trk.muted}
+                      aria-label={`Mute ${trk.name}`}
                       title="Mute track"
                     >
                       M
@@ -1113,6 +1153,8 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                     <button
                       className={`cl-solo-btn ${trk.solo ? "active" : ""}`}
                       onClick={() => onUpdateTrack(trk.id, { solo: !trk.solo })}
+                      aria-pressed={trk.solo}
+                      aria-label={`Solo ${trk.name}`}
                       title="Solo track"
                     >
                       S
@@ -1121,6 +1163,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                       className="cl-select cl-select-xs"
                       style={{ width: 52, padding: "1px 3px" }}
                       value={trk.fxBusId || (trk.sendToFx ? fxBuses[0]?.id || "fx-1" : "dry")}
+                      aria-label={`FX routing for ${trk.name}`}
                       title="Route track to Dry Master or any FX Bus"
                       onChange={(e) => {
                         const v = e.target.value;
@@ -1144,6 +1187,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                       max={1.4}
                       step={0.05}
                       value={trk.volume}
+                      aria-label={`${trk.name} volume`}
                       title={`Volume: ${Math.round(trk.volume * 100)}%`}
                       onChange={(e) => onUpdateTrack(trk.id, { volume: Number(e.target.value) })}
                     />
@@ -1154,6 +1198,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                       max={1}
                       step={0.1}
                       value={trk.pan}
+                      aria-label={`${trk.name} pan`}
                       title={`Pan: ${trk.pan === 0 ? "C" : trk.pan < 0 ? `L${Math.round(Math.abs(trk.pan) * 100)}` : `R${Math.round(trk.pan * 100)}`}`}
                       onChange={(e) => onUpdateTrack(trk.id, { pan: Number(e.target.value) })}
                     />
@@ -1164,6 +1209,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                       max={2}
                       step={0.1}
                       value={trk.stereoWidth ?? 1}
+                      aria-label={`${trk.name} stereo width`}
                       title={`Stereo Width: ${Math.round((trk.stereoWidth ?? 1) * 100)}% (0% Mono · 100% Natural · 200% Ultra-Wide)`}
                       onChange={(e) => onUpdateTrack(trk.id, { stereoWidth: Number(e.target.value) })}
                     />
@@ -1173,6 +1219,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                     <button
                       className="cl-icon-mini"
                       title="Duplicate track"
+                      aria-label={`Duplicate ${trk.name}`}
                       onClick={() => onDuplicateTrack(trk.id)}
                     >
                       +
@@ -1181,6 +1228,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                       <button
                         className="cl-icon-mini danger"
                         title="Delete track"
+                        aria-label={`Delete ${trk.name}`}
                         onClick={() => onRemoveTrack(trk.id)}
                       >
                         <IconTrash size={11} />
@@ -1225,11 +1273,22 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                         key={b}
                         className={`cl-lane-bar-clip ${isBarMuted ? "bar-muted" : "bar-active"}`}
                         style={{ left: `${(b / bars) * 100}%`, width: `${(1 / bars) * 100}%` }}
+                        role="button"
+                        tabIndex={isSel ? 0 : -1}
+                        aria-label={`Bar ${b + 1}: ${isBarMuted ? "enable" : "mute"} ${trk.name} on this bar`}
                         title={`Bar ${b + 1}: Click to ${isBarMuted ? "enable" : "mute"} ${trk.name} on this bar`}
                         onClick={(e) => {
                           e.stopPropagation();
                           onSelectTrack(trk.id);
                           toggleTrackBarMute(trk, b);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            onSelectTrack(trk.id);
+                            toggleTrackBarMute(trk, b);
+                          }
                         }}
                       />
                     );
@@ -1355,6 +1414,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                   className="cl-track-name-input"
                   style={{ flex: 1 }}
                   value={bus.name}
+                  aria-label={`FX bus ${idx + 1} name`}
                   onChange={(e) => onUpdateFxBus(bus.id, { name: e.target.value })}
                 />
                 <input
@@ -1364,11 +1424,14 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                   max={1.4}
                   step={0.05}
                   value={bus.volume}
+                  aria-label={`${bus.name} volume`}
                   title={`Bus Volume: ${Math.round(bus.volume * 100)}%`}
                   onChange={(e) => onUpdateFxBus(bus.id, { volume: Number(e.target.value) })}
                 />
                 <button
                   className={`cl-mute-btn ${bus.muted ? "active" : ""}`}
+                  aria-pressed={bus.muted}
+                  aria-label={`Mute ${bus.name}`}
                   onClick={() => onUpdateFxBus(bus.id, { muted: !bus.muted })}
                 >
                   M
@@ -1381,7 +1444,12 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                   Edit Nodes
                 </button>
                 {fxBuses.length > 1 && (
-                  <button className="cl-icon-mini danger" onClick={() => onRemoveFxBus(bus.id)}>
+                  <button
+                    className="cl-icon-mini danger"
+                    aria-label={`Delete ${bus.name}`}
+                    title="Delete FX bus"
+                    onClick={() => onRemoveFxBus(bus.id)}
+                  >
                     <IconTrash size={10} />
                   </button>
                 )}
@@ -1496,7 +1564,12 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                   >
                     Curve
                   </button>
-                  <button className="cl-icon-mini danger" onClick={() => onRemoveController(ctrl.id)}>
+                  <button
+                    className="cl-icon-mini danger"
+                    aria-label={`Delete ${ctrl.name}`}
+                    title="Delete controller"
+                    onClick={() => onRemoveController(ctrl.id)}
+                  >
                     <IconTrash size={10} />
                   </button>
                 </div>
@@ -1801,6 +1874,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
               <select
                 className="cl-select"
                 value={drumKit}
+                aria-label="Drum kit"
                 onChange={(e) => onLoadDrumKit(e.target.value)}
                 title="Switch studio WAV drum kit or imported user kit"
               >
@@ -1893,6 +1967,8 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                     <button
                       className={`cl-mute-btn ${muted ? "active" : ""}`}
                       onClick={() => onToggleDrumMute(selectedTrack.id, lane.id)}
+                      aria-pressed={muted}
+                      aria-label={`Mute ${lane.label} lane`}
                     >
                       M
                     </button>
@@ -1913,6 +1989,8 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                         <button
                           key={stepIdx}
                           className={`cl-step-cell ${on ? "on" : ""} ${isPlayStep ? "now" : ""} ${isBeatHead ? "head" : ""}`}
+                          aria-label={`${lane.label} step ${stepIdx + 1}${on ? ", active" : ""}`}
+                          aria-pressed={on}
                           onClick={() =>
                             onToggleDrumStep(selectedTrack.id, lane.id, actualStep)
                           }

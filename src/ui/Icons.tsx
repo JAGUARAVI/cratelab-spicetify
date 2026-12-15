@@ -5,7 +5,7 @@ interface IconProps {
   className?: string;
 }
 
-const base = (size = 14) => ({
+const base = (size = 14, className?: string) => ({
   width: size,
   height: size,
   viewBox: "0 0 24 24",
@@ -14,6 +14,8 @@ const base = (size = 14) => ({
   strokeWidth: 1.8,
   strokeLinecap: "round" as const,
   strokeLinejoin: "round" as const,
+  className,
+  "aria-hidden": true,
   style: { flexShrink: 0 },
 });
 
@@ -167,5 +169,25 @@ export const IconMeter: React.FC<IconProps> = ({ size = 13 }) => (
     <rect x="10" y="8" width="4" height="12" rx="1" />
     <rect x="16" y="11" width="4" height="9" rx="1" />
     <line x1="3" y1="4" x2="21" y2="4" />
+  </svg>
+);
+
+export const IconChevron: React.FC<IconProps> = ({ size = 12, className }) => (
+  <svg {...base(size, className)}>
+    <polyline points="6 9 12 15 18 9" />
+  </svg>
+);
+
+export const IconCommand: React.FC<IconProps> = ({ size = 13, className }) => (
+  <svg {...base(size, className)}>
+    <path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6z" />
+  </svg>
+);
+
+export const IconHelp: React.FC<IconProps> = ({ size = 13, className }) => (
+  <svg {...base(size, className)}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M9.2 9.3a2.9 2.9 0 0 1 5.6.9c0 1.9-2.8 2.2-2.8 4" />
+    <line x1="12" y1="17.2" x2="12" y2="17.3" />
   </svg>
 );

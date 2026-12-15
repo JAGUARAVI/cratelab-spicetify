@@ -477,6 +477,26 @@ export const NodeEditor: React.FC<NodeEditorProps> = ({
         <div
           ref={stageRef}
           className="cl-fusion-stage"
+          role="group"
+          tabIndex={0}
+          aria-label="FX graph canvas. Arrow keys pan, plus and minus zoom, Tab to move between nodes."
+          onKeyDown={(e) => {
+            if (e.target !== e.currentTarget) return;
+            if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown") {
+              e.preventDefault();
+              const step = e.shiftKey ? 60 : 24;
+              setPan((prev) => ({
+                x: prev.x + (e.key === "ArrowLeft" ? step : e.key === "ArrowRight" ? -step : 0),
+                y: prev.y + (e.key === "ArrowUp" ? step : e.key === "ArrowDown" ? -step : 0),
+              }));
+            } else if (e.key === "+" || e.key === "=") {
+              e.preventDefault();
+              setZoom((z) => Math.min(1.6, z + 0.1));
+            } else if (e.key === "-" || e.key === "_") {
+              e.preventDefault();
+              setZoom((z) => Math.max(0.45, z - 0.1));
+            }
+          }}
           onMouseDown={(e) => {
             if (e.target === stageRef.current || (e.target as HTMLElement).classList.contains("cl-fusion-svg")) {
               setPanning({
@@ -509,7 +529,20 @@ export const NodeEditor: React.FC<NodeEditorProps> = ({
                 const p2 = getPortPos(dst, "in", conn.toPort);
                 const color = NODE_DEFINITIONS[src.type].color;
                 return (
-                  <g key={conn.id} className="cl-cable-group" onClick={() => removeConnection(conn.id)}>
+                  <g
+                    key={conn.id}
+                    className="cl-cable-group"
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Remove cable from ${NODE_DEFINITIONS[src.type].title} to ${NODE_DEFINITIONS[dst.type].title}`}
+                    onClick={() => removeConnection(conn.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " " || e.key === "Delete" || e.key === "Backspace") {
+                        e.preventDefault();
+                        removeConnection(conn.id);
+                      }
+                    }}
+                  >
                     <path
                       d={makeBezier(p1.x, p1.y, p2.x, p2.y)}
                       stroke="transparent"
@@ -551,6 +584,40 @@ export const NodeEditor: React.FC<NodeEditorProps> = ({
               return (
                 <div
                   key={node.id}
+                  role="group"
+                  tabIndex={0}
+                  aria-label={`${node.label} node, ${node.bypassed ? "bypassed" : "active"}. Arrow keys move it, Delete removes it.`}
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    const isArrow =
+                      e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown";
+                    if (isArrow) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const step = e.shiftKey ? 20 : 8;
+                      const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
+                      const dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
+                      onGraphChange(
+                        {
+                          nodes: graph.nodes.map((n) =>
+                            n.id === node.id ? { ...n, x: n.x + dx, y: n.y + dy } : n
+                          ),
+                          connections: graph.connections,
+                        },
+                        false
+                      );
+                      return;
+                    }
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setSelectedNodeId(node.id);
+                      return;
+                    }
+                    if (e.key === "Delete" || e.key === "Backspace") {
+                      e.preventDefault();
+                      deleteNode(node.id);
+                    }
+                  }}
                   className={`cl-fx-node ${isSelected ? "selected" : ""} ${node.bypassed ? "bypassed" : ""}`}
                   style={{
                     left: dragPos?.id === node.id ? dragPos.x : node.x,
@@ -581,6 +648,8 @@ export const NodeEditor: React.FC<NodeEditorProps> = ({
                         <button
                           className={`cl-node-led ${node.bypassed ? "off" : "on"}`}
                           title="Bypass node"
+                          aria-pressed={node.bypassed}
+                          aria-label={`Bypass ${node.label}`}
                           onMouseDown={(e) => e.stopPropagation()}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -590,6 +659,7 @@ export const NodeEditor: React.FC<NodeEditorProps> = ({
                         <button
                           className="cl-node-del"
                           title="Delete node"
+                          aria-label={`Delete ${node.label}`}
                           onMouseDown={(e) => e.stopPropagation()}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -718,6 +788,7 @@ export const NodeEditor: React.FC<NodeEditorProps> = ({
                     <label>{spec.label}</label>
                     <select
                       className="cl-select"
+                      aria-label={spec.label}
                       value={String(val)}
                       onChange={(e) => handleParamEdit(spec.key, e.target.value)}
                     >
@@ -736,6 +807,7 @@ export const NodeEditor: React.FC<NodeEditorProps> = ({
                     <label>{spec.label}</label>
                     <input
                       type="checkbox"
+                      aria-label={spec.label}
                       checked={Boolean(val)}
                       onChange={(e) => handleParamEdit(spec.key, e.target.checked)}
                     />
@@ -749,6 +821,7 @@ export const NodeEditor: React.FC<NodeEditorProps> = ({
                   </label>
                   <input
                     type="range"
+                    aria-label={spec.label}
                     min={spec.min}
                     max={spec.max}
                     step={spec.step}

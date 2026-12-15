@@ -19,7 +19,8 @@
     "test:engine": "npm run build && node scripts/test-multisample-browser.mjs",
     "test:render": "node scripts/test-render.mjs",
     "test:ui": "node scripts/test-ui.mjs",
-    "test:all": "npm run build && npm test && npm run test:render && npm run test:ui"
+    "test:ux": "node scripts/test-ux.mjs",
+    "test:all": "npm run build && npm test && npm run test:render && npm run test:ui && npm run test:ux"
   },
   "dependencies": {},
   "devDependencies": {
