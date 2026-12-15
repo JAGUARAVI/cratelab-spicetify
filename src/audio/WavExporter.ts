@@ -1,14 +1,22 @@
-import { FxGraphState, Slice } from "../types";
+import { FxGraphState, MixFormat, Slice } from "../types";
 import { NodeGraphEngine } from "./NodeGraphEngine";
 
 /**
  * Encodes an AudioBuffer as a 16-bit PCM RIFF WAV Blob.
  */
 export function encodeWav(buffer: AudioBuffer): Blob {
+  return encodeWavPcm(buffer, 16);
+}
+
+/**
+ * Encodes an AudioBuffer as PCM RIFF WAV. Supports 16-bit (delivery) and
+ * 24-bit (mastering headroom), with zero dependencies.
+ */
+export function encodeWavPcm(buffer: AudioBuffer, bitDepth: 16 | 24 = 16): Blob {
   const numChannels = Math.min(2, buffer.numberOfChannels);
   const sampleRate = buffer.sampleRate;
   const numFrames = buffer.length;
-  const bytesPerSample = 2;
+  const bytesPerSample = bitDepth === 24 ? 3 : 2;
   const blockAlign = numChannels * bytesPerSample;
   const dataSize = numFrames * blockAlign;
   const arrayBuffer = new ArrayBuffer(44 + dataSize);
@@ -30,7 +38,7 @@ export function encodeWav(buffer: AudioBuffer): Blob {
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, sampleRate * blockAlign, true);
   view.setUint16(32, blockAlign, true);
-  view.setUint16(34, 16, true); // 16-bit
+  view.setUint16(34, bitDepth, true);
   writeStr(36, "data");
   view.setUint32(40, dataSize, true);
 
@@ -43,13 +51,27 @@ export function encodeWav(buffer: AudioBuffer): Blob {
   for (let i = 0; i < numFrames; i++) {
     for (let ch = 0; ch < numChannels; ch++) {
       const sample = Math.max(-1, Math.min(1, channels[ch][i]));
-      view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
-      offset += 2;
+      if (bitDepth === 24) {
+        const v = Math.round(sample < 0 ? sample * 0x800000 : sample * 0x7fffff);
+        view.setUint8(offset, v & 0xff);
+        view.setUint8(offset + 1, (v >> 8) & 0xff);
+        view.setUint8(offset + 2, (v >> 16) & 0xff);
+        offset += 3;
+      } else {
+        view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+        offset += 2;
+      }
     }
   }
 
   return new Blob([arrayBuffer], { type: "audio/wav" });
 }
+
+/** Encodes a rendered buffer using the mixer's requested WAV format. */
+export function encodeWavForFormat(buffer: AudioBuffer, format: MixFormat = "wav16"): Blob {
+  return encodeWavPcm(buffer, format === "wav24" ? 24 : 16);
+}
+
 
 export function triggerDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);

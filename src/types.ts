@@ -236,6 +236,117 @@ export interface DawTrack {
   synthSteps?: SynthStep[];
 }
 
+// --- Mixer / mastering ---
+
+export interface ChannelEq {
+  enabled: boolean;
+  /** Low shelf gain in dB (-18..18). */
+  low: number;
+  /** Mid bell gain in dB (-18..18). */
+  mid: number;
+  /** High shelf gain in dB (-18..18). */
+  high: number;
+  /** Mid bell centre frequency in Hz (200..6000). */
+  midFreq: number;
+}
+
+export interface ChannelCompressor {
+  enabled: boolean;
+  threshold: number; // dB -60..0
+  ratio: number; // 1..20
+  attack: number; // seconds 0.001..0.2
+  release: number; // seconds 0.02..1.0
+  makeupDb: number; // 0..18
+  /** 0 = dry only, 1 = compressed only; 0.3-0.6 is parallel ("New York") compression. */
+  mix: number;
+  /** Track id used as the sidechain key (e.g. the kick track). */
+  sidechainTrackId: string | null;
+  /** Duck depth 0..0.95. */
+  sidechainDepth: number;
+  /** Duck recovery time in seconds. */
+  sidechainRelease: number;
+}
+
+export interface ChannelSends {
+  reverb: number; // 0..1
+  delay: number; // 0..1
+}
+
+export interface ChannelStrip {
+  trackId: string;
+  inputTrimDb: number; // -24..+12
+  outputTrimDb: number; // -24..+12
+  eq: ChannelEq;
+  comp: ChannelCompressor;
+  sends: ChannelSends;
+}
+
+export interface MixReturn {
+  id: string; // "verb" | "delay"
+  name: string;
+  kind: "reverb" | "delay";
+  level: number; // 0..1.4
+  muted: boolean;
+  /** Reverb decay in seconds, or delay time in seconds. */
+  decay: number;
+  /** Reverb damping 0..1, or delay low-pass tone in Hz (600..14000). */
+  tone: number;
+  /** Delay feedback 0..0.85 (ignored by reverb). */
+  feedback: number;
+}
+
+export interface MasterStrip {
+  inputTrimDb: number;
+  limiterEnabled: boolean;
+  /** Brickwall ceiling in dBFS (-6..0). */
+  ceilingDb: number;
+  limiterRelease: number; // 0.02..0.5
+  mono: boolean;
+  dim: boolean;
+  dimDb: number; // 0..24
+  /** Normalisation target for master export (-24..-6 LUFS). */
+  targetLufs: number;
+}
+
+export interface MixSnapshotTrack {
+  id: string;
+  volume: number;
+  pan: number;
+  stereoWidth?: number;
+  muted: boolean;
+  solo: boolean;
+}
+
+export interface MixSnapshot {
+  id: string;
+  name: string;
+  savedAt: number;
+  tracks: MixSnapshotTrack[];
+  strips: Record<string, ChannelStrip>;
+  master: MasterStrip;
+  returns?: MixReturn[];
+}
+
+export interface MixState {
+  strips: Record<string, ChannelStrip>;
+  master: MasterStrip;
+  returns: MixReturn[];
+  /** A/B mix snapshots (typically two, but any number is allowed). */
+  snapshots: MixSnapshot[];
+  activeSnapshotId: string | null;
+}
+
+export type MixFormat = "wav16" | "wav24";
+export type MixNormalizeMode = "off" | "peak" | "lufs";
+
+export interface MixExportOptions {
+  format?: MixFormat;
+  normalize?: MixNormalizeMode;
+  targetLufs?: number;
+  fadeInSec?: number;
+  fadeOutSec?: number;
+}
+
 export interface SamplerProject {
   trackUri: string;
   trackName: string;

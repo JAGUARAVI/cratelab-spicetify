@@ -1,0 +1,1692 @@
+import {
+  ChannelStrip,
+  DawTrack,
+  FxGraphState,
+  MasterStrip,
+  MixExportOptions,
+  MixFormat,
+  MixNormalizeMode,
+  MixReturn,
+  MixSnapshot,
+  MixState,
+} from "../types";
+import { DRUM_LANES, triggerDrumVoice, triggerSynthVoice } from "./DrumSynth";
+import { generateReverbIR } from "./ImpulseGen";
+import { NodeGraphEngine } from "./NodeGraphEngine";
+import { resetSynthGlideState } from "./ProSynthEngine";
+import { encodeWavForFormat } from "./WavExporter";
+import {
+  extractSidechainHits,
+  getActiveTracks,
+  getModulatedParams,
+  getSynthPatternSteps,
+  routeTrackOutput,
+} from "./mixUtils";
+import type { ArrangementState } from "./DawTransport";
+
+// ---------------------------------------------------------------------------
+// Small numeric helpers
+// ---------------------------------------------------------------------------
+
+export function dbToGain(db: number): number {
+  return Math.pow(10, db / 20);
+}
+
+export function gainToDb(gain: number): number {
+  return 20 * Math.log10(Math.max(1e-9, gain));
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function clamp01(v: number): number {
+  return clamp(v, 0, 1);
+}
+
+/**
+ * Shared parameter writer: audio-rate smoothing when live, instant values when
+ * rendering offline so bounces are deterministic.
+ */
+function setParam(ctx: BaseAudioContext, param: AudioParam, value: number, tau = 0.02) {
+  if (!Number.isFinite(value)) return;
+  if (ctx instanceof AudioContext) {
+    param.setTargetAtTime(value, ctx.currentTime, tau);
+  } else {
+    param.setValueAtTime(value, 0);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Defaults & normalisation
+// ---------------------------------------------------------------------------
+
+export function defaultChannelStrip(trackId: string): ChannelStrip {
+  return {
+    trackId,
+    inputTrimDb: 0,
+    outputTrimDb: 0,
+    eq: { enabled: true, low: 0, mid: 0, high: 0, midFreq: 800 },
+    comp: {
+      enabled: false,
+      threshold: -18,
+      ratio: 3,
+      attack: 0.01,
+      release: 0.12,
+      makeupDb: 0,
+      mix: 1,
+      sidechainTrackId: null,
+      sidechainDepth: 0,
+      sidechainRelease: 0.18,
+    },
+    sends: { reverb: 0, delay: 0 },
+  };
+}
+
+export function defaultMasterStrip(): MasterStrip {
+  return {
+    inputTrimDb: 0,
+    limiterEnabled: true,
+    ceilingDb: -1,
+    limiterRelease: 0.1,
+    mono: false,
+    dim: false,
+    dimDb: 12,
+    targetLufs: -14,
+  };
+}
+
+export function defaultMixReturns(): MixReturn[] {
+  return [
+    {
+      id: "verb",
+      name: "Room Reverb",
+      kind: "reverb",
+      level: 0.9,
+      muted: false,
+      decay: 2.2,
+      tone: 0.45,
+      feedback: 0,
+    },
+    {
+      id: "delay",
+      name: "Tape Delay",
+      kind: "delay",
+      level: 0.8,
+      muted: false,
+      decay: 0.25,
+      tone: 4200,
+      feedback: 0.32,
+    },
+  ];
+}
+
+export function createDefaultMixState(tracks: DawTrack[]): MixState {
+  const strips: Record<string, ChannelStrip> = {};
+  for (const t of tracks) strips[t.id] = defaultChannelStrip(t.id);
+  return {
+    strips,
+    master: defaultMasterStrip(),
+    returns: defaultMixReturns(),
+    snapshots: [],
+    activeSnapshotId: null,
+  };
+}
+
+/** Merges a persisted/partial strip over the defaults (also used by MCP patches). */
+export function normalizeChannelStrip(
+  partial: Partial<ChannelStrip> | undefined,
+  trackId: string
+): ChannelStrip {
+  const d = defaultChannelStrip(trackId);
+  if (!partial) return d;
+  const num = (v: unknown, fallback: number) =>
+    typeof v === "number" && Number.isFinite(v) ? v : fallback;
+  const eq: Partial<ChannelStrip["eq"]> = partial.eq || {};
+  const comp: Partial<ChannelStrip["comp"]> = partial.comp || {};
+  const sends: Partial<ChannelStrip["sends"]> = partial.sends || {};
+  return {
+    ...d,
+    ...partial,
+    trackId,
+    inputTrimDb: clamp(num(partial.inputTrimDb, d.inputTrimDb), -24, 12),
+    outputTrimDb: clamp(num(partial.outputTrimDb, d.outputTrimDb), -24, 12),
+    eq: {
+      enabled: eq.enabled ?? d.eq.enabled,
+      low: clamp(num(eq.low, d.eq.low), -18, 18),
+      mid: clamp(num(eq.mid, d.eq.mid), -18, 18),
+      high: clamp(num(eq.high, d.eq.high), -18, 18),
+      midFreq: clamp(num(eq.midFreq, d.eq.midFreq), 200, 6000),
+    },
+    comp: {
+      enabled: comp.enabled ?? d.comp.enabled,
+      threshold: clamp(num(comp.threshold, d.comp.threshold), -60, 0),
+      ratio: clamp(num(comp.ratio, d.comp.ratio), 1, 20),
+      attack: clamp(num(comp.attack, d.comp.attack), 0.001, 0.2),
+      release: clamp(num(comp.release, d.comp.release), 0.02, 1),
+      makeupDb: clamp(num(comp.makeupDb, d.comp.makeupDb), 0, 18),
+      mix: clamp01(num(comp.mix, d.comp.mix)),
+      sidechainTrackId:
+        comp.sidechainTrackId === null
+          ? null
+          : typeof comp.sidechainTrackId === "string" && comp.sidechainTrackId
+            ? comp.sidechainTrackId
+            : d.comp.sidechainTrackId,
+      sidechainDepth: clamp(num(comp.sidechainDepth, d.comp.sidechainDepth), 0, 0.95),
+      sidechainRelease: clamp(num(comp.sidechainRelease, d.comp.sidechainRelease), 0.03, 1.2),
+    },
+    sends: {
+      reverb: clamp01(num(sends.reverb, d.sends.reverb)),
+      delay: clamp01(num(sends.delay, d.sends.delay)),
+    },
+  };
+}
+
+export function normalizeMasterStrip(partial: Partial<MasterStrip> | undefined): MasterStrip {
+  const d = defaultMasterStrip();
+  if (!partial) return d;
+  return {
+    ...d,
+    ...partial,
+    inputTrimDb: clamp(Number(partial.inputTrimDb ?? d.inputTrimDb), -24, 12),
+    ceilingDb: clamp(Number(partial.ceilingDb ?? d.ceilingDb), -6, 0),
+    limiterRelease: clamp(Number(partial.limiterRelease ?? d.limiterRelease), 0.02, 0.5),
+    dimDb: clamp(Number(partial.dimDb ?? d.dimDb), 0, 24),
+    targetLufs: clamp(Number(partial.targetLufs ?? d.targetLufs), -24, -6),
+  };
+}
+
+function normalizeReturn(partial: Partial<MixReturn>, fallback: MixReturn): MixReturn {
+  return {
+    ...fallback,
+    ...partial,
+    id: partial.id || fallback.id,
+    kind: partial.kind === "delay" ? "delay" : partial.kind === "reverb" ? "reverb" : fallback.kind,
+    level: clamp(Number(partial.level ?? fallback.level), 0, 1.4),
+    decay: clamp(Number(partial.decay ?? fallback.decay), 0.05, 8),
+    tone: clamp(Number(partial.tone ?? fallback.tone), 0, 14000),
+    feedback: clamp(Number(partial.feedback ?? fallback.feedback), 0, 0.85),
+  };
+}
+
+/** Guarantees every current track has a strip and removed tracks are pruned. */
+export function ensureMixState(mix: MixState | undefined, tracks: DawTrack[]): MixState {
+  const base = mix || createDefaultMixState(tracks);
+  const strips: Record<string, ChannelStrip> = {};
+  for (const t of tracks) strips[t.id] = normalizeChannelStrip(base.strips?.[t.id], t.id);
+  const fallbackReturns = defaultMixReturns();
+  const returns = fallbackReturns.map((fb) => {
+    const found = (base.returns || []).find((r) => r.id === fb.id);
+    return normalizeReturn(found || {}, fb);
+  });
+  return {
+    strips,
+    master: normalizeMasterStrip(base.master),
+    returns,
+    snapshots: Array.isArray(base.snapshots) ? base.snapshots : [],
+    activeSnapshotId: base.activeSnapshotId ?? null,
+  };
+}
+
+export function captureMixSnapshot(
+  mix: MixState,
+  tracks: DawTrack[],
+  name?: string
+): MixSnapshot {
+  const normalized = ensureMixState(mix, tracks);
+  return {
+    id: `mix-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+    name: name?.trim() || `Mix ${normalized.snapshots.length + 1}`,
+    savedAt: Date.now(),
+    tracks: tracks.map((t) => ({
+      id: t.id,
+      volume: t.volume,
+      pan: t.pan,
+      stereoWidth: t.stereoWidth,
+      muted: t.muted,
+      solo: t.solo,
+    })),
+    strips: JSON.parse(JSON.stringify(normalized.strips)),
+    master: { ...normalized.master },
+    returns: JSON.parse(JSON.stringify(normalized.returns)),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Live/offline channel strip DSP (EQ3 -> compressor -> parallel blend -> sends)
+// ---------------------------------------------------------------------------
+
+export interface ChannelChain {
+  input: GainNode;
+  output: GainNode;
+  /** Sidechain duck gain (1 = open, <1 = ducked). */
+  duck: GainNode;
+  sendReverb: GainNode;
+  sendDelay: GainNode;
+  analyser: AnalyserNode;
+  /** Repoints the meter tap (live buses meter post-fader). */
+  tapMeter(source: AudioNode): void;
+  update(strip: ChannelStrip, trackVolume?: number): void;
+  dispose(): void;
+}
+
+export function createChannelChain(
+  ctx: BaseAudioContext,
+  strip: ChannelStrip,
+  withMeter = true
+): ChannelChain {
+  const input = ctx.createGain();
+  const low = ctx.createBiquadFilter();
+  low.type = "lowshelf";
+  low.frequency.value = 120;
+  const mid = ctx.createBiquadFilter();
+  mid.type = "peaking";
+  mid.frequency.value = strip.eq.midFreq || 800;
+  mid.Q.value = 1.0;
+  const high = ctx.createBiquadFilter();
+  high.type = "highshelf";
+  high.frequency.value = 3800;
+  const duck = ctx.createGain();
+  duck.gain.value = 1;
+  const comp = ctx.createDynamicsCompressor();
+  const dry = ctx.createGain();
+  const wet = ctx.createGain();
+  const output = ctx.createGain();
+
+  input.connect(low).connect(mid).connect(high).connect(duck);
+  duck.connect(dry).connect(output);
+  duck.connect(comp).connect(wet).connect(output);
+
+  const sendReverb = ctx.createGain();
+  const sendDelay = ctx.createGain();
+  sendReverb.gain.value = 0;
+  sendDelay.gain.value = 0;
+  output.connect(sendReverb);
+  output.connect(sendDelay);
+
+  const analyser = ctx.createAnalyser();
+  analyser.fftSize = 512;
+  analyser.smoothingTimeConstant = 0.4;
+  if (withMeter) output.connect(analyser);
+
+  const nodes: AudioNode[] = [input, low, mid, high, duck, comp, dry, wet, output, sendReverb, sendDelay, analyser];
+
+  const chain: ChannelChain = {
+    input,
+    output,
+    duck,
+    sendReverb,
+    sendDelay,
+    analyser,
+    tapMeter(source: AudioNode) {
+      try {
+        output.disconnect(analyser);
+      } catch {}
+      source.connect(analyser);
+    },
+    update(next: ChannelStrip, trackVolume = 1) {
+      const s = normalizeChannelStrip(next, next.trackId);
+      setParam(ctx, input.gain, dbToGain(s.inputTrimDb));
+      setParam(ctx, output.gain, dbToGain(s.outputTrimDb));
+      setParam(ctx, low.gain, s.eq.enabled ? s.eq.low : 0);
+      setParam(ctx, mid.gain, s.eq.enabled ? s.eq.mid : 0);
+      setParam(ctx, high.gain, s.eq.enabled ? s.eq.high : 0);
+      setParam(ctx, mid.frequency, clamp(s.eq.midFreq, 200, 6000));
+
+      const c = s.comp;
+      if (c.enabled) {
+        setParam(ctx, comp.threshold, clamp(c.threshold, -60, 0));
+        setParam(ctx, comp.ratio, clamp(c.ratio, 1, 20));
+        setParam(ctx, comp.attack, clamp(c.attack, 0.001, 0.2));
+        setParam(ctx, comp.release, clamp(c.release, 0.02, 1));
+        setParam(ctx, comp.knee, 6);
+      } else {
+        // Ratio 1 + 0 dB threshold is the Web Audio bypass equivalent.
+        setParam(ctx, comp.threshold, 0);
+        setParam(ctx, comp.ratio, 1);
+        setParam(ctx, comp.attack, 0.003);
+        setParam(ctx, comp.release, 0.25);
+        setParam(ctx, comp.knee, 0);
+      }
+      const mix = c.enabled ? clamp01(c.mix) : 0;
+      setParam(ctx, dry.gain, 1 - mix);
+      setParam(ctx, wet.gain, mix * dbToGain(clamp(c.makeupDb, 0, 18)));
+      const vol = clamp(trackVolume, 0, 1.5);
+      setParam(ctx, sendReverb.gain, clamp01(s.sends.reverb) * vol);
+      setParam(ctx, sendDelay.gain, clamp01(s.sends.delay) * vol);
+    },
+    dispose() {
+      for (const n of nodes) {
+        try {
+          n.disconnect();
+        } catch {}
+      }
+    },
+  };
+
+  chain.update(strip, 1);
+  return chain;
+}
+
+/** Schedules one sidechain duck on a channel's gain param (shared live/offline). */
+export function scheduleDuck(
+  param: AudioParam,
+  atSec: number,
+  depth: number,
+  releaseSec: number
+) {
+  const d = clamp(depth, 0, 0.95);
+  if (d <= 0.001) return;
+  const t = Math.max(0, atSec);
+  try {
+    param.setValueAtTime(1, t);
+    param.linearRampToValueAtTime(1 - d, t + 0.004);
+    param.setTargetAtTime(1, t + 0.01, Math.max(0.03, releaseSec) / 3);
+  } catch {}
+}
+
+// ---------------------------------------------------------------------------
+// Send returns (reverb / delay)
+// ---------------------------------------------------------------------------
+
+export interface SendReturnChain {
+  input: GainNode;
+  output: GainNode;
+  update(ret: MixReturn): void;
+  dispose(): void;
+}
+
+export function createSendReturnChain(
+  ctx: BaseAudioContext,
+  ret: MixReturn
+): SendReturnChain {
+  const input = ctx.createGain();
+  const output = ctx.createGain();
+  output.gain.value = ret.muted ? 0 : ret.level;
+  const nodes: AudioNode[] = [input, output];
+
+  if (ret.kind === "reverb") {
+    const convolver = ctx.createConvolver();
+    const trim = ctx.createGain();
+    trim.gain.value = 0.8;
+    input.connect(convolver).connect(trim).connect(output);
+    nodes.push(convolver, trim);
+    let sig = "";
+    const apply = (r: MixReturn) => {
+      const nextSig = `${r.decay.toFixed(1)}:${r.tone.toFixed(2)}`;
+      if (nextSig !== sig) {
+        sig = nextSig;
+        const damping = clamp(r.tone, 0, 1);
+        try {
+          convolver.buffer = generateReverbIR(ctx, "hall", clamp(r.decay, 0.3, 8), damping);
+        } catch {}
+      }
+      setParam(ctx, output.gain, r.muted ? 0 : clamp(r.level, 0, 1.4));
+    };
+    apply(ret);
+    return {
+      input,
+      output,
+      update: apply,
+      dispose() {
+        for (const n of nodes) {
+          try {
+            n.disconnect();
+          } catch {}
+        }
+      },
+    };
+  }
+
+  const delay = ctx.createDelay(2.0);
+  const tone = ctx.createBiquadFilter();
+  tone.type = "lowpass";
+  tone.frequency.value = clamp(ret.tone, 600, 14000);
+  const feedback = ctx.createGain();
+  const wet = ctx.createGain();
+  wet.gain.value = 0.7;
+  input.connect(delay);
+  delay.connect(tone).connect(feedback).connect(delay);
+  tone.connect(wet).connect(output);
+  nodes.push(delay, tone, feedback, wet);
+
+  const apply = (r: MixReturn) => {
+    setParam(ctx, delay.delayTime, clamp(r.decay, 0.03, 1.5), 0.05);
+    setParam(ctx, tone.frequency, clamp(r.tone, 600, 14000), 0.05);
+    setParam(ctx, feedback.gain, clamp(r.feedback, 0, 0.85));
+    setParam(ctx, output.gain, r.muted ? 0 : clamp(r.level, 0, 1.4));
+  };
+  apply(ret);
+  return {
+    input,
+    output,
+    update: apply,
+    dispose() {
+      for (const n of nodes) {
+        try {
+          n.disconnect();
+        } catch {}
+      }
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Master chain (trim -> DC block -> mono matrix -> limiter -> safety clip -> dim)
+// ---------------------------------------------------------------------------
+
+export interface MasterChain {
+  input: GainNode;
+  output: GainNode;
+  update(strip: MasterStrip): void;
+  dispose(): void;
+}
+
+function makeSoftClipCurve(ceiling: number): Float32Array<ArrayBuffer> {
+  const n = 4097;
+  const curve = new Float32Array(n);
+  const c = clamp(ceiling, 0.05, 1);
+  const knee = c * 0.9;
+  const room = Math.max(1e-4, c - knee);
+  for (let i = 0; i < n; i++) {
+    // WaveShaper maps input [-1, 1] to index 0..n-1; values outside are clamped.
+    const x = (i / (n - 1)) * 2 - 1;
+    const a = Math.abs(x);
+    if (a <= knee) {
+      curve[i] = x;
+    } else {
+      const over = a - knee;
+      const y = knee + room * Math.tanh(over / room);
+      curve[i] = Math.sign(x) * y;
+    }
+  }
+  return curve;
+}
+
+export function createMasterChain(ctx: BaseAudioContext, strip: MasterStrip): MasterChain {
+  const input = ctx.createGain();
+  const trim = ctx.createGain();
+  const dcBlock = ctx.createBiquadFilter();
+  dcBlock.type = "highpass";
+  dcBlock.frequency.value = 20;
+  dcBlock.Q.value = 0.707;
+  const splitter = ctx.createChannelSplitter(2);
+  const merger = ctx.createChannelMerger(2);
+  const lToL = ctx.createGain();
+  const rToL = ctx.createGain();
+  const lToR = ctx.createGain();
+  const rToR = ctx.createGain();
+  const limiter = ctx.createDynamicsCompressor();
+  const safety = ctx.createWaveShaper();
+  safety.oversample = "2x";
+  const dim = ctx.createGain();
+  const output = ctx.createGain();
+
+  input.connect(trim).connect(dcBlock).connect(splitter);
+  splitter.connect(lToL, 0).connect(merger, 0, 0);
+  splitter.connect(rToL, 1).connect(merger, 0, 0);
+  splitter.connect(lToR, 0).connect(merger, 0, 1);
+  splitter.connect(rToR, 1).connect(merger, 0, 1);
+  merger.connect(limiter).connect(safety).connect(dim).connect(output);
+
+  const nodes: AudioNode[] = [
+    input,
+    trim,
+    dcBlock,
+    splitter,
+    merger,
+    lToL,
+    rToL,
+    lToR,
+    rToR,
+    limiter,
+    safety,
+    dim,
+    output,
+  ];
+
+  const chain: MasterChain = {
+    input,
+    output,
+    update(next: MasterStrip) {
+      const m = normalizeMasterStrip(next);
+      setParam(ctx, trim.gain, dbToGain(m.inputTrimDb));
+      // Mono check: L_out = R_out = (L + R) * 0.5.
+      const same = m.mono ? 0.5 : 1;
+      const cross = m.mono ? 0.5 : 0;
+      setParam(ctx, lToL.gain, same);
+      setParam(ctx, rToL.gain, cross);
+      setParam(ctx, lToR.gain, cross);
+      setParam(ctx, rToR.gain, same);
+
+      if (m.limiterEnabled) {
+        setParam(ctx, limiter.threshold, clamp(m.ceilingDb - 1.5, -24, 0));
+        setParam(ctx, limiter.knee, 0);
+        setParam(ctx, limiter.ratio, 20);
+        setParam(ctx, limiter.attack, 0.001);
+        setParam(ctx, limiter.release, clamp(m.limiterRelease, 0.02, 0.5));
+      } else {
+        setParam(ctx, limiter.threshold, 0);
+        setParam(ctx, limiter.knee, 0);
+        setParam(ctx, limiter.ratio, 1);
+        setParam(ctx, limiter.attack, 0.003);
+        setParam(ctx, limiter.release, 0.25);
+      }
+      try {
+        safety.curve = makeSoftClipCurve(dbToGain(m.ceilingDb));
+      } catch {}
+      setParam(ctx, dim.gain, m.dim ? dbToGain(-clamp(m.dimDb, 0, 24)) : 1);
+    },
+    dispose() {
+      for (const n of nodes) {
+        try {
+          n.disconnect();
+        } catch {}
+      }
+    },
+  };
+  chain.update(strip);
+  return chain;
+}
+
+// ---------------------------------------------------------------------------
+// Loudness metering (ITU-R BS.1770-4 K-weighting + gated integrated LUFS)
+// ---------------------------------------------------------------------------
+
+interface BiquadState {
+  b0: number;
+  b1: number;
+  b2: number;
+  a1: number;
+  a2: number;
+  x1: number;
+  x2: number;
+  y1: number;
+  y2: number;
+}
+
+function makeBiquad(b0: number, b1: number, b2: number, a1: number, a2: number): BiquadState {
+  return { b0, b1, b2, a1, a2, x1: 0, x2: 0, y1: 0, y2: 0 };
+}
+
+/** K-weighting stage 1 (high shelf) + stage 2 (high-pass) for any sample rate. */
+function kWeightFilters(sampleRate: number): [BiquadState, BiquadState] {
+  const fs = sampleRate;
+  // Stage 1: high shelf, +4 dB above ~1.7 kHz.
+  const f0 = 1681.974450955533;
+  const G = 3.999843853973347;
+  const Q = 0.7071752369554196;
+  const K1 = Math.tan((Math.PI * f0) / fs);
+  const Vh = Math.pow(10, G / 20);
+  const Vb = Math.pow(Vh, 0.4996667741545416);
+  const a0 = 1 + K1 / Q + K1 * K1;
+  const shelf = makeBiquad(
+    (Vh + (Vb * K1) / Q + K1 * K1) / a0,
+    (2 * (K1 * K1 - Vh)) / a0,
+    (Vh - (Vb * K1) / Q + K1 * K1) / a0,
+    (2 * (K1 * K1 - 1)) / a0,
+    (1 - K1 / Q + K1 * K1) / a0
+  );
+  // Stage 2: 38 Hz high-pass.
+  const f2 = 38.13547087602444;
+  const Q2 = 0.5003270373238773;
+  const K2 = Math.tan((Math.PI * f2) / fs);
+  const a02 = 1 + K2 / Q2 + K2 * K2;
+  const hp = makeBiquad(
+    1 / a02,
+    -2 / a02,
+    1 / a02,
+    (2 * (K2 * K2 - 1)) / a02,
+    (1 - K2 / Q2 + K2 * K2) / a02
+  );
+  return [shelf, hp];
+}
+
+function biquadSample(f: BiquadState, x: number): number {
+  const y = f.b0 * x + f.b1 * f.x1 + f.b2 * f.x2 - f.a1 * f.y1 - f.a2 * f.y2;
+  f.x2 = f.x1;
+  f.x1 = x;
+  f.y2 = f.y1;
+  f.y1 = y;
+  return y;
+}
+
+export interface LoudnessReport {
+  integratedLufs: number;
+  shortTermLufs: number;
+  truePeakDb: number;
+  samplePeakDb: number;
+  rmsDb: number;
+  crestDb: number;
+  clippedSamples: number;
+  durationSec: number;
+  channelCount: number;
+}
+
+/** Cubic (4x) oversampled true-peak estimate — no dependencies. */
+function estimateTruePeak(channels: Float32Array[]): number {
+  let peak = 0;
+  // Seed with the raw sample peak so buffers shorter than a cubic window still
+  // produce a meaningful ceiling instead of -180 dB.
+  for (const data of channels) {
+    for (let i = 0; i < data.length; i++) {
+      const a = Math.abs(data[i]);
+      if (a > peak) peak = a;
+    }
+  }
+  for (const data of channels) {
+    const n = data.length;
+    for (let i = 1; i < n - 2; i++) {
+      const p0 = data[i - 1];
+      const p1 = data[i];
+      const p2 = data[i + 1];
+      const p3 = data[i + 2];
+      const a = Math.abs(p1);
+      if (a > peak) peak = a;
+      for (let k = 1; k < 4; k++) {
+        const t = k / 4;
+        const t2 = t * t;
+        const t3 = t2 * t;
+        const y =
+          0.5 *
+          (2 * p1 +
+            (-p0 + p2) * t +
+            (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
+            (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
+        const ay = Math.abs(y);
+        if (ay > peak) peak = ay;
+      }
+    }
+  }
+  return peak;
+}
+
+export function measureLoudness(buffer: AudioBuffer): LoudnessReport {
+  const sr = buffer.sampleRate;
+  const channels: Float32Array[] = [];
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) channels.push(buffer.getChannelData(ch));
+  const frames = buffer.length;
+  const blockSize = Math.max(1, Math.round(0.4 * sr));
+  const hop = Math.max(1, Math.round(0.1 * sr));
+
+  const filters = channels.map(() => kWeightFilters(sr));
+  const blockEnergies: number[] = [];
+  let samplePeak = 0;
+  let clipped = 0;
+  let totalEnergy = 0;
+  let totalCount = 0;
+
+  for (const data of channels) {
+    for (let i = 0; i < data.length; i++) {
+      const a = Math.abs(data[i]);
+      if (a > samplePeak) samplePeak = a;
+      if (a >= 0.999) clipped++;
+      totalEnergy += data[i] * data[i];
+      totalCount++;
+    }
+  }
+
+  // K-weight each channel once, then sum 400 ms block energies on a 100 ms hop.
+  const weighted: Float32Array[] = channels.map((data) => new Float32Array(data.length));
+  for (let ch = 0; ch < channels.length; ch++) {
+    const [shelf, hp] = filters[ch];
+    const src = channels[ch];
+    const dst = weighted[ch];
+    for (let i = 0; i < src.length; i++) {
+      dst[i] = biquadSample(hp, biquadSample(shelf, src[i]));
+    }
+  }
+
+  for (let start = 0; start + blockSize <= frames; start += hop) {
+    let sum = 0;
+    for (const w of weighted) {
+      let e = 0;
+      for (let i = start; i < start + blockSize; i++) {
+        const v = w[i];
+        e += v * v;
+      }
+      sum += e / blockSize; // BS.1770: channel-weighted sum of mean squares
+    }
+    blockEnergies.push(sum);
+  }
+
+  // Sub-400 ms bounces (very short range selections) still need a reading.
+  if (blockEnergies.length === 0 && frames > 0) {
+    let sum = 0;
+    for (const w of weighted) {
+      let e = 0;
+      for (let i = 0; i < w.length; i++) e += w[i] * w[i];
+      sum += e / Math.max(1, w.length);
+    }
+    blockEnergies.push(sum);
+  }
+
+  const lufsOf = (energy: number) => -0.691 + 10 * Math.log10(Math.max(1e-12, energy));
+  const absGated = blockEnergies.filter((e) => lufsOf(e) > -70);
+  let integrated = -Infinity;
+  if (absGated.length > 0) {
+    const meanAbs = absGated.reduce((a, b) => a + b, 0) / absGated.length;
+    const relGate = lufsOf(meanAbs) - 10;
+    const gated = absGated.filter((e) => lufsOf(e) > relGate);
+    const mean = gated.reduce((a, b) => a + b, 0) / Math.max(1, gated.length);
+    integrated = lufsOf(mean);
+  }
+
+  const stBlocks = blockEnergies.slice(-30); // 3 s short-term window
+  const shortTerm =
+    stBlocks.length > 0
+      ? lufsOf(stBlocks.reduce((a, b) => a + b, 0) / stBlocks.length)
+      : -Infinity;
+
+  const rms = Math.sqrt(totalEnergy / Math.max(1, totalCount));
+  const truePeak = estimateTruePeak(channels);
+
+  return {
+    integratedLufs: Number.isFinite(integrated) ? Number(integrated.toFixed(2)) : -Infinity,
+    shortTermLufs: Number.isFinite(shortTerm) ? Number(shortTerm.toFixed(2)) : -Infinity,
+    truePeakDb: Number((gainToDb(truePeak || 1e-9)).toFixed(2)),
+    samplePeakDb: Number((gainToDb(samplePeak || 1e-9)).toFixed(2)),
+    rmsDb: Number(gainToDb(rms || 1e-9).toFixed(2)),
+    crestDb: Number((gainToDb(samplePeak || 1e-9) - gainToDb(rms || 1e-9)).toFixed(2)),
+    clippedSamples: clipped,
+    durationSec: Number((frames / sr).toFixed(3)),
+    channelCount: buffer.numberOfChannels,
+  };
+}
+
+/**
+ * Replaces non-finite samples (NaN / Infinity from a pathological patch) and
+ * clamps absurd outliers so a bad voice can never poison an entire export.
+ */
+export function sanitizeBuffer(buffer: AudioBuffer): number {
+  let fixed = 0;
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const d = buffer.getChannelData(ch);
+    for (let i = 0; i < d.length; i++) {
+      const v = d[i];
+      if (!Number.isFinite(v)) {
+        d[i] = 0;
+        fixed++;
+      } else if (v > 16 || v < -16) {
+        d[i] = Math.max(-16, Math.min(16, v));
+        fixed++;
+      }
+    }
+  }
+  return fixed;
+}
+
+export function applyFades(buffer: AudioBuffer, fadeInSec = 0, fadeOutSec = 0) {
+  const sr = buffer.sampleRate;
+  const n = buffer.length;
+  const inFrames = Math.min(n, Math.max(0, Math.round(fadeInSec * sr)));
+  const outFrames = Math.min(n, Math.max(0, Math.round(fadeOutSec * sr)));
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const d = buffer.getChannelData(ch);
+    for (let i = 0; i < inFrames; i++) d[i] *= i / inFrames;
+    for (let i = 0; i < outFrames; i++) {
+      const idx = n - 1 - i;
+      d[idx] *= i / outFrames;
+    }
+  }
+}
+
+/**
+ * Normalises a rendered master in place. `lufs` targets integrated loudness and
+ * then backs off if the true-peak estimate would exceed -1 dBTP; `peak` scales
+ * the loudest sample to -1 dBFS.
+ */
+export function normalizeBuffer(
+  buffer: AudioBuffer,
+  mode: MixNormalizeMode,
+  targetLufs: number,
+  before?: LoudnessReport
+): number {
+  if (mode === "off") return 0;
+  const pre = before ?? measureLoudness(buffer);
+  let gainDb = 0;
+  if (mode === "lufs" && Number.isFinite(pre.integratedLufs)) {
+    gainDb = clamp(targetLufs - pre.integratedLufs, -24, 24);
+  } else if (mode === "peak") {
+    gainDb = clamp(-1 - pre.samplePeakDb, -24, 24);
+  }
+  if (Math.abs(gainDb) < 0.01) return 0;
+
+  const applyGain = (db: number) => {
+    const g = dbToGain(db);
+    for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+      const d = buffer.getChannelData(ch);
+      for (let i = 0; i < d.length; i++) d[i] *= g;
+    }
+  };
+  applyGain(gainDb);
+
+  // Predicted true peak after the lift; scale back if it would exceed -1 dBTP.
+  const predictedTp = pre.truePeakDb + gainDb;
+  if (predictedTp > -1) {
+    const fixDb = -1 - predictedTp;
+    applyGain(fixDb);
+    gainDb += fixDb;
+  }
+  return Number(gainDb.toFixed(2));
+}
+
+// ---------------------------------------------------------------------------
+// Offline arrangement renderer (master, stems, bus bounces, range bounces)
+// ---------------------------------------------------------------------------
+
+export interface RenderArrangementOptions {
+  mix?: MixState;
+  /** Render only these tracks (stem export). */
+  trackIds?: string[];
+  /** Render only tracks routed to this FX return bus. */
+  busId?: string;
+  startBeat?: number;
+  endBeat?: number;
+  /**
+   * Extra beats rendered before `startBeat` and trimmed off afterwards, so
+   * sustained 808s, sliced tails and reverb from just before the selection are
+   * present in a range bounce instead of being chopped at the boundary.
+   */
+  preRollBeats?: number;
+  /** Apply the master strip + limiter (default true). Stems usually disable this. */
+  applyMaster?: boolean;
+  includeReturns?: boolean;
+  /** Ignore mute/solo (defaults to true for stems/bus renders). */
+  ignoreMuteSolo?: boolean;
+  tailSeconds?: number;
+  normalize?: MixNormalizeMode;
+  targetLufs?: number;
+  fadeInSec?: number;
+  fadeOutSec?: number;
+}
+
+export interface RenderedMix {
+  buffer: AudioBuffer;
+  report: LoudnessReport;
+  normalizeGainDb: number;
+  tracksRendered: number;
+  startBeat: number;
+  endBeat: number;
+}
+
+function resolveTrackBusId(track: DawTrack, state: ArrangementState): string {
+  const defaultFxBusId = state.fxBuses?.[0]?.id || "fx-1";
+  return track.fxBusId && track.fxBusId !== "dry"
+    ? track.fxBusId
+    : track.sendToFx
+      ? defaultFxBusId
+      : "dry";
+}
+
+export async function renderArrangementAudio(
+  sourceBuffer: AudioBuffer | null,
+  fxGraph: FxGraphState,
+  state: ArrangementState,
+  opts: RenderArrangementOptions = {}
+): Promise<RenderedMix> {
+  const sr = sourceBuffer?.sampleRate || 48000;
+  const bpm = Math.max(40, Math.min(240, state.bpm || 94));
+  const secPerBeat = 60 / bpm;
+  const totalBeats = Math.max(4, state.bars * 4);
+  const startBeat = clamp(opts.startBeat ?? 0, 0, totalBeats - 0.25);
+  const endBeat = clamp(opts.endBeat ?? totalBeats, startBeat + 0.25, totalBeats);
+  const preRollBeats = Math.max(0, opts.preRollBeats ?? 0);
+  const renderStartBeat = Math.max(0, startBeat - preRollBeats);
+  const rangeBeats = endBeat - renderStartBeat;
+  const durationSec = rangeBeats * secPerBeat;
+  const tailSec = Math.max(0, opts.tailSeconds ?? 4);
+  const swing = Math.max(0, Math.min(0.65, state.swing || 0));
+  const mix = ensureMixState(opts.mix ?? state.mix, state.tracks);
+  const applyMaster = opts.applyMaster !== false;
+  const includeReturns = opts.includeReturns !== false;
+  const ignoreMuteSolo = opts.ignoreMuteSolo ?? Boolean(opts.trackIds || opts.busId);
+
+  const offline = new OfflineAudioContext(
+    2,
+    Math.max(1, Math.ceil((durationSec + tailSec) * sr)),
+    sr
+  );
+
+  // Portamento state is module-level (shared with live playback). Reset it so a
+  // render is deterministic instead of gliding the first note from the previous.
+  resetSynthGlideState();
+
+  const masterIn = offline.createGain();
+  let masterChain: MasterChain | null = null;
+  if (applyMaster) {
+    masterChain = createMasterChain(offline, mix.master);
+    masterIn.connect(masterChain.input);
+    masterChain.output.connect(offline.destination);
+  } else {
+    const hp = offline.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = 20;
+    hp.Q.value = 0.707;
+    masterIn.connect(hp).connect(offline.destination);
+  }
+
+  // Track selection (stems / bus / full mix).
+  let renderTracks = state.tracks;
+  if (opts.trackIds && opts.trackIds.length > 0) {
+    const wanted = new Set(opts.trackIds);
+    renderTracks = renderTracks.filter((t) => wanted.has(t.id));
+  }
+  if (opts.busId) {
+    renderTracks = renderTracks.filter((t) => resolveTrackBusId(t, state) === opts.busId);
+  }
+  if (!ignoreMuteSolo) renderTracks = getActiveTracks(renderTracks);
+
+  // Master FX graph (legacy single graph) is only needed when a track falls
+  // back to it; compiling every bus for a one-track stem wastes CPU/time.
+  const usedBusIds = new Set<string>();
+  let needsMainFx = false;
+  for (const t of renderTracks) {
+    const busId = resolveTrackBusId(t, state);
+    if (busId !== "dry") usedBusIds.add(busId);
+    // Tracks that route to the legacy main graph, or to a bus id that no longer
+    // exists, fall back to the main Fusion graph exactly like live playback.
+    if (t.sendToFx && (!state.fxBuses?.some((b) => b.id === busId) || busId === "dry")) {
+      needsMainFx = true;
+    }
+  }
+
+  const fxEngine = new NodeGraphEngine(offline);
+  if (needsMainFx) {
+    fxEngine.compile(fxGraph, bpm);
+    fxEngine.output.connect(masterIn);
+  }
+
+  const busEngines = new Map<string, NodeGraphEngine>();
+  for (const b of state.fxBuses || []) {
+    if (!usedBusIds.has(b.id)) continue;
+    const eng = new NodeGraphEngine(offline);
+    eng.compile(b.graph, bpm);
+    const bg = offline.createGain();
+    bg.gain.value = b.muted ? 0 : Math.max(0, Math.min(1.4, b.volume ?? 1));
+    eng.output.connect(bg).connect(masterIn);
+    busEngines.set(b.id, eng);
+  }
+
+  // Dedicated send returns beyond the FX buses (reverb + delay).
+  const returnChains = new Map<string, SendReturnChain>();
+  const needReturns =
+    includeReturns &&
+    renderTracks.some((t) => {
+      const s = mix.strips[t.id];
+      return s && Math.max(s.sends.reverb, s.sends.delay) > 0.001;
+    });
+  if (needReturns) {
+    for (const r of mix.returns) {
+      const chain = createSendReturnChain(offline, r);
+      chain.output.connect(masterIn);
+      returnChains.set(r.id, chain);
+    }
+  }
+
+  const defaultFxBusId = state.fxBuses?.[0]?.id || "fx-1";
+  const songTotalBeats = totalBeats;
+
+  for (const track of renderTracks) {
+    if (track.volume <= 0.005 && !ignoreMuteSolo) continue;
+    const mutedBars = new Set(track.mutedBars || []);
+    const busId = resolveTrackBusId(track, state);
+    const busDef = (state.fxBuses || []).find((b) => b.id === busId);
+    const selectedBusEngine = busId !== "dry" ? busEngines.get(busId) : undefined;
+    // A muted FX bus is inaudible live (return gain 0) and here (bus gain 0).
+    if (busId !== "dry" && busDef && busDef.muted) continue;
+
+    const targetBus = selectedBusEngine
+      ? selectedBusEngine.input
+      : track.sendToFx
+        ? needsMainFx
+          ? fxEngine.input
+          : masterIn
+        : masterIn;
+
+    const strip = mix.strips[track.id] || defaultChannelStrip(track.id);
+    const chain = createChannelChain(offline, strip, false);
+    chain.update(strip, track.volume);
+    const routed = routeTrackOutput(
+      offline,
+      targetBus,
+      track.volume,
+      track.pan,
+      track.stereoWidth ?? 1
+    );
+    chain.output.connect(routed.node);
+
+    if (needReturns) {
+      const verb = returnChains.get("verb");
+      const delay = returnChains.get("delay");
+      if (verb) chain.sendReverb.connect(verb.input);
+      if (delay) chain.sendDelay.connect(delay.input);
+    }
+
+    // Per-track ModControllers (volume/pan) automated across the render range.
+    const trackCtrls = (state.controllers || []).filter(
+      (c) => c.enabled && c.targetTrackId === track.id
+    );
+    if (trackCtrls.length > 0) {
+      const firstStep = Math.ceil(renderStartBeat * 4);
+      const lastStep = Math.floor(endBeat * 4);
+      const hasVolumeMod = trackCtrls.some((c) => c.targetParam === "volume");
+      for (let s = firstStep; s <= lastStep; s++) {
+        const beat = s * 0.25;
+        const t = (beat - renderStartBeat) * secPerBeat;
+        const mod = getModulatedParams(track, beat, trackCtrls);
+        routed.node.gain.setValueAtTime(Math.max(0.0001, mod.volume), t);
+        if (trackCtrls.some((c) => c.targetParam === "pan")) {
+          routed.panner.pan.setValueAtTime(Math.max(-1, Math.min(1, mod.pan)), t);
+        }
+        // Sends follow the same volume modulation so live and offline pump match.
+        if (hasVolumeMod) {
+          const vol = Math.max(0.0001, mod.volume);
+          chain.sendReverb.gain.setValueAtTime(strip.sends.reverb * vol, t);
+          chain.sendDelay.gain.setValueAtTime(strip.sends.delay * vol, t);
+        }
+      }
+    }
+
+    // Sidechain ducking driven by the selected key track's transients.
+    if (strip.comp.enabled && strip.comp.sidechainTrackId && strip.comp.sidechainDepth > 0.005) {
+      const source = state.tracks.find((t) => t.id === strip.comp.sidechainTrackId);
+      const hits = extractSidechainHits(source, songTotalBeats);
+      for (const h of hits) {
+        if (h < renderStartBeat || h >= endBeat) continue;
+        scheduleDuck(
+          chain.duck.gain,
+          (h - renderStartBeat) * secPerBeat,
+          strip.comp.sidechainDepth,
+          strip.comp.sidechainRelease
+        );
+      }
+    }
+
+    if (track.type === "sampler" && sourceBuffer && track.events) {
+      const sortedEvents = [...track.events].sort((a, b) => a.beatStart - b.beatStart);
+      for (let evIdx = 0; evIdx < sortedEvents.length; evIdx++) {
+        const ev = sortedEvents[evIdx];
+        if (ev.beatStart < renderStartBeat || ev.beatStart >= endBeat) continue;
+        const barIdx = Math.floor(ev.beatStart / 4);
+        if (mutedBars.has(barIdx)) continue;
+        const slice = state.slices[ev.sliceIndex];
+        if (!slice) continue;
+        const startTime = (ev.beatStart - renderStartBeat) * secPerBeat;
+        const startSample = Math.floor(slice.start * sr);
+        const endSample = Math.min(sourceBuffer.length, Math.floor(slice.end * sr));
+        const frameCount = Math.max(1, endSample - startSample);
+
+        const sliceBuf = offline.createBuffer(sourceBuffer.numberOfChannels, frameCount, sr);
+        for (let ch = 0; ch < sourceBuffer.numberOfChannels; ch++) {
+          const src = sourceBuffer.getChannelData(ch);
+          const dst = sliceBuf.getChannelData(ch);
+          if (slice.reverse) {
+            for (let i = 0; i < frameCount; i++) dst[i] = src[endSample - 1 - i];
+          } else {
+            for (let i = 0; i < frameCount; i++) dst[i] = src[startSample + i];
+          }
+        }
+
+        const srcNode = offline.createBufferSource();
+        srcNode.buffer = sliceBuf;
+        const rate =
+          Math.pow(
+            2,
+            (slice.pitchSemitones + ev.chromaticOffset + slice.detuneCents / 100) / 12
+          ) * (state.playbackSpeed || 1.0);
+        srcNode.playbackRate.value = rate;
+
+        // Choke emulation: cap the gate at the next hit in the same choke group.
+        let cutTime = Infinity;
+        if (slice.chokeGroup > 0) {
+          for (let j = evIdx + 1; j < sortedEvents.length; j++) {
+            const nextEv = sortedEvents[j];
+            if (mutedBars.has(Math.floor(nextEv.beatStart / 4))) continue;
+            const nextSlice = state.slices[nextEv.sliceIndex];
+            if (!nextSlice || nextSlice.chokeGroup !== slice.chokeGroup) continue;
+            cutTime = (nextEv.beatStart - renderStartBeat) * secPerBeat;
+            break;
+          }
+        }
+
+        const env = offline.createGain();
+        const peak = slice.gain * ev.velocity;
+        const intrinsicSec = Math.max(0.02, (slice.end - slice.start) / rate);
+        const gateSec = ev.durationBeats > 0 ? ev.durationBeats * secPerBeat : Infinity;
+        if (slice.triggerMode === "loop") srcNode.loop = true;
+        const naturalSec =
+          slice.triggerMode === "loop"
+            ? Number.isFinite(gateSec)
+              ? Math.max(intrinsicSec, gateSec)
+              : intrinsicSec
+            : Math.min(intrinsicSec, gateSec);
+        const cutLen = cutTime - startTime;
+        const choked = cutLen > 0 && cutLen < naturalSec;
+        const playSec = Math.max(0.02, Math.min(naturalSec, choked ? cutLen : naturalSec));
+        const preFade = choked ? 0.008 : 0.015;
+        const endFade = choked ? 0.008 : Math.min(0.12, slice.release);
+        const atk = Math.max(0.002, slice.attack);
+        const fadeStart = startTime + Math.max(atk, playSec - preFade);
+        env.gain.setValueAtTime(0.0001, startTime);
+        env.gain.linearRampToValueAtTime(peak, startTime + atk);
+        env.gain.setValueAtTime(peak * slice.sustain, fadeStart);
+        env.gain.linearRampToValueAtTime(
+          0.0001,
+          Math.max(fadeStart, startTime + playSec + endFade)
+        );
+
+        const slicePan = offline.createStereoPanner();
+        slicePan.pan.value = slice.pan;
+
+        srcNode.connect(env).connect(slicePan).connect(chain.input);
+        srcNode.start(startTime);
+        srcNode.stop(startTime + playSec + endFade + 0.02);
+      }
+    } else if (track.type === "drums" && track.drumGrid) {
+      const mutedSet = new Set(track.mutedDrums || []);
+      const firstStep = Math.ceil(renderStartBeat * 4);
+      const lastStep = Math.floor(endBeat * 4) - 1;
+      for (let s = firstStep; s <= lastStep; s++) {
+        const beat = s * 0.25;
+        const barIdx = Math.floor(beat / 4);
+        if (mutedBars.has(barIdx)) continue;
+        const swingOffset = s % 2 === 1 ? swing * 0.125 * secPerBeat : 0;
+        const t = (beat - renderStartBeat) * secPerBeat + swingOffset;
+        for (const lane of DRUM_LANES) {
+          const arr = track.drumGrid[lane.id];
+          if (!arr || arr.length === 0 || mutedSet.has(lane.id)) continue;
+          if (arr[s % arr.length]) {
+            triggerDrumVoice(offline, chain.input, lane.id, t, 0.9);
+          }
+        }
+      }
+    } else if (track.type === "synth" && track.synthSteps && track.synthSteps.length > 0) {
+      const voice = track.synthVoice || "moog808";
+      const patLen = getSynthPatternSteps(track.synthSteps);
+      const firstStep = Math.ceil(renderStartBeat * 4);
+      const lastStep = Math.floor(endBeat * 4) - 1;
+      for (let s = firstStep; s <= lastStep; s++) {
+        const beat = s * 0.25;
+        const barIdx = Math.floor(beat / 4);
+        if (mutedBars.has(barIdx)) continue;
+        const patStep = s % patLen;
+        const swingOffset = s % 2 === 1 ? swing * 0.125 * secPerBeat : 0;
+        const t = (beat - renderStartBeat) * secPerBeat + swingOffset;
+        const mod = getModulatedParams(track, beat, state.controllers);
+        const modPatch =
+          mod.filterCutoffMult !== 1 && track.synthPatch
+            ? {
+                ...track.synthPatch,
+                filterCutoff: Math.max(
+                  60,
+                  Math.min(18000, track.synthPatch.filterCutoff * mod.filterCutoffMult)
+                ),
+              }
+            : track.synthPatch;
+        for (const note of track.synthSteps) {
+          if (note.step === patStep) {
+            const durSec = Math.max(0.08, (note.lengthSteps || 2.5) * 0.25 * secPerBeat);
+            triggerSynthVoice(
+              offline,
+              chain.input,
+              note.midi,
+              voice,
+              durSec,
+              t,
+              note.velocity,
+              modPatch,
+              `render:${track.id}`
+            );
+          }
+        }
+      }
+    }
+  }
+
+  const rendered = await offline.startRendering();
+  fxEngine.dispose();
+  for (const eng of busEngines.values()) {
+    try {
+      eng.dispose();
+    } catch {}
+  }
+  for (const r of returnChains.values()) r.dispose();
+  masterChain?.dispose();
+
+  // Trim the pre-roll (range bounces) so the delivered file starts exactly on
+  // the selected beat, while still carrying overlapping tails into the first
+  // sample.
+  let outputBuffer = rendered;
+  const cropOffsetFrames = Math.round((startBeat - renderStartBeat) * secPerBeat * sr);
+  if (cropOffsetFrames > 0 && cropOffsetFrames < rendered.length) {
+    const wantedFrames = Math.min(
+      rendered.length - cropOffsetFrames,
+      Math.ceil(((endBeat - startBeat) * secPerBeat + tailSec) * sr)
+    );
+    const cropped = offline.createBuffer(2, wantedFrames, sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const src = rendered.getChannelData(ch);
+      cropped.copyToChannel(src.subarray(cropOffsetFrames, cropOffsetFrames + wantedFrames), ch);
+    }
+    outputBuffer = cropped;
+  }
+
+  sanitizeBuffer(outputBuffer);
+  if ((opts.fadeInSec || 0) > 0 || (opts.fadeOutSec || 0) > 0) {
+    applyFades(outputBuffer, opts.fadeInSec || 0, opts.fadeOutSec || 0);
+  }
+  const preNormalizeReport =
+    opts.normalize && opts.normalize !== "off" ? measureLoudness(outputBuffer) : undefined;
+  const normalizeGainDb = preNormalizeReport
+    ? normalizeBuffer(
+        outputBuffer,
+        opts.normalize as MixNormalizeMode,
+        opts.targetLufs ?? mix.master.targetLufs,
+        preNormalizeReport
+      )
+    : 0;
+  const report = measureLoudness(outputBuffer);
+
+  return {
+    buffer: outputBuffer,
+    report,
+    normalizeGainDb,
+    tracksRendered: renderTracks.length,
+    startBeat,
+    endBeat,
+  };
+}
+
+export function encodeRenderedMix(rendered: RenderedMix, format: MixFormat = "wav16"): Blob {
+  return encodeWavForFormat(rendered.buffer, format);
+}
+
+export interface MixRenderResult {
+  blob: Blob;
+  report: LoudnessReport;
+  normalizeGainDb: number;
+  format: MixFormat;
+  startBeat: number;
+  endBeat: number;
+  durationSec: number;
+}
+
+function formatFromOptions(opts: MixExportOptions): MixFormat {
+  return opts.format === "wav24" ? "wav24" : "wav16";
+}
+
+function renderOptionsFromExport(
+  opts: MixExportOptions,
+  extra: Partial<RenderArrangementOptions>
+): RenderArrangementOptions {
+  return {
+    normalize: opts.normalize ?? "off",
+    targetLufs: opts.targetLufs,
+    fadeInSec: Math.max(0, opts.fadeInSec || 0),
+    fadeOutSec: Math.max(0, opts.fadeOutSec || 0),
+    ...extra,
+  };
+}
+
+/** Bounces the full mix (or a selected beat range) through the master strip. */
+export async function renderMasterMix(
+  sourceBuffer: AudioBuffer | null,
+  fxGraph: FxGraphState,
+  state: ArrangementState,
+  opts: MixExportOptions & { startBeat?: number; endBeat?: number } = {}
+): Promise<MixRenderResult> {
+  const format = formatFromOptions(opts);
+  const rendered = await renderArrangementAudio(
+    sourceBuffer,
+    fxGraph,
+    state,
+    renderOptionsFromExport(opts, {
+      startBeat: opts.startBeat,
+      endBeat: opts.endBeat,
+      preRollBeats: opts.startBeat && opts.startBeat > 0 ? 4 : 0,
+      applyMaster: true,
+      includeReturns: true,
+    })
+  );
+  return {
+    blob: encodeRenderedMix(rendered, format),
+    report: rendered.report,
+    normalizeGainDb: rendered.normalizeGainDb,
+    format,
+    startBeat: rendered.startBeat,
+    endBeat: rendered.endBeat,
+    durationSec: rendered.report.durationSec,
+  };
+}
+
+/** Bounces one track (with its channel strip, bus FX and sends) as a stem. */
+export async function renderTrackStem(
+  sourceBuffer: AudioBuffer | null,
+  fxGraph: FxGraphState,
+  state: ArrangementState,
+  trackId: string,
+  opts: MixExportOptions & { includeMaster?: boolean } = {}
+): Promise<MixRenderResult> {
+  const format = formatFromOptions(opts);
+  const rendered = await renderArrangementAudio(
+    sourceBuffer,
+    fxGraph,
+    state,
+    renderOptionsFromExport(opts, {
+      trackIds: [trackId],
+      applyMaster: Boolean(opts.includeMaster),
+      includeReturns: true,
+      ignoreMuteSolo: true,
+    })
+  );
+  return {
+    blob: encodeRenderedMix(rendered, format),
+    report: rendered.report,
+    normalizeGainDb: rendered.normalizeGainDb,
+    format,
+    startBeat: rendered.startBeat,
+    endBeat: rendered.endBeat,
+    durationSec: rendered.report.durationSec,
+  };
+}
+
+/** Bounces every track routed to an FX return bus as a bus stem. */
+export async function renderBusStem(
+  sourceBuffer: AudioBuffer | null,
+  fxGraph: FxGraphState,
+  state: ArrangementState,
+  busId: string,
+  opts: MixExportOptions & { includeMaster?: boolean } = {}
+): Promise<MixRenderResult> {
+  const format = formatFromOptions(opts);
+  const rendered = await renderArrangementAudio(
+    sourceBuffer,
+    fxGraph,
+    state,
+    renderOptionsFromExport(opts, {
+      busId,
+      applyMaster: Boolean(opts.includeMaster),
+      includeReturns: true,
+      ignoreMuteSolo: true,
+    })
+  );
+  return {
+    blob: encodeRenderedMix(rendered, format),
+    report: rendered.report,
+    normalizeGainDb: rendered.normalizeGainDb,
+    format,
+    startBeat: rendered.startBeat,
+    endBeat: rendered.endBeat,
+    durationSec: rendered.report.durationSec,
+  };
+}
+
+export interface MixReportTrack {
+  id: string;
+  name: string;
+  type: string;
+  volume: number;
+  pan: number;
+  stereoWidth: number;
+  muted: boolean;
+  solo: boolean;
+  bus: string;
+  strip: ChannelStrip;
+}
+
+export interface MixReport {
+  bpm: number;
+  bars: number;
+  projectDurationSec: number;
+  tracks: MixReportTrack[];
+  master: MasterStrip;
+  returns: MixReturn[];
+  snapshots: Array<{ id: string; name: string; savedAt: number }>;
+  activeSnapshotId: string | null;
+  loudness?: LoudnessReport;
+  normalizeGainDb?: number;
+  notes: string[];
+}
+
+export function describeMix(
+  state: ArrangementState,
+  mix: MixState | undefined,
+  loudness?: LoudnessReport
+): MixReport {
+  const normalized = ensureMixState(mix ?? state.mix, state.tracks);
+  const bpm = Math.max(40, Math.min(240, state.bpm || 94));
+  return {
+    bpm,
+    bars: state.bars,
+    projectDurationSec: Number((state.bars * 4 * (60 / bpm)).toFixed(2)),
+    tracks: state.tracks.map((t) => ({
+      id: t.id,
+      name: t.name,
+      type: t.type,
+      volume: t.volume,
+      pan: t.pan,
+      stereoWidth: t.stereoWidth ?? 1,
+      muted: t.muted,
+      solo: t.solo,
+      bus: resolveTrackBusId(t, state),
+      strip: normalized.strips[t.id] || defaultChannelStrip(t.id),
+    })),
+    master: normalized.master,
+    returns: normalized.returns,
+    snapshots: normalized.snapshots.map((s) => ({ id: s.id, name: s.name, savedAt: s.savedAt })),
+    activeSnapshotId: normalized.activeSnapshotId,
+    loudness,
+    notes: [
+      "LUFS-I follows ITU-R BS.1770-4 with absolute (-70 LUFS) and relative (-10 LU) gating.",
+      "True peak is a 4x cubic-oversampled estimate, not a certified dBTP meter.",
+      "MP3 is not offered: no zero-dependency encoder is bundled; delivery is WAV 16/24-bit.",
+    ],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Live mixer singleton: channel registry, send returns, ducking, metering
+// ---------------------------------------------------------------------------
+
+export interface LiveChannelLevel {
+  peakDb: number;
+  rmsDb: number;
+}
+
+export interface LiveMixMeters {
+  channels: Record<string, LiveChannelLevel>;
+  master: {
+    peakDb: number;
+    rmsDb: number;
+    momentaryLufs: number;
+    integratedLufs: number;
+  };
+}
+
+class MixerEngine {
+  private liveChannels = new Map<string, { trackId: string; chain: ChannelChain }>();
+  private sendInputs = new Map<string, GainNode>();
+  private returnChains = new Map<string, SendReturnChain>();
+  private returnDestination: AudioNode | null = null;
+  private sendConnected = new Set<string>();
+  private liveEnergySum = 0;
+  private liveEnergyBlocks = 0;
+  private meterBuf: Float32Array<ArrayBuffer> | null = null;
+  private meterBufSize = 0;
+
+  /**
+   * Returns the live channel chain for a track/bus pair. `key` scopes the chain
+   * to the routing destination so a routing change creates a clean chain instead
+   * of reusing a stale fader/pan network.
+   */
+  getLiveChannel(
+    ctx: AudioContext,
+    trackId: string,
+    strip: ChannelStrip,
+    trackVolume = 1,
+    key = trackId
+  ): ChannelChain {
+    const existing = this.liveChannels.get(key);
+    if (existing && existing.trackId === trackId) {
+      existing.chain.update(strip, trackVolume);
+      return existing.chain;
+    }
+    if (existing) this.releaseChannel(key);
+    const chain = createChannelChain(ctx, strip, true);
+    chain.sendReverb.connect(this.getSendInput(ctx, "verb"));
+    chain.sendDelay.connect(this.getSendInput(ctx, "delay"));
+    this.liveChannels.set(key, { trackId, chain });
+    this.ensureSendConnected("verb");
+    this.ensureSendConnected("delay");
+    chain.update(strip, trackVolume);
+    return chain;
+  }
+
+  releaseChannel(key: string) {
+    const entry = this.liveChannels.get(key);
+    if (!entry) return;
+    entry.chain.dispose();
+    this.liveChannels.delete(key);
+  }
+
+  getSendInput(ctx: AudioContext, returnId: string): GainNode {
+    let node = this.sendInputs.get(returnId);
+    if (!node) {
+      node = ctx.createGain();
+      node.gain.value = 1;
+      this.sendInputs.set(returnId, node);
+    }
+    return node;
+  }
+
+  /** Wires a stable send input to its return chain exactly once per destination. */
+  private ensureSendConnected(returnId: string) {
+    if (this.sendConnected.has(returnId)) return;
+    const input = this.sendInputs.get(returnId);
+    const ret = this.returnChains.get(returnId);
+    if (!input || !ret) return;
+    try {
+      input.connect(ret.input);
+      this.sendConnected.add(returnId);
+    } catch {}
+  }
+
+  /** Creates/updates the live reverb and delay returns behind the channel sends. */
+  syncReturns(ctx: AudioContext, destination: AudioNode, returns: MixReturn[]) {
+    if (this.returnDestination !== destination) {
+      for (const chain of this.returnChains.values()) chain.dispose();
+      this.returnChains.clear();
+      this.sendConnected.clear();
+      this.returnDestination = destination;
+    }
+    const seen = new Set<string>();
+    for (const r of returns) {
+      seen.add(r.id);
+      let chain = this.returnChains.get(r.id);
+      if (!chain) {
+        chain = createSendReturnChain(ctx, r);
+        chain.output.connect(destination);
+        this.returnChains.set(r.id, chain);
+      }
+      chain.update(r);
+      this.ensureSendConnected(r.id);
+    }
+    for (const [id, chain] of Array.from(this.returnChains.entries())) {
+      if (seen.has(id)) continue;
+      chain.dispose();
+      this.returnChains.delete(id);
+    }
+  }
+
+  scheduleDuck(trackId: string, atSec: number, depth: number, releaseSec: number) {
+    let target: ChannelChain | null = null;
+    for (const entry of this.liveChannels.values()) {
+      if (entry.trackId === trackId) target = entry.chain;
+    }
+    if (!target) return;
+    scheduleDuck(target.duck.gain, atSec, depth, releaseSec);
+  }
+
+  getChannelChain(trackId: string): ChannelChain | undefined {
+    let target: ChannelChain | undefined;
+    for (const entry of this.liveChannels.values()) {
+      if (entry.trackId === trackId) target = entry.chain;
+    }
+    return target;
+  }
+
+  releaseLiveChannels() {
+    for (const entry of this.liveChannels.values()) entry.chain.dispose();
+    this.liveChannels.clear();
+    this.resetMeters();
+  }
+
+  resetMeters() {
+    this.liveEnergySum = 0;
+    this.liveEnergyBlocks = 0;
+  }
+
+  private readAnalyser(analyser: AnalyserNode): { peak: number; rms: number } {
+    const size = analyser.fftSize;
+    if (!this.meterBuf || this.meterBufSize !== size) {
+      this.meterBuf = new Float32Array(size);
+      this.meterBufSize = size;
+    }
+    const data = this.meterBuf;
+    analyser.getFloatTimeDomainData(data);
+    let peak = 0;
+    let sum = 0;
+    for (let i = 0; i < data.length; i++) {
+      const v = data[i];
+      const a = Math.abs(v);
+      if (a > peak) peak = a;
+      sum += v * v;
+    }
+    return { peak, rms: Math.sqrt(sum / Math.max(1, data.length)) };
+  }
+
+  /**
+   * Reads every live channel meter plus the master analyser and keeps a rolling
+   * gated loudness estimate for the master strip. Called from the Mixer UI rAF.
+   */
+  sampleLive(masterAnalyser: AnalyserNode | null): LiveMixMeters {
+    const channels: Record<string, LiveChannelLevel> = {};
+    for (const entry of this.liveChannels.values()) {
+      const { peak, rms } = this.readAnalyser(entry.chain.analyser);
+      channels[entry.trackId] = {
+        peakDb: Number(gainToDb(peak || 1e-9).toFixed(1)),
+        rmsDb: Number(gainToDb(rms || 1e-9).toFixed(1)),
+      };
+    }
+    let peakDb = -120;
+    let rmsDb = -120;
+    let momentaryLufs = -70;
+    if (masterAnalyser) {
+      const { peak, rms } = this.readAnalyser(masterAnalyser);
+      peakDb = Number(gainToDb(peak || 1e-9).toFixed(1));
+      rmsDb = Number(gainToDb(rms || 1e-9).toFixed(1));
+      // 0.691 offset + BS.1770 style energy integration (display-grade, chunked).
+      const energy = rms * rms * 2; // stereo sum approximation
+      momentaryLufs = Number((-0.691 + 10 * Math.log10(Math.max(1e-12, energy))).toFixed(1));
+      if (momentaryLufs > -70) {
+        this.liveEnergySum += energy;
+        this.liveEnergyBlocks++;
+      }
+    }
+    const integratedEnergy = this.liveEnergyBlocks > 0 ? this.liveEnergySum / this.liveEnergyBlocks : 0;
+    return {
+      channels,
+      master: {
+        peakDb,
+        rmsDb,
+        momentaryLufs,
+        integratedLufs: Number(
+          (-0.691 + 10 * Math.log10(Math.max(1e-12, integratedEnergy))).toFixed(1)
+        ),
+      },
+    };
+  }
+}
+
+export const mixerEngine = new MixerEngine();

@@ -1,5 +1,6 @@
-import { DrumPattern, FxBus, FxGraphState, Slice } from "../types";
+import { DrumPattern, FxBus, FxGraphState, MasterStrip, Slice } from "../types";
 import { DrumMachine } from "./DrumMachine";
+import { createMasterChain, defaultMasterStrip, MasterChain } from "./MixerEngine";
 import { NodeGraphEngine } from "./NodeGraphEngine";
 import { encodeWav } from "./WavExporter";
 
@@ -44,6 +45,8 @@ export class AudioEngine {
   private drums: DrumMachine | null = null;
   private masterOut: GainNode | null = null;
   private masterAnalyser: AnalyserNode | null = null;
+  private masterChain: MasterChain | null = null;
+  private masterStrip: MasterStrip = defaultMasterStrip();
 
   private buffer: AudioBuffer | null = null;
   private reversedBuffer: AudioBuffer | null = null;
@@ -72,23 +75,15 @@ export class AudioEngine {
       this.masterAnalyser.fftSize = 256;
       this.recordStreamDest = this.ctx.createMediaStreamDestination();
 
-      // Mirror the offline bounce master chain (20 Hz DC blocker + brickwall
-      // limiter) so live playback and bounced WAVs share the same headroom and
-      // no DC offset from the saturation/shaper stages reaches the output.
-      const masterDcBlock = this.ctx.createBiquadFilter();
-      masterDcBlock.type = "highpass";
-      masterDcBlock.frequency.value = 20;
-      masterDcBlock.Q.value = 0.707;
-      const masterLimiter = this.ctx.createDynamicsCompressor();
-      masterLimiter.threshold.value = -1.8;
-      masterLimiter.knee.value = 3.0;
-      masterLimiter.ratio.value = 18;
-      masterLimiter.attack.value = 0.002;
-      masterLimiter.release.value = 0.09;
-
+      // Live master strip mirrors the offline master chain (trim -> DC blocker
+      // -> mono matrix -> limiter -> safety clip -> dim) so playback and every
+      // bounce share the same headroom and mono/dim state.
+      this.masterChain = createMasterChain(this.ctx, this.masterStrip);
       this.graph.output.connect(this.masterOut);
-      this.masterOut.connect(masterDcBlock).connect(masterLimiter).connect(this.masterAnalyser);
+      this.masterOut.connect(this.masterChain.input);
+      this.masterChain.output.connect(this.masterAnalyser);
       this.masterAnalyser.connect(this.ctx.destination);
+      // The performance recorder taps the pre-master sum, as before.
       this.masterOut.connect(this.recordStreamDest);
 
       this.drums = new DrumMachine(this.ctx, this.masterOut);
@@ -204,6 +199,16 @@ export class AudioEngine {
 
   getMasterAnalyser(): AnalyserNode | null {
     return this.masterAnalyser;
+  }
+
+  /** Live master strip (trim / limiter ceiling / mono check / dim). */
+  setMasterStrip(strip: MasterStrip) {
+    this.masterStrip = strip;
+    this.masterChain?.update(strip);
+  }
+
+  getMasterStrip(): MasterStrip {
+    return this.masterStrip;
   }
 
   getNodeAnalyser(nodeId: string): AnalyserNode | undefined {
