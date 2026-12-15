@@ -538,7 +538,7 @@ export const Mixer: React.FC<MixerProps> = ({
                   <span>LUFS-I {isLiveReadout ? "(live)" : ""}</span>
                 </div>
                 <div className={`cl-mix-loudness-row ${isLiveReadout ? "live" : ""}`}>
-                  <span>TP</span>
+                  <span>{isLiveReadout ? "PK" : "TP"}</span>
                   <b>{showPeak}</b>
                   <span>{isLiveReadout ? "live peak" : "last bounce"}</span>
                 </div>
