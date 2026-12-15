@@ -1730,7 +1730,7 @@ export const AppShell: React.FC = () => {
 
           case "load_demo_sample": {
             pushUndoSnapshot();
-            const bpm = Number(args.bpm || 94);
+            const bpm = Math.max(40, Math.min(240, Number(args.bpm || 94)));
             const loaded = loadDemoSample(bpm, "MCP: loaded Fm9 Demo Sample", cur.layout, cur.fxGraph);
             return {
               ...loaded,
@@ -2688,7 +2688,10 @@ export const AppShell: React.FC = () => {
             }
             if (asset.generated) {
               pushUndoSnapshot();
-              const bpm = typeof args.bpm === "number" ? args.bpm : asset.bpm || 94;
+              const bpm = Math.max(
+                40,
+                Math.min(240, typeof args.bpm === "number" && Number.isFinite(args.bpm) ? args.bpm : asset.bpm || 94)
+              );
               const loaded = loadDemoSample(bpm, `MCP: loaded ${asset.name}`, cur.layout, cur.fxGraph);
               return { assetId: id, mode: "generated-loop", ...loaded };
             }
@@ -2775,6 +2778,9 @@ export const AppShell: React.FC = () => {
           case "import_midi": {
             const dataArg = args.base64 ?? args.data ?? args.bytes;
             let bytes: Uint8Array;
+            if (typeof dataArg === "string" && dataArg.length > 2_800_000) {
+              invalidArg("MIDI payload exceeds the 2 MB import limit.");
+            }
             if (typeof dataArg === "string") {
               bytes = base64ToBytes(dataArg);
             } else if (Array.isArray(dataArg)) {
