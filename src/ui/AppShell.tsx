@@ -28,6 +28,9 @@ import {
 } from "../audio/SlicerEngine";
 import { encodeWav, renderSliceToWav, triggerDownload } from "../audio/WavExporter";
 import { AgentBridgeClient } from "../bridge/agentBridge";
+import { libraryClient } from "../library/libraryClient";
+import { SampleBrowser } from "../library/SampleBrowser";
+import type { SampleAsset } from "../library/types";
 import {
   BRIDGE_URL,
   checkCaptureBridge,
@@ -83,6 +86,7 @@ import {
 import { DawSequencer } from "./DawSequencer";
 import {
   IconGrid,
+  IconLibrary,
   IconLock,
   IconNodes,
   IconPlay,
@@ -101,7 +105,7 @@ import { PadKeyboard } from "./PadKeyboard";
 import { SliceInspector } from "./SliceInspector";
 import { WaveformCanvas } from "./WaveformCanvas";
 
-type WorkspaceTab = "sampler" | "sequencer" | "fusion" | "split";
+type WorkspaceTab = "sampler" | "library" | "sequencer" | "fusion" | "split";
 
 export const AppShell: React.FC = () => {
   const [track, setTrack] = useState<TrackMetadata>({
@@ -125,7 +129,9 @@ export const AppShell: React.FC = () => {
   );
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(() => {
     const q = new URLSearchParams(window.location.search).get("tab");
-    if (q === "sequencer" || q === "fusion" || q === "sampler" || q === "split") return q;
+    if (q === "sequencer" || q === "fusion" || q === "sampler" || q === "split" || q === "library") {
+      return q;
+    }
     return "sampler";
   });
   const [playMode, setPlayMode] = useState<PlayMode>("slice");
@@ -232,6 +238,32 @@ export const AppShell: React.FC = () => {
   const flashStatus = useCallback((msg: string) => {
     setStatusMsg(msg);
   }, []);
+
+  /**
+   * Restores a drum kit by name. Library kits are re-registered from the asset
+   * pack first (their buffers are not stored in sessions); everything else
+   * falls back to the existing Hub kit loader.
+   */
+  const restoreDrumKit = useCallback(async (kitName: string): Promise<number> => {
+    if (kitName.startsWith("CrateLab ")) {
+      try {
+        const restored = await libraryClient.loadDrumKitByName(kitName);
+        if (restored) return restored.loaded;
+      } catch {
+        // Fall through to the hub path below.
+      }
+    }
+    const ctx = audioEngine.ensureContext();
+    return loadDrumKitFromHub(ctx, BRIDGE_URL, kitName);
+  }, []);
+
+  // Preload the library catalog (metadata only) so the Library tab, drag/drop
+  // and MCP tools are ready even before the tab is first opened.
+  useEffect(() => {
+    libraryClient.init().catch((err) => {
+      flashStatus(`Library preload failed: ${String((err as Error)?.message || err)}`);
+    });
+  }, [flashStatus]);
 
   // Compile initial FX graph & wire active voice listener
   useEffect(() => {
@@ -533,8 +565,7 @@ export const AppShell: React.FC = () => {
     audioEngine.setPlaybackSpeed(snap.playbackSpeed);
     if (snap.drumKit && snap.drumKit !== dawRef.current.drumKit) {
       setDrumKit(snap.drumKit);
-      const ctx = audioEngine.ensureContext();
-      loadDrumKitFromHub(ctx, BRIDGE_URL, snap.drumKit).catch(() => {});
+      restoreDrumKit(snap.drumKit).catch(() => {});
     }
     const activeGraph =
       snap.fxBuses.find((b) => b.id === snap.activeFxBusId)?.graph ?? snap.fxBuses[0]?.graph;
@@ -547,7 +578,7 @@ export const AppShell: React.FC = () => {
       const prefer = snap.selectedTrackId || current;
       return snap.dawTracks.some((t) => t.id === prefer) ? prefer : snap.dawTracks[0]?.id || current;
     });
-  }, []);
+  }, [restoreDrumKit]);
 
   const pushUndoSnapshot = useCallback(() => {
     const snap = captureHistorySnapshot();
@@ -749,8 +780,7 @@ export const AppShell: React.FC = () => {
         if (Array.isArray(data.controllers)) setControllers(data.controllers);
         if (typeof data.drumKit === "string" && data.drumKit) {
           setDrumKit(data.drumKit);
-          const ctx = audioEngine.ensureContext();
-          loadDrumKitFromHub(ctx, BRIDGE_URL, data.drumKit).catch(() => {});
+          restoreDrumKit(data.drumKit).catch(() => {});
         }
         flashStatus(`Loaded project: ${file.name}`);
       } catch (err: any) {
@@ -857,8 +887,7 @@ export const AppShell: React.FC = () => {
       }
       if (sess.drumKit) {
         setDrumKit(sess.drumKit);
-        const ctx = audioEngine.ensureContext();
-        loadDrumKitFromHub(ctx, BRIDGE_URL, sess.drumKit).catch(() => {});
+        restoreDrumKit(sess.drumKit).catch(() => {});
       }
       if (sess.audioWav && sess.audioWav.byteLength > 44) {
         try {
@@ -1135,8 +1164,32 @@ export const AppShell: React.FC = () => {
       return true;
     };
 
+    const isInsideLibrary = (target: EventTarget | null) =>
+      Boolean((target as HTMLElement | null)?.closest?.(".cl-lib"));
+
+    // Keys the Library rows handle themselves (preview / favorite / load).
+    const isLibraryOwnedKey = (e: KeyboardEvent) =>
+      e.key === "Enter" || e.key === " " || e.code === "Space" || e.key.toLowerCase() === "f";
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTypingInInput(e.target)) return;
+      if (isInsideLibrary(e.target)) {
+        // The Library owns Space/F/Enter for its focused rows; never let the
+        // capture-phase DAW handler hijack them or trigger slice pads. Other
+        // keys still block Spotify's global shortcuts.
+        if (e.key === "Escape") {
+          libraryClient.stopPreview();
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          return;
+        }
+        if (isLibraryOwnedKey(e)) return;
+        if (shouldBlockSpotifyKey(e)) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+        }
+        return;
+      }
 
       const key = e.key.toLowerCase();
 
@@ -1173,6 +1226,7 @@ export const AppShell: React.FC = () => {
       if (e.key === "Escape") {
         audioEngine.stopAllVoices();
         audioEngine.stopPreview();
+        libraryClient.stopPreview();
         setIsPreviewing(false);
         return;
       }
@@ -1248,6 +1302,13 @@ export const AppShell: React.FC = () => {
 
     const onKeyPress = (e: KeyboardEvent) => {
       if (isTypingInInput(e.target)) return;
+      if (isInsideLibrary(e.target)) {
+        if (!isLibraryOwnedKey(e) && shouldBlockSpotifyKey(e)) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+        }
+        return;
+      }
       if (shouldBlockSpotifyKey(e)) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -1256,6 +1317,13 @@ export const AppShell: React.FC = () => {
 
     const onKeyUp = (e: KeyboardEvent) => {
       if (isTypingInInput(e.target)) return;
+      if (isInsideLibrary(e.target)) {
+        if (!isLibraryOwnedKey(e) && shouldBlockSpotifyKey(e)) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+        }
+        return;
+      }
       if (shouldBlockSpotifyKey(e)) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -1565,6 +1633,99 @@ export const AppShell: React.FC = () => {
     projectBpm,
   };
 
+  // --- Sample library integration -------------------------------------
+  // Loading a library asset replaces the sampler source, preserving the same
+  // slice/voice pipeline as Spotify capture and file import. Loops are sliced
+  // on the bar grid at their native tempo; one-shots become a single chop.
+  const handleLibrarySampleLoaded = useCallback(
+    (asset: SampleAsset, decoded: AudioBuffer) => {
+      const cur = latestRef.current;
+      // Deliberately not pushed onto the DAW undo stack: history snapshots do
+      // not include the sampler buffer/track, so undoing a load would restore
+      // slices from a different sample. File/Spotify loads behave the same way.
+      const assetBpm =
+        asset.bpm && asset.bpm >= 40 && asset.bpm <= 300 ? asset.bpm : cur.projectBpm;
+      audioEngine.setBuffer(decoded);
+      audioEngine.compileGraph(cur.fxGraph, assetBpm);
+      setBuffer(decoded);
+      setTrack({
+        uri: `cratelab:asset:${asset.id}`,
+        name: asset.name,
+        artist: asset.userImported
+          ? "Local import"
+          : `${asset.author || "CrateLab"} · ${asset.type}`,
+        bpm: assetBpm,
+        key: asset.key || asset.rootNote || "—",
+        durationSec: decoded.duration,
+        beats: [],
+        bars: [],
+      });
+      if (asset.type === "loop" && asset.bpm && asset.bpm !== cur.projectBpm) {
+        setProjectBpm(asset.bpm);
+      }
+      let next: Slice[];
+      if (asset.type === "loop") {
+        next = sliceByBpm(decoded.duration, assetBpm, 4, cur.layout);
+      } else {
+        const single = createSlice(0, 0, Math.min(decoded.duration, 60), cur.layout);
+        next = [{ ...single, name: asset.name }];
+      }
+      setSlices(next);
+      setSelectedSliceId(next[0]?.id || null);
+      setActiveTab("sampler");
+      flashStatus(
+        `Library: loaded "${asset.name}" (${decoded.duration.toFixed(2)}s, ${next.length} slice${
+          next.length === 1 ? "" : "s"
+        })`
+      );
+    },
+    [flashStatus]
+  );
+
+  const handleLibraryKitLoaded = useCallback(
+    (asset: SampleAsset, kitName: string, loaded: number) => {
+      pushUndoSnapshot();
+      setDrumKit(kitName);
+      flashStatus(`Library: loaded drum kit "${asset.name}" (${loaded}/6 lanes)`);
+    },
+    [pushUndoSnapshot, flashStatus]
+  );
+
+  const handleLibraryLaneLoaded = useCallback(
+    (asset: SampleAsset, lane: DrumLaneId) => {
+      setDrumKit("custom");
+      flashStatus(`Library: "${asset.name}" → ${lane} lane`);
+    },
+    [flashStatus]
+  );
+
+  const handleLibraryDrop = useCallback(
+    async (e: React.DragEvent) => {
+      const assetId =
+        e.dataTransfer.getData("application/x-cratelab-asset") ||
+        e.dataTransfer.getData("text/plain");
+      if (!assetId) return;
+      if (!e.dataTransfer.types.includes("application/x-cratelab-asset")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      try {
+        await libraryClient.init();
+        const asset = libraryClient.getAsset(assetId);
+        if (!asset) return;
+        if (asset.type === "drumkit") {
+          const result = await libraryClient.loadDrumKit(asset.id);
+          handleLibraryKitLoaded(asset, result.kitName, result.loaded);
+        } else {
+          const decoded = await libraryClient.getAudioBuffer(asset.id);
+          handleLibrarySampleLoaded(asset, decoded);
+        }
+      } catch (err) {
+        flashStatus(`Library drop failed: ${String((err as Error)?.message || err)}`);
+      }
+    },
+    [flashStatus, handleLibraryKitLoaded, handleLibrarySampleLoaded]
+  );
+
   const buildStateSnapshot = useCallback(() => {
     const s = latestRef.current;
     return {
@@ -1577,6 +1738,13 @@ export const AppShell: React.FC = () => {
         durationSec: s.buffer ? Number(s.buffer.duration.toFixed(3)) : s.track.durationSec,
       },
       audioLoaded: Boolean(s.buffer),
+      library: libraryClient.isInitialized()
+        ? {
+            ready: libraryClient.isReady(),
+            previewing: libraryClient.getPreviewId(),
+            stats: libraryClient.getStats(),
+          }
+        : undefined,
       activeTab: s.activeTab,
       playMode: s.playMode,
       layout: s.layout,
@@ -2500,6 +2668,152 @@ export const AppShell: React.FC = () => {
             return { filename, savedPath };
           }
 
+          // --- Sample library (MCP) -----------------------------------
+          case "list_sample_packs": {
+            await libraryClient.init();
+            const stats = libraryClient.getStats();
+            return {
+              stats,
+              packs: libraryClient.listPacks().map(({ pack, assetCount, audioBytes, builtin }) => ({
+                id: pack.id,
+                name: pack.name,
+                version: pack.version,
+                description: pack.description,
+                author: pack.author,
+                license: pack.license,
+                builtin,
+                assetCount,
+                audioBytes,
+                tags: pack.tags || [],
+              })),
+            };
+          }
+
+          case "search_samples": {
+            await libraryClient.init();
+            const query = String(args.query || "").trim();
+            const limit = Math.max(1, Math.min(500, Number(args.limit) || 40));
+            const types = Array.isArray(args.types) ? args.types.map(String) : [];
+            const matches = libraryClient.searchSamples(query, {
+              type: args.type ? (String(args.type) as any) : "all",
+              category: args.category ? (String(args.category) as any) : "all",
+              packId: args.packId ? String(args.packId) : undefined,
+              key: args.key ? String(args.key) : undefined,
+              favoritesOnly: Boolean(args.favoritesOnly),
+              tags: Array.isArray(args.tags) ? args.tags.map(String) : undefined,
+              bpmMin: args.bpmMin !== undefined ? Number(args.bpmMin) : undefined,
+              bpmMax: args.bpmMax !== undefined ? Number(args.bpmMax) : undefined,
+              limit: types.length > 0 ? 500 : limit,
+            })
+              .filter((a) => types.length === 0 || types.includes(a.type))
+              .slice(0, limit);
+            return {
+              query,
+              count: matches.length,
+              samples: matches.map((a) => ({
+                id: a.id,
+                name: a.name,
+                type: a.type,
+                packId: a.packId,
+                durationSec: a.durationSec,
+                bpm: a.bpm,
+                key: a.key,
+                rootNote: a.rootNote,
+                drumLane: a.drumLane,
+                tags: a.tags,
+                license: a.license,
+                favorite: libraryClient.isFavorite(a.id),
+              })),
+            };
+          }
+
+          case "get_sample_info": {
+            await libraryClient.init();
+            const ref = String(args.sampleId || args.name || args.id || "");
+            const asset = libraryClient.getAsset(ref);
+            if (!asset) {
+              throw new Error(
+                `Sample "${ref}" not found. Use search_samples or list_sample_packs first.`
+              );
+            }
+            const pack = libraryClient.getPack(asset.packId);
+            return {
+              sample: {
+                ...asset,
+                favorite: libraryClient.isFavorite(asset.id),
+                peaks: libraryClient.getPeaksSync(asset.id, 96),
+              },
+              pack: pack
+                ? {
+                    id: pack.id,
+                    name: pack.name,
+                    version: pack.version,
+                    license: pack.license,
+                    author: pack.author,
+                    builtin: pack.builtin === true,
+                  }
+                : undefined,
+            };
+          }
+
+          case "load_sample": {
+            await libraryClient.init();
+            const ref = String(args.sampleId || args.name || args.id || "");
+            const asset = libraryClient.getAsset(ref);
+            if (!asset) {
+              throw new Error(
+                `Sample "${ref}" not found. Use search_samples or list_sample_packs first.`
+              );
+            }
+            if (asset.type === "drumkit") {
+              const result = await libraryClient.loadDrumKit(asset.id);
+              handleLibraryKitLoaded(asset, result.kitName, result.loaded);
+              return {
+                loaded: true,
+                kind: "drumkit",
+                kitName: result.kitName,
+                loadedLanes: result.loaded,
+                missingLanes: result.missing,
+              };
+            }
+            if (args.lane) {
+              const lane = String(args.lane) as DrumLaneId;
+              const valid = ["kick", "sub808", "snare", "hatClosed", "hatOpen", "perc"];
+              if (!valid.includes(lane)) {
+                throw new Error(`Invalid lane "${lane}". Use one of ${valid.join(", ")}.`);
+              }
+              const name = await libraryClient.loadDrumLane(asset.id, lane);
+              handleLibraryLaneLoaded(asset, lane);
+              return { loaded: true, kind: "drum-lane", lane, sampleName: name };
+            }
+            const buffer = await libraryClient.getAudioBuffer(asset.id);
+            handleLibrarySampleLoaded(asset, buffer);
+            return {
+              loaded: true,
+              kind: "sampler",
+              sampleId: asset.id,
+              name: asset.name,
+              type: asset.type,
+              durationSec: Number(buffer.duration.toFixed(2)),
+              bpm: asset.bpm || latestRef.current.projectBpm,
+              key: asset.key || asset.rootNote,
+            };
+          }
+
+          case "get_library_stats": {
+            await libraryClient.init();
+            return {
+              ...libraryClient.getStats(),
+              storage: await libraryClient.getStorageEstimate(),
+              packs: libraryClient.listPacks().map(({ pack, assetCount, builtin }) => ({
+                id: pack.id,
+                name: pack.name,
+                assetCount,
+                builtin,
+              })),
+            };
+          }
+
           default:
             throw new Error(`Unknown action '${action}'`);
         }
@@ -2520,10 +2834,27 @@ export const AppShell: React.FC = () => {
       client.stop();
       agentClientRef.current = null;
     };
-  }, [buildStateSnapshot, clearSequenceTimers, pushUndoSnapshot, flashStatus]);
+  }, [
+    buildStateSnapshot,
+    clearSequenceTimers,
+    pushUndoSnapshot,
+    flashStatus,
+    handleLibrarySampleLoaded,
+    handleLibraryKitLoaded,
+    handleLibraryLaneLoaded,
+  ]);
 
   return (
-    <div className="cl-root">
+    <div
+      className="cl-root"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("application/x-cratelab-asset")) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+        }
+      }}
+      onDrop={handleLibraryDrop}
+    >
       {/* Spicetify Lucid-style dynamic blurred cover-art / Mica ambient backdrop */}
       <div
         className="cl-lucid-backdrop"
@@ -2894,6 +3225,13 @@ export const AppShell: React.FC = () => {
             <IconGrid size={13} /> Sampler
           </button>
           <button
+            className={`cl-tab ${activeTab === "library" ? "active" : ""}`}
+            onClick={() => setActiveTab("library")}
+            title="Sample library — browse packs, preview, drag to load"
+          >
+            <IconLibrary size={13} /> Library
+          </button>
+          <button
             className={`cl-tab ${activeTab === "sequencer" ? "active" : ""}`}
             onClick={() => setActiveTab("sequencer")}
           >
@@ -2934,6 +3272,16 @@ export const AppShell: React.FC = () => {
 
       {/* Main Lower Workspace */}
       <div className="cl-workspace">
+        {activeTab === "library" && (
+          <SampleBrowser
+            onSampleLoaded={handleLibrarySampleLoaded}
+            onDrumKitLoaded={handleLibraryKitLoaded}
+            onDrumLaneLoaded={handleLibraryLaneLoaded}
+            onStatus={flashStatus}
+            projectBpm={projectBpm}
+          />
+        )}
+
         {activeTab === "sequencer" && (
           <DawSequencer
             isPlaying={isDawPlaying}

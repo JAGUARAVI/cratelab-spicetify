@@ -116,3 +116,16 @@ Never guess tempo or key after speeding up or slowing down a sample:
   - Inserting inside a slice splits it; the new right-hand slice gets the next ordinal and a free key, existing slices keep their numbers/keys.
   - DAW events reference slices by array `sliceIndex`; the UI remaps them on insert/delete, but MCP clients editing slices directly should re-check event indices.
   - In dense slices, only selected/hovered slices show badges; use the Slice list in the inspector for precise select/edit/delete.
+
+---
+
+## 8. Sample Library (Prefer Licensed Built-ins)
+
+- **Browse before capturing**: `list_sample_packs` → `search_samples` → `get_sample_info` → `load_sample`. This is faster, deterministic and license-clean compared with re-capturing Spotify.
+- **Search filters**: `type` / `category` / `packId` / `key` / `bpmMin` / `bpmMax` / `tags` / `favoritesOnly` / `limit`. Loops carry BPM + key; one-shots carry a root note.
+- **Loading semantics**:
+  - `load_sample(sampleId)` — one-shots become a single sampler chop; loops replace the sampler source and are sliced on the bar grid at their native BPM (the project BPM follows tagged loops).
+  - `load_sample(sampleId, lane: "kick" | "sub808" | "snare" | "hatClosed" | "hatOpen" | "perc")` — replaces just that drum lane and switches the kit selector to `custom`.
+  - `load_sample(kitAssetId)` where the asset type is `drumkit` — loads all six lanes and switches the live kit to `CrateLab <kit name>`.
+- **Licensing discipline**: built-ins are `original` CrateLab synthesis; user imports are local-only `user-import`. Never present imported audio as licensable/redistributable. Use `get_sample_info` to cite `license`, `author` and `source`.
+- **Library stats**: `get_library_stats` reports totals, per-type counts and browser storage quota; `get_studio_state().library` confirms initialization/readiness.
