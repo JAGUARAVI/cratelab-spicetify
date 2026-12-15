@@ -1,6 +1,6 @@
 # CrateLab — Professional DAW, Sampler & AI Stem Studio for Spotify (Spicetify)
 
-**CrateLab** turns Spotify Desktop into a full-fledged, multi-track Digital Audio Workstation (DAW) and hardware-style sampler — styled with a clean **Spicetify Lucid** acrylic interface and equipped with a bundled background Hub, **AI Vocal Isolation**, **NovaSynth**, **Fusion-style Node FX**, **Multi-FX Buses**, **Modulation Controllers**, **Standalone Popout Window**, **Auto-Save & Session Manager**, and a **35-tool MCP v2.0 server** for AI-assisted beatmaking.
+**CrateLab** turns Spotify Desktop into a full-fledged, multi-track Digital Audio Workstation (DAW) and hardware-style sampler — styled with a clean **Spicetify Lucid** acrylic interface and equipped with a bundled background Hub, **AI Vocal Isolation**, **NovaSynth**, **Fusion-style Node FX**, **Multi-FX Buses**, **Modulation Controllers**, **Standalone Popout Window**, **Auto-Save & Session Manager**, and a bundled **MCP server** for agent-assisted production.
 
 ---
 
@@ -12,11 +12,13 @@
 ### Fusion-Style Node FX Graph *(Real Screenshot)*
 ![CrateLab Fusion Node FX Graph](docs/images/fusion-node-fx.png)
 
-### 52-Second Beat Demo (Produced Inside CrateLab via MCP)
-> **Track:** *"Les Fleurs" Graduation Flip* (`96 BPM` · `B♭ Major` · `20 Bars` · `Intro → Drop 1 → Stadium Peak → Outro`)  
-> **Pipeline:** Captured live from Spotify (*Minnie Riperton – "Les Fleurs"*) → AI vocal isolation → `1.2599x` varispeed (`+4st`) with phrase chops locked to the grid → **Stadium Soul** Node FX → **Graduation Stadium** WAV drums (`10%` swing) → **NovaSynth** (Moog sub 808, Angel Choir pad, Rhodes, brass stabs, pluck hook) → Master WAV Bounce.
+### 54-Second Beat Demo — User-Tweaked Les Fleurs
+> **Track:** *“Les Fleurs” — Graduation flip* (`96 BPM` · `B♭ Major` · `20 Bars` · `Intro → Drop → Peak → Outro`)  
+> **Pipeline:** Spotify capture (*Minnie Riperton – “Les Fleurs”*) → AI vocal isolation → `1.2599x` varispeed (`+4st`) with manually placed phrase slices → **Stadium Soul** Node FX → **Boom-Bap MPC** drums → **NovaSynth** (Moog sub 808, Angel Choir pad, Rhodes, FM bell, brass) → Hook A layer → master WAV bounce.
 >
-> **[Listen / Download 52s MP3 Demo (`docs/demo/les_fleurs_graduation_cratelab_demo.mp3`)](docs/demo/les_fleurs_graduation_cratelab_demo.mp3)**
+> **[Listen / Download the 54s MP3 demo](docs/demo/les_fleurs_user_tweaked_demo.mp3)**
+>
+> *Demo only: this track samples a commercial recording and is not covered by the MIT license. Do not redistribute commercially. See [docs/demo/README.md](docs/demo/README.md).*
 
 ---
 
