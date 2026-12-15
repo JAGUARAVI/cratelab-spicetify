@@ -65,12 +65,13 @@ export const SampleClipLane: React.FC<SampleClipLaneProps> = ({
   const startDrag = (
     e: React.MouseEvent,
     clip: SampleClip,
-    mode: "move" | "trimStart" | "trimEnd" | "fadeIn" | "fadeOut"
+    mode: "move" | "trimStart" | "trimEnd" | "fadeIn" | "fadeOut" | "gain"
   ) => {
     e.stopPropagation();
     e.preventDefault();
     onSelectClip(clip.id);
     const startX = e.clientX;
+    const startY = e.clientY;
     const laneWidth = laneRef.current?.getBoundingClientRect().width || 1;
     const pxToBeats = totalBeats / laneWidth;
     const pxToSec = pxToBeats * spb;
@@ -115,6 +116,10 @@ export const SampleClipLane: React.FC<SampleClipLaneProps> = ({
           totalBeats
         );
         onUpdateClip(track.id, clip.id, { endBeat: nextEnd });
+      } else if (mode === "gain") {
+        onUpdateClip(track.id, clip.id, {
+          gain: clamp(orig.gain - (me.clientY - startY) / 80, 0, 2),
+        });
       } else if (mode === "fadeIn") {
         const nextFade = clamp(orig.fadeInSec + dSec, 0, Math.max(0, durSec - orig.fadeOutSec));
         onUpdateClip(track.id, clip.id, { fadeInSec: nextFade });
@@ -197,8 +202,8 @@ export const SampleClipLane: React.FC<SampleClipLaneProps> = ({
               2
             )} beats · gain ${Math.round(clip.gain * 100)}% · offset ${clip.offsetSec.toFixed(
               3
-            )}s${clip.loop ? " · loop" : ""}${clip.reverse ? " · reverse" : ""}\nDrag to move · edges trim · corners fade`}
-            onMouseDown={(e) => startDrag(e, clip, "move")}
+            )}s${clip.loop ? " · loop" : ""}${clip.reverse ? " · reverse" : ""}\nDrag to move · Alt+drag for gain · edges trim · corners fade`}
+            onMouseDown={(e) => startDrag(e, clip, e.altKey ? "gain" : "move")}
             onClick={(e) => {
               e.stopPropagation();
               onSelectClip(clip.id);
@@ -229,7 +234,7 @@ export const SampleClipLane: React.FC<SampleClipLaneProps> = ({
 
             <span className="cl-sample-clip-name" style={{ color }}>
               {clip.name || asset?.name || clip.assetId}
-              {clip.gain < 0.995 ? ` · ${Math.round(clip.gain * 100)}%` : ""}
+              {Math.abs(clip.gain - 1) > 0.005 ? ` · ${Math.round(clip.gain * 100)}%` : ""}
             </span>
 
             {clip.fadeInSec > 0.001 && (

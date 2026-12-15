@@ -149,6 +149,7 @@ samples simultaneously.
      clip at the drop beat without changing the track's default sample.
 3. Clip interactions:
    - drag body → move, **edges** → trim (left edge shifts `offsetSec`),
+   - **Alt+drag** → clip gain (or use the inspector),
    - **corner handles** → fade in/out,
    - select → inspector with gain, fades, offset, transpose, loop, reverse,
      exact length, “Fit length”, “Set track sample”, delete.
