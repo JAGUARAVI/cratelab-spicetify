@@ -1345,9 +1345,12 @@ export const AppShell: React.FC = () => {
         color: track.color,
         ...patch,
       });
+      // Adding a clip never changes the track's default sample; that would
+      // silently re-pitch every existing chop event. assign_sample_to_track /
+      // header drops own the default asset.
       setDawTracks((prev) =>
         prev.map((t) =>
-          t.id === trackId ? { ...t, assetId, clips: [...(t.clips || []), clip] } : t
+          t.id === trackId ? { ...t, clips: [...(t.clips || []), clip] } : t
         )
       );
       return clip;
@@ -1400,23 +1403,25 @@ export const AppShell: React.FC = () => {
         (track.clips?.length || 0) > 0 || (track.events?.length || 0) > 0;
       pushUndoSnapshot();
       if (beatStart === undefined) {
+        // Header drop = assign the track's default sample (its chop events).
+        setDawTracks((prev) =>
+          prev.map((t) => (t.id === trackId ? { ...t, assetId } : t))
+        );
         if (!hadContent) {
-          // Dropping onto an empty sampler track should make sound immediately:
-          // assign the default sample *and* place a clip at the playhead.
+          // Empty track: also place a clip at the playhead so it makes sound
+          // immediately instead of waiting for the user to draw notes.
           const atBeat = dawTransportRef.current?.getCurrentBeat() ?? 0;
           createSampleClipOnTrack(trackId, assetId, atBeat);
           flashStatus(
             `Assigned "${asset?.name || assetId}" to ${track.name} and added a clip at the playhead`
           );
         } else {
-          setDawTracks((prev) =>
-            prev.map((t) => (t.id === trackId ? { ...t, assetId } : t))
-          );
           flashStatus(
             `Assigned "${asset?.name || assetId}" as ${track.name}'s sample (drop on the clip lane to place a clip)`
           );
         }
       } else {
+        // Lane drop = add an independent clip; the track default is untouched.
         createSampleClipOnTrack(trackId, assetId, beatStart);
         flashStatus(`Added "${asset?.name || assetId}" clip to ${track.name}`);
       }

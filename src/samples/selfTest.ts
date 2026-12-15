@@ -11,9 +11,9 @@
  * "Test Samples" button.
  */
 
-import type { DawTrack, FxGraphState } from "../types";
+import type { DawTrack, FxGraphState, Slice } from "../types";
 import { audioEngine } from "../audio/AudioEngine";
-import { ArrangementState, bounceArrangementToWav, DawTransport } from "../audio/DawTransport";
+import { bounceArrangementToWav, DawTransport, type ArrangementState } from "../audio/DawTransport";
 import { FX_PRESETS } from "../audio/NodeDefinitions";
 import { makeSampleClip, LEGACY_ASSET_ID } from "./clipModel";
 import { projectAssets } from "./assetRegistry";
@@ -91,6 +91,56 @@ function dryGraph(): FxGraphState {
   return JSON.parse(JSON.stringify(preset.graph)) as FxGraphState;
 }
 
+/** A one-second one-shot slice definition shared by both chop-test tracks. */
+const CHOP_SLICE: Slice = {
+  id: "selftest-slice-0",
+  index: 0,
+  ordinal: 1,
+  name: "Self-test chop",
+  start: 0,
+  end: 1,
+  color: "#38bdf8",
+  pitchSemitones: 0,
+  detuneCents: 0,
+  reverse: false,
+  gain: 1,
+  pan: 0,
+  attack: 0.002,
+  decay: 0.05,
+  sustain: 1,
+  release: 0.03,
+  triggerMode: "oneshot",
+  chokeGroup: 0,
+  keyBinding: "1",
+};
+
+function chopTrack(
+  base: DawTrack,
+  id: string,
+  name: string,
+  color: string,
+  assetId: string
+): DawTrack {
+  return {
+    ...base,
+    id,
+    name,
+    color,
+    assetId,
+    clips: [],
+    events: [
+      {
+        id: `${id}-chop`,
+        sliceIndex: 0,
+        beatStart: 0,
+        durationBeats: 2,
+        chromaticOffset: 0,
+        velocity: 1,
+      },
+    ],
+  };
+}
+
 function stateWith(tracks: DawTrack[], bpm: number): ArrangementState {
   return {
     bpm,
@@ -104,6 +154,11 @@ function stateWith(tracks: DawTrack[], bpm: number): ArrangementState {
     fxBuses: [],
     controllers: [],
   };
+}
+
+/** Arrangement where the tracks play from their default asset via chop events. */
+function stateWithChops(tracks: DawTrack[], bpm: number): ArrangementState {
+  return { ...stateWith(tracks, bpm), slices: [CHOP_SLICE] };
 }
 
 async function renderAndDecode(
@@ -213,6 +268,25 @@ export async function runMultiSampleSelfTest(
       assetA !== LEGACY_ASSET_ID &&
       assetB !== LEGACY_ASSET_ID,
     `${assetA} + ${assetB}`
+  );
+
+  // Per-track default asset path (chop events, not clips).
+  const chopTrackA = chopTrack(trackA, "selftest-chop-a", "Chop A", "#38bdf8", assetA);
+  const chopTrackB = chopTrack(trackB, "selftest-chop-b", "Chop B", "#f472b6", assetB);
+  const chopRender = await renderAndDecode(
+    ctx,
+    stateWithChops([chopTrackA, chopTrackB], bpm),
+    graph
+  );
+  const chopPowerA = bufferTonePower(chopRender.buffer, freqA);
+  const chopPowerB = bufferTonePower(chopRender.buffer, freqB);
+  add(
+    "per-track default samples drive chop events in the bounce",
+    chopPowerA > 1e5 &&
+      chopPowerB > 1e5 &&
+      powerRatio(chopPowerA, chopPowerB) > 0.2 &&
+      powerRatio(chopPowerA, chopPowerB) < 5,
+    `${Math.round(freqA)}/${Math.round(freqB)} power ${chopPowerA.toExponential(2)}/${chopPowerB.toExponential(2)}`
   );
 
   // Project JSON export/import carries assets as base64 WAVs; make sure that
@@ -383,6 +457,15 @@ export async function runMultiSampleLiveTest(
   const stemBPowerA = bufferTonePower(stemBBuffer, freqA);
   const stemBPowerB = bufferTonePower(stemBBuffer, freqB);
 
+  const chopTrackA = chopTrack(trackA, "selftest-live-chop-a", "Live chop A", "#38bdf8", assetA);
+  const chopTrackB = chopTrack(trackB, "selftest-live-chop-b", "Live chop B", "#f472b6", assetB);
+  const chopMixBuffer = await recordArrangement(
+    stateWithChops([chopTrackA, chopTrackB], bpm),
+    1.8
+  );
+  const chopMixPowerA = bufferTonePower(chopMixBuffer, freqA);
+  const chopMixPowerB = bufferTonePower(chopMixBuffer, freqB);
+
   const checks: SelfTestCheck[] = [];
   const add = (name: string, ok: boolean, detail: string) => checks.push({ name, ok, detail });
   add("live capture is audible", rmsOfBuffer(mixBuffer) > 0.002, `RMS ${rmsOfBuffer(mixBuffer).toFixed(4)}`);
@@ -405,6 +488,14 @@ export async function runMultiSampleLiveTest(
     "live solo B plays only its sample",
     powerRatio(stemBPowerB, stemBPowerA) > 10,
     `ratio ${powerRatio(stemBPowerB, stemBPowerA).toFixed(1)}`
+  );
+  add(
+    "per-track default samples drive chop events live",
+    chopMixPowerA > 1e5 &&
+      chopMixPowerB > 1e5 &&
+      powerRatio(chopMixPowerA, chopMixPowerB) > 0.2 &&
+      powerRatio(chopMixPowerA, chopMixPowerB) < 5,
+    `${Math.round(freqA)}/${Math.round(freqB)} power ${chopMixPowerA.toExponential(2)}/${chopMixPowerB.toExponential(2)}`
   );
 
   const ok = checks.every((c) => c.ok);

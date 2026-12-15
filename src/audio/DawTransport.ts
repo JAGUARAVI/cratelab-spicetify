@@ -407,7 +407,6 @@ export class DawTransport {
     track: ArrangementState["tracks"][number],
     clip: SampleClip,
     when: number,
-    secPerBeat: number,
     st: ArrangementState,
     masterDest: AudioNode,
     routing?: { node: AudioNode; key: string },
@@ -447,7 +446,6 @@ export class DawTransport {
       when,
       voiceKey: `clip:${track.id}:${clip.id}`,
     });
-    void secPerBeat;
   }
 
   /**
@@ -486,7 +484,7 @@ export class DawTransport {
       const routing = this.resolveBus(track, st, masterDest, audioEngine.getFxInput());
       for (const clip of clipsInFlightAt(track.clips, atBeat)) {
         if (mutedBars.has(Math.floor(clip.startBeat / 4))) continue;
-        this.triggerClip(track, clip, when, secPerBeat, st, masterDest, routing, atBeat);
+        this.triggerClip(track, clip, when, st, masterDest, routing, atBeat);
       }
     }
   }
@@ -505,7 +503,7 @@ export class DawTransport {
       const routing = this.resolveBus(track, st, masterDest, audioEngine.getFxInput());
       for (const clip of clipsInFlightAt(track.clips, fromBeat)) {
         if (mutedBars.has(Math.floor(clip.startBeat / 4))) continue;
-        this.triggerClip(track, clip, when, 60 / Math.max(40, Math.min(240, st.bpm || 94)), st, masterDest, routing, fromBeat);
+        this.triggerClip(track, clip, when, st, masterDest, routing, fromBeat);
       }
     }
   }
@@ -798,7 +796,7 @@ export class DawTransport {
           if (clip.endBeat <= clip.startBeat + 0.0001) continue;
           if (mutedBars.has(Math.floor(clip.startBeat / 4))) continue;
           const when = this.startCtxTime + (winStart + deltaBeats) * secPerBeat;
-          this.triggerClip(track, clip, when, secPerBeat, st, masterDest, samplerRouting);
+          this.triggerClip(track, clip, when, st, masterDest, samplerRouting);
         }
       }
     }

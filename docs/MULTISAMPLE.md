@@ -142,9 +142,10 @@ samples simultaneously.
    `Main Sample` = `legacy-main`).
 2. Drag a sample card (library MIME `application/x-cratelab-asset`), a plain
    asset id, or an audio file:
-   - onto the **track header** → assigns the track's default sample,
-   - onto the **clip lane** → imports (if a file) and creates a clip at the drop
-     beat.
+   - onto the **track header** → assigns the track's default sample (and, on an
+     empty track, also places a clip at the playhead),
+   - onto the **clip lane** → imports (if a file) and creates an independent
+     clip at the drop beat without changing the track's default sample.
 3. Clip interactions:
    - drag body → move, **edges** → trim (left edge shifts `offsetSec`),
    - **corner handles** → fade in/out,
@@ -224,11 +225,13 @@ renders a two-track arrangement using the **same** `resolveClipPlay` +
 Runs inside Spotify/Chrome with the actual `OfflineAudioContext` bounce:
 
 1. synthesizes 220 Hz and 660 Hz samples and registers them as assets,
-2. builds two sampler tracks with clips and bounces the mix,
+2. builds two sampler tracks with independent clips and bounces the mix,
 3. bounces each track solo,
+4. repeats the mix as a per-track default-asset chop arrangement,
 4. probes Goertzel power at both frequencies and checks:
    - mix is non-silent and contains both tones at comparable level,
    - solo A is ≥20× stronger at 220 Hz than 660 Hz (and vice versa),
+   - per-track default assets drive chop events as well as clips,
    - both assets are registered and decoded,
    - the project-export base64 WAV path round-trips an asset's audio.
 
@@ -245,10 +248,11 @@ npm run test:engine   # builds, then runs headless Chrome against index.html?sel
 `scripts/test-multisample-browser.mjs` serves the built standalone bundle to
 headless Chrome over the DevTools protocol (never the CrateLab hub), runs
 `runMultiSampleSelfTest` **and** `runMultiSampleLiveTest`, and fails the process
-unless both pass. The live half records the realtime transport for 1.6 s per
-pass (mix, solo A, solo B) and verifies the two tones appear independently —
-this is the end-to-end proof that live and offline paths both resolve per-track
-assets.
+unless both pass. The live half records the realtime transport for 1.8 s per
+pass (clip mix, solo A, solo B, chop mix; with a short retry for MediaRecorder
+start jitter) and verifies the two tones appear independently. This is the
+end-to-end proof that live and offline paths both resolve per-track and
+per-clip assets.
 
 ### Manual live check
 

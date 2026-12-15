@@ -350,6 +350,7 @@ export const SampleClipInspector: React.FC<SampleClipInspectorProps> = ({
             <option key={a.assetId} value={a.assetId}>
               {a.name}
               {a.durationSec ? ` · ${a.durationSec.toFixed(2)}s` : ""}
+              {projectAssets.hasAudio(a.assetId) ? "" : " · not loaded"}
             </option>
           ))}
         </select>
@@ -429,9 +430,9 @@ export const SampleClipInspector: React.FC<SampleClipInspectorProps> = ({
             type="range"
             className="cl-vol-slider"
             min={0}
-            max={Math.max(0.01, assetDuration)}
+            max={Math.max(0.01, assetDuration - 0.01)}
             step={0.001}
-            value={Math.min(clip.offsetSec, Math.max(0.01, assetDuration))}
+            value={Math.min(clip.offsetSec, Math.max(0.01, assetDuration - 0.01))}
             onChange={(e) => onChange({ offsetSec: Number(e.target.value) })}
           />
         </label>
