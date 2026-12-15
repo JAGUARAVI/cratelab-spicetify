@@ -1,6 +1,6 @@
 # CrateLab — Professional DAW, Sampler & AI Stem Studio for Spotify (Spicetify)
 
-**CrateLab** turns Spotify Desktop into a full-fledged, multi-track Digital Audio Workstation (DAW) and hardware-style sampler — styled with a clean **Spicetify Lucid** acrylic interface and equipped with a bundled background Hub, **AI Vocal Isolation**, **NovaSynth**, **Fusion-style Node FX**, **Multi-FX Buses**, **Modulation Controllers**, **Standalone Popout Window**, **Auto-Save & Session Manager**, and a **35-tool MCP v2.0 server** for AI-assisted beatmaking.
+**CrateLab** turns Spotify Desktop into a full-fledged, multi-track Digital Audio Workstation (DAW) and hardware-style sampler — styled with a clean **Spicetify Lucid** acrylic interface and equipped with a bundled background Hub, **AI Vocal Isolation**, **NovaSynth**, **Fusion-style Node FX**, **Multi-FX Buses**, **Modulation Controllers**, **Standalone Popout Window**, **Auto-Save & Session Manager**, a **126-asset Sample Library** with licensed packs and local imports, and a **47-tool MCP v2.0 server** for AI-assisted beatmaking.
 
 ---
 
@@ -60,9 +60,18 @@
 - **Standalone Popout Window (`Popout ↗`)**: open CrateLab full-screen in its own browser window at `http://127.0.0.1:47891/app`.
 - **Master WAV Bounce**: offline multi-track WAV export with transparent brickwall limiting.
 
-### 6. Bundled MCP v2.0 Server (35 Tools) & Agent Skill
+### 6. Bundled MCP v2.0 Server (47 Tools) & Agent Skill
 - Self-contained background Hub (`systemd --user` service `cratelab-hub.service`) and stdio MCP server (`server/cratelab-mcp-server.mjs`) enabling AI agents to control Spotify playback, capture audio, isolate vocals, slice, design FX chains, program multi-track arrangements, analyze audio acoustics (`listen_and_analyze`), and bounce WAV masters.
 - **Built-In Agent Skill & Pitfall Guide**: Includes [`.agents/skills/cratelab-producer/SKILL.md`](.agents/skills/cratelab-producer/SKILL.md) and MCP resource `cratelab://agent-guide` (plus `initialize.instructions`) covering `seekSeconds` capture discipline, AI vocal isolation, varispeed/BPM/key transposition math, `beatStart` schema rules, and mixing best practices.
+- **Library-aware tools**: `list_sample_packs`, `search_samples`, `get_sample_info`, `load_sample` and `get_library_stats` let agents browse and load licensed samples, whole drum kits or individual drum lanes without capturing Spotify.
+
+### 7. Sample Library & Asset Platform (126 Licensed Assets)
+- **Browse & audition**: a dedicated **Library** tab with packs, categories, type/key/BPM/tag/favorites filters, instant search, sortable list/grid views and peaks-based waveform previews.
+- **Load any way you like**: audition with the play button, **double-click** to load into the Sampler, drag onto the workspace, or drop onto one of six **drum-lane targets**. Loops are sliced on the bar grid at their native BPM.
+- **6 drum kits × 6 lanes**: TR-808 Trap, TR-909 House, MPC60 Boom-Bap, Acoustic Room, Lo-Fi Tape and Stadium 808; plus **42 basses/keys/plucks/pads/brass one-shots**, **12 loops**, **18 FX** and **12 vocal chops**.
+- **Legally clean & offline**: every built-in WAV is original CrateLab synthesis (`scripts/generate-library-audio.py`) with `license`/`source`/`author` metadata; audio is embedded at build time so no network or asset server is needed.
+- **Local imports & pack manager**: import files, folders or pack JSON (companion files or embedded base64), tag them `user-import`, persist audio blobs + waveform peaks in IndexedDB, and manage/delete packs with storage-quota reporting. Imports are never redistributed.
+- **Docs & tests**: see the [Sample Library guide](docs/LIBRARY.md) and the generated [license table](src/library/packs/LICENSES.md), with manifest examples in [`docs/manifests/`](docs/manifests). Run `npm test` for the manifest/WAV suite plus the headless-browser integration suite.
 
 ---
 
@@ -90,6 +99,9 @@ This builds the Spicetify Custom App, Companion Extension, Standalone Popout Web
 | `L` / `M` | Toggle Loop Region / Toggle Metronome Click |
 | `Ctrl + S` | Export `.cratelab.json` project |
 | `Escape` | Panic (stop all voices) |
+| `Space` / `F` (focused Library row) | Preview sample / toggle favorite |
+| `Enter` (focused Library row) | Load sample into the Sampler |
+| Double-click (Library row) | Load sample into the Sampler |
 
 ---
 

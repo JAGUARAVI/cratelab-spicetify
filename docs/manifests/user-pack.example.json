@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "user.my-drum-pack",
+  "name": "My Drum Pack",
+  "version": "1.0.0",
+  "description": "Example local pack. Select this JSON together with kick.wav / snare.wav / hat.wav in the Library's Import pack dialog.",
+  "author": "Your Name",
+  "license": "user-import",
+  "tags": [
+    "drums",
+    "custom",
+    "user-import"
+  ],
+  "assets": [
+    {
+      "id": "user.my-drum-pack.kick",
+      "name": "My Kick",
+      "type": "kick",
+      "file": "kick.wav",
+      "tags": [
+        "kick",
+        "custom"
+      ],
+      "license": "user-import",
+      "drumLane": "kick",
+      "key": "C1"
+    },
+    {
+      "id": "user.my-drum-pack.snare",
+      "name": "My Snare",
+      "type": "snare",
+      "file": "snare.wav",
+      "tags": [
+        "snare",
+        "custom"
+      ],
+      "license": "user-import",
+      "drumLane": "snare"
+    },
+    {
+      "id": "user.my-drum-pack.hat",
+      "name": "My Closed Hat",
+      "type": "hat",
+      "file": "hat.wav",
+      "tags": [
+        "hat",
+        "custom"
+      ],
+      "license": "user-import",
+      "drumLane": "hatClosed"
+    }
+  ]
+}
