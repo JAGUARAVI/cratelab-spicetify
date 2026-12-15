@@ -162,6 +162,15 @@ function getActiveTracks(tracks: DawTrack[]): DawTrack[] {
 export function evalModController(ctrl: ModController, beat: number): number {
   const rate = Math.max(0.25, ctrl.rateBeats || 4);
   const phase = ((beat / rate) % 1 + 1) % 1; // 0 .. 1
+  if (ctrl.wave === "custom" && ctrl.curve && ctrl.curve.length >= 2) {
+    const n = ctrl.curve.length;
+    const x = phase * (n - 1);
+    const i = Math.floor(x);
+    const f = x - i;
+    const a = ctrl.curve[i] ?? 0;
+    const b = ctrl.curve[Math.min(n - 1, i + 1)] ?? a;
+    return Math.max(0, Math.min(1, a + (b - a) * f));
+  }
   if (ctrl.wave === "sine") return 0.5 + 0.5 * Math.sin(phase * Math.PI * 2);
   if (ctrl.wave === "triangle") return phase < 0.5 ? phase * 2 : 2 - phase * 2;
   if (ctrl.wave === "saw") return phase;

@@ -193,7 +193,7 @@ export interface FxBus {
   graph: FxGraphState;
 }
 
-export type ModControllerWave = "sine" | "triangle" | "saw" | "square" | "pump";
+export type ModControllerWave = "sine" | "triangle" | "saw" | "square" | "pump" | "custom";
 export type ModControllerParam = "volume" | "pan" | "filterCutoff";
 
 export interface ModController {
@@ -201,6 +201,8 @@ export interface ModController {
   name: string;
   enabled: boolean;
   wave: ModControllerWave;
+  /** Normalized 0..1 curve for wave="custom"; linearly interpolated over one cycle. */
+  curve?: number[];
   rateBeats: number; // e.g. 1 (1/4), 2 (1/2), 4 (1 bar), 8 (2 bars), 16 (4 bars)
   depth: number; // 0 .. 1
   targetTrackId: string;
