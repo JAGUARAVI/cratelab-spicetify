@@ -1,5 +1,4 @@
 node_modules/
-node_modules
 dist/
 .ai-venv/
 .ai-models/
@@ -10,3 +9,5 @@ dist/
 *.cratelab.json
 # Built-in sample-library audio (original CrateLab synthesis) is intentionally committed
 !src/library/packs/**/*.wav
+# Test scratch profiles and generated fixtures
+tests/.tmp/

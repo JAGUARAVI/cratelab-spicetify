@@ -210,3 +210,16 @@ export const DRUM_LANE_LABELS: Record<DrumLaneId, string> = {
   hatOpen: "Open Hat",
   perc: "Perc",
 };
+
+/**
+ * Runtime contract re-exports for the multi-sample clip engine. The engine owns
+ * the canonical definitions in `src/samples/assetContract.ts`; the library file
+ * exposes them for compatibility with drag/drop and project persistence.
+ */
+export type {
+  AssetDragPayload,
+  ProjectAsset,
+  ProjectAssetKind,
+  LicenseInfo,
+} from "../samples/assetContract";
+export { ASSET_DRAG_MIME, ASSET_DRAG_TEXT_MIME } from "../samples/assetContract";

@@ -15,7 +15,12 @@ import {
 } from "../types";
 import { SavedSessionMeta } from "../store/persistence";
 import { evalModController } from "../audio/DawTransport";
+import type { ProjectAsset } from "../samples/assetContract";
+import { SampleClip } from "../samples/clipModel";
+import { LEGACY_ASSET_ID } from "../samples/clipModel";
+import { hasSampleDrag, readSampleDrop, SampleDropPayload } from "../samples/clipDrag";
 import { IconDownload, IconPlay, IconRecord, IconStop, IconTrash } from "./Icons";
+import { SampleClipInspector, SampleClipLane } from "./SampleClipLane";
 import { SynthStudio } from "./SynthStudio";
 
 interface DawSequencerProps {
@@ -24,6 +29,7 @@ interface DawSequencerProps {
   currentBeat: number;
   currentStep16: number;
   bars: number;
+  bpm: number;
   quantize: QuantizeGrid;
   loopRegion: LoopRegion;
   swing: number;
@@ -69,6 +75,23 @@ interface DawSequencerProps {
   onQuantizeChange: (q: QuantizeGrid) => void;
   onAddSamplerEvent: (trackId: string, beatStart: number, sliceIndex: number) => void;
   onRemoveSamplerEvent: (trackId: string, eventId: string) => void;
+  /** Multi-sample clip engine (assets are referenced, never copied). */
+  assets: ProjectAsset[];
+  playbackSpeed: number;
+  onAddSampleClip: (
+    trackId: string,
+    assetId: string,
+    beatStart: number,
+    durationBeats?: number
+  ) => void;
+  onUpdateSampleClip: (trackId: string, clipId: string, patch: Partial<SampleClip>) => void;
+  onRemoveSampleClip: (trackId: string, clipId: string) => void;
+  onDropSampleOnTrack: (
+    trackId: string,
+    payload: SampleDropPayload,
+    beatStart?: number
+  ) => void;
+  onAssignTrackAsset: (trackId: string, assetId: string) => void;
   onUndoSamplerEvent: (trackId: string) => void;
   onClearSamplerEvents: (trackId: string) => void;
   onToggleDrumStep: (trackId: string, lane: DrumLaneId, step: number) => void;
@@ -81,6 +104,7 @@ interface DawSequencerProps {
   onToggleSynthStep: (trackId: string, step: number, midi: number) => void;
   onClearSynthSteps: (trackId: string) => void;
   onBounceWav: () => void;
+  onVerifyMultisample: () => void;
 }
 
 const MOD_CURVE_POINTS = 17;
@@ -180,6 +204,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   currentBeat,
   currentStep16,
   bars,
+  bpm,
   quantize,
   loopRegion,
   swing,
@@ -225,6 +250,13 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   onQuantizeChange,
   onAddSamplerEvent,
   onRemoveSamplerEvent,
+  assets,
+  playbackSpeed,
+  onAddSampleClip,
+  onUpdateSampleClip,
+  onRemoveSampleClip,
+  onDropSampleOnTrack,
+  onAssignTrackAsset,
   onUndoSamplerEvent,
   onClearSamplerEvents,
   onToggleDrumStep,
@@ -235,6 +267,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   onLoadCustomDrumSample,
   onImportDrumKitFiles,
   onBounceWav,
+  onVerifyMultisample,
 }) => {
   const totalBeats = bars * 4;
   const [timelineZoom, setTimelineZoom] = useState(1);
@@ -282,6 +315,16 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   useEffect(() => () => {
     windowDragCleanupRef.current?.();
   }, []);
+
+  // Selection is per track: switching tracks must not leave an inspector open
+  // for a clip that is no longer visible.
+  useEffect(() => {
+    setSelectedSampleClipId(null);
+    setDropTrackId(null);
+  }, [selectedTrackId]);
+
+  const selectedSampleClip =
+    (selectedTrack?.clips || []).find((c) => c.id === selectedSampleClipId) || null;
   const loopMoveOffsetRef = useRef<{ offsetBeats: number; spanBeats: number }>({ offsetBeats: 0, spanBeats: 4 });
   const arrangementRef = useRef<HTMLDivElement | null>(null);
 
@@ -312,6 +355,8 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   // Interactive Chop Timeline Selection, Copy/Paste/Duplicate/Delete, Drag-Move & Drag-Resize
   const timelineRef = useRef<HTMLDivElement | null>(null);
   const [selectedClipIds, setSelectedClipIds] = useState<Set<string>>(new Set());
+  const [selectedSampleClipId, setSelectedSampleClipId] = useState<string | null>(null);
+  const [dropTrackId, setDropTrackId] = useState<string | null>(null);
   const [clipboardClips, setClipboardClips] = useState<SequencerEvent[]>([]);
   const [curveEditorId, setCurveEditorId] = useState<string | null>(null);
   const clipDragHappenedRef = useRef(false);
@@ -688,6 +733,13 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
           <button className="cl-btn cl-btn-sm" onClick={() => onAddTrack("sampler")}>+ Sampler</button>
           <button className="cl-btn cl-btn-sm" onClick={() => onAddTrack("drums")}>+ Drums</button>
           <button className="cl-btn cl-btn-sm" onClick={() => onAddTrack("synth")}>+ Synth</button>
+          <button
+            className="cl-btn cl-btn-sm"
+            onClick={onVerifyMultisample}
+            title="Render two generated samples on two sampler tracks and verify independent playback in the bounce"
+          >
+            Test Samples
+          </button>
           <button className="cl-btn cl-btn-sm cl-btn-primary" onClick={onBounceWav} style={{ marginLeft: 4 }}>
             <IconDownload size={12} /> Bounce WAV
           </button>
@@ -834,8 +886,39 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
             return (
               <div
                 key={trk.id}
-                className={`cl-track-row ${isSel ? "selected" : ""} ${trk.muted ? "muted" : ""}`}
+                className={`cl-track-row ${isSel ? "selected" : ""} ${trk.muted ? "muted" : ""} ${
+                  trk.type === "sampler" && dropTrackId === trk.id ? "drop-target" : ""
+                }`}
                 onClick={() => onSelectTrack(trk.id)}
+                onDragOver={(e) => {
+                  if (trk.type !== "sampler" || !hasSampleDrag(e.dataTransfer)) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "copy";
+                  setDropTrackId(trk.id);
+                }}
+                onDragLeave={(e) => {
+                  if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                  setDropTrackId((cur) => (cur === trk.id ? null : cur));
+                }}
+                onDrop={(e) => {
+                  if (trk.type !== "sampler") return;
+                  e.preventDefault();
+                  setDropTrackId(null);
+                  const payload = readSampleDrop(e.dataTransfer);
+                  if (!payload) return;
+                  // Clips dropped in the top band are handled by SampleClipLane
+                  // (which stops propagation). A drop elsewhere in the lane adds
+                  // a clip at that beat; a header drop assigns the default sample.
+                  const laneEl = (e.target as HTMLElement).closest(".cl-track-lane");
+                  if (laneEl) {
+                    const rect = laneEl.getBoundingClientRect();
+                    const rel = Math.max(0, Math.min(0.999, (e.clientX - rect.left) / rect.width));
+                    const beat = Math.round((rel * totalBeats) / 0.25) * 0.25;
+                    onDropSampleOnTrack(trk.id, payload, beat);
+                  } else {
+                    onDropSampleOnTrack(trk.id, payload);
+                  }
+                }}
               >
                 {/* Mixer Strip Header */}
                 <div className="cl-track-hdr">
@@ -847,9 +930,34 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                       onClick={(e) => e.stopPropagation()}
                       onChange={(e) => onUpdateTrack(trk.id, { name: e.target.value })}
                     />
-                    <span className="cl-track-type-lbl">
-                      {trk.type === "synth" ? trk.synthVoice : trk.type}
-                    </span>
+                    {trk.type === "sampler" ? (
+                      <select
+                        className="cl-select cl-select-xs cl-track-sample-select"
+                        value={trk.assetId || LEGACY_ASSET_ID}
+                        title="Default sample asset for this sampler track (its chop events play from it)"
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => onAssignTrackAsset(trk.id, e.target.value)}
+                      >
+                        <option value={LEGACY_ASSET_ID}>Main Sample</option>
+                        {assets
+                          .filter((a) => a.assetId !== LEGACY_ASSET_ID)
+                          .map((a) => (
+                            <option key={a.assetId} value={a.assetId}>
+                              {a.name}
+                              {a.loaded ? "" : " (not loaded)"}
+                            </option>
+                          ))}
+                        {trk.assetId &&
+                          trk.assetId !== LEGACY_ASSET_ID &&
+                          !assets.some((a) => a.assetId === trk.assetId) && (
+                            <option value={trk.assetId}>{trk.assetId} (missing)</option>
+                          )}
+                      </select>
+                    ) : (
+                      <span className="cl-track-type-lbl">
+                        {trk.type === "synth" ? trk.synthVoice : trk.type}
+                      </span>
+                    )}
                   </div>
 
                   <div className="cl-mixer-btns" onClick={(e) => e.stopPropagation()}>
@@ -950,6 +1058,23 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                     />
                   )}
 
+                  {/* Multi-sample clips (independent asset per clip) */}
+                  {trk.type === "sampler" && (
+                    <SampleClipLane
+                      track={trk}
+                      clips={trk.clips || []}
+                      assets={assets}
+                      totalBeats={totalBeats}
+                      bpm={bpm}
+                      playbackSpeed={playbackSpeed}
+                      selectedClipId={selectedSampleClipId}
+                      onSelectClip={setSelectedSampleClipId}
+                      onUpdateClip={onUpdateSampleClip}
+                      onRemoveClip={onRemoveSampleClip}
+                      onDropSample={onDropSampleOnTrack}
+                    />
+                  )}
+
                   {/* Per-Bar Active/Muted Playlist Clip Cells */}
                   {Array.from({ length: bars }, (_, b) => {
                     const isBarMuted = mutedBarsSet.has(b);
@@ -978,6 +1103,8 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                           width: `${Math.max(1.2, (ev.durationBeats / totalBeats) * 100)}%`,
                           background: slices[ev.sliceIndex]?.color || trk.color,
                           opacity: mutedBarsSet.has(Math.floor(ev.beatStart / 4)) ? 0.18 : 0.85,
+                          top: (trk.clips?.length || 0) > 0 ? 27 : undefined,
+                          bottom: (trk.clips?.length || 0) > 0 ? 4 : undefined,
                         }}
                       />
                     ))}
@@ -1382,6 +1509,32 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
             <div className="cl-tl-playhead" style={{ left: `${playheadPct}%` }} />
             </div>
           </div>
+
+          {selectedSampleClip && (
+            <SampleClipInspector
+              track={selectedTrack}
+              clip={selectedSampleClip}
+              assets={assets}
+              bpm={bpm}
+              playbackSpeed={playbackSpeed}
+              totalBeats={totalBeats}
+              onChange={(patch) =>
+                onUpdateSampleClip(selectedTrack.id, selectedSampleClip.id, patch)
+              }
+              onDelete={() => {
+                onRemoveSampleClip(selectedTrack.id, selectedSampleClip.id);
+                setSelectedSampleClipId(null);
+              }}
+              onAssignTrackAsset={(assetId) => onAssignTrackAsset(selectedTrack.id, assetId)}
+            />
+          )}
+          {!selectedSampleClip && (selectedTrack.clips?.length || 0) > 0 && (
+            <div className="cl-daw-sec-hint" style={{ marginTop: 6 }}>
+              {selectedTrack.clips?.length} sample clip
+              {(selectedTrack.clips?.length || 0) === 1 ? "" : "s"} on this track · click a clip to
+              edit gain, fades, trim, transpose, loop/reverse.
+            </div>
+          )}
         </div>
       )}
 

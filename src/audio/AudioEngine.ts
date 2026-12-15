@@ -1,4 +1,7 @@
 import { DrumPattern, FxBus, FxGraphState, Slice } from "../types";
+import type { ResolvedClipPlay } from "../samples/clipScheduler";
+import { getReversedBuffer } from "./bufferUtils";
+import { triggerClipVoice } from "./ClipVoice";
 import { DrumMachine } from "./DrumMachine";
 import { NodeGraphEngine } from "./NodeGraphEngine";
 import { encodeWav } from "./WavExporter";
@@ -9,7 +12,8 @@ interface ActiveVoice {
   chokeGroup: number;
   source: AudioBufferSourceNode;
   envGain: GainNode;
-  panner: StereoPannerNode;
+  /** Null for clip voices (pan lives on the track bus, not per voice). */
+  panner: StereoPannerNode | null;
   startedAt: number;
   sliceStart: number;
   sliceEnd: number;
@@ -46,7 +50,6 @@ export class AudioEngine {
   private masterAnalyser: AnalyserNode | null = null;
 
   private buffer: AudioBuffer | null = null;
-  private reversedBuffer: AudioBuffer | null = null;
   private activeVoices = new Map<string, ActiveVoice>();
   private previewSource: AudioBufferSourceNode | null = null;
   private previewStartCtxTime = 0;
@@ -218,7 +221,6 @@ export class AudioEngine {
     this.stopAllVoices();
     this.stopPreview();
     this.buffer = buffer;
-    this.reversedBuffer = null; // lazily generated when a reversed slice plays
   }
 
   async decodeAudioFile(file: File | ArrayBuffer): Promise<AudioBuffer> {
@@ -229,23 +231,14 @@ export class AudioEngine {
     return decoded;
   }
 
-  private getReversedBuffer(): AudioBuffer | null {
-    if (!this.buffer || !this.ctx) return null;
-    if (this.reversedBuffer) return this.reversedBuffer;
-    const rev = this.ctx.createBuffer(
-      this.buffer.numberOfChannels,
-      this.buffer.length,
-      this.buffer.sampleRate
-    );
-    for (let ch = 0; ch < this.buffer.numberOfChannels; ch++) {
-      const src = this.buffer.getChannelData(ch);
-      const dst = rev.getChannelData(ch);
-      for (let i = 0, len = src.length; i < len; i++) {
-        dst[i] = src[len - 1 - i];
-      }
-    }
-    this.reversedBuffer = rev;
-    return rev;
+  /**
+   * Reversed copy of a buffer, cached per buffer object (WeakMap) so a clip's
+   * reverse playback does not rebuild a full-length copy on every hit, and two
+   * sampler tracks using different assets each get their own reverse buffer.
+   */
+  getReversedBufferFor(buffer: AudioBuffer | null): AudioBuffer | null {
+    if (!buffer || !this.ctx) return null;
+    return getReversedBuffer(this.ctx, buffer);
   }
 
   compileGraph(fxGraph: FxGraphState, bpm: number) {
@@ -288,9 +281,15 @@ export class AudioEngine {
       dest?: AudioNode;
       when?: number;
       gateSec?: number;
+      /**
+       * Source buffer override. A sampler track with its own `assetId` passes
+       * that asset here instead of the legacy global buffer.
+       */
+      buffer?: AudioBuffer | null;
     }
   ): string | null {
-    if (!this.buffer) return null;
+    const sourceBuffer = options?.buffer ?? this.buffer;
+    if (!sourceBuffer) return null;
     const ctx = this.ensureContext();
     if (!this.graph) return null;
 
@@ -331,7 +330,9 @@ export class AudioEngine {
       this.stopVoiceInternal(voiceKey, 0.008, when);
     }
 
-    const useBuf = slice.reverse ? this.getReversedBuffer() : this.buffer;
+    const useBuf = slice.reverse
+      ? this.getReversedBufferFor(sourceBuffer)
+      : sourceBuffer;
     if (!useBuf) return null;
 
     const src = ctx.createBufferSource();
@@ -341,7 +342,7 @@ export class AudioEngine {
     src.playbackRate.setValueAtTime(rate, when);
 
     const startOffset = slice.reverse
-      ? Math.max(0, this.buffer.duration - slice.end)
+      ? Math.max(0, sourceBuffer.duration - slice.end)
       : Math.max(0, slice.start);
     const sliceDur = Math.max(0.02, slice.end - slice.start);
 
@@ -418,11 +419,87 @@ export class AudioEngine {
       try {
         src.disconnect();
         env.disconnect();
-        panner.disconnect();
+        panner?.disconnect();
       } catch {}
     };
 
     return voiceKey;
+  }
+
+  /**
+   * Plays one arrangement clip from an asset buffer. Clip voices share the
+   * slice voice map so the polyphony cap, pause and stopAllVoices behave the
+   * same for clips and chop events.
+   */
+  triggerSampleClip(
+    play: ResolvedClipPlay,
+    options: { buffer: AudioBuffer; dest?: AudioNode; when?: number; voiceKey?: string }
+  ): string | null {
+    if (!options?.buffer || play.durationSec <= 0.001) return null;
+    const ctx = this.ensureContext();
+    if (!this.graph) return null;
+
+    const now = ctx.currentTime;
+    const when = Math.max(now, options.when ?? now);
+    const voiceKey = options.voiceKey || `clip:${play.readOffsetSec}:${Math.random().toString(36).slice(2, 6)}`;
+    const dest = options.dest ?? this.defaultDest ?? this.graph.input;
+
+    if (this.activeVoices.size >= 64) {
+      let oldestKey: string | null = null;
+      let oldestAt = Infinity;
+      for (const [k, v] of this.activeVoices.entries()) {
+        if (v.startedAt < oldestAt) {
+          oldestAt = v.startedAt;
+          oldestKey = k;
+        }
+      }
+      if (oldestKey) this.stopVoiceInternal(oldestKey, 0.005);
+    }
+    // Re-triggering the same clip (loop wrap, seek) replaces its voice instead
+    // of stacking two copies.
+    if (this.activeVoices.has(voiceKey)) {
+      this.stopVoiceInternal(voiceKey, 0.006, when);
+    }
+
+    const handle = triggerClipVoice(ctx, options.buffer, play, dest, when);
+    if (!handle) return null;
+
+    const voice: ActiveVoice = {
+      id: voiceKey,
+      sliceId: voiceKey,
+      chokeGroup: 0,
+      source: handle.source,
+      envGain: handle.env,
+      panner: null,
+      startedAt: when,
+      sliceStart: 0,
+      sliceEnd: play.durationSec,
+      playbackRate: play.playbackRate,
+      reverse: play.reverse,
+      release: 0.01,
+      dest,
+    };
+    this.activeVoices.set(voiceKey, voice);
+    this.notifyActiveSlices();
+
+    handle.source.onended = () => {
+      if (this.activeVoices.get(voiceKey) === voice) {
+        this.activeVoices.delete(voiceKey);
+        this.notifyActiveSlices();
+      }
+      try {
+        handle.source.disconnect();
+        handle.env.disconnect();
+      } catch {}
+    };
+    return voiceKey;
+  }
+
+  /** Stops every tracked voice whose id starts with `prefix` (clip scrubbing). */
+  stopVoicesByPrefix(prefix: string, fadeSec = 0.01) {
+    for (const key of Array.from(this.activeVoices.keys())) {
+      if (key.startsWith(prefix)) this.stopVoiceInternal(key, fadeSec);
+    }
   }
 
   releaseVoice(voiceKey: string, triggerMode: Slice["triggerMode"]) {

@@ -11,9 +11,12 @@
     "mcp": "node src/mcp/cratelab-mcp-server.mjs",
     "install:spicetify": "bash scripts/install-spicetify.sh",
     "typecheck": "tsc --noEmit",
-    "test": "npm run test:library && npm run test:library:browser",
+    "test": "npm run test:library && npm run test:library:browser && npm run test:multisample",
     "test:library": "node scripts/test-library.mjs",
-    "test:library:browser": "node scripts/test-library-browser.mjs"
+    "test:library:browser": "node scripts/test-library-browser.mjs",
+    "test:multisample": "node scripts/test-multisample.mjs",
+    "test:browser": "node scripts/test-multisample-browser.mjs",
+    "test:engine": "npm run build && node scripts/test-multisample-browser.mjs"
   },
   "dependencies": {},
   "devDependencies": {

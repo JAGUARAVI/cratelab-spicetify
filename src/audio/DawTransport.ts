@@ -9,10 +9,15 @@ import {
   Slice,
 } from "../types";
 import { audioEngine } from "./AudioEngine";
+import { getReversedBuffer } from "./bufferUtils";
+import { triggerClipVoice } from "./ClipVoice";
 import { DRUM_LANES, getDrumPresetGrid, triggerDrumVoice, triggerSynthVoice } from "./DrumSynth";
 import { resetSynthGlideState } from "./ProSynthEngine";
 import { NodeGraphEngine } from "./NodeGraphEngine";
 import { encodeWav } from "./WavExporter";
+import { projectAssets } from "../samples/assetRegistry";
+import { clipsInFlightAt, clipsStartingInWindow, eventDeltaBeats, resolveClipPlay } from "../samples/clipScheduler";
+import { LEGACY_ASSET_ID, SampleClip } from "../samples/clipModel";
 
 export function quantizeBeat(beat: number, grid: QuantizeGrid, totalBeats: number): number {
   if (grid === "off") return ((beat % totalBeats) + totalBeats) % totalBeats;
@@ -349,6 +354,159 @@ export class DawTransport {
   private getState: () => ArrangementState;
   private onBeatUpdate?: (beat: number, step16: number) => void;
   private liveBuses = new Map<string, LiveTrackBus>();
+  /** Debounced mid-clip resume after scrubbing while the transport runs. */
+  private pendingClipResumeAt: number | null = null;
+  private pendingClipResumeBeat = 0;
+
+  /**
+   * Decoded buffer for a sampler track's default asset. Falls back to the
+   * legacy global buffer so pre-migration projects keep working.
+   */
+  private resolveTrackBuffer(track: ArrangementState["tracks"][number]): AudioBuffer | null {
+    // An explicit per-track asset must never silently play a different sample:
+    // if it is missing/unloaded the track is silent (the UI marks it "missing").
+    if (track.assetId) return projectAssets.getBuffer(track.assetId);
+    return projectAssets.getBuffer(LEGACY_ASSET_ID) || audioEngine.getBuffer();
+  }
+
+  private resolveClipBuffer(assetId: string): AudioBuffer | null {
+    return projectAssets.getBuffer(assetId);
+  }
+
+  /**
+   * Bus resolution for one track (was a closure inside tick()). Lifted so clip
+   * scheduling — including the mid-clip resume path — routes identically.
+   */
+  private resolveBus(
+    track: ArrangementState["tracks"][number],
+    st: ArrangementState,
+    masterDest: AudioNode,
+    fxDest: AudioNode | null
+  ): { node: AudioNode; key: string } {
+    const defaultFxBusId = st.fxBuses?.[0]?.id || "fx-1";
+    const busId =
+      track.fxBusId && track.fxBusId !== "dry"
+        ? track.fxBusId
+        : track.sendToFx
+          ? defaultFxBusId
+          : "dry";
+    if (busId !== "dry") {
+      const input = audioEngine.getBusInput(busId);
+      if (input) return { node: input, key: `bus:${busId}` };
+      if (track.sendToFx && fxDest) return { node: fxDest, key: "fx:main" };
+    }
+    return { node: masterDest, key: "dry" };
+  }
+
+  /**
+   * Schedules one sample clip. Looks up the clip's asset buffer, resolves the
+   * shared clip timing (trim/offset/rate/fades) and hands it to the shared
+   * ClipVoice trigger that the offline bounce also uses.
+   */
+  private triggerClip(
+    track: ArrangementState["tracks"][number],
+    clip: SampleClip,
+    when: number,
+    st: ArrangementState,
+    masterDest: AudioNode,
+    routing?: { node: AudioNode; key: string },
+    atBeat?: number
+  ): void {
+    const ctx = audioEngine.getContext();
+    if (!ctx) return;
+    const buffer = this.resolveClipBuffer(clip.assetId);
+    if (!buffer) return;
+
+    const play = resolveClipPlay(clip, {
+      bpm: st.bpm,
+      playbackSpeed: st.playbackSpeed,
+      assetDurationSec: buffer.duration,
+      atBeat: atBeat ?? clip.startBeat,
+    });
+    if (!play) return;
+
+    const route = routing ?? this.resolveBus(track, st, masterDest, audioEngine.getFxInput() || masterDest);
+    const mod = getModulatedParams(track, clip.startBeat, st.controllers);
+    const trackBus = this.getLiveTrackBus(
+      ctx,
+      track,
+      route.node,
+      mod.volume,
+      mod.pan,
+      route.key,
+      when
+    );
+    const sourceBuffer = clip.reverse
+      ? audioEngine.getReversedBufferFor(buffer) || buffer
+      : buffer;
+
+    audioEngine.triggerSampleClip(play, {
+      buffer: sourceBuffer,
+      dest: trackBus,
+      when,
+      voiceKey: `clip:${track.id}:${clip.id}`,
+    });
+  }
+
+  /**
+   * Starts clips that are already sounding at `fromBeat` (seek into the middle
+   * of a clip). Without this a scrub into a 4-bar loop sample would stay silent
+   * until the next loop pass.
+   */
+  /**
+   * On a transport loop jump, long clips that span the brace must be re-seeked
+   * to the loop start (a normal DAW retriggers them); clips shorter than the
+   * loop are retriggered by the regular window scheduling at their own start.
+   */
+  private scheduleClipsAtLoopWrap(
+    segStartBeat: number,
+    winStart: number,
+    loopStart: number,
+    loopEnd: number,
+    secPerBeat: number,
+    st: ArrangementState,
+    masterDest: AudioNode,
+    activeTracks: ArrangementState["tracks"]
+  ): void {
+    const ctx = audioEngine.getContext();
+    if (!ctx) return;
+    const wrapDelta = loopEnd - segStartBeat;
+    if (!(wrapDelta > 0)) return;
+    // Everything from before the jump must stop; otherwise a clip that started
+    // before the loop end keeps sounding over the new pass.
+    audioEngine.stopVoicesByPrefix("clip:", 0.006);
+    const when = this.startCtxTime + (winStart + wrapDelta) * secPerBeat;
+    const atBeat = loopStart + 0.0001;
+    for (const track of activeTracks) {
+      if (track.type !== "sampler" || !track.clips || track.clips.length === 0) continue;
+      if (track.volume <= 0.005) continue;
+      const mutedBars = new Set(track.mutedBars || []);
+      const routing = this.resolveBus(track, st, masterDest, audioEngine.getFxInput());
+      for (const clip of clipsInFlightAt(track.clips, atBeat)) {
+        if (mutedBars.has(Math.floor(clip.startBeat / 4))) continue;
+        this.triggerClip(track, clip, when, st, masterDest, routing, atBeat);
+      }
+    }
+  }
+
+  private scheduleClipResumes(fromBeat: number): void {
+    const ctx = audioEngine.getContext();
+    const masterDest = audioEngine.getMasterOutput();
+    if (!ctx || !masterDest) return;
+    const st = this.getState();
+    const activeTracks = getActiveTracks(st.tracks);
+    const when = Math.max(ctx.currentTime + 0.02, this.startCtxTime + 0.01);
+    for (const track of activeTracks) {
+      if (track.type !== "sampler" || !track.clips || track.clips.length === 0) continue;
+      if (track.volume <= 0.005) continue;
+      const mutedBars = new Set(track.mutedBars || []);
+      const routing = this.resolveBus(track, st, masterDest, audioEngine.getFxInput());
+      for (const clip of clipsInFlightAt(track.clips, fromBeat)) {
+        if (mutedBars.has(Math.floor(clip.startBeat / 4))) continue;
+        this.triggerClip(track, clip, when, st, masterDest, routing, fromBeat);
+      }
+    }
+  }
 
   private getLiveTrackBus(
     ctx: AudioContext,
@@ -438,6 +596,11 @@ export class DawTransport {
     const ctx = audioEngine.getContext();
     if (ctx && this.running) {
       this.startCtxTime = ctx.currentTime + 0.015;
+      // Cut the voices that belonged to the old position, then let the scrub
+      // settle for ~90 ms before resuming any clip the playhead landed inside.
+      audioEngine.stopVoicesByPrefix("clip:", 0.008);
+      this.pendingClipResumeAt = ctx.currentTime + 0.09;
+      this.pendingClipResumeBeat = clamped;
     }
     const step16 = Math.floor((clamped % 4) * 4) % 16;
     this.onBeatUpdate?.(clamped, step16);
@@ -458,11 +621,15 @@ export class DawTransport {
     this.playheadBeat = startAt;
     this.startCtxTime = ctx.currentTime + 0.02;
     this.lastTickElapsedBeats = -0.001;
+    this.pendingClipResumeAt = null;
 
     if (!this.running) {
       this.running = true;
       this.timerId = window.setInterval(() => this.tick(), 20);
     }
+    // Starting/restarting mid-song must hear clips whose head is behind us.
+    audioEngine.stopVoicesByPrefix("clip:", 0.008);
+    this.scheduleClipResumes(startAt);
   }
 
   pause() {
@@ -471,6 +638,10 @@ export class DawTransport {
       window.clearInterval(this.timerId);
       this.timerId = null;
     }
+    this.pendingClipResumeAt = null;
+    // Clip voices are routed through live track buses that are about to be
+    // disposed; stop them explicitly so they don't linger as orphans.
+    audioEngine.stopVoicesByPrefix("clip:", 0.008);
     this.disposeLiveBuses();
   }
 
@@ -520,87 +691,112 @@ export class DawTransport {
 
     const activeTracks = getActiveTracks(st.tracks);
     const swing = Math.max(0, Math.min(0.65, st.swing || 0));
-    const defaultFxBusId = st.fxBuses?.[0]?.id || "fx-1";
 
-    const resolveBus = (track: ArrangementState["tracks"][number]): { node: AudioNode; key: string } => {
-      const busId =
-        track.fxBusId && track.fxBusId !== "dry"
-          ? track.fxBusId
-          : track.sendToFx
-            ? defaultFxBusId
-            : "dry";
-      if (busId !== "dry") {
-        const input = audioEngine.getBusInput(busId);
-        if (input) return { node: input, key: `bus:${busId}` };
-        if (track.sendToFx && fxDest) return { node: fxDest, key: "fx:main" };
-      }
-      return { node: masterDest, key: "dry" };
-    };
+    // Debounced mid-clip resume after scrubbing while playing: seekToBeat()
+    // stops clip voices and re-anchors the clock; restarting immediately would
+    // machine-gun the clip at scrub frame-rate, so wait for the scrub to settle.
+    if (this.pendingClipResumeAt !== null && ctx.currentTime >= this.pendingClipResumeAt) {
+      const resumeBeat = this.pendingClipResumeBeat;
+      this.pendingClipResumeAt = null;
+      this.scheduleClipResumes(resumeBeat);
+    }
 
     // Step through 16th-note subdivisions inside (winStart, winEnd]
     // Using 1/16th ticks (0.25 beat) for drums, synths, metronome AND checking exact sampler events
     const firstAbsStep = Math.floor(winStart * 4) + 1;
     const lastAbsStep = Math.floor(winEnd * 4);
 
-    // 1. Schedule Sampler Track events (supports arbitrary unquantized beatStart!)
+    // 1. Schedule Sampler Track chop events + multi-sample clips
+    //    (both support arbitrary unquantized beatStart!)
     const segStartBeat = this.mapElapsedToSongBeat(winStart, st);
     const segEndBeat = this.mapElapsedToSongBeat(winEnd, st);
-    const wrapped = segEndBeat < segStartBeat;
     const winLenBeats = winEnd - winStart;
     const { loopStart, loopEnd } = this.getLoopBounds(st);
+    const wrapped = segEndBeat < segStartBeat;
+
+    if (wrapped) {
+      this.scheduleClipsAtLoopWrap(
+        segStartBeat,
+        winStart,
+        loopStart,
+        loopEnd,
+        secPerBeat,
+        st,
+        masterDest,
+        activeTracks
+      );
+    }
 
     for (const track of activeTracks) {
-      if (track.type !== "sampler" || !track.events || track.events.length === 0) continue;
-      const samplerRouting = resolveBus(track);
-      const mutedBars = new Set(track.mutedBars || []);
-      // Chronological order keeps choke groups (and overlapping hits) in musical
-      // order even if the event list was edited out of order.
-      const orderedEvents = [...track.events].sort((a, b) => a.beatStart - b.beatStart);
-      for (const ev of orderedEvents) {
-        const b = ev.beatStart;
-        const barIdx = Math.floor(b / 4);
-        if (mutedBars.has(barIdx)) continue;
-        // Elapsed-beat distance from the window start to this event. Keeps hits
-        // sample-accurate (instead of firing at tick time) and accounts for the
-        // loop wrap inside the window.
-        let delta: number;
-        if (!wrapped) {
-          delta = b - segStartBeat;
-        } else if (b > segStartBeat) {
-          delta = b - segStartBeat;
-        } else {
-          delta = loopEnd - segStartBeat + (b - loopStart);
-        }
-        if (!(delta > 0 && delta <= winLenBeats)) continue;
+      if (track.type !== "sampler") continue;
+      if (track.volume <= 0.005) continue;
+      const hasEvents = Boolean(track.events && track.events.length > 0);
+      const hasClips = Boolean(track.clips && track.clips.length > 0);
+      if (!hasEvents && !hasClips) continue;
 
-        const slice = st.slices[ev.sliceIndex];
-        if (slice) {
-          const when = this.startCtxTime + (winStart + delta) * secPerBeat;
-          const mod = getModulatedParams(track, b, st.controllers);
-          const trackBus = this.getLiveTrackBus(
-            ctx,
-            track,
-            samplerRouting.node,
-            mod.volume,
-            mod.pan,
-            samplerRouting.key,
-            when
-          );
-          audioEngine.triggerSlice(
-            {
-              ...slice,
-              pan: Math.max(-1, Math.min(1, slice.pan)),
-            },
-            {
-              chromaticOffset: ev.chromaticOffset,
-              velocity: ev.velocity,
-              voiceKey: `seq:${track.id}:${ev.id}`,
-              dest: trackBus,
-              when,
-              // Clip length, exactly like the offline bounce's playSec cap.
-              gateSec: ev.durationBeats > 0 ? ev.durationBeats * secPerBeat : undefined,
-            }
-          );
+      const samplerRouting = this.resolveBus(track, st, masterDest, fxDest);
+      const mutedBars = new Set(track.mutedBars || []);
+      // A sampler track's default asset replaces the legacy global buffer for
+      // its chop events; its clips each resolve their own asset.
+      const trackBuffer = this.resolveTrackBuffer(track);
+
+      if (hasEvents) {
+        // Chronological order keeps choke groups (and overlapping hits) in musical
+        // order even if the event list was edited out of order.
+        const orderedEvents = [...(track.events || [])].sort((a, b) => a.beatStart - b.beatStart);
+        for (const ev of orderedEvents) {
+          const b = ev.beatStart;
+          const barIdx = Math.floor(b / 4);
+          if (mutedBars.has(barIdx)) continue;
+          const delta = eventDeltaBeats(b, segStartBeat, segEndBeat, winLenBeats, loopStart, loopEnd);
+          if (delta === null) continue;
+
+          const slice = st.slices[ev.sliceIndex];
+          if (slice) {
+            const when = this.startCtxTime + (winStart + delta) * secPerBeat;
+            const mod = getModulatedParams(track, b, st.controllers);
+            const trackBus = this.getLiveTrackBus(
+              ctx,
+              track,
+              samplerRouting.node,
+              mod.volume,
+              mod.pan,
+              samplerRouting.key,
+              when
+            );
+            audioEngine.triggerSlice(
+              {
+                ...slice,
+                pan: Math.max(-1, Math.min(1, slice.pan)),
+              },
+              {
+                chromaticOffset: ev.chromaticOffset,
+                velocity: ev.velocity,
+                voiceKey: `seq:${track.id}:${ev.id}`,
+                dest: trackBus,
+                when,
+                buffer: trackBuffer,
+                // Clip length, exactly like the offline bounce's playSec cap.
+                gateSec: ev.durationBeats > 0 ? ev.durationBeats * secPerBeat : undefined,
+              }
+            );
+          }
+        }
+      }
+
+      if (hasClips) {
+        for (const { clip, deltaBeats } of clipsStartingInWindow(
+          track.clips || [],
+          segStartBeat,
+          segEndBeat,
+          winLenBeats,
+          loopStart,
+          loopEnd
+        )) {
+          if (clip.endBeat <= clip.startBeat + 0.0001) continue;
+          if (mutedBars.has(Math.floor(clip.startBeat / 4))) continue;
+          const when = this.startCtxTime + (winStart + deltaBeats) * secPerBeat;
+          this.triggerClip(track, clip, when, st, masterDest, samplerRouting);
         }
       }
     }
@@ -624,7 +820,7 @@ export class DawTransport {
       for (const track of activeTracks) {
         if (track.volume <= 0.005) continue;
         if (track.mutedBars && track.mutedBars.includes(barIdx)) continue;
-        const trackRouting = resolveBus(track);
+        const trackRouting = this.resolveBus(track, st, masterDest, fxDest);
         const bus = trackRouting.node;
 
         if (track.type === "drums" && track.drumGrid) {
@@ -680,17 +876,44 @@ export class DawTransport {
   }
 }
 
+export interface BounceOptions {
+  /**
+   * Resolves a project asset id to its decoded buffer. Defaults to the global
+   * registry; injectable for tests / alternate stores.
+   */
+  resolveAssetBuffer?: (assetId: string) => AudioBuffer | null;
+}
+
 /**
  * Offline Unlimited Multi-Track DAW Bounce: renders EVERY active track
  * (Sampler, Drums, NovaSynth) respecting Volume, Pan, Stereo Width, Mute/Solo,
  * Per-Bar Clips, Swing, Multi-FX Buses, Mod Controllers, and Master Brickwall Limiter.
+ *
+ * Sampler tracks may use a per-track asset (`track.assetId`) and/or independent
+ * sample clips; each clip resolves its own asset buffer through the registry.
  */
 export async function bounceArrangementToWav(
   sourceBuffer: AudioBuffer | null,
   fxGraph: FxGraphState,
-  state: ArrangementState
+  state: ArrangementState,
+  options?: BounceOptions
 ): Promise<Blob> {
-  const sr = sourceBuffer?.sampleRate || 48000;
+  const resolveAsset = options?.resolveAssetBuffer ?? ((id: string) => projectAssets.getBuffer(id));
+  let sampleRate = sourceBuffer?.sampleRate || 0;
+  if (!sampleRate) {
+    for (const track of state.tracks) {
+      const ids = [track.assetId, ...(track.clips || []).map((c) => c.assetId)];
+      for (const id of ids) {
+        const buf = id ? resolveAsset(id) : null;
+        if (buf) {
+          sampleRate = buf.sampleRate;
+          break;
+        }
+      }
+      if (sampleRate) break;
+    }
+  }
+  const sr = sampleRate || 48000;
   const secPerBeat = 60 / Math.max(40, Math.min(240, state.bpm || 94));
   const totalBeats = Math.max(4, state.bars * 4);
   const loopDuration = totalBeats * secPerBeat;
@@ -785,88 +1008,119 @@ export async function bounceArrangementToWav(
       }
     }
 
-    if (track.type === "sampler" && sourceBuffer && track.events) {
-      const sortedEvents = [...track.events].sort((a, b) => a.beatStart - b.beatStart);
-      for (let evIdx = 0; evIdx < sortedEvents.length; evIdx++) {
-        const ev = sortedEvents[evIdx];
-        const barIdx = Math.floor(ev.beatStart / 4);
-        if (mutedBars.has(barIdx)) continue;
-        const slice = state.slices[ev.sliceIndex];
-        if (!slice) continue;
-        const startTime = ev.beatStart * secPerBeat;
-        const startSample = Math.floor(slice.start * sr);
-        const endSample = Math.min(sourceBuffer.length, Math.floor(slice.end * sr));
-        const frameCount = Math.max(1, endSample - startSample);
+    if (track.type === "sampler") {
+      // Per-track default asset replaces the legacy global buffer for chop
+      // events; each clip below resolves its own asset independently.
+      const trackBuffer = track.assetId ? resolveAsset(track.assetId) : sourceBuffer;
+      const trackSr = trackBuffer?.sampleRate || sr;
+      if (trackBuffer && track.events && track.events.length > 0) {
+        const sortedEvents = [...track.events].sort((a, b) => a.beatStart - b.beatStart);
+        for (let evIdx = 0; evIdx < sortedEvents.length; evIdx++) {
+          const ev = sortedEvents[evIdx];
+          const barIdx = Math.floor(ev.beatStart / 4);
+          if (mutedBars.has(barIdx)) continue;
+          const slice = state.slices[ev.sliceIndex];
+          if (!slice) continue;
+          const startTime = ev.beatStart * secPerBeat;
+          const startSample = Math.floor(slice.start * trackSr);
+          const endSample = Math.min(trackBuffer.length, Math.floor(slice.end * trackSr));
+          const frameCount = Math.max(1, endSample - startSample);
 
-        const sliceBuf = offline.createBuffer(sourceBuffer.numberOfChannels, frameCount, sr);
-        for (let ch = 0; ch < sourceBuffer.numberOfChannels; ch++) {
-          const src = sourceBuffer.getChannelData(ch);
-          const dst = sliceBuf.getChannelData(ch);
-          if (slice.reverse) {
-            for (let i = 0; i < frameCount; i++) dst[i] = src[endSample - 1 - i];
-          } else {
-            for (let i = 0; i < frameCount; i++) dst[i] = src[startSample + i];
+          const sliceBuf = offline.createBuffer(trackBuffer.numberOfChannels, frameCount, trackSr);
+          for (let ch = 0; ch < trackBuffer.numberOfChannels; ch++) {
+            const src = trackBuffer.getChannelData(ch);
+            const dst = sliceBuf.getChannelData(ch);
+            if (slice.reverse) {
+              for (let i = 0; i < frameCount; i++) dst[i] = src[endSample - 1 - i];
+            } else {
+              for (let i = 0; i < frameCount; i++) dst[i] = src[startSample + i];
+            }
           }
-        }
 
-        const srcNode = offline.createBufferSource();
-        srcNode.buffer = sliceBuf;
-        const rate =
-          Math.pow(
-            2,
-            (slice.pitchSemitones + ev.chromaticOffset + slice.detuneCents / 100) / 12
-          ) * (state.playbackSpeed || 1.0);
-        srcNode.playbackRate.value = rate;
+          const srcNode = offline.createBufferSource();
+          srcNode.buffer = sliceBuf;
+          const rate =
+            Math.pow(
+              2,
+              (slice.pitchSemitones + ev.chromaticOffset + slice.detuneCents / 100) / 12
+            ) * (state.playbackSpeed || 1.0);
+          srcNode.playbackRate.value = rate;
 
-        // Choke emulation: live playback cuts a voice at the next hit in the same
-        // choke group (scoped per track bus), so cap this gate at that next hit.
-        let cutTime = Infinity;
-        if (slice.chokeGroup > 0) {
-          for (let j = evIdx + 1; j < sortedEvents.length; j++) {
-            const nextEv = sortedEvents[j];
-            // Muted-bar hits never sound, so they must not choke either.
-            if (mutedBars.has(Math.floor(nextEv.beatStart / 4))) continue;
-            const nextSlice = state.slices[nextEv.sliceIndex];
-            if (!nextSlice || nextSlice.chokeGroup !== slice.chokeGroup) continue;
-            cutTime = nextEv.beatStart * secPerBeat;
-            break;
+          // Choke emulation: live playback cuts a voice at the next hit in the same
+          // choke group (scoped per track bus), so cap this gate at that next hit.
+          let cutTime = Infinity;
+          if (slice.chokeGroup > 0) {
+            for (let j = evIdx + 1; j < sortedEvents.length; j++) {
+              const nextEv = sortedEvents[j];
+              // Muted-bar hits never sound, so they must not choke either.
+              if (mutedBars.has(Math.floor(nextEv.beatStart / 4))) continue;
+              const nextSlice = state.slices[nextEv.sliceIndex];
+              if (!nextSlice || nextSlice.chokeGroup !== slice.chokeGroup) continue;
+              cutTime = nextEv.beatStart * secPerBeat;
+              break;
+            }
           }
+
+          const env = offline.createGain();
+          const peak = slice.gain * ev.velocity;
+          const intrinsicSec = Math.max(0.02, (slice.end - slice.start) / rate);
+          const gateSec = ev.durationBeats > 0 ? ev.durationBeats * secPerBeat : Infinity;
+          if (slice.triggerMode === "loop") srcNode.loop = true;
+          // A loop-mode slice sustains for its clip length; a one-shot is capped by
+          // the slice body (same rule as the live triggerSlice gate).
+          const naturalSec =
+            slice.triggerMode === "loop"
+              ? Number.isFinite(gateSec)
+                ? Math.max(intrinsicSec, gateSec)
+                : intrinsicSec
+              : Math.min(intrinsicSec, gateSec);
+          const cutLen = cutTime - startTime;
+          const choked = cutLen > 0 && cutLen < naturalSec;
+          const playSec = Math.max(0.02, Math.min(naturalSec, choked ? cutLen : naturalSec));
+          const preFade = choked ? 0.008 : 0.015;
+          const endFade = choked ? 0.008 : Math.min(0.12, slice.release);
+          const atk = Math.max(0.002, slice.attack);
+          const fadeStart = startTime + Math.max(atk, playSec - preFade);
+          env.gain.setValueAtTime(0.0001, startTime);
+          env.gain.linearRampToValueAtTime(peak, startTime + atk);
+          env.gain.setValueAtTime(peak * slice.sustain, fadeStart);
+          env.gain.linearRampToValueAtTime(
+            0.0001,
+            Math.max(fadeStart, startTime + playSec + endFade)
+          );
+
+          const slicePan = offline.createStereoPanner();
+          slicePan.pan.value = slice.pan;
+
+          srcNode.connect(env).connect(slicePan).connect(trackGain);
+          srcNode.start(startTime);
+          srcNode.stop(startTime + playSec + endFade + 0.02);
         }
+      }
 
-        const env = offline.createGain();
-        const peak = slice.gain * ev.velocity;
-        const intrinsicSec = Math.max(0.02, (slice.end - slice.start) / rate);
-        const gateSec = ev.durationBeats > 0 ? ev.durationBeats * secPerBeat : Infinity;
-        if (slice.triggerMode === "loop") srcNode.loop = true;
-        // A loop-mode slice sustains for its clip length; a one-shot is capped by
-        // the slice body (same rule as the live triggerSlice gate).
-        const naturalSec =
-          slice.triggerMode === "loop"
-            ? Number.isFinite(gateSec)
-              ? Math.max(intrinsicSec, gateSec)
-              : intrinsicSec
-            : Math.min(intrinsicSec, gateSec);
-        const cutLen = cutTime - startTime;
-        const choked = cutLen > 0 && cutLen < naturalSec;
-        const playSec = Math.max(0.02, Math.min(naturalSec, choked ? cutLen : naturalSec));
-        const preFade = choked ? 0.008 : 0.015;
-        const endFade = choked ? 0.008 : Math.min(0.12, slice.release);
-        const atk = Math.max(0.002, slice.attack);
-        const fadeStart = startTime + Math.max(atk, playSec - preFade);
-        env.gain.setValueAtTime(0.0001, startTime);
-        env.gain.linearRampToValueAtTime(peak, startTime + atk);
-        env.gain.setValueAtTime(peak * slice.sustain, fadeStart);
-        env.gain.linearRampToValueAtTime(
-          0.0001,
-          Math.max(fadeStart, startTime + playSec + endFade)
-        );
-
-        const slicePan = offline.createStereoPanner();
-        slicePan.pan.value = slice.pan;
-
-        srcNode.connect(env).connect(slicePan).connect(trackGain);
-        srcNode.start(startTime);
-        srcNode.stop(startTime + playSec + endFade + 0.02);
+      // Multi-sample clips: independent asset, trim offset, gain and fades.
+      // The voice + envelope come from the same ClipVoice module live playback
+      // uses, so the bounce is sample-identical to what was heard.
+      if (track.clips && track.clips.length > 0) {
+        for (const clip of track.clips) {
+          if (clip.endBeat <= clip.startBeat + 0.0001) continue;
+          if (mutedBars.has(Math.floor(clip.startBeat / 4))) continue;
+          const clipBuffer = resolveAsset(clip.assetId);
+          if (!clipBuffer) continue;
+          const play = resolveClipPlay(clip, {
+            bpm: state.bpm,
+            playbackSpeed: state.playbackSpeed,
+            assetDurationSec: clipBuffer.duration,
+          });
+          if (!play) continue;
+          const sourceForClip = clip.reverse
+            ? getReversedBuffer(offline, clipBuffer)
+            : clipBuffer;
+          const clipGain = offline.createGain();
+          clipGain.gain.value = 1;
+          clipGain.connect(trackGain);
+          triggerClipVoice(offline, sourceForClip, play, clipGain, clip.startBeat * secPerBeat);
+        }
       }
     } else if (track.type === "drums" && track.drumGrid) {
       const mutedSet = new Set(track.mutedDrums || []);

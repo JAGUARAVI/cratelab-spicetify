@@ -31,6 +31,24 @@ import { AgentBridgeClient } from "../bridge/agentBridge";
 import { libraryClient } from "../library/libraryClient";
 import { SampleBrowser } from "../library/SampleBrowser";
 import type { SampleAsset } from "../library/types";
+import type { ProjectAsset } from "../samples/assetContract";
+import { makeAssetId, projectAssets, referencedAssetIds } from "../samples/assetRegistry";
+import {
+  beatsForAsset,
+  resolveClipPlay,
+  snapBeat,
+} from "../samples/clipScheduler";
+import {
+  LEGACY_ASSET_ID,
+  makeSampleClip,
+  SampleClip,
+  secondsPerBeat,
+} from "../samples/clipModel";
+import type { SampleDropPayload } from "../samples/clipDrag";
+import { migrateProjectSession } from "../samples/migration";
+import { audioBufferToWavBase64, decodeWavBase64 } from "../samples/audioTransfer";
+import { createToneBuffer } from "../samples/testTone";
+import { runMultiSampleLiveTest, runMultiSampleSelfTest } from "../samples/selfTest";
 import {
   BRIDGE_URL,
   checkCaptureBridge,
@@ -194,6 +212,15 @@ export const AppShell: React.FC = () => {
   const [activeFxBusId, setActiveFxBusId] = useState<string>("fx-1");
   const [controllers, setControllers] = useState<ModController[]>([]);
   const [savedSessions, setSavedSessions] = useState<SavedSessionMeta[]>([]);
+  /**
+   * Serializable asset metadata for the multi-sample engine. Decoded PCM lives
+   * in `projectAssets`; this state exists so React re-renders when assets are
+   * imported/created/removed.
+   */
+  const [projectAssetList, setProjectAssetList] = useState<ProjectAsset[]>(() =>
+    projectAssets.list()
+  );
+  const lastClipUndoRef = useRef(0);
 
   // 60-step DAW Undo / Redo History Stack
   type HistorySnapshot = {
@@ -234,6 +261,8 @@ export const AppShell: React.FC = () => {
     buffer: null,
     wav: null,
   });
+  /** Per-asset WAV encoding cache so autosave doesn't re-encode every sample. */
+  const assetAudioCacheRef = useRef(new Map<string, { buffer: AudioBuffer; wav: ArrayBuffer }>());
 
   const flashStatus = useCallback((msg: string) => {
     setStatusMsg(msg);
@@ -264,6 +293,39 @@ export const AppShell: React.FC = () => {
       flashStatus(`Library preload failed: ${String((err as Error)?.message || err)}`);
     });
   }, [flashStatus]);
+
+  const refreshAssetList = useCallback(() => {
+    setProjectAssetList(projectAssets.list());
+  }, []);
+
+  // Keep every asset the arrangement references pinned in the decoded-buffer
+  // cache; LRU eviction then only targets genuinely unused samples.
+  useEffect(() => {
+    projectAssets.setPinnedAssets(referencedAssetIds(dawTracks));
+  }, [dawTracks]);
+
+  /**
+   * The single global sample is still supported as the `legacy-main` asset.
+   * Registering it here (for every load path: demo, file, capture, session,
+   * MCP) is what makes old projects and all existing code paths keep working.
+   */
+  useEffect(() => {
+    if (!buffer) return;
+    const existing = projectAssets.get(LEGACY_ASSET_ID);
+    projectAssets.registerBuffer(
+      {
+        assetId: LEGACY_ASSET_ID,
+        name:
+          existing?.kind === "legacy" && existing.name
+            ? existing.name
+            : `${track.name || "Project"} (Main Sample)`,
+        kind: "legacy",
+        license: "user-import",
+      },
+      buffer
+    );
+    refreshAssetList();
+  }, [buffer, track.name, refreshAssetList]);
 
   // Compile initial FX graph & wire active voice listener
   useEffect(() => {
@@ -709,41 +771,106 @@ export const AppShell: React.FC = () => {
     }
   }, [fxGraph, flashStatus]);
 
-  const handleSaveProjectJson = useCallback(() => {
+  const handleSaveProjectJson = useCallback(async () => {
     const d = dawRef.current;
-    const payload = {
-      version: SESSION_SCHEMA_VERSION,
-      savedAt: Date.now(),
-      track,
-      playbackSpeed: d.playbackSpeed,
-      bars: d.bars,
-      loopRegion: d.loopRegion,
-      swing: d.swing,
-      drumKit: d.drumKit,
-      slices: d.slices,
-      tracks: d.tracks,
-      selectedTrackId: d.selectedTrackId,
-      fxGraph,
-      fxBuses: d.fxBuses,
-      activeFxBusId: d.activeFxBusId,
-      controllers: d.controllers,
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-    const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
-    triggerDownload(blob, `${safeName}.cratelab.json`);
-    flashStatus(`Saved project ${safeName}.cratelab.json`);
+    try {
+      flashStatus("Encoding project (arrangement + sample audio)…");
+      // JSON export carries every decoded asset as a base64 WAV so a project
+      // with independently sampled tracks round-trips on another machine.
+      const assets = projectAssets.list();
+      const assetAudio: Record<string, string> = {};
+      for (const asset of assets) {
+        const buf = projectAssets.getBuffer(asset.assetId);
+        if (!buf) continue;
+        try {
+          assetAudio[asset.assetId] = await audioBufferToWavBase64(buf);
+        } catch {}
+      }
+      const payload = {
+        version: SESSION_SCHEMA_VERSION,
+        savedAt: Date.now(),
+        track,
+        playbackSpeed: d.playbackSpeed,
+        bars: d.bars,
+        loopRegion: d.loopRegion,
+        swing: d.swing,
+        drumKit: d.drumKit,
+        slices: d.slices,
+        tracks: d.tracks,
+        selectedTrackId: d.selectedTrackId,
+        fxGraph,
+        fxBuses: d.fxBuses,
+        activeFxBusId: d.activeFxBusId,
+        controllers: d.controllers,
+        assets,
+        assetAudio,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
+      triggerDownload(blob, `${safeName}.cratelab.json`);
+      flashStatus(`Saved project ${safeName}.cratelab.json (${assets.length} assets)`);
+    } catch (err) {
+      flashStatus(`Could not export project: ${String(err)}`);
+    }
   }, [track, fxGraph, flashStatus]);
 
   const handleLoadProjectJson = useCallback(
     async (file: File) => {
       try {
         const text = await file.text();
-        const data = JSON.parse(text);
-        if (!data || typeof data !== "object") throw new Error("Project file is not an object");
-        if (typeof data.version === "number" && data.version > SESSION_SCHEMA_VERSION) {
-          flashStatus(`⚠ Project was saved by a newer CrateLab (v${data.version}) — loading anyway`);
+        const raw = JSON.parse(text);
+        if (!raw || typeof raw !== "object") throw new Error("Project file is not an object");
+        if (typeof raw.version === "number" && raw.version > SESSION_SCHEMA_VERSION) {
+          flashStatus(`⚠ Project was saved by a newer CrateLab (v${raw.version}) — loading anyway`);
         }
+        const assetAudioRaw: Record<string, string> =
+          raw.assetAudio && typeof raw.assetAudio === "object" ? raw.assetAudio : {};
+        const hasInlineAudio = Object.keys(assetAudioRaw).length > 0;
+        const migration = migrateProjectSession(raw, {
+          hasLegacyAudio: hasInlineAudio || Boolean(raw.audioWav),
+        });
+        const data = migration.session as Record<string, any>;
+
         pushUndoSnapshot();
+        projectAssets.setMetadata(migration.assets);
+        refreshAssetList();
+
+        // Pin every asset the imported arrangement references before decoding.
+        projectAssets.setPinnedAssets(referencedAssetIds(data.tracks || []));
+
+        // Decode embedded sample audio before the arrangement starts playing.
+        let decodedAssets = 0;
+        if (hasInlineAudio) {
+          const ctx = audioEngine.ensureContext();
+          for (const [assetId, b64] of Object.entries(assetAudioRaw)) {
+            if (typeof b64 !== "string" || b64.length < 64) continue;
+            try {
+              const decoded = await decodeWavBase64(ctx, b64);
+              const meta = migration.assets.find((a) => a.assetId === assetId);
+              projectAssets.registerBuffer(
+                {
+                  assetId,
+                  name: meta?.name || assetId,
+                  kind: meta?.kind || (assetId === LEGACY_ASSET_ID ? "legacy" : "import"),
+                  packId: meta?.packId,
+                  type: meta?.type,
+                  license: meta?.license || "user-import",
+                  author: meta?.author,
+                  sourceUrl: meta?.sourceUrl,
+                  createdAt: meta?.createdAt,
+                },
+                decoded
+              );
+              decodedAssets++;
+              if (assetId === LEGACY_ASSET_ID) {
+                audioEngine.setBuffer(decoded);
+                setBuffer(decoded);
+              }
+            } catch {}
+          }
+          refreshAssetList();
+        }
+
         if (data.track && typeof data.track === "object") {
           setTrack((prev) => ({ ...prev, ...data.track }));
         }
@@ -782,12 +909,18 @@ export const AppShell: React.FC = () => {
           setDrumKit(data.drumKit);
           restoreDrumKit(data.drumKit).catch(() => {});
         }
-        flashStatus(`Loaded project: ${file.name}`);
+        const clipCount = (data.tracks || []).reduce(
+          (n: number, t: DawTrack) => n + (t.clips?.length || 0),
+          0
+        );
+        flashStatus(
+          `Loaded project: ${file.name} (${clipCount} sample clips, ${decodedAssets} assets decoded)`
+        );
       } catch (err: any) {
         flashStatus(`Failed to load project: ${err?.message || err}`);
       }
     },
-    [pushUndoSnapshot, track.bpm, flashStatus]
+    [pushUndoSnapshot, track.bpm, flashStatus, refreshAssetList]
   );
 
   // --- Full Session Auto-Save & Named Session Persistence (IndexedDB with Audio Recording) ---
@@ -806,6 +939,24 @@ export const AppShell: React.FC = () => {
             audioWavCacheRef.current = { buffer, wav: audioWav };
           } catch {}
         }
+      }
+      // Persist decoded audio for every non-legacy asset so multi-sample
+      // projects restore their exact sound, not just their clip layout.
+      const assetAudio: Record<string, ArrayBuffer> = {};
+      for (const asset of projectAssets.list()) {
+        if (asset.assetId === LEGACY_ASSET_ID) continue;
+        const buf = projectAssets.getBuffer(asset.assetId);
+        if (!buf) continue;
+        const cached = assetAudioCacheRef.current.get(asset.assetId);
+        if (cached && cached.buffer === buf) {
+          assetAudio[asset.assetId] = cached.wav;
+          continue;
+        }
+        try {
+          const wav = await encodeWav(buf).arrayBuffer();
+          assetAudioCacheRef.current.set(asset.assetId, { buffer: buf, wav });
+          assetAudio[asset.assetId] = wav;
+        } catch {}
       }
       return {
         schemaVersion: SESSION_SCHEMA_VERSION,
@@ -826,14 +977,60 @@ export const AppShell: React.FC = () => {
         fxBuses: d.fxBuses,
         activeFxBusId,
         controllers: d.controllers,
+        assets: projectAssets.list(),
+        assetAudio,
         audioWav,
       };
     },
-    [buffer, track, projectBpm, drumKit, fxGraph, activeFxBusId]
+    [buffer, track, projectBpm, drumKit, fxGraph, activeFxBusId, projectAssetList]
   );
 
   const applyFullSession = useCallback(
-    async (sess: FullDawSession, label: string) => {
+    async (incoming: FullDawSession, label: string) => {
+      // v3 projects (global buffer + chop events) migrate transparently: their
+      // tracks keep every field, and the global buffer becomes `legacy-main`.
+      const hasLegacyAudio = Boolean(incoming.audioWav && incoming.audioWav.byteLength > 44);
+      const migration = migrateProjectSession(incoming, { hasLegacyAudio });
+      const sess = migration.session as unknown as FullDawSession;
+      if (migration.assets.length > 0) {
+        projectAssets.setMetadata(migration.assets);
+        refreshAssetList();
+      }
+      // Pin everything this arrangement references *before* decoding its
+      // buffers: registering many assets under memory pressure must never evict
+      // one that the restored clips need.
+      projectAssets.setPinnedAssets(referencedAssetIds(sess.tracks || []));
+
+      // Restore decoded audio for every independent asset before the
+      // arrangement starts referencing it.
+      if (sess.assetAudio && Object.keys(sess.assetAudio).length > 0) {
+        const ctx = audioEngine.ensureContext();
+        const metas = new Map((migration.assets || []).map((a) => [a.assetId, a]));
+        for (const [assetId, bytes] of Object.entries(sess.assetAudio)) {
+          if (assetId === LEGACY_ASSET_ID) continue;
+          if (!bytes || (bytes as ArrayBuffer).byteLength <= 44) continue;
+          if (projectAssets.hasAudio(assetId)) continue;
+          try {
+            const decoded = await ctx.decodeAudioData((bytes as ArrayBuffer).slice(0));
+            const meta = metas.get(assetId);
+            projectAssets.registerBuffer(
+              {
+                assetId,
+                name: meta?.name || assetId,
+                kind: meta?.kind || "import",
+                packId: meta?.packId,
+                type: meta?.type,
+                license: meta?.license || "user-import",
+                author: meta?.author,
+                sourceUrl: meta?.sourceUrl,
+                createdAt: meta?.createdAt,
+              },
+              decoded
+            );
+          } catch {}
+        }
+        refreshAssetList();
+      }
       if (sess.track) setTrack(sess.track);
       const restoredBpm = typeof sess.projectBpm === "number" ? sess.projectBpm : sess.track?.bpm;
       if (typeof restoredBpm === "number") setProjectBpm(restoredBpm);
@@ -899,7 +1096,7 @@ export const AppShell: React.FC = () => {
       }
       flashStatus(label);
     },
-    [flashStatus]
+    [flashStatus, refreshAssetList]
   );
 
   // Restore last Auto-Saved session (including audio recording!) + load saved session list on startup
@@ -937,22 +1134,69 @@ export const AppShell: React.FC = () => {
               `Restored auto-saved session (${saved.track?.name || "Untitled"}${saved.audioWav ? " + audio" : ""})`
             );
           }
-        } else if (saved.audioWav && saved.audioWav.byteLength > 44) {
-          // Mirror is authoritative for arrangement/mix; recover only the audio take.
-          // Applying the older IDB state here was clobbering newer edits after boot.
-          // Skip if the user already loaded different audio, if an autosave with
-          // fresher audio has landed, or if the IDB record predates the mirror.
+        } else if (
+          (saved.audioWav && saved.audioWav.byteLength > 44) ||
+          (saved.assetAudio && Object.keys(saved.assetAudio).length > 0)
+        ) {
+          // Mirror is authoritative for arrangement/mix; recover only the audio
+          // blobs (never the older record's arrangement). Even a slightly older
+          // IDB record is the only source of decoded sample audio after reload.
+          if (hasSavedSinceBootRef.current) return;
           const userReplacedAudio = latestRef.current.buffer !== null;
-          const idbIsOlder = mirror.savedAt > (saved.savedAt || 0);
-          if (userReplacedAudio || hasSavedSinceBootRef.current || idbIsOlder) return;
-          try {
-            const ctx = audioEngine.ensureContext();
-            const decoded = await ctx.decodeAudioData(saved.audioWav.slice(0));
-            if (cancelled) return;
-            audioEngine.setBuffer(decoded);
-            setBuffer(decoded);
-            flashStatus(`Restored latest arrangement + audio (${saved.track?.name || "Untitled"})`);
-          } catch {}
+          const ctx = audioEngine.ensureContext();
+          const metas = new Map((saved.assets || []).map((a) => [a.assetId, a]));
+          let restoredAssets = 0;
+
+          // Independent sample assets referenced by clips.
+          if (saved.assetAudio) {
+            for (const [assetId, bytes] of Object.entries(saved.assetAudio)) {
+              if (assetId === LEGACY_ASSET_ID) continue;
+              if (!bytes || (bytes as ArrayBuffer).byteLength <= 44) continue;
+              if (projectAssets.hasAudio(assetId)) continue;
+              try {
+                const decoded = await ctx.decodeAudioData((bytes as ArrayBuffer).slice(0));
+                if (cancelled) return;
+                const meta = metas.get(assetId);
+                projectAssets.registerBuffer(
+                  {
+                    assetId,
+                    name: meta?.name || assetId,
+                    kind: meta?.kind || "import",
+                    packId: meta?.packId,
+                    type: meta?.type,
+                    license: meta?.license || "user-import",
+                    author: meta?.author,
+                    sourceUrl: meta?.sourceUrl,
+                    createdAt: meta?.createdAt,
+                  },
+                  decoded
+                );
+                restoredAssets++;
+              } catch {}
+            }
+          }
+
+          // Legacy single-buffer take (never clobber a sample the user loaded
+          // during the boot window).
+          let restoredMain = false;
+          if (saved.audioWav && saved.audioWav.byteLength > 44 && !userReplacedAudio) {
+            try {
+              const decoded = await ctx.decodeAudioData(saved.audioWav.slice(0));
+              if (cancelled) return;
+              audioEngine.setBuffer(decoded);
+              setBuffer(decoded);
+              restoredMain = true;
+            } catch {}
+          }
+
+          if (restoredAssets > 0 || restoredMain) {
+            refreshAssetList();
+            flashStatus(
+              `Restored latest arrangement + audio (${saved.track?.name || "Untitled"}${
+                restoredAssets > 0 ? `, ${restoredAssets} sample assets` : ""
+              })`
+            );
+          }
         }
       })
       .catch(() => {})
@@ -970,7 +1214,7 @@ export const AppShell: React.FC = () => {
       window.clearTimeout(readyTimer);
       window.clearTimeout(audioPendingTimer);
     };
-  }, [applyFullSession, flashStatus]);
+  }, [applyFullSession, flashStatus, refreshAssetList]);
 
   // Debounced Auto-Save whenever session state or audio recording changes
   useEffect(() => {
@@ -1067,9 +1311,270 @@ export const AppShell: React.FC = () => {
     }
   }, [isRecordingPattern, flashStatus]);
 
+  // --- Multi-sample clip engine -------------------------------------------
+  /** Decodes a dropped file into a *new* asset (never touches the main buffer). */
+  const importSampleFile = useCallback(
+    async (file: File): Promise<string | null> => {
+      try {
+        const ctx = audioEngine.ensureContext();
+        const bytes = await file.arrayBuffer();
+        const decoded = await ctx.decodeAudioData(bytes.slice(0));
+        const assetId = makeAssetId("sample");
+        projectAssets.registerBuffer(
+          {
+            assetId,
+            name: file.name.replace(/\.[^.]+$/, "") || "Imported Sample",
+            kind: "import",
+            license: "user-import",
+          },
+          decoded
+        );
+        refreshAssetList();
+        return assetId;
+      } catch (err) {
+        flashStatus(`Could not decode ${file.name}: ${String(err)}`);
+        return null;
+      }
+    },
+    [flashStatus, refreshAssetList]
+  );
+
+  /** Registers generated audio (test tones, demo material) as a project asset. */
+  const createGeneratedAsset = useCallback(
+    (buffer: AudioBuffer, name: string, kind: ProjectAsset["kind"] = "generated"): string => {
+      const assetId = makeAssetId(kind === "generated" ? "gen" : kind);
+      projectAssets.registerBuffer(
+        {
+          assetId,
+          name,
+          kind,
+          type: "fx",
+          license: "original",
+        },
+        buffer
+      );
+      refreshAssetList();
+      return assetId;
+    },
+    [refreshAssetList]
+  );
+
+  const createSampleClipOnTrack = useCallback(
+    (
+      trackId: string,
+      assetId: string,
+      beatStart: number,
+      patch?: Partial<SampleClip>
+    ): SampleClip | null => {
+      const d = dawRef.current;
+      const track = d.tracks.find((t) => t.id === trackId);
+      if (!track || track.type !== "sampler") return null;
+      const asset = projectAssets.get(assetId);
+      const buffer = projectAssets.getBuffer(assetId);
+      if (!asset && !buffer) {
+        flashStatus(`Unknown sample asset: ${assetId}`);
+        return null;
+      }
+      const totalBeats = Math.max(4, d.bars * 4);
+      const durationSec = asset?.durationSec ?? buffer?.duration ?? 1;
+      const start = Math.max(0, Math.min(totalBeats - 0.25, snapBeat(Number(beatStart) || 0, 0.25)));
+      const naturalEnd = start + Math.max(0.25, beatsForAsset(durationSec, d.bpm));
+      const clip = makeSampleClip({
+        trackId,
+        assetId,
+        startBeat: start,
+        endBeat: Math.min(totalBeats, naturalEnd),
+        name: asset?.name,
+        color: track.color,
+        ...patch,
+      });
+      // Adding a clip never changes the track's default sample; that would
+      // silently re-pitch every existing chop event. assign_sample_to_track /
+      // header drops own the default asset.
+      setDawTracks((prev) =>
+        prev.map((t) =>
+          t.id === trackId ? { ...t, clips: [...(t.clips || []), clip] } : t
+        )
+      );
+      return clip;
+    },
+    [flashStatus]
+  );
+
+  /** Drag & drop from the library (or OS file) onto a sampler track/lane. */
+  const handleDropSampleOnTrack = useCallback(
+    async (trackId: string, payload: SampleDropPayload, beatStart?: number) => {
+      const d = dawRef.current;
+      const track = d.tracks.find((t) => t.id === trackId);
+      if (!track || track.type !== "sampler") return;
+
+      let assetId = payload.assetId;
+      if (!assetId && payload.file) {
+        assetId = (await importSampleFile(payload.file)) || undefined;
+      }
+      if (!assetId) {
+        flashStatus("Drop a decodable audio file or a library sample onto the track.");
+        return;
+      }
+
+      let asset = projectAssets.get(assetId);
+      if (!asset) {
+        // Accept a library card whose metadata hasn't reached the project yet;
+        // audio can be attached later by the library loader.
+        asset =
+          projectAssets.upsertMetadata({
+            assetId,
+            name: payload.name || assetId,
+            kind: "library",
+            packId: payload.packId,
+            durationSec: payload.durationSec,
+            license: "user-import",
+            createdAt: Date.now(),
+          }) || undefined;
+        refreshAssetList();
+      }
+
+      const hasAudio = projectAssets.hasAudio(assetId);
+      if (beatStart !== undefined && !hasAudio) {
+        flashStatus(
+          `"${asset?.name || assetId}" has no decoded audio yet — import the file or reload the project first.`
+        );
+        return;
+      }
+
+      const hadContent =
+        (track.clips?.length || 0) > 0 || (track.events?.length || 0) > 0;
+      pushUndoSnapshot();
+      if (beatStart === undefined) {
+        // Header drop = assign the track's default sample (its chop events).
+        setDawTracks((prev) =>
+          prev.map((t) => (t.id === trackId ? { ...t, assetId } : t))
+        );
+        if (!hadContent) {
+          // Empty track: also place a clip at the playhead so it makes sound
+          // immediately instead of waiting for the user to draw notes.
+          const atBeat = dawTransportRef.current?.getCurrentBeat() ?? 0;
+          createSampleClipOnTrack(trackId, assetId, atBeat);
+          flashStatus(
+            `Assigned "${asset?.name || assetId}" to ${track.name} and added a clip at the playhead`
+          );
+        } else {
+          flashStatus(
+            `Assigned "${asset?.name || assetId}" as ${track.name}'s sample (drop on the clip lane to place a clip)`
+          );
+        }
+      } else {
+        // Lane drop = add an independent clip; the track default is untouched.
+        createSampleClipOnTrack(trackId, assetId, beatStart);
+        flashStatus(`Added "${asset?.name || assetId}" clip to ${track.name}`);
+      }
+      refreshAssetList();
+    },
+    [createSampleClipOnTrack, flashStatus, importSampleFile, pushUndoSnapshot, refreshAssetList]
+  );
+
+  const handleAddSampleClip = useCallback(
+    (trackId: string, assetId: string, beatStart: number, durationBeats?: number) => {
+      const d = dawRef.current;
+      const patch =
+        typeof durationBeats === "number" && durationBeats > 0
+          ? { endBeat: snapBeat(Number(beatStart) || 0, 0.25) + durationBeats }
+          : undefined;
+      pushUndoSnapshot();
+      const clip = createSampleClipOnTrack(trackId, assetId, beatStart, patch);
+      if (clip) flashStatus(`Added clip "${clip.name || clip.assetId}"`);
+      return clip;
+    },
+    [createSampleClipOnTrack, flashStatus, pushUndoSnapshot]
+  );
+
+  const handleUpdateSampleClip = useCallback(
+    (trackId: string, clipId: string, patch: Partial<SampleClip>) => {
+      // Drag gestures call this many times per second: coalesce them into one
+      // undo entry per gesture instead of flooding the history stack.
+      const now = Date.now();
+      if (now - lastClipUndoRef.current > 700) {
+        lastClipUndoRef.current = now;
+        pushUndoSnapshot();
+      }
+      setDawTracks((prev) =>
+        prev.map((t) => {
+          if (t.id !== trackId) return t;
+          return {
+            ...t,
+            clips: (t.clips || []).map((c) =>
+              c.id === clipId
+                ? makeSampleClip({
+                    ...c,
+                    ...patch,
+                    id: c.id,
+                    trackId,
+                    assetId: patch.assetId || c.assetId,
+                  })
+                : c
+            ),
+          };
+        })
+      );
+    },
+    [pushUndoSnapshot]
+  );
+
+  const handleRemoveSampleClip = useCallback(
+    (trackId: string, clipId: string) => {
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((t) =>
+          t.id === trackId ? { ...t, clips: (t.clips || []).filter((c) => c.id !== clipId) } : t
+        )
+      );
+      // PCM intentionally stays cached: clips can be restored by Undo right
+      // after deletion, and the registry's LRU byte budget is what bounds
+      // memory for genuinely unused assets.
+    },
+    [pushUndoSnapshot, refreshAssetList]
+  );
+
+  const handleAssignTrackAsset = useCallback(
+    (trackId: string, assetId: string) => {
+      const d = dawRef.current;
+      const track = d.tracks.find((t) => t.id === trackId);
+      if (!track || track.type !== "sampler") return;
+      if (track.assetId === assetId) return;
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((t) => (t.id === trackId ? { ...t, assetId } : t))
+      );
+      flashStatus(
+        `Track "${track.name}" now uses "${projectAssets.get(assetId)?.name || assetId}"`
+      );
+    },
+    [flashStatus, pushUndoSnapshot]
+  );
+
+  /**
+   * End-to-end verification inside the real engine: generates two tones,
+   * bounces them through the offline arrangement renderer as two independent
+   * sampler tracks and probes the result. Never touches the user's tracks.
+   */
+  const handleVerifyMultisample = useCallback(async () => {
+    flashStatus("Testing multi-sample engine — rendering two generated samples…");
+    try {
+      const report = await runMultiSampleSelfTest();
+      refreshAssetList();
+      flashStatus(`${report.ok ? "✓" : "⚠"} ${report.message}`);
+      return report;
+    } catch (err) {
+      flashStatus(`Multi-sample self-test failed: ${String(err)}`);
+      throw err;
+    }
+  }, [flashStatus, refreshAssetList]);
+
   const handleBounceBeatWav = useCallback(async () => {
     flashStatus("Bouncing full multi-track arrangement to WAV...");
-    const wav = await bounceArrangementToWav(buffer, fxGraph, dawRef.current);
+    const wav = await bounceArrangementToWav(buffer, fxGraph, dawRef.current, {
+      resolveAssetBuffer: (assetId) => projectAssets.getBuffer(assetId),
+    });
     const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
     triggerDownload(wav, `${safeName}_Beat_${projectBpm}bpm.wav`);
     flashStatus("Exported full arrangement WAV");
@@ -1771,6 +2276,21 @@ export const AppShell: React.FC = () => {
         chokeGroup: sl.chokeGroup,
       })),
       fxGraph: s.fxGraph,
+      assets: projectAssets.list().map((a) => ({
+        assetId: a.assetId,
+        name: a.name,
+        kind: a.kind,
+        packId: a.packId,
+        durationSec: a.durationSec,
+        sampleRate: a.sampleRate,
+        channels: a.channels,
+        loaded: a.loaded,
+        license: a.license,
+      })),
+      assetCache: {
+        cachedBuffers: projectAssets.cachedBufferCount(),
+        memoryBytes: projectAssets.memoryBytes(),
+      },
       daw: {
         bars: s.dawBars,
         swing: s.swing,
@@ -1795,6 +2315,10 @@ export const AppShell: React.FC = () => {
           drumGrid: t.drumGrid,
           synthSteps: t.synthSteps,
           events: t.events,
+          assetId: t.assetId || LEGACY_ASSET_ID,
+          assetName:
+            projectAssets.get(t.assetId || LEGACY_ASSET_ID)?.name || t.assetId || LEGACY_ASSET_ID,
+          clips: t.clips || [],
         })),
         fxBuses: s.fxBuses.map((b) => ({
           id: b.id,
@@ -1816,7 +2340,7 @@ export const AppShell: React.FC = () => {
       agentClientRef.current?.pushState(buildStateSnapshot());
     }, 150);
     return () => window.clearTimeout(t);
-  }, [agentConnected, track, buffer, slices, fxGraph, activeTab, playMode, layout, drumPattern, drumVol, dawTracks, dawBars, swing, loopRegion, fxBuses, controllers, playbackSpeed, buildStateSnapshot]);
+  }, [agentConnected, track, buffer, slices, fxGraph, activeTab, playMode, layout, drumPattern, drumVol, dawTracks, dawBars, swing, loopRegion, fxBuses, controllers, playbackSpeed, projectAssetList, buildStateSnapshot]);
 
   // Connect SSE AgentBridgeClient
   useEffect(() => {
@@ -2456,6 +2980,17 @@ export const AppShell: React.FC = () => {
               patch.synthPatch = { ...(target.synthPatch || {}), ...(args.synthPatch as Partial<SynthPatch>) } as SynthPatch;
             }
             if (args.preset && target.type === "drums") patch.drumGrid = getDrumPresetGrid(args.preset);
+            if (typeof args.assetId === "string" && target.type === "sampler") {
+              patch.assetId = args.assetId;
+            }
+            if (Array.isArray(args.clips) && target.type === "sampler") {
+              patch.clips = args.clips
+                .filter((c: any) => c && typeof c.assetId === "string")
+                .map((c: any) => makeSampleClip({ ...c, trackId: tid }));
+            }
+            if (args.clearClips === true && target.type === "sampler") {
+              patch.clips = [];
+            }
             if (Array.isArray(args.events) && target.type === "sampler") {
               patch.events = args.events.map((ev: any, i: number) => ({
                 id: `mcp-ev-${Date.now().toString(36)}-${i}`,
@@ -2547,6 +3082,207 @@ export const AppShell: React.FC = () => {
             );
             flashStatus("MCP: updated Synth Track");
             return { updated: true, trackId: targetId };
+          }
+
+          case "create_test_sample": {
+            const ctx = audioEngine.ensureContext();
+            const frequency = Math.max(20, Math.min(12000, Number(args.frequency ?? 440)));
+            const seconds = Math.max(0.05, Math.min(30, Number(args.seconds ?? 1)));
+            const waveform = ["sine", "square", "saw", "noise"].includes(String(args.waveform))
+              ? (String(args.waveform) as "sine" | "square" | "saw" | "noise")
+              : "sine";
+            const buffer = createToneBuffer(ctx, {
+              frequency,
+              seconds,
+              waveform,
+              channels: Number(args.channels) === 2 ? 2 : 1,
+              gain: typeof args.gain === "number" ? args.gain : 0.6,
+            });
+            const name =
+              typeof args.name === "string" && args.name.trim()
+                ? args.name.trim()
+                : `${frequency} Hz ${waveform} test sample`;
+            const assetId = createGeneratedAsset(buffer, name);
+            flashStatus(`MCP: created sample asset "${name}"`);
+            return {
+              assetId,
+              name,
+              durationSec: Number(buffer.duration.toFixed(3)),
+              sampleRate: buffer.sampleRate,
+              frequency,
+              waveform,
+            };
+          }
+
+          case "assign_sample_to_track": {
+            const trackId = args.trackId
+              ? String(args.trackId)
+              : dawRef.current.tracks.find((t) => t.type === "sampler")?.id;
+            if (!trackId) throw new Error("No sampler track found. Add one with add_daw_track.");
+            const track = dawRef.current.tracks.find((t) => t.id === trackId);
+            if (!track) throw new Error(`Unknown track: ${trackId}`);
+            if (track.type !== "sampler") {
+              throw new Error(`Track ${trackId} is a ${track.type} track; only sampler tracks hold sample assets.`);
+            }
+
+            let assetId = typeof args.assetId === "string" ? args.assetId : "";
+            const source = String(args.source || "");
+            if (!assetId && source === "demo") {
+              const ctx = audioEngine.ensureContext();
+              const demo = generateDemoSampleBuffer(ctx, Number(args.bpm || cur.projectBpm));
+              assetId = createGeneratedAsset(demo, "Demo Fm9 Vocal Soul Loop", "generated");
+            } else if (!assetId && source === "tone") {
+              const ctx = audioEngine.ensureContext();
+              const tone = createToneBuffer(ctx, {
+                frequency: Number(args.frequency ?? 440),
+                seconds: Number(args.seconds ?? 1),
+                waveform: "sine",
+              });
+              assetId = createGeneratedAsset(tone, `${Number(args.frequency ?? 440)} Hz test sample`);
+            }
+            if (!assetId) assetId = LEGACY_ASSET_ID;
+            const meta = projectAssets.get(assetId);
+            if (!meta && !projectAssets.getBuffer(assetId)) {
+              throw new Error(
+                `Unknown sample asset "${assetId}". Create one with create_test_sample, or load audio first.`
+              );
+            }
+            pushUndoSnapshot();
+            setDawTracks((prev) => prev.map((t) => (t.id === trackId ? { ...t, assetId } : t)));
+            refreshAssetList();
+            flashStatus(`MCP: ${track.name} → ${meta?.name || assetId}`);
+            return {
+              trackId,
+              assetId,
+              name: meta?.name || assetId,
+              durationSec: meta?.durationSec,
+              loaded: projectAssets.hasAudio(assetId),
+              message: `Assigned "${meta?.name || assetId}" as the default sample for ${track.name}. Its chop events now play from this asset.`,
+            };
+          }
+
+          case "add_sample_clip": {
+            const trackId = args.trackId
+              ? String(args.trackId)
+              : dawRef.current.tracks.find((t) => t.type === "sampler")?.id;
+            if (!trackId) throw new Error("No sampler track found. Add one with add_daw_track.");
+            const track = dawRef.current.tracks.find((t) => t.id === trackId);
+            if (!track) throw new Error(`Unknown track: ${trackId}`);
+            if (track.type !== "sampler") {
+              throw new Error(`Track ${trackId} is a ${track.type} track; sample clips live on sampler tracks.`);
+            }
+            const assetId =
+              typeof args.assetId === "string" && args.assetId
+                ? args.assetId
+                : track.assetId || LEGACY_ASSET_ID;
+            const meta = projectAssets.get(assetId);
+            if (!meta && !projectAssets.getBuffer(assetId)) {
+              throw new Error(
+                `Unknown sample asset "${assetId}". Create one with create_test_sample or assign a loaded asset first.`
+              );
+            }
+            if (!projectAssets.hasAudio(assetId)) {
+              throw new Error(
+                `Asset "${assetId}" has no decoded audio in this session. Re-import it or load the project that contains it.`
+              );
+            }
+            const beatStart = Math.max(0, Number(args.beatStart ?? 0));
+            const durationBeats =
+              typeof args.durationBeats === "number" && args.durationBeats > 0
+                ? Number(args.durationBeats)
+                : undefined;
+            const patch: Partial<SampleClip> = {};
+            if (typeof args.offsetSec === "number") patch.offsetSec = Number(args.offsetSec);
+            if (typeof args.gain === "number") patch.gain = Number(args.gain);
+            if (typeof args.fadeInSec === "number") patch.fadeInSec = Number(args.fadeInSec);
+            if (typeof args.fadeOutSec === "number") patch.fadeOutSec = Number(args.fadeOutSec);
+            if (typeof args.pitchSemitones === "number") patch.pitchSemitones = Number(args.pitchSemitones);
+            if (typeof args.reverse === "boolean") patch.reverse = args.reverse;
+            if (typeof args.loop === "boolean") patch.loop = args.loop;
+            if (typeof args.name === "string" && args.name) patch.name = args.name;
+            if (durationBeats !== undefined) {
+              patch.endBeat = snapBeat(beatStart, 0.25) + durationBeats;
+            }
+            pushUndoSnapshot();
+            const clip = createSampleClipOnTrack(trackId, assetId, beatStart, patch);
+            if (!clip) throw new Error("Could not create sample clip (invalid track or asset).");
+            refreshAssetList();
+            flashStatus(`MCP: added sample clip to ${track.name}`);
+            return {
+              trackId,
+              clip,
+              assetId,
+              assetName: meta?.name || assetId,
+              trackAssetId: track.assetId || LEGACY_ASSET_ID,
+              message: `Added "${meta?.name || assetId}" clip at beat ${clip.startBeat} (${(
+                clip.endBeat - clip.startBeat
+              ).toFixed(2)} beats).`,
+            };
+          }
+
+          case "list_track_samples": {
+            const filterId = typeof args.trackId === "string" ? args.trackId : null;
+            const tracks = dawRef.current.tracks
+              .filter((t) => t.type === "sampler" && (!filterId || t.id === filterId))
+              .map((t) => {
+                const defaultId = t.assetId || LEGACY_ASSET_ID;
+                const defaultAsset = projectAssets.get(defaultId);
+                return {
+                  trackId: t.id,
+                  trackName: t.name,
+                  defaultAssetId: defaultId,
+                  defaultAssetName: defaultAsset?.name || defaultId,
+                  defaultAssetLoaded: projectAssets.hasAudio(defaultId),
+                  chopEventCount: (t.events || []).length,
+                  clips: (t.clips || []).map((c) => ({
+                    ...c,
+                    assetName: projectAssets.get(c.assetId)?.name || c.assetId,
+                    loaded: projectAssets.hasAudio(c.assetId),
+                  })),
+                };
+              });
+            return {
+              tracks,
+              assets: projectAssets.list().map((a) => ({
+                assetId: a.assetId,
+                name: a.name,
+                kind: a.kind,
+                durationSec: a.durationSec,
+                sampleRate: a.sampleRate,
+                channels: a.channels,
+                loaded: a.loaded,
+                packId: a.packId,
+                license: a.license,
+              })),
+              cache: {
+                cachedBuffers: projectAssets.cachedBufferCount(),
+                memoryBytes: projectAssets.memoryBytes(),
+              },
+            };
+          }
+
+          case "verify_multisample_engine": {
+            const opts = {
+              frequencyA: typeof args.frequencyA === "number" ? args.frequencyA : undefined,
+              frequencyB: typeof args.frequencyB === "number" ? args.frequencyB : undefined,
+              bpm: typeof args.bpm === "number" ? args.bpm : undefined,
+            };
+            const offline = await runMultiSampleSelfTest(opts);
+            // Live capture is opt-in: it plays the two tones for ~5 seconds
+            // through the speakers before reporting.
+            const live =
+              args.live === true
+                ? await runMultiSampleLiveTest(opts)
+                : null;
+            refreshAssetList();
+            const ok = offline.ok && (!live || live.ok);
+            flashStatus(`${ok ? "✓" : "⚠"} ${offline.message}${live ? ` · ${live.message}` : ""}`);
+            return {
+              ...offline,
+              ok,
+              live,
+              message: live ? `${offline.message} · ${live.message}` : offline.message,
+            };
           }
 
           case "set_arrangement": {
@@ -3289,6 +4025,7 @@ export const AppShell: React.FC = () => {
             currentBeat={dawBeat}
             currentStep16={dawStep16}
             bars={dawBars}
+            bpm={projectBpm}
             quantize={quantize}
             loopRegion={loopRegion}
             swing={swing}
@@ -3379,6 +4116,13 @@ export const AppShell: React.FC = () => {
               setControllers((prev) => prev.filter((c) => c.id !== id));
             }}
             slices={slices}
+            assets={projectAssetList}
+            playbackSpeed={playbackSpeed}
+            onAddSampleClip={handleAddSampleClip}
+            onUpdateSampleClip={handleUpdateSampleClip}
+            onRemoveSampleClip={handleRemoveSampleClip}
+            onDropSampleOnTrack={handleDropSampleOnTrack}
+            onAssignTrackAsset={handleAssignTrackAsset}
             selectedSliceIndex={selectedSlice?.index ?? 0}
             tracks={dawTracks}
             selectedTrackId={selectedTrackId}
@@ -3394,10 +4138,18 @@ export const AppShell: React.FC = () => {
               const orig = dawTracks.find((t) => t.id === id);
               if (!orig) return;
               pushUndoSnapshot();
+              const dupId = `trk-${orig.type}-${Date.now().toString(36)}`;
               const dup: DawTrack = {
                 ...JSON.parse(JSON.stringify(orig)),
-                id: `trk-${orig.type}-${Date.now().toString(36)}`,
+                id: dupId,
                 name: `${orig.name} Copy`,
+                // Clips are track-scoped: re-own and re-id them so the copy is
+                // independent of the original (asset references are shared).
+                clips: (orig.clips || []).map((c) => ({
+                  ...c,
+                  id: `${c.id}-${dupId.slice(-5)}`,
+                  trackId: dupId,
+                })),
               };
               setDawTracks((prev) => [...prev, dup]);
               setSelectedTrackId(dup.id);
@@ -3540,6 +4292,9 @@ export const AppShell: React.FC = () => {
               );
             }}
             onBounceWav={handleBounceBeatWav}
+            onVerifyMultisample={() => {
+              handleVerifyMultisample().catch(() => {});
+            }}
           />
         )}
 

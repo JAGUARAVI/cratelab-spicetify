@@ -455,6 +455,16 @@ const TOOLS = [
         preset: { type: "string", enum: ["graduation", "dontoliver", "boombap", "empty"] },
         events: { type: "array", items: { type: "object" } },
         synthSteps: { type: "array", items: { type: "object" } },
+        assetId: {
+          type: "string",
+          description: "Sampler tracks only: default sample asset id (use 'legacy-main' for the main captured sample)",
+        },
+        clips: {
+          type: "array",
+          items: { type: "object" },
+          description: "Sampler tracks only: replace the track's sample clips (assetId/startBeat/endBeat/offsetSec/gain/fadeInSec/fadeOutSec)",
+        },
+        clearClips: { type: "boolean", description: "Sampler tracks only: remove every sample clip" },
       },
     },
   },
@@ -466,6 +476,89 @@ const TOOLS = [
       required: ["trackId"],
       properties: {
         trackId: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "assign_sample_to_track",
+    description:
+      "Assign an independent sample asset to a sampler track (its default sample). Unlike the legacy single-buffer model, every sampler track can point at a different asset. Omit assetId and pass source:'tone' to synthesize a test sample, or source:'demo' to load the built-in demo loop as a new asset.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        trackId: { type: "string", description: "Sampler track id (defaults to the first sampler track)" },
+        assetId: { type: "string", description: "Project asset id, e.g. from list_track_samples / create_test_sample" },
+        source: { type: "string", enum: ["legacy", "demo", "tone"], description: "Create/choose an asset when assetId is omitted" },
+        frequency: { type: "number", minimum: 20, maximum: 12000, description: "source:'tone' frequency (Hz)" },
+        seconds: { type: "number", minimum: 0.05, maximum: 30, description: "source:'tone' duration" },
+        bpm: { type: "number", minimum: 40, maximum: 240, description: "source:'demo' tempo" },
+      },
+    },
+  },
+  {
+    name: "add_sample_clip",
+    description:
+      "Place an independent sample clip on a sampler track's timeline. Clips carry their own assetId, timeline start/end (beats), source offset (seconds), gain and fade in/out (seconds). Use create_test_sample + add_sample_clip twice to prove two sampler tracks play different audio live and in the bounce.",
+    inputSchema: {
+      type: "object",
+      required: ["beatStart"],
+      properties: {
+        trackId: { type: "string", description: "Sampler track id (defaults to the first sampler track)" },
+        assetId: { type: "string", description: "Asset to play (defaults to the track's assigned sample)" },
+        beatStart: { type: "number", minimum: 0, description: "Timeline start in beats (bar 1 = 0)" },
+        durationBeats: { type: "number", minimum: 0.03125, description: "Clip length in beats (defaults to the sample's natural length)" },
+        offsetSec: { type: "number", minimum: 0, description: "Start position inside the sample, seconds" },
+        gain: { type: "number", minimum: 0, maximum: 2 },
+        fadeInSec: { type: "number", minimum: 0 },
+        fadeOutSec: { type: "number", minimum: 0 },
+        pitchSemitones: { type: "number", minimum: -48, maximum: 48 },
+        reverse: { type: "boolean" },
+        loop: { type: "boolean", description: "Loop the source if the clip is longer than the sample" },
+        name: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "list_track_samples",
+    description:
+      "List every sampler track with its default sample asset and sample clips, plus all project assets (duration, sample rate, decoded/loaded state) and decoded-buffer cache usage.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        trackId: { type: "string", description: "Limit to one sampler track" },
+      },
+    },
+  },
+  {
+    name: "create_test_sample",
+    description:
+      "Synthesize a deterministic, license-free tone/noise sample and register it as a project asset. Useful for verifying multi-sample playback (e.g. 220 Hz on track A, 660 Hz on track B) without external files.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        frequency: { type: "number", minimum: 20, maximum: 12000, description: "Default 440" },
+        seconds: { type: "number", minimum: 0.05, maximum: 30, description: "Default 1" },
+        waveform: { type: "string", enum: ["sine", "square", "saw", "noise"] },
+        channels: { type: "integer", enum: [1, 2] },
+        gain: { type: "number", minimum: 0, maximum: 1 },
+      },
+    },
+  },
+  {
+    name: "verify_multisample_engine",
+    description:
+      "End-to-end self-test inside the live CrateLab engine: synthesizes two tones, assigns them to two sampler tracks, renders the offline bounce (mix + one solo stem per track) and reports Goertzel power ratios proving both tracks play different audio. Does not modify the user's arrangement.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        frequencyA: { type: "number", minimum: 40, maximum: 6000, description: "Default 220" },
+        frequencyB: { type: "number", minimum: 40, maximum: 6000, description: "Default 660" },
+        bpm: { type: "number", minimum: 40, maximum: 240, description: "Default 120" },
+        live: {
+          type: "boolean",
+          description: "Also play the two tones through the live transport and analyze a MediaRecorder capture (~5 s audible)",
+        },
       },
     },
   },
@@ -897,7 +990,7 @@ async function handleRequest(req) {
       },
       serverInfo: SERVER_INFO,
       instructions:
-        "CrateLab MCP Rules: (1) ALWAYS pass explicit seekSeconds to play_spotify_track and capture_spotify_audio — Spotify resumes from the last pause/end timestamp if omitted. (2) Run isolate_stems(mode:'vocals') on any non-acapella sample so original drums never clash. (3) In set_arrangement events, ALWAYS use 'beatStart' (NOT 'startBeat'). (4) Lock BPM to varispeed phrase length and transpose 808/synth keys by 12*log2(playbackSpeed). (5) The hub routes each command to a single UI surface (Spotify Desktop preferred), so you do not need to close standalone windows. (6) Read resource cratelab://agent-guide for full workflow & pitfalls.",
+        "CrateLab MCP Rules: (1) ALWAYS pass explicit seekSeconds to play_spotify_track and capture_spotify_audio — Spotify resumes from the last pause/end timestamp if omitted. (2) Run isolate_stems(mode:'vocals') on any non-acapella sample so original drums never clash. (3) In set_arrangement events, ALWAYS use 'beatStart' (NOT 'startBeat'). (4) Lock BPM to varispeed phrase length and transpose 808/synth keys by 12*log2(playbackSpeed). (5) The hub routes each command to a single UI surface (Spotify Desktop preferred), so you do not need to close standalone windows. (6) Read resource cratelab://agent-guide for full workflow & pitfalls. (7) Sampler tracks are multi-sample: use create_test_sample / assign_sample_to_track / add_sample_clip / list_track_samples. `legacy-main` is the main captured sample, so existing projects keep working.",
     });
   }
 
@@ -996,6 +1089,7 @@ async function handleRequest(req) {
         "6. Build 16-20 bar songs using `mutedBars` on Drums/808 for Intro -> Drop 1 -> Drop 2 -> Outro dynamics, and use multi-bar `synthSteps` (`step: 0..63+`) & 32-step `drumGrid`.",
         "7. High-pass vocal FX around 240-290Hz, keep sub-808 tracks mono (`stereoWidth: 0`), widen pads (`stereoWidth: 1.5-1.8`), and ALWAYS listen to `bounce_beat_wav` / `listen_and_analyze` before finishing.",
         "8. Prefer the licensed built-in library over re-capturing Spotify: `list_sample_packs` -> `search_samples` (type/category/BPM/tags) -> `get_sample_info` -> `load_sample`. Loading a drum-kit asset registers all six lanes; pass `lane` to load_sample to replace a single drum lane. All built-in audio is original CrateLab synthesis (license: original); user imports are local-only (`user-import`).",
+        "9. Multi-sample engine: every sampler track owns a default `assetId` and its timeline can hold independent `SampleClip`s (`assetId`, `startBeat`, `endBeat`, `offsetSec`, `gain`, `fadeInSec`, `fadeOutSec`, `pitchSemitones`, `loop`, `reverse`). `legacy-main` is the old global buffer. Import/capture still loads `legacy-main`; use `create_test_sample` + `assign_sample_to_track` + `add_sample_clip` for per-track samples, `list_track_samples` to inspect assets/clips/cache, and `verify_multisample_engine` to prove two tracks render differently in mix + solo bounces.",
       ].join("\n");
       return reply(id, {
         contents: [{ uri, mimeType: "text/markdown", text: guideText }],
