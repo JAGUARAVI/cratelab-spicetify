@@ -76,6 +76,8 @@ npm run bench -- --assert   # fail on performance-budget regressions
 npm run audit:licenses      # bundled-audio licence/provenance audit
 npm run typecheck           # tsc --noEmit
 npm run build               # Spicetify app, extension, popout, Hub + MCP server
+npm run verify              # typecheck + tests + strict licence audit + benchmark budgets
+npm run test:coverage       # Node's experimental coverage report
 ```
 
 - **Unit coverage**: loop/tempo/scheduling math, swing parity, MOD curve evaluation, SMF reader/writer round-trips and malformed files, WAV header/DC/clipping fixtures, master DC-blocker + limiter spec parity, project validation, catalogue/template invariants, persistence round-trips (mirror/JSON/IndexedDB-absent).

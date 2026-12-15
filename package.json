@@ -13,7 +13,9 @@
     "typecheck": "tsc --noEmit",
     "test": "node scripts/run-tests.mjs",
     "bench": "node scripts/benchmark.mjs",
-    "audit:licenses": "node scripts/audit-licenses.mjs"
+    "audit:licenses": "node scripts/audit-licenses.mjs",
+    "test:coverage": "node scripts/run-tests.mjs --experimental-test-coverage",
+    "verify": "npm run typecheck && npm test && npm run audit:licenses -- --strict && npm run bench -- --assert"
   },
   "dependencies": {},
   "devDependencies": {

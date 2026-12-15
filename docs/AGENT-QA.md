@@ -43,6 +43,8 @@ npm run bench -- --json     # machine-readable report
 npm run bench -- --assert   # exit 1 on budget regressions
 npm run audit:licenses      # licence/provenance audit
 npm run audit:licenses -- --strict   # warnings become failures
+npm run verify              # typecheck + tests + strict audit + benchmark budgets
+npm run test:coverage       # Node experimental coverage
 ```
 
 `npm test` bundles `tests/**/*.test.ts` with the existing esbuild devDependency
