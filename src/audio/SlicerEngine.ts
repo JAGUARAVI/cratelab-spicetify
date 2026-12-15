@@ -40,13 +40,15 @@ export function createSlice(
   layout: KeyboardLayout = "qwerty32"
 ): Slice {
   const keys = getKeysForLayout(layout);
+  const safeStart = Math.max(0, Number.isFinite(start) ? start : 0);
+  const safeEnd = Math.max(safeStart + 0.02, Number.isFinite(end) ? end : safeStart + 0.02);
   return {
     id: `slice-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`,
     index,
     ordinal: index + 1,
     name: `Chop ${index + 1}`,
-    start: Math.max(0, start),
-    end: Math.max(start + 0.02, end),
+    start: safeStart,
+    end: safeEnd,
     color: SLICE_COLORS[index % SLICE_COLORS.length],
     pitchSemitones: 0,
     detuneCents: 0,
@@ -83,8 +85,9 @@ export function sliceEqual(
   count: number,
   layout: KeyboardLayout = "qwerty32"
 ): Slice[] {
-  const n = Math.max(1, Math.min(32, count));
-  const step = duration / n;
+  const n = Math.max(1, Math.min(32, Number.isFinite(count) ? Math.round(count) : 1));
+  const safeDuration = Math.max(0, Number.isFinite(duration) ? duration : 0);
+  const step = safeDuration / n;
   return Array.from({ length: n }, (_, i) =>
     createSlice(i, i * step, (i + 1) * step, layout)
   );

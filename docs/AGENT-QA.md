@@ -142,7 +142,7 @@ Run before merging any workstream or releasing:
 
 - [ ] `npx tsc --noEmit` clean.
 - [ ] `npm run build` clean; app, extension, popout, Hub and MCP server present.
-- [ ] `npm test` green (currently 79 tests).
+- [ ] `npm test` green (currently 81 tests).
 - [ ] `npm run audit:licenses` PASS; no undeclared audio.
 - [ ] `npm run bench -- --assert` PASS.
 - [ ] `tools/list` count matches AppShell cases and `cratelab://tool-catalog`.

@@ -61,6 +61,29 @@ test("createSlice clamps and defaults modulation fields", () => {
   assert.equal(slice.keyBinding, MPC_16_KEYS[3]);
 });
 
+test("createSlice never produces inverted or negative bounds", () => {
+  const negative = createSlice(0, -2, -1);
+  assert.equal(negative.start, 0);
+  assert.ok(negative.end > negative.start);
+  const inverted = createSlice(1, 5, 1);
+  assert.equal(inverted.start, 5);
+  assert.equal(inverted.end, 5.02);
+  const nan = createSlice(2, Number.NaN, Number.NaN);
+  assert.equal(nan.start, 0);
+  assert.equal(nan.end, 0.02);
+});
+
+test("equal slicing tolerates zero/negative/NaN durations without inverted bounds", () => {
+  for (const duration of [0, -4, Number.NaN]) {
+    const slices = sliceEqual(duration, 4);
+    assert.equal(slices.length, 4);
+    for (const slice of slices) {
+      assert.ok(slice.start >= 0);
+      assert.ok(slice.end > slice.start);
+    }
+  }
+});
+
 test("reassignKeyBindings remaps layout without renumbering stable ordinals", () => {
   const original = sliceEqual(2, 4);
   original[1].ordinal = 9;
