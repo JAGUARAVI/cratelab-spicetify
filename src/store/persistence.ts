@@ -1,11 +1,14 @@
 import {
+  AutomationLane,
   DawTrack,
   FxBus,
   FxGraphState,
   LoopRegion,
+  Marker,
   ModController,
   SamplerProject,
   Slice,
+  TimeSignature,
   TrackMetadata,
 } from "../types";
 
@@ -20,10 +23,10 @@ export interface SavedFxChain {
   savedAt: number;
 }
 
-export const SESSION_SCHEMA_VERSION = 3;
+export const SESSION_SCHEMA_VERSION = 4;
 
 export interface FullDawSession {
-  /** Schema version of the serialized session (3 adds selectedTrackId). */
+  /** Schema version of the serialized session (4 adds automation, markers, meter, count-in). */
   schemaVersion?: number;
   id: string;
   name: string;
@@ -42,6 +45,14 @@ export interface FullDawSession {
   fxBuses: FxBus[];
   activeFxBusId: string;
   controllers: ModController[];
+  /** Drawn breakpoint automation (added in schema 4). */
+  automation?: AutomationLane[];
+  /** Arrangement markers/sections (added in schema 4). */
+  markers?: Marker[];
+  /** Project meter (added in schema 4, defaults to 4/4). */
+  timeSignature?: TimeSignature;
+  /** Metronome count-in bars (added in schema 4). */
+  countInBars?: number;
   audioWav?: ArrayBuffer | null; // Full captured / AI-isolated WAV recording!
 }
 

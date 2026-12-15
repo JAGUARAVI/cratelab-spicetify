@@ -92,10 +92,16 @@ export type QuantizeGrid = "off" | "1/16" | "1/8" | "1/4";
 export interface SequencerEvent {
   id: string;
   sliceIndex: number;
-  beatStart: number; // 0 .. bars*4
+  beatStart: number; // 0 .. bars*beatsPerBar
   durationBeats: number;
   chromaticOffset: number;
   velocity: number;
+  /** Per-clip gain multiplier (1 = unchanged). */
+  gain?: number;
+  /** Per-clip fade-in length in beats (0/undefined = none). */
+  fadeInBeats?: number;
+  /** Per-clip fade-out length in beats (0/undefined = none). */
+  fadeOutBeats?: number;
 }
 
 export type DrumLaneId = "kick" | "sub808" | "snare" | "hatClosed" | "hatOpen" | "perc";
@@ -198,6 +204,49 @@ export interface FxBus {
 export type ModControllerWave = "sine" | "triangle" | "saw" | "square" | "pump" | "custom";
 export type ModControllerParam = "volume" | "pan" | "filterCutoff";
 
+// --- Drawn (point) automation: complements LFO/pump ModControllers ---
+export type AutomationParam = "volume" | "pan" | "filterCutoff" | "send";
+export type AutomationCurve = "linear" | "ease" | "hold";
+
+export interface AutomationPoint {
+  id: string;
+  /** Song position in beats (0 = start of bar 1). */
+  beat: number;
+  /** Raw parameter value (volume 0..1.4, pan -1..1, filterCutoff Hz, send 0..1). */
+  value: number;
+  /** Shape of the segment that starts at this point. */
+  curve: AutomationCurve;
+}
+
+export interface AutomationLane {
+  id: string;
+  trackId: string;
+  param: AutomationParam;
+  enabled: boolean;
+  points: AutomationPoint[];
+}
+
+// --- Arrangement structure ---
+export type MarkerKind = "marker" | "section";
+
+export interface Marker {
+  id: string;
+  beat: number;
+  name: string;
+  kind: MarkerKind;
+  color?: string;
+  /** For sections: exclusive end beat (defaults to the next section/end of song). */
+  endBeat?: number;
+}
+
+export interface TimeSignature {
+  numerator: number;
+  denominator: number;
+}
+
+export const DEFAULT_TIME_SIGNATURE: TimeSignature = { numerator: 4, denominator: 4 };
+
+
 export interface ModController {
   id: string;
   name: string;
@@ -225,6 +274,8 @@ export interface DawTrack {
   solo: boolean;
   sendToFx: boolean; // route track through Fusion Node FX graph
   fxBusId?: string; // "dry" | "fx-1" | "fx-2" | ...
+  /** Static FX send amount (0..1, default 1). Drawn "send" automation overrides it. */
+  fxSendLevel?: number;
   mutedBars?: number[]; // 0-indexed bars where this track is muted (FL Studio playlist clips)
   // Type-specific track content
   events?: SequencerEvent[];

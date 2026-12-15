@@ -6,51 +6,41 @@ import {
   triggerProSynthVoice,
 } from "../audio/ProSynthEngine";
 import { audioEngine } from "../audio/AudioEngine";
+import { BLACK_KEY_PITCH_CLASSES, midiName } from "../arrangement/scales";
+import { PianoRoll } from "./PianoRoll";
 
-const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
-const BLACK_KEYS = new Set([1, 3, 6, 8, 10]);
-
-const SCALES: Record<string, number[]> = {
-  chromatic: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
-  major: [0, 2, 4, 5, 7, 9, 11],
-  minor: [0, 2, 3, 5, 7, 8, 10],
-  pentatonic: [0, 2, 4, 7, 9],
-  minorPent: [0, 3, 5, 7, 10],
-};
-
-function midiName(midi: number): string {
-  const name = NOTE_NAMES[((midi % 12) + 12) % 12];
-  const oct = Math.floor(midi / 12) - 1;
-  return `${name}${oct}`;
-}
+const BLACK_KEYS = BLACK_KEY_PITCH_CLASSES;
 
 interface SynthStudioProps {
   track: DawTrack;
   bars: number;
+  stepsPerBar?: number;
+  currentBeat?: number;
   currentStep16: number;
   currentBar: number;
   isPlaying: boolean;
   onUpdateTrack: (patch: Partial<DawTrack>) => void;
+  onBeginEdit?: () => void;
+  ghostSteps?: SynthStep[];
 }
 
 const SynthStudioInner: React.FC<SynthStudioProps> = ({
   track,
   bars,
+  stepsPerBar = 16,
+  currentBeat = 0,
   currentStep16,
   currentBar,
   isPlaying,
   onUpdateTrack,
+  onBeginEdit,
+  ghostSteps,
 }) => {
   const [subTab, setSubTab] = useState<"roll" | "osc" | "filter" | "mod">("roll");
   const [baseOctave, setBaseOctave] = useState<number>(() => {
     const v = track.synthVoice || "junoPad";
     return v === "moog808" || v === "donSub" || v === "acidBass" ? 1 : 3;
   });
-  const [octaveSpan, setOctaveSpan] = useState<1 | 2>(1);
-  const [editBar, setEditBar] = useState<number>(0);
-  const [noteLen, setNoteLen] = useState<number>(4);
-  const [scaleRoot, setScaleRoot] = useState<number>(6); // F# default
-  const [scaleMode, setScaleMode] = useState<string>("major");
 
   const xyRef = useRef<HTMLDivElement | null>(null);
   const xyDragging = useRef(false);
@@ -60,8 +50,6 @@ const SynthStudioInner: React.FC<SynthStudioProps> = ({
     () => ({ ...getDefaultSynthPatch(voice), ...(track.synthPatch || {}) }),
     [voice, track.synthPatch]
   );
-
-  const steps: SynthStep[] = track.synthSteps || [];
 
   const updatePatch = (partial: Partial<SynthPatch>) => {
     onUpdateTrack({ synthPatch: { ...patch, ...partial } });
@@ -75,6 +63,7 @@ const SynthStudioInner: React.FC<SynthStudioProps> = ({
   };
 
   const handlePresetChange = (nextVoice: SynthVoiceType) => {
+    onBeginEdit?.();
     onUpdateTrack({
       synthVoice: nextVoice,
       synthPatch: getDefaultSynthPatch(nextVoice),
@@ -84,67 +73,6 @@ const SynthStudioInner: React.FC<SynthStudioProps> = ({
     } else if (baseOctave < 2) {
       setBaseOctave(3);
     }
-  };
-
-  // Piano Roll MIDI rows (high to low)
-  const midiRows = useMemo(() => {
-    const startMidi = (baseOctave + 1) * 12; // e.g. oct 3 -> C3 (48)
-    const count = octaveSpan * 12 + 1;
-    const rows: number[] = [];
-    for (let i = count - 1; i >= 0; i--) {
-      const m = startMidi + i;
-      if (m >= 12 && m <= 108) rows.push(m);
-    }
-    return rows;
-  }, [baseOctave, octaveSpan]);
-
-  const scaleIntervals = SCALES[scaleMode] || SCALES.chromatic;
-  const isInScale = (midi: number) => {
-    const rel = (((midi - scaleRoot) % 12) + 12) % 12;
-    return scaleIntervals.includes(rel);
-  };
-
-  const safeEditBar = Math.min(editBar, Math.max(0, bars - 1));
-  const barStepOffset = safeEditBar * 16;
-
-  const toggleGridNote = (midi: number, localStep: number) => {
-    const absStep = barStepOffset + localStep;
-    const exists = steps.some((s) => s.step === absStep && s.midi === midi);
-    if (exists) {
-      onUpdateTrack({
-        synthSteps: steps.filter((s) => !(s.step === absStep && s.midi === midi)),
-      });
-    } else {
-      auditionNote(midi, 0.78);
-      onUpdateTrack({
-        synthSteps: [...steps, { step: absStep, midi, velocity: 0.8, lengthSteps: noteLen }],
-      });
-    }
-  };
-
-  const transposeAll = (semitones: number) => {
-    onUpdateTrack({
-      synthSteps: steps.map((s) => ({
-        ...s,
-        midi: Math.max(12, Math.min(108, s.midi + semitones)),
-      })),
-    });
-  };
-
-  const clearCurrentBar = () => {
-    onUpdateTrack({
-      synthSteps: steps.filter((s) => s.step < barStepOffset || s.step >= barStepOffset + 16),
-    });
-  };
-
-  const copyBarToNext = () => {
-    if (safeEditBar + 1 >= bars) return;
-    const srcNotes = steps.filter((s) => s.step >= barStepOffset && s.step < barStepOffset + 16);
-    const nextOffset = (safeEditBar + 1) * 16;
-    const cleaned = steps.filter((s) => s.step < nextOffset || s.step >= nextOffset + 16);
-    const copied = srcNotes.map((n) => ({ ...n, step: n.step - barStepOffset + nextOffset }));
-    onUpdateTrack({ synthSteps: [...cleaned, ...copied] });
-    setEditBar(safeEditBar + 1);
   };
 
   // XY Pad pointer handler: X = Filter Cutoff (log 80..14000Hz), Y = Resonance/Shimmer
@@ -161,9 +89,6 @@ const SynthStudioInner: React.FC<SynthStudioProps> = ({
 
   const xyNormX = Math.max(0, Math.min(1, Math.log(Math.max(80, patch.filterCutoff) / 80) / Math.log(14000 / 80)));
   const xyNormY = Math.max(0, Math.min(1, (patch.filterRes - 0.4) / 11.6));
-
-  const activeBarNow = currentBar;
-  const activeLocalStep = currentStep16;
 
   return (
     <div className="cl-synth-studio">
@@ -188,7 +113,10 @@ const SynthStudioInner: React.FC<SynthStudioProps> = ({
           </select>
           <button
             className="cl-btn cl-btn-xs"
-            onClick={() => onUpdateTrack({ synthPatch: getDefaultSynthPatch(voice) })}
+            onClick={() => {
+              onBeginEdit?.();
+              onUpdateTrack({ synthPatch: getDefaultSynthPatch(voice) });
+            }}
             title="Reset patch to preset defaults"
           >
             Reset
@@ -218,186 +146,20 @@ const SynthStudioInner: React.FC<SynthStudioProps> = ({
       {/* PIANO ROLL TAB */}
       {subTab === "roll" && (
         <div className="cl-pianoroll-wrap">
-          <div className="cl-pianoroll-toolbar">
-            <div className="cl-pr-group">
-              <span className="cl-mini-label">Octave</span>
-              <button
-                className="cl-btn cl-btn-xs"
-                onClick={() => setBaseOctave((o) => Math.max(0, o - 1))}
-                title="Move view down 1 octave"
-              >
-                -
-              </button>
-              <span className="cl-pr-badge">
-                C{baseOctave}–C{baseOctave + octaveSpan}
-              </span>
-              <button
-                className="cl-btn cl-btn-xs"
-                onClick={() => setBaseOctave((o) => Math.min(6, o + 1))}
-                title="Move view up 1 octave"
-              >
-                +
-              </button>
-              <button
-                className={`cl-btn cl-btn-xs ${octaveSpan === 2 ? "active" : ""}`}
-                onClick={() => setOctaveSpan((s) => (s === 1 ? 2 : 1))}
-                title="Toggle 1 or 2 octave view"
-              >
-                {octaveSpan} Oct
-              </button>
-            </div>
-
-            <div className="cl-pr-group">
-              <span className="cl-mini-label">Bar</span>
-              <button
-                className="cl-btn cl-btn-xs"
-                onClick={() => setEditBar((b) => Math.max(0, b - 1))}
-                disabled={safeEditBar <= 0}
-              >
-                ‹
-              </button>
-              <span className="cl-pr-badge">
-                {safeEditBar + 1}/{bars}
-              </span>
-              <button
-                className="cl-btn cl-btn-xs"
-                onClick={() => setEditBar((b) => Math.min(bars - 1, b + 1))}
-                disabled={safeEditBar >= bars - 1}
-              >
-                ›
-              </button>
-              <button className="cl-btn cl-btn-xs" onClick={copyBarToNext} title="Copy this bar to next bar">
-                Dup →
-              </button>
-            </div>
-
-            <div className="cl-pr-group">
-              <span className="cl-mini-label">Len</span>
-              <select
-                className="cl-select cl-select-xs"
-                value={noteLen}
-                onChange={(e) => setNoteLen(Number(e.target.value))}
-              >
-                <option value={1}>1/16</option>
-                <option value={2}>1/8</option>
-                <option value={4}>1/4</option>
-                <option value={6}>3/8</option>
-                <option value={8}>1/2</option>
-                <option value={16}>1 Bar</option>
-              </select>
-            </div>
-
-            <div className="cl-pr-group">
-              <span className="cl-mini-label">Scale</span>
-              <select
-                className="cl-select cl-select-xs"
-                value={scaleRoot}
-                onChange={(e) => setScaleRoot(Number(e.target.value))}
-              >
-                {NOTE_NAMES.map((n, idx) => (
-                  <option key={n} value={idx}>
-                    {n}
-                  </option>
-                ))}
-              </select>
-              <select
-                className="cl-select cl-select-xs"
-                value={scaleMode}
-                onChange={(e) => setScaleMode(e.target.value)}
-              >
-                <option value="major">Major</option>
-                <option value="minor">Minor</option>
-                <option value="pentatonic">Maj Pent</option>
-                <option value="minorPent">Min Pent</option>
-                <option value="chromatic">All</option>
-              </select>
-            </div>
-
-            <div className="cl-pr-group">
-              <button className="cl-btn cl-btn-xs" onClick={() => transposeAll(-12)} title="Transpose all notes down 1 octave">
-                -12st
-              </button>
-              <button className="cl-btn cl-btn-xs" onClick={() => transposeAll(12)} title="Transpose all notes up 1 octave">
-                +12st
-              </button>
-              <button className="cl-btn cl-btn-xs" onClick={clearCurrentBar} title="Clear notes in this bar">
-                Clear Bar
-              </button>
-            </div>
-          </div>
-
-          {/* Pro Split Studio: Piano Roll + Velocity Strip (Left) | Filter XY Pad + Quick ADSR (Right) */}
+          {/* Pro Split Studio: Piano Roll + Velocity Lane (Left) | Filter XY Pad + Quick ADSR (Right) */}
           <div className="cl-pr-split">
-            <div className="cl-pr-main">
-              <div
-                className="cl-pianoroll-grid"
-                onWheel={(e) => {
-                  if (e.shiftKey) {
-                    e.preventDefault();
-                    setBaseOctave((o) => Math.max(0, Math.min(6, o + (e.deltaY > 0 ? -1 : 1))));
-                  }
-                }}
-              >
-                {midiRows.map((midi) => {
-                  const isBlack = BLACK_KEYS.has(((midi % 12) + 12) % 12);
-                  const inScale = isInScale(midi);
-                  const isRoot = ((midi % 12) + 12) % 12 === scaleRoot;
-                  return (
-                    <div
-                      key={midi}
-                      className={`cl-pr-row ${isBlack ? "black-key" : "white-key"} ${inScale ? "in-scale" : "out-scale"} ${isRoot ? "root-row" : ""}`}
-                    >
-                      <button
-                        className={`cl-pr-key ${isBlack ? "black" : "white"} ${isRoot ? "root" : ""}`}
-                        onClick={() => auditionNote(midi, 0.8)}
-                        title={`Preview ${midiName(midi)}`}
-                      >
-                        {midiName(midi)}
-                      </button>
-                      <div className="cl-pr-steps">
-                        {Array.from({ length: 16 }, (_, localStep) => {
-                          const absStep = barStepOffset + localStep;
-                          const note = steps.find((s) => s.step === absStep && s.midi === midi);
-                          const isCovered = steps.some(
-                            (s) =>
-                              s.midi === midi &&
-                              s.step < absStep &&
-                              s.step + (s.lengthSteps || 1) > absStep
-                          );
-                          const isNow = isPlaying && activeBarNow === safeEditBar && activeLocalStep === localStep;
-                          return (
-                            <button
-                              key={localStep}
-                              className={`cl-pr-cell ${localStep % 4 === 0 ? "beat-start" : ""} ${note ? "has-note" : isCovered ? "sustain-note" : ""} ${isNow ? "now" : ""}`}
-                              onClick={() => toggleGridNote(midi, localStep)}
-                              title={`${midiName(midi)} @ Bar ${safeEditBar + 1} Step ${localStep + 1}`}
-                            />
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Velocity Lane */}
-              <div className="cl-pr-velocity-lane">
-                <span className="cl-pr-vel-lbl">VEL</span>
-                <div className="cl-pr-vel-bars">
-                  {Array.from({ length: 16 }, (_, localStep) => {
-                    const absStep = barStepOffset + localStep;
-                    const stepNotes = steps.filter((s) => s.step === absStep);
-                    const maxVel = stepNotes.length > 0 ? Math.max(...stepNotes.map((s) => s.velocity)) : 0;
-                    return (
-                      <div key={localStep} className="cl-pr-vel-slot">
-                        {maxVel > 0 && (
-                          <div className="cl-pr-vel-bar" style={{ height: `${Math.round(maxVel * 100)}%` }} />
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+            <div className="cl-pr-roll-host">
+              <PianoRoll
+                track={track}
+                bars={bars}
+                stepsPerBar={stepsPerBar}
+                currentBeat={currentBeat}
+                isPlaying={isPlaying}
+                onUpdateTrack={onUpdateTrack}
+                onAudition={auditionNote}
+                onBeginEdit={onBeginEdit}
+                ghostSteps={ghostSteps}
+              />
             </div>
 
             {/* Right Sidebar: Live Filter XY Pad + Quick ADSR & Space */}

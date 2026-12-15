@@ -1,22 +1,29 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { DRUM_LANES, drumSampleNames, getCustomDrumKitNames } from "../audio/DrumSynth";
 import {
+  AutomationLane,
   DawTrack,
   DawTrackType,
   DrumLaneId,
   FxBus,
   LoopRegion,
+  Marker,
   ModController,
   ModControllerParam,
   ModControllerWave,
   QuantizeGrid,
   SequencerEvent,
   Slice,
+  SynthStep,
+  TimeSignature,
 } from "../types";
 import { SavedSessionMeta } from "../store/persistence";
 import { evalModController } from "../audio/DawTransport";
 import { IconDownload, IconPlay, IconRecord, IconStop, IconTrash } from "./Icons";
 import { SynthStudio } from "./SynthStudio";
+import { beatsPerBar, stepsPerBar } from "../arrangement/meter";
+import { SectionStrip, ArrangementSettings } from "./ArrangementExtras";
+import { AutomationLanes } from "./AutomationLanes";
 
 interface DawSequencerProps {
   isPlaying: boolean;
@@ -28,6 +35,19 @@ interface DawSequencerProps {
   loopRegion: LoopRegion;
   swing: number;
   metronome: boolean;
+  timeSignature: TimeSignature;
+  markers: Marker[];
+  automation: AutomationLane[];
+  countInBars: number;
+  onUpdateAutomation: (lanes: AutomationLane[]) => void;
+  onUpdateMarkers: (markers: Marker[]) => void;
+  onAddMarker: (kind: Marker["kind"]) => void;
+  onChangeTimeSignature: (sig: TimeSignature) => void;
+  onChangeCountIn: (bars: number) => void;
+  onApplyTemplate: (id: string) => void;
+  onBeginArrangementEdit: () => void;
+  onImportMidi: (file: File) => void;
+  onExportMidi: () => void;
   canUndo: boolean;
   canRedo: boolean;
   savedSessions: SavedSessionMeta[];
@@ -184,6 +204,19 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   loopRegion,
   swing,
   metronome,
+  timeSignature,
+  markers,
+  automation,
+  countInBars,
+  onUpdateAutomation,
+  onUpdateMarkers,
+  onAddMarker,
+  onChangeTimeSignature,
+  onChangeCountIn,
+  onApplyTemplate,
+  onBeginArrangementEdit,
+  onImportMidi,
+  onExportMidi,
   canUndo,
   canRedo,
   savedSessions,
@@ -236,14 +269,26 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   onImportDrumKitFiles,
   onBounceWav,
 }) => {
-  const totalBeats = bars * 4;
+  const perBar = beatsPerBar(timeSignature);
+  const barSteps = stepsPerBar(timeSignature);
+  const totalBeats = bars * perBar;
   const playheadPct = totalBeats > 0 ? Math.max(0, Math.min(100, (currentBeat / totalBeats) * 100)) : 0;
   const selectedTrack = tracks.find((t) => t.id === selectedTrackId) || tracks[0] || null;
+
+  // Ghost notes for the piano roll: other synth tracks' steps, so the user can
+  // write counter-lines against the rest of the arrangement.
+  const ghostSteps: SynthStep[] = useMemo(
+    () =>
+      tracks
+        .filter((t) => t.type === "synth" && t.id !== selectedTrackId)
+        .flatMap((t) => t.synthSteps || []),
+    [tracks, selectedTrackId]
+  );
 
   // Coarse playhead values for the synth piano roll: a bar index (changes once
   // per bar) plus the 16th step, so the memoized SynthStudio does not re-render
   // 30x/second just because currentBeat moved.
-  const currentBar = Math.floor(currentBeat / 4);
+  const currentBar = Math.floor(currentBeat / perBar);
   const updateTrackRef = useRef(onUpdateTrack);
   updateTrackRef.current = onUpdateTrack;
   const selectedTrackIdRef = useRef(selectedTrack?.id);
@@ -257,6 +302,10 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   const dragModeRef = useRef<"none" | "playhead" | "loopStart" | "loopEnd" | "loopMove">("none");
   const windowDragCleanupRef = useRef<(() => void) | null>(null);
 
+  useEffect(() => {
+    setDrumEditBar(0);
+  }, [selectedTrackId]);
+
   useEffect(() => () => {
     windowDragCleanupRef.current?.();
   }, []);
@@ -267,6 +316,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   const [selectedClipIds, setSelectedClipIds] = useState<Set<string>>(new Set());
   const [clipboardClips, setClipboardClips] = useState<SequencerEvent[]>([]);
   const [curveEditorId, setCurveEditorId] = useState<string | null>(null);
+  const [drumEditBar, setDrumEditBar] = useState(0);
   const clipDragHappenedRef = useRef(false);
 
   const snapStepBeats = quantize === "off" ? 0.125 : quantize === "1/16" ? 0.25 : quantize === "1/8" ? 0.5 : 1.0;
@@ -306,12 +356,42 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
     setSelectedClipIds(new Set(duped.map((p) => p.id)));
   };
 
+  const duplicateSelectedClipsToNextBar = () => {
+    if (!selectedTrack || selectedTrack.type !== "sampler" || selectedClipIds.size === 0) return;
+    const picked = (selectedTrack.events || []).filter((e) => selectedClipIds.has(e.id));
+    if (picked.length === 0) return;
+    onBeginArrangementEdit();
+    const base = Date.now().toString(36);
+    const duped: SequencerEvent[] = picked
+      .map((c, i) => ({
+        ...c,
+        id: `ev-${base}-nb${i}-${Math.random().toString(36).slice(2, 4)}`,
+        beatStart: c.beatStart + perBar,
+      }))
+      .filter((c) => c.beatStart < totalBeats);
+    if (duped.length === 0) return;
+    onUpdateTrack(selectedTrack.id, { events: [...(selectedTrack.events || []), ...duped] });
+    setSelectedClipIds(new Set(duped.map((p) => p.id)));
+  };
+
   const deleteSelectedClips = () => {
     if (!selectedTrack || selectedTrack.type !== "sampler" || selectedClipIds.size === 0) return;
     onUpdateTrack(selectedTrack.id, {
       events: (selectedTrack.events || []).filter((e) => !selectedClipIds.has(e.id)),
     });
     setSelectedClipIds(new Set());
+  };
+
+  const selectedClipList = (selectedTrack?.events || []).filter((e) => selectedClipIds.has(e.id));
+  const selectedClip = selectedClipList[0] || null;
+  const patchSelectedClips = (patch: Partial<SequencerEvent>, undo = true) => {
+    if (!selectedTrack || selectedTrack.type !== "sampler" || selectedClipIds.size === 0) return;
+    if (undo) onBeginArrangementEdit();
+    onUpdateTrack(selectedTrack.id, {
+      events: (selectedTrack.events || []).map((e) =>
+        selectedClipIds.has(e.id) ? { ...e, ...patch } : e
+      ),
+    });
   };
 
   // Timeline keyboard shortcuts: Ctrl+C / Ctrl+V / Ctrl+D / Ctrl+A / Delete
@@ -325,6 +405,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
     copySelectedClips,
     pasteClipsAtPlayhead,
     duplicateSelectedClips,
+    duplicateSelectedClipsToNextBar,
     deleteSelectedClips,
     setSelectedClipIds,
   });
@@ -335,6 +416,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
     copySelectedClips,
     pasteClipsAtPlayhead,
     duplicateSelectedClips,
+    duplicateSelectedClipsToNextBar,
     deleteSelectedClips,
     setSelectedClipIds,
   };
@@ -356,6 +438,9 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
         } else if (k === "d" && h.selectedClipIds.size > 0) {
           e.preventDefault();
           h.duplicateSelectedClips();
+        } else if (k === "b" && h.selectedClipIds.size > 0) {
+          e.preventDefault();
+          h.duplicateSelectedClipsToNextBar();
         } else if (k === "a") {
           e.preventDefault();
           h.setSelectedClipIds(new Set((h.selectedTrack.events || []).map((ev) => ev.id)));
@@ -376,6 +461,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   ) => {
     if (!selectedTrack || selectedTrack.type !== "sampler" || !timelineRef.current) return;
     e.stopPropagation();
+    onBeginArrangementEdit();
     const rect = timelineRef.current.getBoundingClientRect();
     const startX = e.clientX;
     const origEvents = (selectedTrack.events || []).map((item) => ({ ...item }));
@@ -471,9 +557,19 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
 
   const loopLeftPct = (Math.max(0, loopRegion.startBeat) / totalBeats) * 100;
   const loopWidthPct = (Math.max(0.5, Math.min(totalBeats, loopRegion.endBeat) - Math.max(0, loopRegion.startBeat)) / totalBeats) * 100;
-  const curBarDisplay = Math.floor(currentBeat / 4) + 1;
-  const curBeatInBar = Math.floor(currentBeat % 4) + 1;
+  const curBarDisplay = Math.floor(currentBeat / perBar) + 1;
+  const curBeatInBar = Math.floor(currentBeat % perBar) + 1;
   const customKits = getCustomDrumKitNames();
+  const drumPatternLength = selectedTrack?.drumGrid
+    ? Math.max(1, ...DRUM_LANES.map((l) => selectedTrack.drumGrid?.[l.id]?.length ?? 0))
+    : barSteps;
+  const drumPatternBars = Math.max(1, Math.ceil(drumPatternLength / barSteps));
+  const safeDrumBar = Math.min(drumEditBar, drumPatternBars - 1);
+  const drumStepOffset = safeDrumBar * barSteps;
+
+  useEffect(() => {
+    setDrumEditBar((b) => Math.min(b, Math.max(0, drumPatternBars - 1)));
+  }, [drumPatternBars]);
 
   return (
     <div className="cl-daw-wrap">
@@ -630,6 +726,30 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
           <button className="cl-btn cl-btn-sm cl-btn-primary" onClick={onBounceWav} style={{ marginLeft: 4 }}>
             <IconDownload size={12} /> Bounce WAV
           </button>
+          <label
+            className="cl-btn cl-btn-sm"
+            style={{ cursor: "pointer" }}
+            title="Import a Standard MIDI File (.mid/.midi) into NovaSynth and drum tracks"
+          >
+            Import MIDI
+            <input
+              type="file"
+              accept=".mid,.midi,audio/midi,audio/x-midi"
+              style={{ display: "none" }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) onImportMidi(f);
+                e.target.value = "";
+              }}
+            />
+          </label>
+          <button
+            className="cl-btn cl-btn-sm"
+            onClick={onExportMidi}
+            title="Export the arrangement as a Standard MIDI File (tempo, meter, markers, notes)"
+          >
+            Export MIDI
+          </button>
         </div>
       </div>
 
@@ -641,6 +761,27 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
             Drag ruler to scrub playhead · Drag loop handles to loop section · Click bar blocks to mute/unmute clips
           </span>
         </div>
+
+        <ArrangementSettings
+          bars={bars}
+          timeSignature={timeSignature}
+          countInBars={countInBars}
+          onChangeBars={onBarsChange}
+          onChangeTimeSignature={onChangeTimeSignature}
+          onChangeCountIn={onChangeCountIn}
+          onApplyTemplate={onApplyTemplate}
+        />
+
+        <SectionStrip
+          markers={markers}
+          bars={bars}
+          beatsPerBar={perBar}
+          currentBeat={currentBeat}
+          onChange={onUpdateMarkers}
+          onBeginEdit={onBeginArrangementEdit}
+          onSeekBeat={onSeekBeat}
+          onAddMarker={onAddMarker}
+        />
 
         {/* Interactive Timeline Ruler with Draggable Playhead & Loop Region Handles */}
         <div className="cl-ruler-row">
@@ -866,7 +1007,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                           left: `${(ev.beatStart / totalBeats) * 100}%`,
                           width: `${Math.max(1.2, (ev.durationBeats / totalBeats) * 100)}%`,
                           background: slices[ev.sliceIndex]?.color || trk.color,
-                          opacity: mutedBarsSet.has(Math.floor(ev.beatStart / 4)) ? 0.18 : 0.85,
+                          opacity: mutedBarsSet.has(Math.floor(ev.beatStart / perBar)) ? 0.18 : 0.85,
                         }}
                       />
                     ))}
@@ -879,10 +1020,10 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                         const anyHit = DRUM_LANES.some((l) => {
                           const arr = trk.drumGrid?.[l.id];
                           if (!arr || arr.length === 0 || (trk.mutedDrums || []).includes(l.id)) return false;
-                          return arr[(b * 16 + s) % arr.length];
+                          return arr[(b * barSteps + s) % arr.length];
                         });
                         if (!anyHit) return null;
-                        const beat = b * 4 + s * 0.25;
+                        const beat = b * perBar + s * 0.25;
                         return (
                           <div
                             key={`${b}-${s}`}
@@ -901,14 +1042,14 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                     (() => {
                       let maxSt = 15;
                       for (const st of trk.synthSteps || []) if (st.step > maxSt) maxSt = st.step;
-                      const patBars = Math.ceil((maxSt + 1) / 16);
+                      const patBars = Math.max(1, Math.ceil((maxSt + 1) / barSteps));
                       const els: React.ReactNode[] = [];
                       for (let b = 0; b < bars; b++) {
                         if (mutedBarsSet.has(b)) continue;
                         const patBar = b % patBars;
                         for (const st of trk.synthSteps || []) {
-                          if (Math.floor(st.step / 16) !== patBar) continue;
-                          const beat = b * 4 + (st.step % 16) * 0.25;
+                          if (Math.floor(st.step / barSteps) % patBars !== patBar) continue;
+                          const beat = b * perBar + (st.step % barSteps) * 0.25;
                           const yPct = Math.max(8, Math.min(84, ((76 - st.midi) / 48) * 78));
                           els.push(
                             <div
@@ -934,6 +1075,17 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
           })}
         </div>
       </div>
+
+      {/* Drawn Automation Lanes (per track/parameter breakpoint envelopes) */}
+      <AutomationLanes
+        tracks={tracks}
+        lanes={automation}
+        bars={bars}
+        beatsPerBar={perBar}
+        currentBeat={currentBeat}
+        onChange={onUpdateAutomation}
+        onBeginEdit={onBeginArrangementEdit}
+      />
 
       {/* Multi-FX Buses & LMMS-Style Modulation Controllers Rack */}
       <div className="cl-synth-grid-2">
@@ -1159,6 +1311,14 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
               </button>
               <button
                 className="cl-btn cl-btn-sm"
+                onClick={duplicateSelectedClipsToNextBar}
+                disabled={selectedClipIds.size === 0}
+                title="Duplicate selected clips one bar later (Ctrl+B)"
+              >
+                Dup → Bar
+              </button>
+              <button
+                className="cl-btn cl-btn-sm"
                 onClick={deleteSelectedClips}
                 disabled={selectedClipIds.size === 0}
                 title="Delete selected clips (Delete)"
@@ -1185,6 +1345,63 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
             </div>
           </div>
 
+          {selectedClipIds.size > 0 && selectedClip && (
+            <div className="cl-clip-inspector">
+              <span className="cl-mini-label">
+                {selectedClipIds.size > 1 ? `${selectedClipIds.size} clips` : "CLIP"}
+              </span>
+              <span className="cl-strip-label">Gain</span>
+              <input
+                type="range"
+                className="cl-mini-slider"
+                min={0}
+                max={2}
+                step={0.05}
+                value={selectedClip.gain ?? 1}
+                onPointerDown={() => onBeginArrangementEdit()}
+                onChange={(e) => patchSelectedClips({ gain: Number(e.target.value) }, false)}
+                title={`Clip gain: ${Math.round((selectedClip.gain ?? 1) * 100)}%`}
+              />
+              <span className="cl-pr-badge">{Math.round((selectedClip.gain ?? 1) * 100)}%</span>
+              <span className="cl-strip-label">Fade In</span>
+              <input
+                type="number"
+                className="cl-num-input"
+                min={0}
+                max={16}
+                step={0.25}
+                value={selectedClip.fadeInBeats ?? 0}
+                onChange={(e) =>
+                  patchSelectedClips({ fadeInBeats: Math.max(0, Number(e.target.value) || 0) })
+                }
+                title="Fade-in length in beats"
+              />
+              <span className="cl-strip-label">Fade Out</span>
+              <input
+                type="number"
+                className="cl-num-input"
+                min={0}
+                max={16}
+                step={0.25}
+                value={selectedClip.fadeOutBeats ?? 0}
+                onChange={(e) =>
+                  patchSelectedClips({ fadeOutBeats: Math.max(0, Number(e.target.value) || 0) })
+                }
+                title="Fade-out length in beats"
+              />
+              <button
+                className="cl-btn cl-btn-xs"
+                onClick={() => patchSelectedClips({ gain: 1, fadeInBeats: 0, fadeOutBeats: 0 })}
+                title="Reset clip gain and fades"
+              >
+                Reset
+              </button>
+              <span className="cl-daw-sec-hint">
+                Fades apply live and in the WAV bounce · gain is mirrored in MIDI velocity
+              </span>
+            </div>
+          )}
+
           <div
             ref={timelineRef}
             className="cl-chop-timeline"
@@ -1200,16 +1417,26 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
               onAddSamplerEvent(selectedTrack.id, snapped, selectedSliceIndex);
             }}
           >
-            {Array.from({ length: totalBeats }, (_, beat) => {
-              const isBar = beat % 4 === 0;
+            {Array.from({ length: bars + 1 }, (_, b) => {
+              const beat = b * perBar;
               return (
                 <div
-                  key={beat}
-                  className={`cl-tl-gridline ${isBar ? "bar" : "beat"}`}
+                  key={`barline-${b}`}
+                  className="cl-tl-gridline bar"
                   style={{ left: `${(beat / totalBeats) * 100}%` }}
                 >
-                  {isBar && <span className="cl-tl-barnum">{Math.floor(beat / 4) + 1}</span>}
+                  {b < bars && <span className="cl-tl-barnum">{b + 1}</span>}
                 </div>
+              );
+            })}
+            {Array.from({ length: Math.max(1, Math.round(totalBeats)) }, (_, beat) => {
+              if (Math.abs(beat % perBar) < 1e-6) return null;
+              return (
+                <div
+                  key={`beatline-${beat}`}
+                  className="cl-tl-gridline beat"
+                  style={{ left: `${(beat / totalBeats) * 100}%` }}
+                />
               );
             })}
 
@@ -1255,6 +1482,31 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                     {slice?.name || `Chop ${ev.sliceIndex + 1}`}
                     {ev.chromaticOffset !== 0 ? ` (${ev.chromaticOffset > 0 ? `+${ev.chromaticOffset}` : ev.chromaticOffset})` : ""}
                   </span>
+                  {(ev.fadeInBeats ?? 0) > 0 && (
+                    <div
+                      className="cl-clip-fade in"
+                      style={{
+                        width: `${Math.min(
+                          46,
+                          ((ev.fadeInBeats ?? 0) / Math.max(0.25, ev.durationBeats)) * 100
+                        )}%`,
+                      }}
+                    />
+                  )}
+                  {(ev.fadeOutBeats ?? 0) > 0 && (
+                    <div
+                      className="cl-clip-fade out"
+                      style={{
+                        width: `${Math.min(
+                          46,
+                          ((ev.fadeOutBeats ?? 0) / Math.max(0.25, ev.durationBeats)) * 100
+                        )}%`,
+                      }}
+                    />
+                  )}
+                  {ev.gain !== undefined && Math.abs(ev.gain - 1) > 0.001 && (
+                    <span className="cl-clip-gain">{Math.round(ev.gain * 100)}%</span>
+                  )}
                   <div
                     className="cl-clip-resize"
                     title="Drag to stretch or trim clip length"
@@ -1316,6 +1568,28 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
               <button className="cl-btn cl-btn-sm" onClick={() => onLoadDrumPreset(selectedTrack.id, "dontoliver")}>Don Toliver</button>
               <button className="cl-btn cl-btn-sm" onClick={() => onLoadDrumPreset(selectedTrack.id, "boombap")}>Boom-Bap</button>
               <button className="cl-btn cl-btn-sm" onClick={() => onLoadDrumPreset(selectedTrack.id, "empty")}>Clear</button>
+              <span className="cl-strip-label" style={{ marginLeft: 4 }}>Bar</span>
+              <button
+                className="cl-btn cl-btn-xs"
+                onClick={() => setDrumEditBar((b) => Math.max(0, b - 1))}
+                disabled={safeDrumBar <= 0}
+                title="Edit previous pattern bar"
+              >
+                ‹
+              </button>
+              <span className="cl-pr-badge">
+                {safeDrumBar + 1}/{drumPatternBars}
+              </span>
+              <button
+                className="cl-btn cl-btn-xs"
+                onClick={() =>
+                  setDrumEditBar((b) => Math.min(drumPatternBars - 1, b + 1))
+                }
+                disabled={safeDrumBar >= drumPatternBars - 1}
+                title="Edit next pattern bar"
+              >
+                ›
+              </button>
             </div>
           </div>
 
@@ -1355,15 +1629,24 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                     </button>
                   </div>
                   <div className="cl-step-cells">
-                    {Array.from({ length: 16 }, (_, stepIdx) => {
-                      const on = Boolean(steps[stepIdx]);
-                      const isPlayStep = isPlaying && currentStep16 === stepIdx;
-                      const isBeatHead = stepIdx % 4 === 0;
+                    {Array.from({ length: barSteps }, (_, stepIdx) => {
+                      const actualStep = drumStepOffset + stepIdx;
+                      const on = Boolean(steps[actualStep]);
+                      const isPlayBar =
+                        Math.floor(currentBeat / perBar) % drumPatternBars === safeDrumBar;
+                      const isPlayStep = isPlaying && isPlayBar && currentStep16 === stepIdx;
+                      const beatUnit = Math.max(
+                        1,
+                        Math.round(16 / Math.max(1, timeSignature.denominator || 4))
+                      );
+                      const isBeatHead = stepIdx % beatUnit === 0;
                       return (
                         <button
                           key={stepIdx}
                           className={`cl-step-cell ${on ? "on" : ""} ${isPlayStep ? "now" : ""} ${isBeatHead ? "head" : ""}`}
-                          onClick={() => onToggleDrumStep(selectedTrack.id, lane.id, stepIdx)}
+                          onClick={() =>
+                            onToggleDrumStep(selectedTrack.id, lane.id, actualStep)
+                          }
                         />
                       );
                     })}
@@ -1381,10 +1664,14 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
           <SynthStudio
             track={selectedTrack}
             bars={bars}
+            stepsPerBar={barSteps}
+            currentBeat={currentBar * perBar + currentStep16 * 0.25}
             currentStep16={currentStep16}
             currentBar={currentBar}
             isPlaying={isPlaying}
             onUpdateTrack={stableSynthUpdate}
+            onBeginEdit={onBeginArrangementEdit}
+            ghostSteps={ghostSteps}
           />
         </div>
       )}
