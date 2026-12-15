@@ -565,6 +565,52 @@ const TOOLS = [
     },
   },
   {
+    name: "select_fx_bus",
+    description:
+      "Select which FX Return Bus the Fusion Node Editor is editing. Use this to make the visible node graph match the bus a track is routed to.",
+    inputSchema: {
+      type: "object",
+      required: ["busId"],
+      properties: { busId: { type: "string" } },
+    },
+  },
+  {
+    name: "update_fx_bus",
+    description: "Rename, mute, unmute, recolor, or set the return volume of an FX bus.",
+    inputSchema: {
+      type: "object",
+      required: ["busId"],
+      properties: {
+        busId: { type: "string" },
+        name: { type: "string" },
+        volume: { type: "number", minimum: 0, maximum: 1.4 },
+        muted: { type: "boolean" },
+        color: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "add_fx_bus",
+    description: "Add a new FX Return Bus (optionally initialized from a preset graph) and select it in the Node Editor.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        presetId: { type: "string", enum: FX_CATALOG.presets },
+        volume: { type: "number", minimum: 0, maximum: 1.4 },
+      },
+    },
+  },
+  {
+    name: "remove_fx_bus",
+    description: "Remove an FX Return Bus. Tracks should be re-routed before or after removal.",
+    inputSchema: {
+      type: "object",
+      required: ["busId"],
+      properties: { busId: { type: "string" } },
+    },
+  },
+  {
     name: "connect_fx_nodes",
     description: "Connect an output of one Fusion FX node to an input port (0 or 1 for Wet/Dry Merge) of another node.",
     inputSchema: {

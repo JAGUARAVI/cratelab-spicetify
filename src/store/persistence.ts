@@ -25,6 +25,7 @@ export interface FullDawSession {
   name: string;
   savedAt: number;
   track: TrackMetadata;
+  projectBpm?: number;
   playbackSpeed: number;
   bars: number;
   loopRegion: LoopRegion;

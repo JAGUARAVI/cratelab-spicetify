@@ -145,6 +145,9 @@ export const AppShell: React.FC = () => {
 
   // Unlimited Multi-Track DAW Sequencer state
   const [dawBars, setDawBars] = useState(4);
+  // Project tempo is independent of the sampled Spotify track's source BPM.
+  // Spotify metadata sync must never overwrite the DAW tempo.
+  const [projectBpm, setProjectBpm] = useState<number>(94);
   const [quantize, setQuantize] = useState<QuantizeGrid>("1/16");
   const [isDawPlaying, setIsDawPlaying] = useState(false);
   const [isRecordingPattern, setIsRecordingPattern] = useState(false);
@@ -225,7 +228,7 @@ export const AppShell: React.FC = () => {
         setActiveSliceIds(new Set(pendingActiveSlicesRef.current));
       }, 60);
     };
-    audioEngine.compileGraph(fxGraph, track.bpm);
+    audioEngine.compileGraph(fxGraph, projectBpm);
 
     // Check local capture bridge health & preload real WAV drum kit
     checkCaptureBridge().then((info) => {
@@ -257,10 +260,10 @@ export const AppShell: React.FC = () => {
     };
   }, []);
 
-  // Sync BPM changes into NodeGraphEngine & DrumMachine
+  // Sync project BPM changes into NodeGraphEngine & DrumMachine
   useEffect(() => {
-    audioEngine.setBpm(track.bpm, fxGraph);
-  }, [track.bpm]);
+    audioEngine.setBpm(projectBpm, fxGraph);
+  }, [projectBpm]);
 
   // Auto-save project per track URI
   useEffect(() => {
@@ -309,7 +312,7 @@ export const AppShell: React.FC = () => {
       try {
         flashStatus(`Decoding ${file.name}...`);
         const decoded = await audioEngine.decodeAudioFile(file);
-        audioEngine.compileGraph(fxGraph, track.bpm);
+        audioEngine.compileGraph(fxGraph, projectBpm);
         setBuffer(decoded);
         const cleanName = file.name.replace(/\.[^/.]+$/, "");
         setTrack((prev) => ({
@@ -373,7 +376,7 @@ export const AppShell: React.FC = () => {
       }
       try {
         const decoded = await audioEngine.decodeAudioFile(wavBuf);
-        audioEngine.compileGraph(fxGraph, track.bpm);
+        audioEngine.compileGraph(fxGraph, projectBpm);
         setBuffer(decoded);
         const auto = sliceByBpm(decoded.duration, track.bpm, 1, layout);
         setSlices(auto);
@@ -387,7 +390,7 @@ export const AppShell: React.FC = () => {
 
   // Keep freshest unlimited multi-track DAW arrangement state accessible to DawTransport
   const dawRef = useRef({
-    bpm: track.bpm,
+    bpm: projectBpm,
     bars: dawBars,
     quantize,
     isRecordingPattern,
@@ -403,7 +406,7 @@ export const AppShell: React.FC = () => {
     activeFxBusId,
   });
   dawRef.current = {
-    bpm: track.bpm,
+    bpm: projectBpm,
     bars: dawBars,
     quantize,
     isRecordingPattern,
@@ -427,7 +430,7 @@ export const AppShell: React.FC = () => {
   // Keep the live multi-bus graph in sync with the bus rack. Offline bounce
   // already routed per fxBusId; this makes live playback match it.
   useEffect(() => {
-    audioEngine.syncFxBuses(fxBuses, track.bpm);
+    audioEngine.syncFxBuses(fxBuses, projectBpm);
     const sampler = dawTracks.find((t) => t.type === "sampler");
     const defaultBusId =
       sampler?.fxBusId && sampler.fxBusId !== "dry"
@@ -440,7 +443,7 @@ export const AppShell: React.FC = () => {
         ? audioEngine.getMasterOutput()
         : audioEngine.getBusInput(defaultBusId) ?? audioEngine.getMasterOutput();
     audioEngine.setDefaultDest(dest);
-  }, [fxBuses, track.bpm, dawTracks]);
+  }, [fxBuses, projectBpm, dawTracks]);
 
   const pushUndoSnapshot = useCallback(() => {
     const d = dawRef.current;
@@ -472,7 +475,7 @@ export const AppShell: React.FC = () => {
       setDawBars(last.dawBars);
       setLoopRegion(last.loopRegion);
       setSwing(last.swing);
-      setTrack((t) => ({ ...t, bpm: last.bpm }));
+      setProjectBpm(last.bpm);
       flashStatus("Undo");
       return prev.slice(0, -1);
     });
@@ -495,7 +498,7 @@ export const AppShell: React.FC = () => {
       setDawBars(next.dawBars);
       setLoopRegion(next.loopRegion);
       setSwing(next.swing);
-      setTrack((t) => ({ ...t, bpm: next.bpm }));
+      setProjectBpm(next.bpm);
       flashStatus("Redo");
       return prev.slice(0, -1);
     });
@@ -589,7 +592,7 @@ export const AppShell: React.FC = () => {
       for (let i = 1; i < arr.length; i++) sum += arr[i] - arr[i - 1];
       const avgMs = sum / (arr.length - 1);
       const bpm = Math.max(50, Math.min(200, Math.round(60000 / avgMs)));
-      setTrack((t) => ({ ...t, bpm }));
+      setProjectBpm(bpm);
       audioEngine.setBpm(bpm, fxGraph);
       flashStatus(`Tap Tempo: ${bpm} BPM`);
     }
@@ -665,6 +668,7 @@ export const AppShell: React.FC = () => {
         name,
         savedAt: Date.now(),
         track,
+        projectBpm,
         playbackSpeed: d.playbackSpeed,
         bars: d.bars,
         loopRegion: d.loopRegion,
@@ -679,12 +683,14 @@ export const AppShell: React.FC = () => {
         audioWav,
       };
     },
-    [buffer, track, drumKit, fxGraph, activeFxBusId]
+    [buffer, track, projectBpm, drumKit, fxGraph, activeFxBusId]
   );
 
   const applyFullSession = useCallback(
     async (sess: FullDawSession, label: string) => {
       if (sess.track) setTrack(sess.track);
+      const restoredBpm = typeof sess.projectBpm === "number" ? sess.projectBpm : sess.track?.bpm;
+      if (typeof restoredBpm === "number") setProjectBpm(restoredBpm);
       if (typeof sess.bars === "number") setDawBars(sess.bars);
       if (sess.loopRegion) setLoopRegion(sess.loopRegion);
       if (typeof sess.swing === "number") setSwing(sess.swing);
@@ -698,16 +704,30 @@ export const AppShell: React.FC = () => {
         setSelectedTrackId(sess.tracks[0].id);
       }
       if (Array.isArray(sess.fxBuses) && sess.fxBuses.length > 0) setFxBuses(sess.fxBuses);
-      if (sess.activeFxBusId) setActiveFxBusId(sess.activeFxBusId);
       if (Array.isArray(sess.controllers)) setControllers(sess.controllers);
-      if (sess.fxGraph) {
-        // Prefer the active bus's own graph; the standalone fxGraph field can be
-        // stale relative to the bus rack in older sessions.
-        const activeId = sess.activeFxBusId || sess.fxBuses?.[0]?.id;
-        const activeBusGraph = sess.fxBuses?.find((b) => b.id === activeId)?.graph;
+      if (sess.fxGraph || (sess.fxBuses && sess.fxBuses.length > 0)) {
+        // Make the Node FX editor open the bus that actually carries the sampler
+        // track, not a stale `activeFxBusId` pointing at an unused bus.
+        const buses = sess.fxBuses || [];
+        const trackBusIds = new Set(
+          (sess.tracks || [])
+            .filter((t) => t.sendToFx && t.fxBusId && t.fxBusId !== "dry")
+            .map((t) => t.fxBusId as string)
+        );
+        const sampler = (sess.tracks || []).find((t) => t.type === "sampler");
+        const samplerBus =
+          sampler?.fxBusId && sampler.fxBusId !== "dry" ? sampler.fxBusId : undefined;
+        let preferredBusId =
+          sess.activeFxBusId && buses.some((b) => b.id === sess.activeFxBusId) && trackBusIds.has(sess.activeFxBusId)
+            ? sess.activeFxBusId
+            : samplerBus || buses[0]?.id;
+        if (preferredBusId) setActiveFxBusId(preferredBusId);
+        const activeBusGraph = buses.find((b) => b.id === preferredBusId)?.graph;
         const graphToLoad = activeBusGraph || sess.fxGraph;
-        setFxGraph(graphToLoad);
-        audioEngine.compileGraph(graphToLoad, sess.track?.bpm || 94);
+        if (graphToLoad) {
+          setFxGraph(graphToLoad);
+          audioEngine.compileGraph(graphToLoad, sess.track?.bpm || 94);
+        }
       }
       if (sess.drumKit) {
         setDrumKit(sess.drumKit);
@@ -789,10 +809,10 @@ export const AppShell: React.FC = () => {
       await saveSessionRecord(snap);
     }, 1800);
     return () => window.clearTimeout(timer);
-  }, [track, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, buildFullSession]);
+  }, [track, projectBpm, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, buildFullSession]);
 
   const handleSaveNamedSession = useCallback(async () => {
-    const defaultName = `${track.name} (${track.bpm} BPM)`;
+    const defaultName = `${track.name} (${projectBpm} BPM)`;
     const name = window.prompt("Save session name (includes audio recording, tracks, FX & synths):", defaultName);
     if (!name || !name.trim()) return;
     const id = `sess-${Date.now().toString(36)}`;
@@ -800,7 +820,7 @@ export const AppShell: React.FC = () => {
     await saveSessionRecord(snap);
     setSavedSessions(await listSavedSessions());
     flashStatus(`Saved session "${name.trim()}"`);
-  }, [track.name, track.bpm, buildFullSession, flashStatus]);
+  }, [track.name, projectBpm, buildFullSession, flashStatus]);
 
   const handleLoadNamedSession = useCallback(
     async (id: string) => {
@@ -859,9 +879,9 @@ export const AppShell: React.FC = () => {
     flashStatus("Bouncing full multi-track arrangement to WAV...");
     const wav = await bounceArrangementToWav(buffer, fxGraph, dawRef.current);
     const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
-    triggerDownload(wav, `${safeName}_Beat_${track.bpm}bpm.wav`);
+    triggerDownload(wav, `${safeName}_Beat_${projectBpm}bpm.wav`);
     flashStatus("Exported full arrangement WAV");
-  }, [buffer, fxGraph, track.name, track.bpm, flashStatus]);
+  }, [buffer, fxGraph, track.name, projectBpm, flashStatus]);
 
   // Real-time Live FX on unrecorded live Spotify playback
   const handleToggleLiveFx = useCallback(async () => {
@@ -871,7 +891,7 @@ export const AppShell: React.FC = () => {
       flashStatus("Live FX stopped");
       return;
     }
-    audioEngine.compileGraph(fxGraph, track.bpm);
+    audioEngine.compileGraph(fxGraph, projectBpm);
     audioEngine.setLiveFxGain(liveFxGain);
     const health = await checkCaptureBridge();
     setBridgeOnline(health.online);
@@ -1211,9 +1231,9 @@ export const AppShell: React.FC = () => {
   const handleExportSlice = async (slice: Slice) => {
     if (!buffer) return;
     flashStatus(`Rendering "${slice.name}" through Fusion FX graph...`);
-    const wav = await renderSliceToWav(buffer, slice, fxGraph, track.bpm, 1.8);
+    const wav = await renderSliceToWav(buffer, slice, fxGraph, projectBpm, 1.8);
     const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
-    triggerDownload(wav, `${safeName}_${slice.name.replace(/\s+/g, "")}_${track.bpm}bpm.wav`);
+    triggerDownload(wav, `${safeName}_${slice.name.replace(/\s+/g, "")}_${projectBpm}bpm.wav`);
     flashStatus(`Exported ${slice.name} as WAV!`);
   };
 
@@ -1230,7 +1250,7 @@ export const AppShell: React.FC = () => {
       const wav = await audioEngine.stopRecordingToWav();
       if (wav) {
         const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
-        triggerDownload(wav, `${safeName}_CrateLab_Jam_${track.bpm}bpm.wav`);
+        triggerDownload(wav, `${safeName}_CrateLab_Jam_${projectBpm}bpm.wav`);
         flashStatus("Downloaded recorded jam WAV!");
       }
     }
@@ -1239,7 +1259,7 @@ export const AppShell: React.FC = () => {
   const handleGraphChange = (next: FxGraphState, structural: boolean) => {
     setFxGraph(next);
     if (structural) {
-      audioEngine.compileGraph(next, track.bpm);
+      audioEngine.compileGraph(next, projectBpm);
     }
   };
 
@@ -1279,6 +1299,8 @@ export const AppShell: React.FC = () => {
     fxBuses,
     controllers,
     playbackSpeed,
+    activeFxBusId,
+    projectBpm,
   });
   latestRef.current = {
     track,
@@ -1300,6 +1322,8 @@ export const AppShell: React.FC = () => {
     fxBuses,
     controllers,
     playbackSpeed,
+    activeFxBusId,
+    projectBpm,
   };
 
   const buildStateSnapshot = useCallback(() => {
@@ -1344,6 +1368,8 @@ export const AppShell: React.FC = () => {
         swing: s.swing,
         playbackSpeed: s.playbackSpeed,
         loopRegion: s.loopRegion,
+        activeFxBusId: s.activeFxBusId,
+        projectBpm: s.projectBpm,
         tracks: s.dawTracks.map((t) => ({
           id: t.id,
           type: t.type,
@@ -1448,7 +1474,7 @@ export const AppShell: React.FC = () => {
               throw new Error("Captured audio was empty — make sure Spotify is playing.");
             }
             const decoded = await audioEngine.decodeAudioFile(wavBuf);
-            audioEngine.compileGraph(latestRef.current.fxGraph, latestRef.current.track.bpm);
+            audioEngine.compileGraph(latestRef.current.fxGraph, latestRef.current.projectBpm);
             setBuffer(decoded);
             const auto = sliceByBpm(decoded.duration, latestRef.current.track.bpm, 1, latestRef.current.layout);
             setSlices(auto);
@@ -1464,7 +1490,7 @@ export const AppShell: React.FC = () => {
             if (mode === "equal") {
               next = sliceEqual(cur.buffer.duration, Number(args.count || 16), cur.layout);
             } else if (mode === "bpm") {
-              next = sliceByBpm(cur.buffer.duration, Number(args.bpm || cur.track.bpm), Number(args.beatsPerSlice || 1), cur.layout);
+              next = sliceByBpm(cur.buffer.duration, Number(args.bpm || cur.projectBpm), Number(args.beatsPerSlice || 1), cur.layout);
             } else {
               const sens = Number(args.sensitivity ?? 0.55);
               setSensitivity(sens);
@@ -1525,8 +1551,8 @@ export const AppShell: React.FC = () => {
             const steps: Array<{ sliceIndex: number; beatOffset: number; chromaticOffset?: number; velocity?: number }> =
               Array.isArray(args.steps) ? args.steps : [];
             if (steps.length === 0) throw new Error("steps array is required.");
-            const seqBpm = Number(args.bpm || cur.track.bpm || 94);
-            if (args.bpm) setTrack((t) => ({ ...t, bpm: seqBpm }));
+            const seqBpm = Number(args.bpm || cur.projectBpm || 94);
+            if (args.bpm) setProjectBpm(seqBpm);
             const beatMs = (60 / seqBpm) * 1000;
             const totalBeats = Number(
               args.lengthBeats ||
@@ -1579,7 +1605,7 @@ export const AppShell: React.FC = () => {
             const pattern = (args.pattern || cur.drumPattern) as DrumPattern;
             if (args.bpm) {
               const b = Number(args.bpm);
-              setTrack((t) => ({ ...t, bpm: b }));
+              setProjectBpm(b);
               audioEngine.setBpm(b, cur.fxGraph);
             }
             if (typeof args.volume === "number") {
@@ -1588,8 +1614,8 @@ export const AppShell: React.FC = () => {
             }
             setDrumPattern(pattern);
             audioEngine.setDrumPattern(pattern);
-            flashStatus(`MCP: set groove: ${pattern} @ ${args.bpm || cur.track.bpm} BPM`);
-            return { pattern, bpm: args.bpm || cur.track.bpm };
+            flashStatus(`MCP: set groove: ${pattern} @ ${args.bpm || cur.projectBpm} BPM`);
+            return { pattern, bpm: args.bpm || cur.projectBpm };
           }
 
           case "apply_fx_preset": {
@@ -1600,9 +1626,72 @@ export const AppShell: React.FC = () => {
             }
             const cloned: FxGraphState = JSON.parse(JSON.stringify(found.graph));
             setFxGraph(cloned);
-            audioEngine.compileGraph(cloned, cur.track.bpm);
+            audioEngine.compileGraph(cloned, cur.projectBpm);
             flashStatus(`MCP: loaded Fusion FX preset: ${found.name}`);
             return { preset: found.name, nodeCount: cloned.nodes.length, nodes: cloned.nodes.map((n) => ({ id: n.id, type: n.type, label: n.label })) };
+          }
+
+          case "select_fx_bus": {
+            const busId = String(args.busId || "");
+            const found = cur.fxBuses.find((b) => b.id === busId);
+            if (!found) {
+              throw new Error(`Unknown FX bus '${busId}'. Available: ${cur.fxBuses.map((b) => b.id).join(", ")}`);
+            }
+            setActiveFxBusId(busId);
+            const cloned = JSON.parse(JSON.stringify(found.graph)) as FxGraphState;
+            setFxGraph(cloned);
+            audioEngine.compileGraph(cloned, cur.projectBpm);
+            flashStatus(`MCP: editing FX bus ${found.name}`);
+            return { busId, name: found.name, nodeCount: cloned.nodes.length };
+          }
+
+          case "update_fx_bus": {
+            const busId = String(args.busId || "");
+            const found = cur.fxBuses.find((b) => b.id === busId);
+            if (!found) throw new Error(`Unknown FX bus '${busId}'.`);
+            const patch: { name?: string; volume?: number; muted?: boolean; color?: string } = {};
+            if (typeof args.name === "string") patch.name = args.name;
+            if (typeof args.volume === "number") patch.volume = Math.max(0, Math.min(1.4, args.volume));
+            if (typeof args.muted === "boolean") patch.muted = args.muted;
+            if (typeof args.color === "string") patch.color = args.color;
+            setFxBuses((prev) => prev.map((b) => (b.id === busId ? { ...b, ...patch } : b)));
+            flashStatus(`MCP: updated FX bus ${found.name}`);
+            return { busId, updated: true, patch };
+          }
+
+          case "add_fx_bus": {
+            const id = `fx-${Date.now().toString(36)}`;
+            const presetId = args.presetId ? String(args.presetId) : "";
+            const preset = FX_PRESETS.find((p) => p.id === presetId);
+            const graph: FxGraphState = JSON.parse(JSON.stringify(preset?.graph || FX_PRESETS[0].graph));
+            const nextBus: FxBus = {
+              id,
+              name: String(args.name || `FX Bus ${cur.fxBuses.length + 1}`),
+              color: "#34d399",
+              volume: typeof args.volume === "number" ? args.volume : 0.9,
+              muted: false,
+              graph,
+            };
+            setFxBuses((prev) => [...prev, nextBus]);
+            setActiveFxBusId(id);
+            setFxGraph(graph);
+            audioEngine.compileGraph(graph, cur.projectBpm);
+            flashStatus(`MCP: added FX bus ${nextBus.name}`);
+            return { busId: id, name: nextBus.name, nodeCount: graph.nodes.length };
+          }
+
+          case "remove_fx_bus": {
+            const busId = String(args.busId || "");
+            if (cur.fxBuses.length <= 1) throw new Error("Cannot remove the last FX bus.");
+            const remaining = cur.fxBuses.filter((b) => b.id !== busId);
+            setFxBuses(remaining);
+            if (cur.activeFxBusId === busId && remaining[0]) {
+              setActiveFxBusId(remaining[0].id);
+              setFxGraph(remaining[0].graph);
+              audioEngine.compileGraph(remaining[0].graph, cur.projectBpm);
+            }
+            flashStatus(`MCP: removed FX bus ${busId}`);
+            return { busId, removed: true, remaining: remaining.map((b) => b.id) };
           }
 
           case "add_fx_node": {
@@ -1658,7 +1747,7 @@ export const AppShell: React.FC = () => {
 
             const nextGraph: FxGraphState = { nodes: nextNodes, connections: nextConns };
             setFxGraph(nextGraph);
-            audioEngine.compileGraph(nextGraph, cur.track.bpm);
+            audioEngine.compileGraph(nextGraph, cur.projectBpm);
             flashStatus(`MCP: added ${newNode.label} node to Fusion FX graph`);
             return { nodeId: id, type, label: newNode.label, params };
           }
@@ -1676,7 +1765,7 @@ export const AppShell: React.FC = () => {
             const nextGraph: FxGraphState = { nodes: nextNodes, connections: cur.fxGraph.connections };
             setFxGraph(nextGraph);
             if (structural) {
-              audioEngine.compileGraph(nextGraph, cur.track.bpm);
+              audioEngine.compileGraph(nextGraph, cur.projectBpm);
             } else {
               audioEngine.updateNodeParams(nodeId, nextParams);
             }
@@ -1709,7 +1798,7 @@ export const AppShell: React.FC = () => {
               connections: nextConns,
             };
             setFxGraph(nextGraph);
-            audioEngine.compileGraph(nextGraph, cur.track.bpm);
+            audioEngine.compileGraph(nextGraph, cur.projectBpm);
             flashStatus(`MCP: removed ${target.label} node`);
             return { removed: nodeId };
           }
@@ -1730,7 +1819,7 @@ export const AppShell: React.FC = () => {
               connections: [...cur.fxGraph.connections, conn],
             };
             setFxGraph(nextGraph);
-            audioEngine.compileGraph(nextGraph, cur.track.bpm);
+            audioEngine.compileGraph(nextGraph, cur.projectBpm);
             return { connected: conn };
           }
 
@@ -1744,9 +1833,9 @@ export const AppShell: React.FC = () => {
             const idx = Number(args.sliceIndex ?? 0);
             const target = cur.slices[idx];
             if (!target || !cur.buffer) throw new Error("No slice/buffer available to export.");
-            const wav = await renderSliceToWav(cur.buffer, target, cur.fxGraph, cur.track.bpm, 1.8);
+            const wav = await renderSliceToWav(cur.buffer, target, cur.fxGraph, cur.projectBpm, 1.8);
             const safeName = cur.track.name.replace(/[^a-z0-9]+/gi, "_");
-            const filename = `${safeName}_${target.name.replace(/\s+/g, "")}_${cur.track.bpm}bpm.wav`;
+            const filename = `${safeName}_${target.name.replace(/\s+/g, "")}_${cur.projectBpm}bpm.wav`;
             const savedPath = await saveWavViaBridge(wav, filename);
             if (args.download !== false) triggerDownload(wav, filename);
             flashStatus(`MCP: exported ${filename}`);
@@ -1818,13 +1907,13 @@ export const AppShell: React.FC = () => {
               const idx = Number(args.sliceIndex ?? 0);
               const sl = cur.slices[idx];
               if (!sl || !cur.buffer) throw new Error("Slice or buffer not available.");
-              wavBlob = await renderSliceToWav(cur.buffer, sl, cur.fxGraph, cur.track.bpm, 1.5);
+              wavBlob = await renderSliceToWav(cur.buffer, sl, cur.fxGraph, cur.projectBpm, 1.5);
               decoded = await ctx.decodeAudioData(await wavBlob.arrayBuffer());
             } else if (target === "sample") {
               if (!cur.buffer) throw new Error("No sample buffer loaded.");
               decoded = cur.buffer;
               const fullSlice = createSlice(0, 0, Math.min(cur.buffer.duration, 12), cur.layout);
-              wavBlob = await renderSliceToWav(cur.buffer, fullSlice, cur.fxGraph, cur.track.bpm, 1.0);
+              wavBlob = await renderSliceToWav(cur.buffer, fullSlice, cur.fxGraph, cur.projectBpm, 1.0);
               decoded = await ctx.decodeAudioData(await wavBlob.arrayBuffer());
             } else {
               // Render full multi-track arrangement (Chops + Fusion FX + 6-lane Drums + Bass/Synth)
@@ -1981,7 +2070,7 @@ export const AppShell: React.FC = () => {
               handleSeekBeat(args.seekBeat);
             }
             if (typeof args.bpm === "number") {
-              setTrack((t) => ({ ...t, bpm: args.bpm }));
+              setProjectBpm(args.bpm);
               audioEngine.setBpm(args.bpm, cur.fxGraph);
             }
             if (Array.isArray(args.events)) {
@@ -2024,7 +2113,7 @@ export const AppShell: React.FC = () => {
               audioEngine.setLiveFxGain(args.gain);
             }
             if (enable && !audioEngine.isLiveFxActive()) {
-              audioEngine.compileGraph(cur.fxGraph, cur.track.bpm);
+              audioEngine.compileGraph(cur.fxGraph, cur.projectBpm);
               const ok = await audioEngine.startLiveFxFromBridge(BRIDGE_URL, () => setIsLiveFx(false));
               setIsLiveFx(ok);
               if (!ok) throw new Error("Failed to start isolated Live FX stream on local Hub.");
@@ -2044,7 +2133,7 @@ export const AppShell: React.FC = () => {
               const wavBlob = encodeWav(cur.buffer);
               const stemArr = await isolateStemsViaBridge(wavBlob, mode);
               const decoded = await audioEngine.decodeAudioFile(stemArr);
-              audioEngine.compileGraph(cur.fxGraph, cur.track.bpm);
+              audioEngine.compileGraph(cur.fxGraph, cur.projectBpm);
               setBuffer(decoded);
               flashStatus(`MCP: isolated ${mode} cleanly (${decoded.duration.toFixed(1)}s)`);
               return { mode, durationSec: Number(decoded.duration.toFixed(2)) };
@@ -2073,7 +2162,7 @@ export const AppShell: React.FC = () => {
           case "bounce_beat_wav": {
             const wav = await bounceArrangementToWav(cur.buffer, cur.fxGraph, dawRef.current);
             const safeName = cur.track.name.replace(/[^a-z0-9]+/gi, "_");
-            const filename = String(args.filename || `${safeName}_Beat_${cur.track.bpm}bpm.wav`);
+            const filename = String(args.filename || `${safeName}_Beat_${cur.projectBpm}bpm.wav`);
             const savedPath = await saveWavViaBridge(wav, filename);
             if (args.download !== false) triggerDownload(wav, filename);
             flashStatus(`MCP: bounced full beat -> ${filename}`);
@@ -2149,8 +2238,8 @@ export const AppShell: React.FC = () => {
               type="number"
               min={40}
               max={240}
-              value={track.bpm}
-              onChange={(e) => setTrack((t) => ({ ...t, bpm: Number(e.target.value) || 120 }))}
+              value={projectBpm}
+              onChange={(e) => setProjectBpm(Number(e.target.value) || 120)}
             />
           </div>
         </div>
@@ -2325,7 +2414,7 @@ export const AppShell: React.FC = () => {
                 const wavBlob = encodeWav(buffer);
                 const stemArr = await isolateStemsViaBridge(wavBlob, "vocals");
                 const decoded = await audioEngine.decodeAudioFile(stemArr);
-                audioEngine.compileGraph(fxGraph, track.bpm);
+                audioEngine.compileGraph(fxGraph, projectBpm);
                 setBuffer(decoded);
                 flashStatus("Isolated pure vocals — ready to chop over your drums");
               } catch (err) {
@@ -2456,7 +2545,7 @@ export const AppShell: React.FC = () => {
         slices={slices}
         selectedSliceId={selectedSliceId}
         activeSliceIds={activeSliceIds}
-        bpm={track.bpm}
+        bpm={projectBpm}
         onSelectSlice={setSelectedSliceId}
         onTriggerSlice={(s) => triggerSlice(s)}
         onUpdateSliceBounds={(id, start, end) => handleUpdateSlice(id, { start, end })}
@@ -2554,7 +2643,7 @@ export const AppShell: React.FC = () => {
               if (!found) return;
               setActiveFxBusId(busId);
               setFxGraph(found.graph);
-              audioEngine.compileGraph(found.graph, track.bpm);
+              audioEngine.compileGraph(found.graph, projectBpm);
               if (openNodesTab) setActiveTab("fusion");
               flashStatus(`Editing FX Bus: ${found.name}`);
             }}
