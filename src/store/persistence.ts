@@ -20,7 +20,11 @@ export interface SavedFxChain {
   savedAt: number;
 }
 
+export const SESSION_SCHEMA_VERSION = 3;
+
 export interface FullDawSession {
+  /** Schema version of the serialized session (3 adds selectedTrackId). */
+  schemaVersion?: number;
   id: string;
   name: string;
   savedAt: number;
@@ -33,6 +37,7 @@ export interface FullDawSession {
   drumKit: string;
   slices: Slice[];
   tracks: DawTrack[];
+  selectedTrackId?: string;
   fxGraph: FxGraphState;
   fxBuses: FxBus[];
   activeFxBusId: string;
@@ -54,6 +59,10 @@ export const AUTOSAVE_SESSION_ID = "__autosave__";
 const IDB_NAME = "cratelab_studio_db_v1";
 const IDB_STORE = "sessions";
 
+// Per-session high-water mark so an older autosave that finishes late cannot
+// overwrite a newer record of the same session.
+const lastSavedAtById = new Map<string, number>();
+
 function openSessionDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(IDB_NAME, 1);
@@ -73,18 +82,32 @@ function openSessionDb(): Promise<IDBDatabase> {
   });
 }
 
-export async function saveSessionRecord(session: FullDawSession): Promise<void> {
+export async function saveSessionRecord(session: FullDawSession): Promise<boolean> {
+  const savedAt = session.savedAt || Date.now();
+  if ((lastSavedAtById.get(session.id) || 0) > savedAt) {
+    // A newer snapshot already landed; dropping this stale write keeps
+    // IndexedDB's audio recovery in sync with the newer arrangement.
+    return false;
+  }
+  let db: IDBDatabase | null = null;
   try {
-    const db = await openSessionDb();
+    db = await openSessionDb();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE, "readwrite");
-      tx.objectStore(IDB_STORE).put({ ...session, savedAt: session.savedAt || Date.now() });
+      const tx = db!.transaction(IDB_STORE, "readwrite");
+      tx.objectStore(IDB_STORE).put({ ...session, savedAt });
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
     });
-    db.close();
+    lastSavedAtById.set(session.id, savedAt);
+    return true;
   } catch {
-    // Fallback silently if IndexedDB unavailable
+    // IndexedDB unavailable or quota exceeded — caller decides whether to warn.
+    return false;
+  } finally {
+    try {
+      db?.close();
+    } catch {}
   }
 }
 
@@ -140,6 +163,7 @@ export async function deleteSessionRecord(id: string): Promise<void> {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
+    lastSavedAtById.delete(id);
     db.close();
   } catch {}
 }
@@ -149,11 +173,19 @@ export async function deleteSessionRecord(id: string): Promise<void> {
  * buffer). IndexedDB can stall or fail on some Chromium reloads; this guarantees
  * the arrangement, FX chains and synth patches always survive a restart.
  */
-export function saveSessionMirror(session: FullDawSession): void {
+export function saveSessionMirror(session: FullDawSession): boolean {
   try {
     const { audioWav: _audio, ...rest } = session;
-    localStorage.setItem(MIRROR_KEY, JSON.stringify(rest));
-  } catch {}
+    localStorage.setItem(
+      MIRROR_KEY,
+      JSON.stringify({ ...rest, schemaVersion: SESSION_SCHEMA_VERSION })
+    );
+    return true;
+  } catch {
+    // Quota / private-mode failure: the caller surfaces this because the mirror
+    // is the authoritative restore path.
+    return false;
+  }
 }
 
 export function loadSessionMirror(): FullDawSession | null {
@@ -161,8 +193,12 @@ export function loadSessionMirror(): FullDawSession | null {
     const raw = localStorage.getItem(MIRROR_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as FullDawSession;
-    if (!parsed || !Array.isArray(parsed.tracks)) return null;
-    return { ...parsed, audioWav: null };
+    if (!parsed || !Array.isArray(parsed.tracks) || parsed.tracks.length === 0) return null;
+    return {
+      ...parsed,
+      savedAt: typeof parsed.savedAt === "number" ? parsed.savedAt : 0,
+      audioWav: null,
+    };
   } catch {
     return null;
   }

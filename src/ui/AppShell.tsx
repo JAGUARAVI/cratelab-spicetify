@@ -51,6 +51,7 @@ import {
   loadSessionMirror,
   loadSessionRecord,
   SavedSessionMeta,
+  SESSION_SCHEMA_VERSION,
   saveProject,
   saveSessionRecord,
   saveSessionMirror,
@@ -183,7 +184,6 @@ export const AppShell: React.FC = () => {
   const [activeFxBusId, setActiveFxBusId] = useState<string>("fx-1");
   const [controllers, setControllers] = useState<ModController[]>([]);
   const [savedSessions, setSavedSessions] = useState<SavedSessionMeta[]>([]);
-  const hasRestoredAutosaveRef = useRef(false);
 
   // 60-step DAW Undo / Redo History Stack
   type HistorySnapshot = {
@@ -192,9 +192,20 @@ export const AppShell: React.FC = () => {
     loopRegion: LoopRegion;
     swing: number;
     bpm: number;
+    playbackSpeed: number;
+    slices: Slice[];
+    fxBuses: FxBus[];
+    activeFxBusId: string;
+    controllers: ModController[];
+    drumKit: string;
+    selectedTrackId: string;
   };
   const [undoStack, setUndoStack] = useState<HistorySnapshot[]>([]);
   const [redoStack, setRedoStack] = useState<HistorySnapshot[]>([]);
+  const [persistenceReady, setPersistenceReady] = useState(false);
+  const hasSavedSinceBootRef = useRef(false);
+  const audioRestorePendingRef = useRef(true);
+  const mirrorQuotaWarnedRef = useRef(false);
   const tapTimesRef = useRef<number[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -409,6 +420,7 @@ export const AppShell: React.FC = () => {
     fxBuses,
     controllers,
     activeFxBusId,
+    drumKit,
   });
   dawRef.current = {
     bpm: projectBpm,
@@ -425,6 +437,7 @@ export const AppShell: React.FC = () => {
     fxBuses,
     controllers,
     activeFxBusId,
+    drumKit,
   };
 
   // First return bus = the bus tracks route to when no explicit bus is set.
@@ -467,64 +480,78 @@ export const AppShell: React.FC = () => {
     audioEngine.compileGraph(fallback.graph, projectBpm);
   }, [fxBuses, activeFxBusId, projectBpm]);
 
-  const pushUndoSnapshot = useCallback(() => {
+  const captureHistorySnapshot = useCallback((): HistorySnapshot => {
     const d = dawRef.current;
-    const snap = {
+    return {
       dawTracks: JSON.parse(JSON.stringify(d.tracks)) as DawTrack[],
       dawBars: d.bars,
       loopRegion: { ...d.loopRegion },
       swing: d.swing,
       bpm: d.bpm,
+      playbackSpeed: d.playbackSpeed,
+      slices: JSON.parse(JSON.stringify(d.slices)) as Slice[],
+      fxBuses: JSON.parse(JSON.stringify(d.fxBuses)) as FxBus[],
+      activeFxBusId: d.activeFxBusId,
+      controllers: JSON.parse(JSON.stringify(d.controllers)) as ModController[],
+      drumKit: d.drumKit,
+      selectedTrackId: d.selectedTrackId,
     };
-    setUndoStack((prev) => [...prev.slice(-59), snap]);
-    setRedoStack([]);
   }, []);
 
-  const handleUndo = useCallback(() => {
-    setUndoStack((prev) => {
-      if (prev.length === 0) return prev;
-      const last = prev[prev.length - 1];
-      const d = dawRef.current;
-      const currentSnap = {
-        dawTracks: JSON.parse(JSON.stringify(d.tracks)) as DawTrack[],
-        dawBars: d.bars,
-        loopRegion: { ...d.loopRegion },
-        swing: d.swing,
-        bpm: d.bpm,
-      };
-      setRedoStack((r) => [...r.slice(-59), currentSnap]);
-      setDawTracks(last.dawTracks);
-      setDawBars(last.dawBars);
-      setLoopRegion(last.loopRegion);
-      setSwing(last.swing);
-      setProjectBpm(last.bpm);
-      flashStatus("Undo");
-      return prev.slice(0, -1);
+  const applyHistorySnapshot = useCallback((snap: HistorySnapshot) => {
+    setDawTracks(snap.dawTracks);
+    setDawBars(snap.dawBars);
+    setLoopRegion(snap.loopRegion);
+    setSwing(snap.swing);
+    setProjectBpm(snap.bpm);
+    setSlices(snap.slices);
+    setFxBuses(snap.fxBuses);
+    setActiveFxBusId(snap.activeFxBusId);
+    setControllers(snap.controllers);
+    setPlaybackSpeed(snap.playbackSpeed);
+    audioEngine.setPlaybackSpeed(snap.playbackSpeed);
+    if (snap.drumKit && snap.drumKit !== dawRef.current.drumKit) {
+      setDrumKit(snap.drumKit);
+      const ctx = audioEngine.ensureContext();
+      loadDrumKitFromHub(ctx, BRIDGE_URL, snap.drumKit).catch(() => {});
+    }
+    const activeGraph =
+      snap.fxBuses.find((b) => b.id === snap.activeFxBusId)?.graph ?? snap.fxBuses[0]?.graph;
+    if (activeGraph) {
+      setFxGraph(activeGraph);
+      audioEngine.compileGraph(activeGraph, snap.bpm);
+    }
+    // The snapshot may reference a track that no longer exists (undo of add).
+    setSelectedTrackId((current) => {
+      const prefer = snap.selectedTrackId || current;
+      return snap.dawTracks.some((t) => t.id === prefer) ? prefer : snap.dawTracks[0]?.id || current;
     });
-  }, [flashStatus]);
+  }, []);
+
+  const pushUndoSnapshot = useCallback(() => {
+    const snap = captureHistorySnapshot();
+    setUndoStack((prev) => [...prev.slice(-59), snap]);
+    setRedoStack([]);
+  }, [captureHistorySnapshot]);
+
+  const handleUndo = useCallback(() => {
+    if (undoStack.length === 0) return;
+    const last = undoStack[undoStack.length - 1];
+    // Capture the outgoing state before applying the snapshot.
+    setRedoStack((r) => [...r.slice(-59), captureHistorySnapshot()]);
+    setUndoStack((prev) => prev.slice(0, -1));
+    applyHistorySnapshot(last);
+    flashStatus("Undo");
+  }, [undoStack, captureHistorySnapshot, applyHistorySnapshot, flashStatus]);
 
   const handleRedo = useCallback(() => {
-    setRedoStack((prev) => {
-      if (prev.length === 0) return prev;
-      const next = prev[prev.length - 1];
-      const d = dawRef.current;
-      const currentSnap = {
-        dawTracks: JSON.parse(JSON.stringify(d.tracks)) as DawTrack[],
-        dawBars: d.bars,
-        loopRegion: { ...d.loopRegion },
-        swing: d.swing,
-        bpm: d.bpm,
-      };
-      setUndoStack((u) => [...u.slice(-59), currentSnap]);
-      setDawTracks(next.dawTracks);
-      setDawBars(next.dawBars);
-      setLoopRegion(next.loopRegion);
-      setSwing(next.swing);
-      setProjectBpm(next.bpm);
-      flashStatus("Redo");
-      return prev.slice(0, -1);
-    });
-  }, [flashStatus]);
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    setUndoStack((u) => [...u.slice(-59), captureHistorySnapshot()]);
+    setRedoStack((prev) => prev.slice(0, -1));
+    applyHistorySnapshot(next);
+    flashStatus("Redo");
+  }, [redoStack, captureHistorySnapshot, applyHistorySnapshot, flashStatus]);
 
   useEffect(() => {
     const transport = new DawTransport(
@@ -623,16 +650,21 @@ export const AppShell: React.FC = () => {
   const handleSaveProjectJson = useCallback(() => {
     const d = dawRef.current;
     const payload = {
-      version: 2,
+      version: SESSION_SCHEMA_VERSION,
       savedAt: Date.now(),
       track,
       playbackSpeed: d.playbackSpeed,
       bars: d.bars,
       loopRegion: d.loopRegion,
       swing: d.swing,
+      drumKit: d.drumKit,
       slices: d.slices,
       tracks: d.tracks,
+      selectedTrackId: d.selectedTrackId,
       fxGraph,
+      fxBuses: d.fxBuses,
+      activeFxBusId: d.activeFxBusId,
+      controllers: d.controllers,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
@@ -645,20 +677,49 @@ export const AppShell: React.FC = () => {
       try {
         const text = await file.text();
         const data = JSON.parse(text);
+        if (!data || typeof data !== "object") throw new Error("Project file is not an object");
+        if (typeof data.version === "number" && data.version > SESSION_SCHEMA_VERSION) {
+          flashStatus(`⚠ Project was saved by a newer CrateLab (v${data.version}) — loading anyway`);
+        }
         pushUndoSnapshot();
-        if (data.track) setTrack((prev) => ({ ...prev, ...data.track }));
-        if (typeof data.bars === "number") setDawBars(data.bars);
-        if (data.loopRegion) setLoopRegion(data.loopRegion);
+        if (data.track && typeof data.track === "object") {
+          setTrack((prev) => ({ ...prev, ...data.track }));
+        }
+        if (typeof data.bars === "number" && Number.isFinite(data.bars)) setDawBars(data.bars);
+        if (data.loopRegion && typeof data.loopRegion === "object") setLoopRegion(data.loopRegion);
         if (typeof data.swing === "number") setSwing(data.swing);
         if (typeof data.playbackSpeed === "number") {
           setPlaybackSpeed(data.playbackSpeed);
           audioEngine.setPlaybackSpeed(data.playbackSpeed);
         }
         if (Array.isArray(data.slices)) setSlices(data.slices);
-        if (Array.isArray(data.tracks)) setDawTracks(data.tracks);
-        if (data.fxGraph) {
+        if (Array.isArray(data.tracks) && data.tracks.length > 0) {
+          const tracks = data.tracks as DawTrack[];
+          setDawTracks(tracks);
+          setSelectedTrackId((current) => {
+            const prefer = typeof data.selectedTrackId === "string" ? data.selectedTrackId : current;
+            return tracks.some((t) => t.id === prefer) ? prefer : tracks[0].id;
+          });
+        }
+        if (Array.isArray(data.fxBuses) && data.fxBuses.length > 0) {
+          setFxBuses(data.fxBuses);
+          const activeId = typeof data.activeFxBusId === "string" ? data.activeFxBusId : data.fxBuses[0].id;
+          setActiveFxBusId(activeId);
+          const graphToLoad =
+            data.fxBuses.find((b: FxBus) => b.id === activeId)?.graph || data.fxGraph;
+          if (graphToLoad) {
+            setFxGraph(graphToLoad);
+            audioEngine.compileGraph(graphToLoad, data.track?.bpm || track.bpm);
+          }
+        } else if (data.fxGraph) {
           setFxGraph(data.fxGraph);
           audioEngine.compileGraph(data.fxGraph, data.track?.bpm || track.bpm);
+        }
+        if (Array.isArray(data.controllers)) setControllers(data.controllers);
+        if (typeof data.drumKit === "string" && data.drumKit) {
+          setDrumKit(data.drumKit);
+          const ctx = audioEngine.ensureContext();
+          loadDrumKitFromHub(ctx, BRIDGE_URL, data.drumKit).catch(() => {});
         }
         flashStatus(`Loaded project: ${file.name}`);
       } catch (err: any) {
@@ -686,6 +747,7 @@ export const AppShell: React.FC = () => {
         }
       }
       return {
+        schemaVersion: SESSION_SCHEMA_VERSION,
         id,
         name,
         savedAt: Date.now(),
@@ -698,6 +760,7 @@ export const AppShell: React.FC = () => {
         drumKit,
         slices: d.slices,
         tracks: d.tracks,
+        selectedTrackId: d.selectedTrackId,
         fxGraph,
         fxBuses: d.fxBuses,
         activeFxBusId,
@@ -722,8 +785,14 @@ export const AppShell: React.FC = () => {
       }
       if (Array.isArray(sess.slices)) setSlices(sess.slices);
       if (Array.isArray(sess.tracks) && sess.tracks.length > 0) {
-        setDawTracks(sess.tracks);
-        setSelectedTrackId(sess.tracks[0].id);
+        const tracks = sess.tracks;
+        setDawTracks(tracks);
+        // Keep an explicit ?track= deep link or the current selection when that
+        // track still exists; only fall back to the first track otherwise.
+        setSelectedTrackId((current) => {
+          const prefer = sess.selectedTrackId || current;
+          return tracks.some((t) => t.id === prefer) ? prefer : tracks[0].id;
+        });
       }
       if (Array.isArray(sess.fxBuses) && sess.fxBuses.length > 0) setFxBuses(sess.fxBuses);
       if (Array.isArray(sess.controllers)) setControllers(sess.controllers);
@@ -776,7 +845,7 @@ export const AppShell: React.FC = () => {
     // 1. Instant synchronous restore of the arrangement from the localStorage mirror.
     //    This cannot hang on IndexedDB and guarantees tracks survive a restart.
     const mirror = loadSessionMirror();
-    if (mirror && mirror.tracks && mirror.tracks.length > 0) {
+    if (mirror && mirror.tracks.length > 0) {
       applyFullSession(mirror, `Restored last arrangement (${mirror.track?.name || "Untitled"})`).catch(() => {});
     }
 
@@ -784,13 +853,19 @@ export const AppShell: React.FC = () => {
     //    Only apply its state if it is NEWER than the mirror; otherwise a stale
     //    record would overwrite the latest mixer/FX edits.
     listSavedSessions().then(setSavedSessions).catch(() => {});
-    const readyTimer = window.setTimeout(() => {
-      if (!cancelled) hasRestoredAutosaveRef.current = true;
-    }, 2500);
+    const markReady = () => {
+      if (cancelled) return;
+      setPersistenceReady(true);
+    };
+    const readyTimer = window.setTimeout(markReady, 2500);
+    // Safety valve: if IndexedDB never settles, unblock IDB autosave eventually.
+    const audioPendingTimer = window.setTimeout(() => {
+      audioRestorePendingRef.current = false;
+    }, 15000);
     loadSessionRecord(AUTOSAVE_SESSION_ID)
       .then(async (saved) => {
         if (cancelled || !saved) return;
-        if (!mirror || !mirror.tracks || mirror.tracks.length === 0) {
+        if (!mirror || mirror.tracks.length === 0) {
           // No synchronous mirror: fall back to the full IndexedDB session.
           if (saved.tracks && saved.tracks.length > 0) {
             await applyFullSession(
@@ -801,9 +876,15 @@ export const AppShell: React.FC = () => {
         } else if (saved.audioWav && saved.audioWav.byteLength > 44) {
           // Mirror is authoritative for arrangement/mix; recover only the audio take.
           // Applying the older IDB state here was clobbering newer edits after boot.
+          // Skip if the user already loaded different audio, if an autosave with
+          // fresher audio has landed, or if the IDB record predates the mirror.
+          const userReplacedAudio = latestRef.current.buffer !== null;
+          const idbIsOlder = mirror.savedAt > (saved.savedAt || 0);
+          if (userReplacedAudio || hasSavedSinceBootRef.current || idbIsOlder) return;
           try {
             const ctx = audioEngine.ensureContext();
             const decoded = await ctx.decodeAudioData(saved.audioWav.slice(0));
+            if (cancelled) return;
             audioEngine.setBuffer(decoded);
             setBuffer(decoded);
             flashStatus(`Restored latest arrangement + audio (${saved.track?.name || "Untitled"})`);
@@ -813,25 +894,39 @@ export const AppShell: React.FC = () => {
       .catch(() => {})
       .finally(() => {
         window.clearTimeout(readyTimer);
-        if (!cancelled) hasRestoredAutosaveRef.current = true;
+        window.clearTimeout(audioPendingTimer);
+        audioRestorePendingRef.current = false;
+        // Re-run the autosave effect now that restore has settled: edits made
+        // during the restore window were previously never flushed.
+        markReady();
       });
 
     return () => {
       cancelled = true;
       window.clearTimeout(readyTimer);
+      window.clearTimeout(audioPendingTimer);
     };
-  }, [applyFullSession]);
+  }, [applyFullSession, flashStatus]);
 
   // Debounced Auto-Save whenever session state or audio recording changes
   useEffect(() => {
-    if (!hasRestoredAutosaveRef.current) return;
+    if (!persistenceReady) return;
     const timer = window.setTimeout(async () => {
       const snap = await buildFullSession(AUTOSAVE_SESSION_ID, "Auto-Save");
-      saveSessionMirror(snap);
-      await saveSessionRecord(snap);
+      const mirrorOk = saveSessionMirror(snap);
+      if (!mirrorOk && !mirrorQuotaWarnedRef.current) {
+        mirrorQuotaWarnedRef.current = true;
+        flashStatus("⚠ Local autosave mirror is full — auto-save is falling back to IndexedDB.");
+      }
+      // While the boot audio restore is still in flight, writing a null-audio
+      // record would permanently drop the only copy of the captured take. The
+      // mirror above already covers arrangement edits, so skip the IDB put.
+      const skipAudioWipe = !snap.audioWav && audioRestorePendingRef.current;
+      const saved = skipAudioWipe ? false : await saveSessionRecord(snap);
+      if (saved) hasSavedSinceBootRef.current = true;
     }, 1800);
     return () => window.clearTimeout(timer);
-  }, [track, projectBpm, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, buildFullSession]);
+  }, [persistenceReady, track, projectBpm, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, buildFullSession, flashStatus]);
 
   const handleSaveNamedSession = useCallback(async () => {
     const defaultName = `${track.name} (${projectBpm} BPM)`;
@@ -839,20 +934,31 @@ export const AppShell: React.FC = () => {
     if (!name || !name.trim()) return;
     const id = `sess-${Date.now().toString(36)}`;
     const snap = await buildFullSession(id, name.trim());
-    await saveSessionRecord(snap);
+    const saved = await saveSessionRecord(snap);
     setSavedSessions(await listSavedSessions());
-    flashStatus(`Saved session "${name.trim()}"`);
+    flashStatus(
+      saved
+        ? `Saved session "${name.trim()}"`
+        : `⚠ Could not save "${name.trim()}" — IndexedDB is unavailable or full (audio recording may be too large).`
+    );
   }, [track.name, projectBpm, buildFullSession, flashStatus]);
 
   const handleLoadNamedSession = useCallback(
     async (id: string) => {
       if (!id) return;
       const sess = await loadSessionRecord(id);
-      if (!sess) return;
+      if (!sess) {
+        flashStatus("⚠ Could not read that session from IndexedDB");
+        return;
+      }
       pushUndoSnapshot();
+      const hasAudio = Boolean(sess.audioWav && sess.audioWav.byteLength > 44);
       await applyFullSession(sess, `Loaded session "${sess.name}"`);
+      if (!hasAudio) {
+        flashStatus(`Loaded "${sess.name}" — session has no audio, keeping the current sample`);
+      }
     },
-    [pushUndoSnapshot, applyFullSession]
+    [pushUndoSnapshot, applyFullSession, flashStatus]
   );
 
   const handleDeleteNamedSession = useCallback(
@@ -1457,6 +1563,7 @@ export const AppShell: React.FC = () => {
             return { state: buildStateSnapshot() };
 
           case "load_demo_sample": {
+            pushUndoSnapshot();
             const ctx = audioEngine.ensureContext();
             const bpm = Number(args.bpm || 94);
             const demoBuf = generateDemoSampleBuffer(ctx, bpm);
@@ -1520,6 +1627,7 @@ export const AppShell: React.FC = () => {
           }
 
           case "auto_slice": {
+            pushUndoSnapshot();
             if (!cur.buffer) throw new Error("No audio loaded. Call load_demo_sample or capture_spotify_audio first.");
             const mode = String(args.mode || "transients");
             let next: Slice[];
@@ -1539,6 +1647,7 @@ export const AppShell: React.FC = () => {
           }
 
           case "edit_slice": {
+            pushUndoSnapshot();
             const idx = Number(args.sliceIndex);
             const target = cur.slices[idx];
             if (!target) throw new Error(`Slice index ${idx} not found (have ${cur.slices.length} slices).`);
@@ -1558,6 +1667,7 @@ export const AppShell: React.FC = () => {
           }
 
           case "batch_edit_slices": {
+            pushUndoSnapshot();
             const patch: Partial<Slice> = {};
             const allowed: Array<keyof Slice> = [
               "pitchSemitones", "detuneCents", "reverse", "gain", "pan",
@@ -1655,6 +1765,7 @@ export const AppShell: React.FC = () => {
           }
 
           case "apply_fx_preset": {
+            pushUndoSnapshot();
             const presetId = String(args.presetId || "graduation");
             const found = FX_PRESETS.find((p) => p.id === presetId);
             if (!found) {
@@ -1731,6 +1842,7 @@ export const AppShell: React.FC = () => {
           }
 
           case "add_fx_node": {
+            pushUndoSnapshot();
             const type = String(args.type) as NodeType;
             const def = NODE_DEFINITIONS[type];
             if (!def || !def.deletable) {
@@ -1789,6 +1901,7 @@ export const AppShell: React.FC = () => {
           }
 
           case "update_fx_node": {
+            pushUndoSnapshot();
             const nodeId = String(args.nodeId);
             const target = cur.fxGraph.nodes.find((n) => n.id === nodeId);
             if (!target) throw new Error(`FX node '${nodeId}' not found.`);
@@ -1810,6 +1923,7 @@ export const AppShell: React.FC = () => {
           }
 
           case "remove_fx_node": {
+            pushUndoSnapshot();
             const nodeId = String(args.nodeId);
             const target = cur.fxGraph.nodes.find((n) => n.id === nodeId);
             if (!target || !NODE_DEFINITIONS[target.type].deletable) {
@@ -1840,6 +1954,7 @@ export const AppShell: React.FC = () => {
           }
 
           case "connect_fx_nodes": {
+            pushUndoSnapshot();
             const fromNodeId = String(args.fromNodeId);
             const toNodeId = String(args.toNodeId);
             const toPort = Number(args.toPort || 0);
@@ -1969,6 +2084,7 @@ export const AppShell: React.FC = () => {
 
           // --- Full Unlimited Multi-Track DAW Control ---
           case "add_daw_track": {
+            pushUndoSnapshot();
             const type = String(args.type || "synth") as DawTrackType;
             const newTrk = createNewDawTrack(type, dawRef.current.tracks.length, args.name ? String(args.name) : undefined);
             if (typeof args.volume === "number") newTrk.volume = args.volume;
@@ -1983,6 +2099,7 @@ export const AppShell: React.FC = () => {
           }
 
           case "update_daw_track": {
+            pushUndoSnapshot();
             const tid = String(args.trackId);
             const target = dawRef.current.tracks.find((t) => t.id === tid);
             if (!target) throw new Error(`Track '${tid}' not found.`);
@@ -2025,12 +2142,14 @@ export const AppShell: React.FC = () => {
           }
 
           case "remove_daw_track": {
+            pushUndoSnapshot();
             const tid = String(args.trackId);
             setDawTracks((prev) => (prev.length > 1 ? prev.filter((t) => t.id !== tid) : prev));
             return { removed: tid };
           }
 
           case "set_drum_pattern": {
+            pushUndoSnapshot();
             const targetId = args.trackId
               ? String(args.trackId)
               : dawRef.current.tracks.find((t) => t.type === "drums")?.id;
@@ -2062,6 +2181,7 @@ export const AppShell: React.FC = () => {
           }
 
           case "set_synth_pattern": {
+            pushUndoSnapshot();
             const targetId = args.trackId
               ? String(args.trackId)
               : dawRef.current.tracks.find((t) => t.type === "synth")?.id;
@@ -2092,6 +2212,7 @@ export const AppShell: React.FC = () => {
           }
 
           case "set_arrangement": {
+            pushUndoSnapshot();
             if (typeof args.bars === "number") setDawBars(Math.max(1, Math.min(32, args.bars)));
             if (args.quantize) setQuantize(args.quantize as QuantizeGrid);
             if (typeof args.swing === "number") setSwing(Math.max(0, Math.min(0.65, args.swing)));
@@ -2179,6 +2300,7 @@ export const AppShell: React.FC = () => {
           }
 
           case "load_drum_kit": {
+            pushUndoSnapshot();
             const kitName = String(args.kitName || "trap-808");
             const ctx = audioEngine.ensureContext();
             const count = await loadDrumKitFromHub(ctx, BRIDGE_URL, kitName);
@@ -2225,7 +2347,7 @@ export const AppShell: React.FC = () => {
       client.stop();
       agentClientRef.current = null;
     };
-  }, [buildStateSnapshot, clearSequenceTimers, flashStatus]);
+  }, [buildStateSnapshot, clearSequenceTimers, pushUndoSnapshot, flashStatus]);
 
   return (
     <div className="cl-root">
@@ -2660,6 +2782,7 @@ export const AppShell: React.FC = () => {
             activeFxBusId={activeFxBusId}
             controllers={controllers}
             onAddFxBus={() => {
+              pushUndoSnapshot();
               const id = `fx-${Date.now().toString(36)}`;
               const nextBus: FxBus = {
                 id,
@@ -2687,6 +2810,7 @@ export const AppShell: React.FC = () => {
               setFxBuses((prev) => prev.map((b) => (b.id === busId ? { ...b, ...patch } : b)));
             }}
             onRemoveFxBus={(busId) => {
+              pushUndoSnapshot();
               if (fxBuses.length <= 1) return;
               const next = fxBuses.filter((b) => b.id !== busId);
               const fallbackBus = next[0];
@@ -2709,6 +2833,7 @@ export const AppShell: React.FC = () => {
               }
             }}
             onAddController={() => {
+              pushUndoSnapshot();
               const id = `ctrl-${Date.now().toString(36)}`;
               const target = dawTracks.find((t) => t.id === selectedTrackId) || dawTracks[0];
               setControllers((prev) => [
@@ -2729,6 +2854,7 @@ export const AppShell: React.FC = () => {
               setControllers((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
             }}
             onRemoveController={(id) => {
+              pushUndoSnapshot();
               setControllers((prev) => prev.filter((c) => c.id !== id));
             }}
             slices={slices}
