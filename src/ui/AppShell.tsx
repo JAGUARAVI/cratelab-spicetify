@@ -400,6 +400,7 @@ export const AppShell: React.FC = () => {
     metronome,
     fxBuses,
     controllers,
+    activeFxBusId,
   });
   dawRef.current = {
     bpm: track.bpm,
@@ -415,12 +416,31 @@ export const AppShell: React.FC = () => {
     metronome,
     fxBuses,
     controllers,
+    activeFxBusId,
   };
 
   // Sync edits in Fusion Node Editor back into the active FX Return Bus
   useEffect(() => {
     setFxBuses((prev) => prev.map((b) => (b.id === activeFxBusId ? { ...b, graph: fxGraph } : b)));
   }, [fxGraph, activeFxBusId]);
+
+  // Keep the live multi-bus graph in sync with the bus rack. Offline bounce
+  // already routed per fxBusId; this makes live playback match it.
+  useEffect(() => {
+    audioEngine.syncFxBuses(fxBuses, track.bpm);
+    const sampler = dawTracks.find((t) => t.type === "sampler");
+    const defaultBusId =
+      sampler?.fxBusId && sampler.fxBusId !== "dry"
+        ? sampler.fxBusId
+        : sampler?.sendToFx
+          ? fxBuses[0]?.id || "fx-1"
+          : "dry";
+    const dest =
+      defaultBusId === "dry"
+        ? audioEngine.getMasterOutput()
+        : audioEngine.getBusInput(defaultBusId) ?? audioEngine.getMasterOutput();
+    audioEngine.setDefaultDest(dest);
+  }, [fxBuses, track.bpm, dawTracks]);
 
   const pushUndoSnapshot = useCallback(() => {
     const d = dawRef.current;
@@ -681,8 +701,13 @@ export const AppShell: React.FC = () => {
       if (sess.activeFxBusId) setActiveFxBusId(sess.activeFxBusId);
       if (Array.isArray(sess.controllers)) setControllers(sess.controllers);
       if (sess.fxGraph) {
-        setFxGraph(sess.fxGraph);
-        audioEngine.compileGraph(sess.fxGraph, sess.track?.bpm || 94);
+        // Prefer the active bus's own graph; the standalone fxGraph field can be
+        // stale relative to the bus rack in older sessions.
+        const activeId = sess.activeFxBusId || sess.fxBuses?.[0]?.id;
+        const activeBusGraph = sess.fxBuses?.find((b) => b.id === activeId)?.graph;
+        const graphToLoad = activeBusGraph || sess.fxGraph;
+        setFxGraph(graphToLoad);
+        audioEngine.compileGraph(graphToLoad, sess.track?.bpm || 94);
       }
       if (sess.drumKit) {
         setDrumKit(sess.drumKit);
@@ -714,17 +739,33 @@ export const AppShell: React.FC = () => {
     }
 
     // 2. Full IndexedDB restore (adds the captured/isolated audio recording).
+    //    Only apply its state if it is NEWER than the mirror; otherwise a stale
+    //    record would overwrite the latest mixer/FX edits.
     listSavedSessions().then(setSavedSessions).catch(() => {});
     const readyTimer = window.setTimeout(() => {
       if (!cancelled) hasRestoredAutosaveRef.current = true;
     }, 2500);
     loadSessionRecord(AUTOSAVE_SESSION_ID)
       .then(async (saved) => {
-        if (!cancelled && saved && saved.tracks && saved.tracks.length > 0) {
-          await applyFullSession(
-            saved,
-            `Restored auto-saved session (${saved.track?.name || "Untitled"}${saved.audioWav ? " + audio" : ""})`
-          );
+        if (cancelled || !saved) return;
+        if (!mirror || !mirror.tracks || mirror.tracks.length === 0) {
+          // No synchronous mirror: fall back to the full IndexedDB session.
+          if (saved.tracks && saved.tracks.length > 0) {
+            await applyFullSession(
+              saved,
+              `Restored auto-saved session (${saved.track?.name || "Untitled"}${saved.audioWav ? " + audio" : ""})`
+            );
+          }
+        } else if (saved.audioWav && saved.audioWav.byteLength > 44) {
+          // Mirror is authoritative for arrangement/mix; recover only the audio take.
+          // Applying the older IDB state here was clobbering newer edits after boot.
+          try {
+            const ctx = audioEngine.ensureContext();
+            const decoded = await ctx.decodeAudioData(saved.audioWav.slice(0));
+            audioEngine.setBuffer(decoded);
+            setBuffer(decoded);
+            flashStatus(`Restored latest arrangement + audio (${saved.track?.name || "Untitled"})`);
+          } catch {}
         }
       })
       .catch(() => {})
@@ -1327,6 +1368,7 @@ export const AppShell: React.FC = () => {
           volume: b.volume,
           muted: b.muted,
           nodeCount: b.graph.nodes.length,
+          graphNodes: b.graph.nodes.map((n) => `${n.id}:${n.type}`),
         })),
         controllers: s.controllers,
       },

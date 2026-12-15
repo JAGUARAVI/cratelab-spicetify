@@ -1,4 +1,4 @@
-import { DrumPattern, FxGraphState, Slice } from "../types";
+import { DrumPattern, FxBus, FxGraphState, Slice } from "../types";
 import { DrumMachine } from "./DrumMachine";
 import { NodeGraphEngine } from "./NodeGraphEngine";
 import { encodeWav } from "./WavExporter";
@@ -73,6 +73,58 @@ export class AudioEngine {
   private liveFxMicStream: MediaStream | null = null;
   private liveFxMicSource: MediaStreamAudioSourceNode | null = null;
   private liveFxActive = false;
+
+  // Multiple live FX return buses. Offline bounces already honored fxBusId,
+  // but live playback used to send every FX track through one graph.
+  private busState = new Map<
+    string,
+    { engine: NodeGraphEngine; gain: GainNode; graphRef: FxGraphState | null }
+  >();
+  private defaultDest: AudioNode | null = null;
+
+  /**
+   * Compiles/updates one live graph per FX Return Bus and keeps bus gain/mute
+   * in sync. Only recompiles a bus when its graph object actually changes.
+   */
+  syncFxBuses(buses: FxBus[], bpm: number) {
+    const ctx = this.ensureContext();
+    if (!this.masterOut) return;
+    const seen = new Set<string>();
+    for (const b of buses) {
+      seen.add(b.id);
+      let st = this.busState.get(b.id);
+      if (!st) {
+        const engine = new NodeGraphEngine(ctx);
+        const gain = ctx.createGain();
+        engine.output.connect(gain).connect(this.masterOut);
+        st = { engine, gain, graphRef: null };
+        this.busState.set(b.id, st);
+      }
+      if (st.graphRef !== b.graph) {
+        st.engine.compile(b.graph, bpm);
+        st.graphRef = b.graph;
+      }
+      const targetGain = b.muted ? 0 : Math.max(0, Math.min(1.4, b.volume ?? 1));
+      st.gain.gain.setTargetAtTime(targetGain, ctx.currentTime, 0.02);
+    }
+    for (const [id, st] of Array.from(this.busState.entries())) {
+      if (seen.has(id)) continue;
+      try {
+        st.engine.dispose();
+        st.gain.disconnect();
+      } catch {}
+      this.busState.delete(id);
+    }
+  }
+
+  getBusInput(busId: string | null | undefined): AudioNode | null {
+    if (!busId || busId === "dry") return null;
+    return this.busState.get(busId)?.engine.input ?? null;
+  }
+
+  setDefaultDest(dest: AudioNode | null) {
+    this.defaultDest = dest;
+  }
 
   getContext(): AudioContext | null {
     return this.ctx;
@@ -165,6 +217,7 @@ export class AudioEngine {
       chromaticOffset?: number;
       velocity?: number;
       voiceKey?: string;
+      dest?: AudioNode;
     }
   ): string | null {
     if (!this.buffer) return null;
@@ -234,7 +287,7 @@ export class AudioEngine {
     const panner = ctx.createStereoPanner();
     panner.pan.setValueAtTime(slice.pan, now);
 
-    src.connect(env).connect(panner).connect(this.graph.input);
+    src.connect(env).connect(panner).connect(options?.dest ?? this.defaultDest ?? this.graph.input);
 
     if (slice.triggerMode === "loop") {
       src.start(now, startOffset);

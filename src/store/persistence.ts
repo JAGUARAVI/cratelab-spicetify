@@ -62,7 +62,12 @@ function openSessionDb(): Promise<IDBDatabase> {
         db.createObjectStore(IDB_STORE, { keyPath: "id" });
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      // Close promptly if another tab needs to upgrade, instead of blocking it.
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
   });
 }
@@ -72,7 +77,7 @@ export async function saveSessionRecord(session: FullDawSession): Promise<void> 
     const db = await openSessionDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(IDB_STORE, "readwrite");
-      tx.objectStore(IDB_STORE).put({ ...session, savedAt: Date.now() });
+      tx.objectStore(IDB_STORE).put({ ...session, savedAt: session.savedAt || Date.now() });
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });

@@ -150,6 +150,7 @@ export interface ArrangementState {
   metronome?: boolean;
   fxBuses?: FxBus[];
   controllers?: ModController[];
+  activeFxBusId?: string;
 }
 
 function getActiveTracks(tracks: DawTrack[]): DawTrack[] {
@@ -336,10 +337,11 @@ export class DawTransport {
     track: ArrangementState["tracks"][number],
     target: AudioNode,
     volume: number,
-    pan: number
+    pan: number,
+    busKey: string
   ): AudioNode {
     const width = Math.max(0, Math.min(2, track.stereoWidth ?? 1));
-    const key = `${track.id}:${target === audioEngine.getFxInput() ? "fx" : "dry"}`;
+    const key = `${track.id}:${busKey}`;
     let bus = this.liveBuses.get(key);
     if (!bus || bus.target !== target || Math.abs(bus.width - width) > 0.03) {
       if (bus) disposeLiveTrackBus(bus);
@@ -484,6 +486,22 @@ export class DawTransport {
 
     const activeTracks = getActiveTracks(st.tracks);
     const swing = Math.max(0, Math.min(0.65, st.swing || 0));
+    const defaultFxBusId = st.fxBuses?.[0]?.id || "fx-1";
+
+    const resolveBus = (track: ArrangementState["tracks"][number]): { node: AudioNode; key: string } => {
+      const busId =
+        track.fxBusId && track.fxBusId !== "dry"
+          ? track.fxBusId
+          : track.sendToFx
+            ? defaultFxBusId
+            : "dry";
+      if (busId !== "dry") {
+        const input = audioEngine.getBusInput(busId);
+        if (input) return { node: input, key: `bus:${busId}` };
+        if (track.sendToFx && fxDest) return { node: fxDest, key: "fx:main" };
+      }
+      return { node: masterDest, key: "dry" };
+    };
 
     // Step through 16th-note subdivisions inside (winStart, winEnd]
     // Using 1/16th ticks (0.25 beat) for drums, synths, metronome AND checking exact sampler events
@@ -497,6 +515,7 @@ export class DawTransport {
 
     for (const track of activeTracks) {
       if (track.type !== "sampler" || !track.events || track.events.length === 0) continue;
+      const samplerBus = resolveBus(track);
       const mutedBars = new Set(track.mutedBars || []);
       for (const ev of track.events) {
         const b = ev.beatStart;
@@ -519,6 +538,7 @@ export class DawTransport {
               chromaticOffset: ev.chromaticOffset,
               velocity: ev.velocity,
               voiceKey: `seq:${track.id}:${ev.id}`,
+              dest: samplerBus.node,
             }
           );
         }
@@ -544,7 +564,8 @@ export class DawTransport {
       for (const track of activeTracks) {
         if (track.volume <= 0.005) continue;
         if (track.mutedBars && track.mutedBars.includes(barIdx)) continue;
-        const bus = track.sendToFx && fxDest ? fxDest : masterDest;
+        const trackRouting = resolveBus(track);
+        const bus = trackRouting.node;
 
         if (track.type === "drums" && track.drumGrid) {
           const mutedSet = new Set(track.mutedDrums || []);
@@ -559,7 +580,7 @@ export class DawTransport {
           }
           if (!hasHit) continue;
           const mod = getModulatedParams(track, songBeat, st.controllers);
-          const trackBus = this.getLiveTrackBus(ctx, track, bus, mod.volume, mod.pan);
+          const trackBus = this.getLiveTrackBus(ctx, track, bus, mod.volume, mod.pan, trackRouting.key);
           for (const lane of DRUM_LANES) {
             const arr = track.drumGrid[lane.id];
             if (!arr || arr.length === 0 || mutedSet.has(lane.id)) continue;
@@ -573,7 +594,7 @@ export class DawTransport {
           const hits = track.synthSteps.filter((n) => n.step === patStep);
           if (hits.length === 0) continue;
           const mod = getModulatedParams(track, songBeat, st.controllers);
-          const trackBus = this.getLiveTrackBus(ctx, track, bus, mod.volume, mod.pan);
+          const trackBus = this.getLiveTrackBus(ctx, track, bus, mod.volume, mod.pan, trackRouting.key);
           const voice = track.synthVoice || "moog808";
           const modPatch =
             mod.filterCutoffMult !== 1 && track.synthPatch
@@ -627,10 +648,18 @@ export async function bounceArrangementToWav(
   masterLimiter.release.value = 0.09;
   masterLimiter.connect(offline.destination);
 
+  // Brickwall DC blocker before the limiter so no asymmetric saturation or
+  // convolver tail can bias the master and eat headroom.
+  const masterHighpass = offline.createBiquadFilter();
+  masterHighpass.type = "highpass";
+  masterHighpass.frequency.value = 20;
+  masterHighpass.Q.value = 0.707;
+  masterHighpass.connect(masterLimiter);
+
   // Compile main FX graph + any extra FX Buses
   const fxEngine = new NodeGraphEngine(offline);
   fxEngine.compile(fxGraph, state.bpm);
-  fxEngine.output.connect(masterLimiter);
+  fxEngine.output.connect(masterHighpass);
 
   const busEngines = new Map<string, NodeGraphEngine>();
   if (state.fxBuses && state.fxBuses.length > 0) {
@@ -640,22 +669,29 @@ export async function bounceArrangementToWav(
       eng.compile(b.graph, state.bpm);
       const bg = offline.createGain();
       bg.gain.value = Math.max(0, Math.min(1.4, b.volume));
-      eng.output.connect(bg).connect(masterLimiter);
+      eng.output.connect(bg).connect(masterHighpass);
       busEngines.set(b.id, eng);
     }
   }
 
   const activeTracks = getActiveTracks(state.tracks);
+  const defaultFxBusId = state.fxBuses?.[0]?.id || "fx-1";
 
   for (const track of activeTracks) {
     if (track.volume <= 0.005) continue;
     const mutedBars = new Set(track.mutedBars || []);
-    const selectedBusEngine = track.fxBusId && track.fxBusId !== "dry" ? busEngines.get(track.fxBusId) : undefined;
+    const busId =
+      track.fxBusId && track.fxBusId !== "dry"
+        ? track.fxBusId
+        : track.sendToFx
+          ? defaultFxBusId
+          : "dry";
+    const selectedBusEngine = busId !== "dry" ? busEngines.get(busId) : undefined;
     const targetBus = selectedBusEngine
       ? selectedBusEngine.input
-      : track.sendToFx && track.fxBusId !== "dry"
+      : track.sendToFx
         ? fxEngine.input
-        : masterLimiter;
+        : masterHighpass;
     const trackGain = routeTrackOutput(offline, targetBus, track.volume, track.pan, track.stereoWidth ?? 1);
 
     // Automate per-track ModControllers across the song duration for offline bounce
