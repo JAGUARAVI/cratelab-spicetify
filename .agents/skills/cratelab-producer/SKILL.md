@@ -128,9 +128,15 @@ Never guess tempo or key after speeding up or slowing down a sample:
 - **Browse before capturing**: `list_sample_packs` → `search_samples` → `get_sample_info` → `load_sample`. This is faster, deterministic and license-clean compared with re-capturing Spotify.
 - **Search filters**: `type` / `category` / `packId` / `key` / `bpmMin` / `bpmMax` / `tags` / `favoritesOnly` / `limit`. Loops carry BPM + key; one-shots carry a root note.
 - **Loading semantics**:
-  - `load_sample(sampleId)` — one-shots become a single sampler chop; loops replace the sampler source and are sliced on the bar grid at their native BPM (the project BPM follows tagged loops).
+  - `load_sample(sampleId)` — one-shots become a single sampler chop; loops are sliced on the bar grid at their native BPM and assigned to the active sampler track only (other sampler tracks keep their own sample and chop bank; the project BPM follows tagged loops).
+  - `load_sample(sampleId, trackId)` — loads the sample and its slice bank onto that specific Sampler track and makes it the active editor target. Use `add_daw_track({type:"sampler"})` + `load_sample({sampleId, trackId})` to build multiple independently chopped sampler tracks.
+  - `select_track({ trackId })` — selects a track; selecting a Sampler also makes it the target for `auto_slice`, `edit_slice`, `batch_edit_slices`, `trigger_slice`, `analyze_slices` and `export_slice_wav`. `auto_slice({mode, ..., trackId})` can also slice a sampler track directly.
+  - `edit_slice({ sliceIndex, ordinal, keyBinding })` — `ordinal` renumbers the stable `#` label and `keyBinding` sets/clears (empty string) the single keyboard trigger; assigning a used number/key swaps owners so labels stay unique.
   - `load_sample(sampleId, lane: "kick" | "sub808" | "snare" | "hatClosed" | "hatOpen" | "perc")` — replaces just that drum lane and switches the kit selector to `custom`.
   - `load_sample(kitAssetId)` where the asset type is `drumkit` — loads all six lanes and switches the live kit to `CrateLab <kit name>`.
+- **Sessions & project files**:
+  - `list_saved_sessions` / `save_named_session({name})` / `load_named_session({id|name})` / `delete_named_session({id|name})` manage full IndexedDB sessions including audio, tracks, clips, FX, mixer, automation and markers.
+  - `export_project_json({outputPath?, includeAudio?, includeData?})` writes/returns a `.cratelab.json`; `load_project_json({filePath|json})` restores one (embedded WAV assets are decoded back into the project registry).
 - **Licensing discipline**: built-ins are `original` CrateLab synthesis; user imports are local-only `user-import`. Never present imported audio as licensable/redistributable. Use `get_sample_info` to cite `license`, `author` and `source`.
 - **Library stats**: `get_library_stats` reports totals, per-type counts and browser storage quota; `get_studio_state().library` confirms initialization/readiness.
 

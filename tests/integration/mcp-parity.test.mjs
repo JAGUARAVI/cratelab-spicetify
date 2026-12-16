@@ -46,6 +46,20 @@ function startFakeHub() {
         res.end(JSON.stringify({ ok: false, error: "No CrateLab UI is currently connected." }));
         return;
       }
+      if (body.action === "export_project_json") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            filename: "test.cratelab.json",
+            projectJson: '{"schemaVersion":4,"tracks":[]}',
+            bytes: 31,
+            assets: 0,
+            embeddedAudio: false,
+          })
+        );
+        return;
+      }
       if (body.action === "export_stems") {
         res.writeHead(500, { "Content-Type": "application/json" });
         res.end(
@@ -224,6 +238,13 @@ const NEW_TOOLS = [
   "export_stems",
   "list_templates",
   "apply_template",
+  "list_saved_sessions",
+  "save_named_session",
+  "load_named_session",
+  "delete_named_session",
+  "export_project_json",
+  "load_project_json",
+  "select_track",
 ];
 
 before(async () => {
@@ -475,4 +496,99 @@ test("state snapshots expose capabilities, catalogue metadata and markers", () =
   assert.match(src, /markers: d\.markers/);
   assert.match(src, /getRuntimeStats\(\)/);
   assert.match(src, /setMarkers\(Array\.isArray\(sess\.markers\)/);
+});
+
+
+test("session, project-file, track selection and slice label tools forward correctly", async () => {
+  const os = await import("node:os");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cratelab-mcp-test-"));
+  const projectPath = path.join(tmpDir, "roundtrip.cratelab.json");
+  const exportedPath = path.join(tmpDir, "exported.cratelab.json");
+  try {
+    // edit_slice forwards ordinal + keyBinding
+    let result = await mcp.rpc("tools/call", {
+      name: "edit_slice",
+      arguments: { sliceIndex: 0, ordinal: 5, keyBinding: "z" },
+    });
+    assert.equal(result.isError, false);
+    let call = hub.calls[hub.calls.length - 1];
+    assert.equal(call.action, "edit_slice");
+    assert.equal(call.args.ordinal, 5);
+    assert.equal(call.args.keyBinding, "z");
+    // invalid ordinal fails fast at schema validation
+    const before = hub.calls.length;
+    result = await mcp.rpc("tools/call", {
+      name: "edit_slice",
+      arguments: { sliceIndex: 0, ordinal: 0 },
+    });
+    assert.equal(result.isError, true);
+    assert.equal(JSON.parse(result.content[0].text).code, "INVALID_ARGUMENT");
+    assert.equal(hub.calls.length, before);
+
+    // auto_slice forwards trackId
+    result = await mcp.rpc("tools/call", {
+      name: "auto_slice",
+      arguments: { mode: "equal", count: 8, trackId: "trk-sampler-b" },
+    });
+    assert.equal(result.isError, false);
+    call = hub.calls[hub.calls.length - 1];
+    assert.equal(call.action, "auto_slice");
+    assert.equal(call.args.trackId, "trk-sampler-b");
+
+    // select_track forwards trackId
+    result = await mcp.rpc("tools/call", { name: "select_track", arguments: { trackId: "trk-sampler-b" } });
+    assert.equal(result.isError, false);
+    call = hub.calls[hub.calls.length - 1];
+    assert.equal(call.action, "select_track");
+    assert.equal(call.args.trackId, "trk-sampler-b");
+
+    // session save/load/list/delete forward names/ids
+    result = await mcp.rpc("tools/call", { name: "save_named_session", arguments: { name: "Live Test" } });
+    assert.equal(result.isError, false);
+    assert.equal(hub.calls[hub.calls.length - 1].args.name, "Live Test");
+    result = await mcp.rpc("tools/call", { name: "load_named_session", arguments: { name: "Live Test" } });
+    assert.equal(result.isError, false);
+    assert.equal(hub.calls[hub.calls.length - 1].args.name, "Live Test");
+    result = await mcp.rpc("tools/call", { name: "delete_named_session", arguments: { id: "sess-1" } });
+    assert.equal(result.isError, false);
+    assert.equal(hub.calls[hub.calls.length - 1].args.id, "sess-1");
+    result = await mcp.rpc("tools/call", { name: "list_saved_sessions", arguments: {} });
+    assert.equal(result.isError, false);
+    assert.equal(hub.calls[hub.calls.length - 1].action, "list_saved_sessions");
+
+    // export_project_json writes to disk and suppresses projectJson by default
+    result = await mcp.rpc("tools/call", {
+      name: "export_project_json",
+      arguments: { outputPath: exportedPath, includeAudio: false },
+    });
+    assert.equal(result.isError, false);
+    const exportPayload = JSON.parse(result.content[0].text);
+    assert.equal(exportPayload.outputPath, exportedPath);
+    assert.equal("projectJson" in exportPayload, false);
+    assert.equal(fs.readFileSync(exportedPath, "utf8"), '{"schemaVersion":4,"tracks":[]}');
+
+    // load_project_json reads filePath and forwards JSON text (not the path)
+    fs.writeFileSync(projectPath, '{"schemaVersion":4,"id":"x","tracks":[]}');
+    result = await mcp.rpc("tools/call", {
+      name: "load_project_json",
+      arguments: { filePath: projectPath },
+    });
+    assert.equal(result.isError, false);
+    call = hub.calls[hub.calls.length - 1];
+    assert.equal(call.action, "load_project_json");
+    assert.equal(call.args.json, '{"schemaVersion":4,"id":"x","tracks":[]}');
+    assert.equal("filePath" in call.args, false);
+
+    // unreadable path returns INVALID_ARGUMENT without hitting the hub
+    const beforeBad = hub.calls.length;
+    result = await mcp.rpc("tools/call", {
+      name: "load_project_json",
+      arguments: { filePath: path.join(tmpDir, "missing.json") },
+    });
+    assert.equal(result.isError, true);
+    assert.equal(JSON.parse(result.content[0].text).code, "INVALID_ARGUMENT");
+    assert.equal(hub.calls.length, beforeBad);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

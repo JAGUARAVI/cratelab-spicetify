@@ -1,7 +1,7 @@
 # Performance plan and architecture
 
-This document records the performance work split across three parallel
-workstreams and the architectural decision on a Rust audio backend.
+This document records the performance work completed for the Spotify UI and
+audio engine, and the architectural decision on a Rust audio backend.
 
 ## Reported symptoms
 
@@ -13,74 +13,74 @@ workstreams and the architectural decision on a Rust audio backend.
 ## Diagnosis
 
 CrateLab runs inside Spotify's Chromium renderer. The hot path is split across
-three different layers, and they have different fixes:
+three layers, and they have different fixes:
 
 1. **React/DOM/CSS (largest source of perceived lag).**
    - `AppShell` owns almost all state and re-renders a very large tree.
-   - Playhead updates flow through the root component.
-   - `Mixer` meter updates replace React state at 20 Hz, re-rendering every
+   - Playhead updates flowed through the root component.
+   - Mixer meter updates replaced React state at 20 Hz, re-rendering every
      channel strip.
    - `NodeEditor` and `WaveformCanvas` run 60 fps `requestAnimationFrame` loops.
-   - Clip rows and waveform SVGs are rebuilt during unrelated renders.
+   - Clip rows and waveform SVGs were rebuilt during unrelated renders.
    - Large `backdrop-filter` layers cost GPU time in Spotify's embedded
      Chromium.
 
 2. **Web Audio graph and JS scheduling.**
-   - `DawTransport.tick()` runs every 20 ms and repeatedly allocates/filter
+   - `DawTransport.tick()` runs every 20 ms and repeatedly allocated/filtered
      state while resolving tracks, automation, buses and sidechain keys.
-   - Repeated slice/clip voices copy sample buffers on every hit in both live
+   - Repeated slice/clip voices copied sample buffers on every hit in both live
      and offline paths.
-   - Offline rendering writes dense parameter automation and compiles FX
-     graphs that can be reused.
+   - Offline rendering wrote dense parameter automation and compiled FX
+     graphs that could be reused.
    - Web Audio DSP nodes themselves execute in native C++ inside Chromium;
      replacing the live graph with a native process would add routing latency
      and could not match the Web Audio effects without a full reimplementation.
 
 3. **CPU-heavy offline/analysis work.**
-   - WAV decoding/encoding, waveform peaks, loudness/true-peak measurement and
-     spectral analysis are well suited to a native Rust sidecar. They do not
-     sit on the real-time audio path, so they can be moved out of the renderer
-     safely with a JS fallback.
+   - WAV encoding, waveform peaks, loudness/true-peak measurement and spectral
+     analysis run off the real-time audio path.
 
-## Decision on Rust
+## Decision on Rust (evaluated, not shipped)
 
-The live real-time graph stays on Web Audio inside Chromium. A native Rust
-process cannot join Chromium's Web Audio graph zero-copy without becoming an
-audio device/router and adding latency, and a partial Rust rewrite of
-NovaSynth, convolution reverb, chorus, compressor, drums and samplers would
-risk audible parity regressions.
+The Rust sidecar (`cratelab-engine`) was prototyped and benchmarked on
+`perf/rust-engine`, then reverted from `main` (`2f7b4eb`). On a 30 s stereo
+48 kHz WAV it was slower end-to-end than the existing in-process JS path:
 
-Instead we implement a **Rust audio accelerator sidecar** (`cratelab-engine`):
+| Operation | JS | Rust sidecar (whole process) |
+|---|---:|---:|
+| `analyze` | ~8.9 ms | ~33 ms |
+| `peaks` (2000 buckets) | ~1.7 ms | ~8 ms |
 
-- Lives in `rust/cratelab-engine/`, built as an optional release binary and
-  bundled next to the local hub.
-- Handles WAV analysis (peak/RMS, true peak, LUFS, spectral balance, stereo
-  width), waveform peak extraction and other offline measurement.
-- Exposed by the loopback hub via `/engine/analyze` and `/engine/peaks`.
-- The app keeps its existing JS analyzer as fallback; if the binary is missing
-  or fails, behaviour is unchanged.
-- Benchmarked against the JS implementation. Live playback never depends on
-  the sidecar.
+Process startup, WAV decoding and extra LUFS/true-peak work outweighed the
+analysis itself; the sidecar also added build, CI, memory and IPC complexity.
+It did not address live playback lag, because Chromium's Web Audio graph
+already runs native C++ off the JavaScript thread.
 
-A future native renderer for offline bounces can reuse this crate once the DSP
-kernels have parity tests against the Web Audio renderer; it is explicitly out
-of scope for this pass.
+Decision: **do not ship a native audio sidecar.** The Rust branch remains in
+git history if a future batched/offline renderer needs it; the build,
+installer, hub and app are pure JS/Web Audio.
 
-## Parallel workstreams
+## Implemented workstreams
 
-| Workstream | Branch / worktree | Ownership | Focus |
-|---|---|---|---|
-| A — UI/render | `perf/ui` / `/tmp/opencode/wt-perf-ui` | `src/ui/**` | Isolate playhead state, memoize heavy panels/clip lanes, isolate mixer meters, throttle/cull rAF canvases, CSS compositing cost |
-| B — Audio engine | `perf/audio` / `/tmp/opencode/wt-perf-audio` | `src/audio/**`, sample/asset caching | Allocation-free steady-state tick, cached buses/slices/clip buffers, offline render and WAV encode speed, meter allocation reuse |
-| C — Rust accelerator | `perf/rust-engine` / `/tmp/opencode/wt-perf-rust` | `rust/**`, `src/engine/**`, hub engine endpoints, build tooling | Native WAV analysis/peaks sidecar, hub API, JS fallback, comparison bench and integration tests |
+| Workstream | Branch / commit | Focus |
+|---|---|---|
+| A — UI/render | `perf/ui` → `3eb9695` | Isolated playhead store and uncontrolled cursors, memoized sequence/clip lanes, isolated mixer meter components, rAF culling + DPR cap, CSS containment and reduced backdrop blur |
+| Persistent host | `cae73e0` | Module-level React root + DOM container parked offscreen across Spotify route changes instead of unmounting; audio/state stay alive when navigating tabs |
+| B — Audio engine | `perf/audio` → `80a316f` | Cached scheduler derivations/routing/events, live channel strips, prepared slice cache, lighter automation ramps, streaming loudness, in-place FX compile updates, faster WAV encode and offline render |
+| C — Rust accelerator | `perf/rust-engine` (reverted) | Prototype measured slower than JS; dropped from the shipping build |
 
-Workstreams have disjoint file ownership so they can run concurrently. The
-integrator merges A → B → C, wires the Rust client into analysis paths with
-fallback, and runs the full suite plus the live Spotify check.
+Resulting improvements measured on the workstream harnesses:
+
+- Mixer meter update p95: **33.1 ms → 17.1 ms**, with 0 jank frames.
+- WAV encoding: **67 ms → 14 ms** (~4.8× faster).
+- Offline arrangement render: **166.9 ms → 84 ms** (~2× faster).
+- Live scheduler tick: **~22% faster** with no steady-state graph/node churn.
+- Persistent app: CrateLab Hub stayed connected and project state survived
+  navigating to `spotify:home` and back.
 
 ## Acceptance criteria
 
-- `npx tsc --noEmit`, `npm run build` clean.
+- `npx tsc --noEmit` and `npm run build` clean.
 - `npm test`, `npm run test:render`, `npm run test:ui`, `npm run test:ux`,
   `npm run test:qa`, strict licence audit and benchmark budgets pass.
 - No audible/functional regressions in live playback, stems, range bounce,
@@ -89,10 +89,22 @@ fallback, and runs the full suite plus the live Spotify check.
   interaction remains responsive in Spotify.
 - Audio: no per-tick graph/node churn; bounded buffer caches; render parity
   tests stay within existing tolerances.
-- Rust: release binary passes unit/integration tests and hub endpoints return
-  real analysis; missing binary cleanly falls back to JS.
+- Rust: not part of the build, installer, test suite or runtime.
 
-## Follow-up measurements
+## Reproducing the checks
 
-Final before/after numbers are recorded after integration in the workstream
-reports and in `CHANGELOG.md` when the optimization release is cut.
+```bash
+npx tsc --noEmit
+npm test
+npm run test:render
+npm run test:ui
+npm run test:ux
+npm run test:qa
+npm run audit:licenses -- --strict
+npm run bench -- --assert
+```
+
+The Node benchmark covers pure scheduling, SMF encode/parse, WAV encoding,
+project validation, persistence JSON and library search. Live Web Audio CPU,
+node counts, bounce DSP time and Spotify DevTools traces are spot-checked in
+the running app as described in `docs/MCP.md`.

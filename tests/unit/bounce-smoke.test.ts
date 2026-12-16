@@ -84,6 +84,7 @@ class FakeOfflineAudioContext {
     this.length = length;
     this.sampleRate = sampleRate;
     this.rendered = new FakeBuffer(numberOfChannels, length, sampleRate);
+    (globalThis as any).__lastFakeOffline = this;
   }
   private node(kind: string) {
     const n = new FakeNode(kind);
@@ -232,6 +233,63 @@ test("offline bounce is a no-op-safe silence render for an empty arrangement", a
     const view = new DataView(ab);
     assert.equal(view.getInt16(44, true), 0);
   } finally {
+    (globalThis as any).OfflineAudioContext = original;
+    (globalThis as any).AudioContext = originalAudioContext;
+  }
+});
+
+
+test("offline bounce plays per-track slice banks from each track's own sample", async () => {
+  const original = (globalThis as any).OfflineAudioContext;
+  const originalAudioContext = (globalThis as any).AudioContext;
+  (globalThis as any).OfflineAudioContext = FakeOfflineAudioContext;
+  (globalThis as any).AudioContext = class RealTimeAudioContext {};
+  try {
+    const bufA: any = fakeSourceBuffer(2);
+    const bufB: any = fakeSourceBuffer(2);
+    // Constant marker values so we can prove which sample each chop rendered.
+    bufA.getChannelData(0).fill(0.25);
+    bufB.getChannelData(0).fill(-0.75);
+    const sliceA = { ...slice(), id: "sa", start: 0, end: 0.5 };
+    const sliceB = { ...slice(), id: "sb", start: 1.0, end: 1.25 };
+    const globalSlice = { ...slice(), id: "sg", start: 1.5, end: 2.0 };
+    const makeTrack = (id: string, assetId: string, slices: Slice[]): DawTrack => ({
+      ...samplerTrack(),
+      id,
+      assetId,
+      slices,
+      events: [
+        { id: `${id}-e`, sliceIndex: 0, beatStart: 0, durationBeats: 0.25, chromaticOffset: 0, velocity: 1 },
+      ],
+    });
+    await bounceArrangementToWav(
+      null,
+      minimalGraph,
+      {
+        bpm: 120,
+        bars: 1,
+        slices: [globalSlice],
+        tracks: [makeTrack("t-a", "asset-a", [sliceA]), makeTrack("t-b", "asset-b", [sliceB])],
+        swing: 0,
+      },
+      {
+        resolveAssetBuffer: (id: string) => (id === "asset-a" ? bufA : id === "asset-b" ? bufB : null),
+      }
+    );
+    const offline: any = (globalThis as any).__lastFakeOffline;
+    const sourceNodes = offline.created.filter((n: any) => n.kind === "source" && n.buffer);
+    assert.equal(sourceNodes.length, 2, "one sampler voice per track");
+    const byMarker = new Map<number, any>();
+    for (const node of sourceNodes) {
+      const marker = node.buffer.getChannelData(0)[0];
+      byMarker.set(Math.round(marker * 100), node.buffer);
+    }
+    assert.ok(byMarker.has(25), "track A rendered its own buffer (0.25)");
+    assert.ok(byMarker.has(-75), "track B rendered its own buffer (-0.75)");
+    assert.equal(byMarker.get(25).length, Math.floor(0.5 * 48000), "track A used its own slice bounds");
+    assert.equal(byMarker.get(-75).length, Math.floor(0.25 * 48000), "track B used its own slice bounds");
+  } finally {
+    delete (globalThis as any).__lastFakeOffline;
     (globalThis as any).OfflineAudioContext = original;
     (globalThis as any).AudioContext = originalAudioContext;
   }

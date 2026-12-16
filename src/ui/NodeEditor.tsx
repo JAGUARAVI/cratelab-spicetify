@@ -4,6 +4,8 @@ import {
   createDefaultParams,
   FX_PRESETS,
   NODE_DEFINITIONS,
+  PRESET_NODE_VARIANTS,
+  type PresetNodeVariant,
 } from "../audio/NodeDefinitions";
 import {
   deleteUserFxChain,
@@ -230,6 +232,30 @@ export const NodeEditor: React.FC<NodeEditorProps> = ({
     setSelectedNodeId(id);
   };
 
+  const addNodeVariant = (variant: PresetNodeVariant) => {
+    const def = NODE_DEFINITIONS[variant.type];
+    if (!def) return;
+    const id = `${variant.type}-${Date.now().toString(36)}`;
+    const anchor = selectedNode || graph.nodes[0];
+    const newNode: FxNodeData = {
+      id,
+      type: variant.type,
+      label: variant.label,
+      x: (anchor ? anchor.x + 190 : 300) + Math.round(Math.random() * 25),
+      y: (anchor ? anchor.y + 40 : 140) + Math.round(Math.random() * 35),
+      bypassed: false,
+      params: { ...createDefaultParams(variant.type), ...variant.params },
+    };
+    onGraphChange(
+      {
+        nodes: [...graph.nodes, newNode],
+        connections: graph.connections,
+      },
+      true
+    );
+    setSelectedNodeId(id);
+  };
+
   const deleteNode = (id: string) => {
     const node = graph.nodes.find((n) => n.id === id);
     if (!node || !NODE_DEFINITIONS[node.type].deletable) return;
@@ -366,6 +392,25 @@ export const NodeEditor: React.FC<NodeEditorProps> = ({
             </div>
           );
         })}
+        <div className="cl-palette-group">
+          <div className="cl-palette-cat">Preset Flavors</div>
+          <div className="cl-palette-items">
+            {PRESET_NODE_VARIANTS.map((variant) => {
+              const def = NODE_DEFINITIONS[variant.type];
+              return (
+                <button
+                  key={variant.id}
+                  className="cl-palette-btn"
+                  onClick={() => addNodeVariant(variant)}
+                  title={`Add ${variant.label} (${def.title}) with preset parameters`}
+                >
+                  <span className="cl-dot" style={{ background: def.color }} />
+                  <span>{variant.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
       {/* Center Fusion Infinite Canvas */}

@@ -20,6 +20,7 @@ import {
   loadDrumKitFromHub,
 } from "../audio/DrumSynth";
 import { createDefaultParams, FX_PRESETS, NODE_DEFINITIONS } from "../audio/NodeDefinitions";
+import { applySlicePatch } from "../audio/sliceEdits";
 import {
   CHROMATIC_KEY_MAP,
   createSlice,
@@ -53,7 +54,7 @@ import { AgentBridgeClient } from "../bridge/agentBridge";
 import { libraryClient } from "../library/libraryClient";
 import { SampleBrowser } from "../library/SampleBrowser";
 import type { SampleAsset } from "../library/types";
-import type { ProjectAsset } from "../samples/assetContract";
+import type { ProjectAsset, ProjectAssetKind } from "../samples/assetContract";
 import { makeAssetId, projectAssets, referencedAssetIds } from "../samples/assetRegistry";
 import {
   beatsForAsset,
@@ -265,6 +266,7 @@ export const AppShell: React.FC = () => {
   const [selectedTrackId, setSelectedTrackId] = useState<string>(
     () => new URLSearchParams(window.location.search).get("track") || "trk-sampler-1"
   );
+  const [activeSamplerTrackId, setActiveSamplerTrackId] = useState<string | null>(null);
   const [drumKit, setDrumKit] = useState<string>("trap-808");
   const [isIsolating, setIsIsolating] = useState(false);
   const [loopRegion, setLoopRegion] = useState<LoopRegion>({ enabled: false, startBeat: 0, endBeat: 16 });
@@ -303,6 +305,128 @@ export const AppShell: React.FC = () => {
     projectAssets.list()
   );
   const lastClipUndoRef = useRef(0);
+
+  // ---------------------------------------------------------------------------
+  // Per-sampler-track chop banks (multiple independent chopped samples)
+  // ---------------------------------------------------------------------------
+  const selectedSamplerTrack =
+    dawTracks.find((t) => t.id === selectedTrackId && t.type === "sampler") || null;
+  const activeSamplerTrack =
+    selectedSamplerTrack ||
+    dawTracks.find((t) => t.id === activeSamplerTrackId && t.type === "sampler") ||
+    dawTracks.find((t) => t.type === "sampler") ||
+    null;
+  const activeSamplerId = activeSamplerTrack?.id || null;
+  const activeSamplerTrackRef = useRef<DawTrack | null>(null);
+  activeSamplerTrackRef.current = activeSamplerTrack;
+  const slicesRef = useRef<Slice[]>([]);
+  slicesRef.current = slices;
+  const activeBuffer = activeSamplerTrack?.noSample
+    ? null
+    : activeSamplerTrack?.assetId && activeSamplerTrack.assetId !== LEGACY_ASSET_ID
+      ? projectAssets.getBuffer(activeSamplerTrack.assetId)
+      : buffer;
+  const activeBufferRef = useRef<AudioBuffer | null>(null);
+  activeBufferRef.current = activeBuffer;
+
+  const commitSlices = useCallback(
+    (updater: Slice[] | ((prev: Slice[]) => Slice[]), trackId?: string | null): Slice[] => {
+      const prev = slicesRef.current;
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      slicesRef.current = next;
+      setSlices(next);
+      const tid = trackId || activeSamplerTrackRef.current?.id;
+      if (tid) {
+        setDawTracks((prevTracks) =>
+          prevTracks.map((t) => (t.id === tid ? { ...t, slices: next } : t))
+        );
+      }
+      return next;
+    },
+    []
+  );
+
+  const activeSamplerIdRef = useRef<string | null>(activeSamplerId);
+  activeSamplerIdRef.current = activeSamplerId;
+
+  const assignSampleToTrack = useCallback(
+    (trackId: string | null | undefined, assetId: string, nextSlices: Slice[]) => {
+      if (!trackId) return;
+      setDawTracks((prev) =>
+        prev.map((t) =>
+          t.id === trackId ? { ...t, assetId, noSample: false, slices: nextSlices } : t
+        )
+      );
+    },
+    []
+  );
+
+  const samplerTargetId = () =>
+    activeSamplerTrackRef.current?.id ||
+    dawRef.current?.tracks?.find((t) => t.type === "sampler")?.id ||
+    null;
+
+  const patchSlice = useCallback(
+    (id: string, patch: Partial<Slice>) => {
+      const current = slicesRef.current;
+      if (!current.some((s) => s.id === id)) return;
+      const max = activeBufferRef.current?.duration ?? Number.POSITIVE_INFINITY;
+      const next = applySlicePatch(current, id, patch, max);
+      commitSlices(next, activeSamplerTrackRef.current?.id);
+    },
+    [commitSlices]
+  );
+
+  // Remember the last sampler track the user was editing when they select a
+  // synth/drum track, so the Sampler tab keeps a stable editing target.
+  useEffect(() => {
+    if (selectedSamplerTrack && selectedSamplerTrack.id !== activeSamplerTrackId) {
+      setActiveSamplerTrackId(selectedSamplerTrack.id);
+    }
+  }, [selectedSamplerTrack, activeSamplerTrackId]);
+
+  // Load the active sampler track's own chop bank into the Sampler editor.
+  // A present (even empty) `track.slices` array is authoritative; only legacy
+  // tracks from older projects fall back to the project-wide slice list.
+  useEffect(() => {
+    if (!activeSamplerId) return;
+    const trk = activeSamplerTrackRef.current;
+    if (!trk) return;
+    if (Array.isArray(trk.slices)) {
+      if (slicesRef.current !== trk.slices) {
+        slicesRef.current = trk.slices;
+        setSlices(trk.slices);
+        setSelectedSliceId((prev) =>
+          trk.slices!.some((sl) => sl.id === prev) ? prev : trk.slices![0]?.id || null
+        );
+      }
+      return;
+    }
+    const isLegacy = !trk.assetId || trk.assetId === LEGACY_ASSET_ID;
+    if (isLegacy) {
+      // First time a legacy track is edited: adopt the current project slices.
+      const legacySlices = slicesRef.current;
+      if (legacySlices.length > 0) {
+        setDawTracks((prev) =>
+          prev.map((t) => (t.id === trk.id ? { ...t, slices: legacySlices } : t))
+        );
+      }
+    }
+  }, [activeSamplerId, activeSamplerTrack?.slices]);
+
+  // Legacy sampler tracks without their own chop bank get a private copy of
+  // the current slices, so editing one track can never mutate another track.
+  useEffect(() => {
+    if (slicesRef.current.length === 0) return;
+    const needsCopy = dawTracks.some((t) => t.type === "sampler" && !Array.isArray(t.slices));
+    if (!needsCopy) return;
+    const copy = JSON.parse(JSON.stringify(slicesRef.current)) as Slice[];
+    setDawTracks((prev) =>
+      prev.map((t) =>
+        t.type === "sampler" && !Array.isArray(t.slices) ? { ...t, slices: copy } : t
+      )
+    );
+  }, [dawTracks]);
 
   // Arrangement structure & drawn automation (workstream C)
   const [automation, setAutomation] = useState<AutomationLane[]>([]);
@@ -401,6 +525,33 @@ export const AppShell: React.FC = () => {
     setProjectAssetList(projectAssets.list());
   }, []);
 
+  /** Registers a decoded user/capture/generated buffer as a project asset. */
+  const registerLoadedAsset = useCallback(
+    (
+      audioBuffer: AudioBuffer,
+      name: string,
+      kind: ProjectAssetKind = "import",
+      extra?: Partial<ProjectAsset>
+    ): string => {
+      const assetId = makeAssetId(
+        kind === "capture" ? "cap" : kind === "generated" ? "gen" : kind === "library" ? "lib" : "sample"
+      );
+      projectAssets.registerBuffer(
+        {
+          assetId,
+          name,
+          kind,
+          license: "user-import",
+          ...extra,
+        },
+        audioBuffer
+      );
+      refreshAssetList();
+      return assetId;
+    },
+    [refreshAssetList]
+  );
+
   // Keep every asset the arrangement references pinned in the decoded-buffer
   // cache; LRU eviction then only targets genuinely unused samples.
   useEffect(() => {
@@ -414,6 +565,16 @@ export const AppShell: React.FC = () => {
    */
   useEffect(() => {
     if (!buffer) return;
+    // Only register the legacy single-buffer asset when an older sampler track
+    // actually falls back to it. New loads register their own per-track asset,
+    // so this avoids duplicating the PCM in memory and in saved projects.
+    const legacyInUse = dawTracks.some(
+      (t) =>
+        t.type === "sampler" &&
+        !t.noSample &&
+        (!t.assetId || t.assetId === LEGACY_ASSET_ID)
+    );
+    if (!legacyInUse || projectAssets.hasAudio(LEGACY_ASSET_ID)) return;
     const existing = projectAssets.get(LEGACY_ASSET_ID);
     projectAssets.registerBuffer(
       {
@@ -428,7 +589,7 @@ export const AppShell: React.FC = () => {
       buffer
     );
     refreshAssetList();
-  }, [buffer, track.name, refreshAssetList]);
+  }, [buffer, track.name, refreshAssetList, dawTracks]);
 
   // Compile initial FX graph & wire active voice listener
   useEffect(() => {
@@ -591,12 +752,18 @@ export const AppShell: React.FC = () => {
         bars: [],
       });
       const newSlices = sliceByBpm(demoBuf.duration, bpm, 1, activeLayout);
-      setSlices(newSlices);
+      const targetId = samplerTargetId();
+      const assetId = registerLoadedAsset(demoBuf, "Fm9 Vocal Soul Demo", "generated", {
+        type: "loop",
+      });
+      commitSlices(newSlices, targetId);
+      assignSampleToTrack(targetId, assetId, newSlices);
+      if (targetId) setActiveSamplerTrackId(targetId);
       setSelectedSliceId(newSlices[0]?.id || null);
       flashStatus(status);
-      return { durationSec: demoBuf.duration, sliceCount: newSlices.length, bpm };
+      return { durationSec: demoBuf.duration, sliceCount: newSlices.length, bpm, assetId, trackId: targetId };
     },
-    [fxGraph, layout, flashStatus]
+    [fxGraph, layout, flashStatus, registerLoadedAsset]
   );
 
   const handleLoadDemo = useCallback(() => {
@@ -621,7 +788,11 @@ export const AppShell: React.FC = () => {
           durationSec: decoded.duration,
         }));
         const auto = sliceByTransients(decoded, sensitivity, layout);
-        setSlices(auto);
+        const targetId = samplerTargetId();
+        const assetId = registerLoadedAsset(decoded, cleanName, "import");
+        commitSlices(auto, targetId);
+        assignSampleToTrack(targetId, assetId, auto);
+        if (targetId) setActiveSamplerTrackId(targetId);
         setSelectedSliceId(auto[0]?.id || null);
         flashStatus(`Loaded "${cleanName}" (${decoded.duration.toFixed(1)}s) — ${auto.length} slices ready!`);
       } catch (err) {
@@ -633,7 +804,7 @@ export const AppShell: React.FC = () => {
         setBusyLabel(null);
       }
     },
-    [fxGraph, track.bpm, sensitivity, layout, flashStatus]
+    [fxGraph, track.bpm, sensitivity, layout, flashStatus, registerLoadedAsset]
   );
 
   // Sync current Spotify Track metadata
@@ -692,7 +863,11 @@ export const AppShell: React.FC = () => {
         audioEngine.compileGraph(fxGraph, projectBpm);
         setBuffer(decoded);
         const auto = sliceByBpm(decoded.duration, track.bpm, 1, layout);
-        setSlices(auto);
+        const targetId = samplerTargetId();
+        const assetId = registerLoadedAsset(decoded, `${track.name || "Spotify"} (Capture)`, "capture");
+        commitSlices(auto, targetId);
+        assignSampleToTrack(targetId, assetId, auto);
+        if (targetId) setActiveSamplerTrackId(targetId);
         setSelectedSliceId(auto[0]?.id || null);
         flashStatus(`Captured ${decoded.duration.toFixed(1)}s from Spotify! ${auto.length} slices ready.`);
       } catch (err) {
@@ -704,7 +879,58 @@ export const AppShell: React.FC = () => {
         setBusyLabel(null);
       }
     }
-  }, [isCapturingSpotify, fxGraph, track.bpm, layout, handleSyncSpotifyTrack, flashStatus]);
+  }, [isCapturingSpotify, fxGraph, track.bpm, layout, handleSyncSpotifyTrack, flashStatus, registerLoadedAsset]);
+
+  // Isolate a stem from the active sampler track's own buffer and register the
+  // result as a new project asset on that same track.
+  const handleIsolateStem = useCallback(
+    async (mode: "vocals" | "instrumental" = "vocals") => {
+      const sourceBuf = activeBufferRef.current;
+      if (!sourceBuf) {
+        flashStatus("Load or capture audio before isolating stems");
+        return null;
+      }
+      setIsIsolating(true);
+      setBusyLabel(mode === "vocals" ? "Isolating vocals (BS-RoFormer)" : "Isolating instrumental (BS-RoFormer)");
+      flashStatus(
+        mode === "vocals"
+          ? "Isolating vocals with BS-RoFormer GPU..."
+          : "Isolating instrumental with BS-RoFormer GPU..."
+      );
+      try {
+        const wavBlob = encodeWav(sourceBuf);
+        const stemArr = await isolateStemsViaBridge(wavBlob, mode);
+        const decoded = await audioEngine.decodeAudioFile(stemArr);
+        audioEngine.compileGraph(fxGraph, projectBpm);
+        const targetId = samplerTargetId();
+        const label = `${track.name || "Sample"} (${mode === "vocals" ? "Vocals" : "Instrumental"})`;
+        const assetId = registerLoadedAsset(decoded, label, "capture", {
+          type: mode === "vocals" ? "vocal" : "loop",
+        });
+        setBuffer(decoded);
+        assignSampleToTrack(targetId, assetId, slicesRef.current);
+        if (targetId) setActiveSamplerTrackId(targetId);
+        flashStatus(
+          mode === "vocals"
+            ? "Isolated pure vocals — ready to chop over your drums"
+            : "Isolated instrumental — ready to chop over your drums"
+        );
+        return { mode, assetId, trackId: targetId, durationSec: decoded.duration };
+      } catch (err) {
+        flashStatus(`Stem isolation failed: ${String(err)}`, {
+          label: "Open help",
+          run: () => setHelpOpen(true),
+        });
+        return null;
+      } finally {
+        setIsIsolating(false);
+        setBusyLabel(null);
+      }
+    },
+    [fxGraph, projectBpm, track.name, flashStatus, registerLoadedAsset, assignSampleToTrack]
+  );
+  const handleIsolateStemRef = useRef(handleIsolateStem);
+  handleIsolateStemRef.current = handleIsolateStem;
 
   // Keep freshest unlimited multi-track DAW arrangement state accessible to DawTransport
   const dawRef = useRef({
@@ -1022,8 +1248,10 @@ export const AppShell: React.FC = () => {
       chromaticOffset,
       velocity,
     };
+    const activeSamplerIdNow = activeSamplerTrackRef.current?.id || null;
     setDawTracks((prev) => {
       const target =
+        (activeSamplerIdNow ? prev.find((t) => t.id === activeSamplerIdNow && t.type === "sampler") : null) ||
         prev.find((t) => t.id === d.selectedTrackId && t.type === "sampler") ||
         prev.find((t) => t.type === "sampler");
       if (!target) return prev;
@@ -1106,9 +1334,18 @@ export const AppShell: React.FC = () => {
       flashStatus("Encoding project (arrangement + sample audio)…");
       // JSON export carries every decoded asset as a base64 WAV so a project
       // with independently sampled tracks round-trips on another machine.
-      const assets = projectAssets.list();
+      const legacyInUse = d.tracks.some(
+        (t) =>
+          t.type === "sampler" &&
+          !t.noSample &&
+          (!t.assetId || t.assetId === LEGACY_ASSET_ID)
+      );
+      const assets = projectAssets.list().filter(
+        (a) => a.assetId !== LEGACY_ASSET_ID || legacyInUse || projectAssets.hasAudio(a.assetId)
+      );
       const assetAudio: Record<string, string> = {};
       for (const asset of assets) {
+        if (asset.assetId === LEGACY_ASSET_ID && !legacyInUse) continue;
         const buf = projectAssets.getBuffer(asset.assetId);
         if (!buf) continue;
         try {
@@ -1220,9 +1457,20 @@ export const AppShell: React.FC = () => {
         if (Array.isArray(data.tracks) && data.tracks.length > 0) {
           const tracks = data.tracks as DawTrack[];
           setDawTracks(tracks);
+          const restoredSel =
+            typeof data.selectedTrackId === "string" ? data.selectedTrackId : null;
           setSelectedTrackId((current) => {
-            const prefer = typeof data.selectedTrackId === "string" ? data.selectedTrackId : current;
+            const prefer = restoredSel || current;
             return tracks.some((t) => t.id === prefer) ? prefer : tracks[0].id;
+          });
+          setActiveSamplerTrackId((prev) => {
+            const prefer = restoredSel || prev;
+            return (
+              tracks.find((t) => t.id === prefer && t.type === "sampler")?.id ||
+              tracks.find((t) => t.id === prev && t.type === "sampler")?.id ||
+              tracks.find((t) => t.type === "sampler")?.id ||
+              null
+            );
           });
         }
         if (Array.isArray(data.fxBuses) && data.fxBuses.length > 0) {
@@ -1288,15 +1536,22 @@ export const AppShell: React.FC = () => {
     async (id: string, name: string): Promise<FullDawSession> => {
       const d = dawRef.current;
       let audioWav: ArrayBuffer | null = null;
-      if (buffer && buffer.length > 0) {
+      const legacyInUse = d.tracks.some(
+        (t) =>
+        t.type === "sampler" &&
+        !t.noSample &&
+        (!t.assetId || t.assetId === LEGACY_ASSET_ID)
+      );
+      const legacyBuffer = projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer;
+      if (legacyBuffer && legacyBuffer.length > 0 && legacyInUse) {
         // Encoding the full sample on every 1.8 s autosave burned serious CPU.
         // Cache the WAV and only re-encode when the loaded buffer actually changes.
-        if (audioWavCacheRef.current.buffer === buffer && audioWavCacheRef.current.wav) {
+        if (audioWavCacheRef.current.buffer === legacyBuffer && audioWavCacheRef.current.wav) {
           audioWav = audioWavCacheRef.current.wav;
         } else {
           try {
-            audioWav = await encodeWav(buffer).arrayBuffer();
-            audioWavCacheRef.current = { buffer, wav: audioWav };
+            audioWav = await encodeWav(legacyBuffer).arrayBuffer();
+            audioWavCacheRef.current = { buffer: legacyBuffer, wav: audioWav };
           } catch {}
         }
       }
@@ -1421,6 +1676,15 @@ export const AppShell: React.FC = () => {
           const prefer = sess.selectedTrackId || current;
           return tracks.some((t) => t.id === prefer) ? prefer : tracks[0].id;
         });
+        setActiveSamplerTrackId((prev) => {
+          const prefer = sess.selectedTrackId || prev;
+          return (
+            tracks.find((t) => t.id === prefer && t.type === "sampler")?.id ||
+            tracks.find((t) => t.id === prev && t.type === "sampler")?.id ||
+            tracks.find((t) => t.type === "sampler")?.id ||
+            null
+          );
+        });
       }
       if (Array.isArray(sess.fxBuses) && sess.fxBuses.length > 0) setFxBuses(sess.fxBuses);
       if (Array.isArray(sess.controllers)) setControllers(sess.controllers);
@@ -1474,6 +1738,19 @@ export const AppShell: React.FC = () => {
         try {
           const ctx = audioEngine.ensureContext();
           const decoded = await ctx.decodeAudioData(sess.audioWav.slice(0));
+          const existingLegacy = projectAssets.get(LEGACY_ASSET_ID);
+          projectAssets.registerBuffer(
+            {
+              assetId: LEGACY_ASSET_ID,
+              name:
+                existingLegacy?.kind === "legacy" && existingLegacy.name
+                  ? existingLegacy.name
+                  : `${sess.track?.name || "Project"} (Main Sample)`,
+              kind: "legacy",
+              license: "user-import",
+            },
+            decoded
+          );
           audioEngine.setBuffer(decoded);
           setBuffer(decoded);
         } catch {}
@@ -1842,7 +2119,7 @@ export const AppShell: React.FC = () => {
       if (beatStart === undefined) {
         // Header drop = assign the track's default sample (its chop events).
         setDawTracks((prev) =>
-          prev.map((t) => (t.id === trackId ? { ...t, assetId } : t))
+          prev.map((t) => (t.id === trackId ? { ...t, assetId, noSample: false } : t))
         );
         if (!hadContent) {
           // Empty track: also place a clip at the playhead so it makes sound
@@ -1937,7 +2214,7 @@ export const AppShell: React.FC = () => {
       if (track.assetId === assetId) return;
       pushUndoSnapshot();
       setDawTracks((prev) =>
-        prev.map((t) => (t.id === trackId ? { ...t, assetId } : t))
+        prev.map((t) => (t.id === trackId ? { ...t, assetId, noSample: false } : t))
       );
       flashStatus(
         `Track "${track.name}" now uses "${projectAssets.get(assetId)?.name || assetId}"`
@@ -1968,7 +2245,7 @@ export const AppShell: React.FC = () => {
     flashStatus("Bouncing full multi-track arrangement to WAV...");
     setBusyLabel("Bouncing arrangement");
     try {
-      const result = await renderMasterMix(buffer, fxGraph, dawRef.current, {});
+      const result = await renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer, fxGraph, dawRef.current, {});
       setLastMixReport(result.report);
       const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
       triggerDownload(result.blob, `${safeName}_Beat_${projectBpm}bpm.wav`);
@@ -2436,7 +2713,7 @@ export const AppShell: React.FC = () => {
           : "Rendering master mix…"
       );
       try {
-        const result = await renderMasterMix(buffer, fxGraph, st, opts);
+        const result = await renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer, fxGraph, st, opts);
         setLastMixReport(result.report);
         const base = `${sanitizeFileName(track.name)}_Master_${projectBpm}bpm`;
         const rangeTag =
@@ -2468,7 +2745,7 @@ export const AppShell: React.FC = () => {
       }
       flashStatus(`Bouncing bus "${bus.name}"…`);
       try {
-        const result = await renderBusStem(buffer, fxGraph, st, busId, opts);
+        const result = await renderBusStem(projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer, fxGraph, st, busId, opts);
         const filename = `${sanitizeFileName(track.name)}_Bus_${sanitizeFileName(bus.name)}_${projectBpm}bpm.wav`;
         const path = await saveRenderBlob(result.blob, filename);
         flashStatus(
@@ -2508,7 +2785,7 @@ export const AppShell: React.FC = () => {
           const t = st.tracks[i];
           flashStatus(`Rendering stem ${i + 1}/${st.tracks.length}: ${t.name}…`);
           try {
-            const result = await renderTrackStem(buffer, fxGraph, st, t.id, opts);
+            const result = await renderTrackStem(projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer, fxGraph, st, t.id, opts);
             stems.push({
               name: uniqueName(`${base}_${sanitizeFileName(t.name)}.wav`),
               blob: result.blob,
@@ -2537,7 +2814,7 @@ export const AppShell: React.FC = () => {
           if (!hasTracks) continue;
           flashStatus(`Rendering bus stem "${bus.name}"…`);
           try {
-            const result = await renderBusStem(buffer, fxGraph, st, bus.id, opts);
+            const result = await renderBusStem(projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer, fxGraph, st, bus.id, opts);
             stems.push({
               name: uniqueName(`${base}_Bus_${sanitizeFileName(bus.name)}.wav`),
               blob: result.blob,
@@ -2630,7 +2907,7 @@ export const AppShell: React.FC = () => {
     }
     flashStatus("Rendering mix for LUFS / true-peak report…");
     try {
-      const result = await renderMasterMix(buffer, fxGraph, st, { normalize: "off" });
+      const result = await renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer, fxGraph, st, { normalize: "off" });
       setLastMixReport(result.report);
       const lufs = Number.isFinite(result.report.integratedLufs)
         ? result.report.integratedLufs.toFixed(1)
@@ -2695,7 +2972,12 @@ export const AppShell: React.FC = () => {
     (slice: Slice, chromaticOffset = 0, velocity = 1) => {
       setSelectedSliceId(slice.id);
       recordSliceHit(slice.index, chromaticOffset, velocity);
-      return audioEngine.triggerSlice(slice, { chromaticOffset, velocity });
+      return audioEngine.triggerSlice(slice, {
+        chromaticOffset,
+        velocity,
+        buffer: activeBufferRef.current ?? undefined,
+        voiceKey: `pad:${activeSamplerIdRef.current || "main"}:${slice.id}:${chromaticOffset}`,
+      });
     },
     [recordSliceHit]
   );
@@ -2893,7 +3175,7 @@ export const AppShell: React.FC = () => {
       // Lazy Chop while previewing (Shift + Space)
       if (e.code === "Space" && e.shiftKey && audioEngine.isPreviewing()) {
         const t = audioEngine.getCurrentPlayheadSec();
-        if (t !== null && buffer) {
+        if (t !== null && activeBufferRef.current) {
           insertSliceAt(t);
           flashStatus(`Lazy Chopped at ${t.toFixed(2)}s!`);
         }
@@ -2939,7 +3221,8 @@ export const AppShell: React.FC = () => {
           recordSliceHit(selectedSlice.index, semi, 1);
           const vk = audioEngine.triggerSlice(selectedSlice, {
             chromaticOffset: semi,
-            voiceKey: `chrom:${semi}`,
+            voiceKey: `chrom:${activeSamplerIdRef.current || "main"}:${semi}`,
+            buffer: activeBufferRef.current ?? undefined,
           });
           if (vk) {
             heldKeysRef.current.set(key, { voiceKey: vk, triggerMode: selectedSlice.triggerMode });
@@ -3049,12 +3332,17 @@ export const AppShell: React.FC = () => {
           audioEngine.triggerSlice(selectedSlice, {
             chromaticOffset: note - 60,
             velocity: vel / 127,
-            voiceKey: `midi:${note}`,
+            voiceKey: `midi:${activeSamplerIdRef.current || "main"}:${note}`,
+            buffer: activeBufferRef.current ?? undefined,
           });
         } else {
           const idx = (note - 36 + 128) % Math.max(1, slices.length);
           const s = slices[idx];
-          if (s) audioEngine.triggerSlice(s, { velocity: vel / 127, voiceKey: `midi:${note}` });
+          if (s) audioEngine.triggerSlice(s, {
+            velocity: vel / 127,
+            voiceKey: `midi:${activeSamplerIdRef.current || "main"}:${note}`,
+            buffer: activeBufferRef.current ?? undefined,
+          });
         }
       } else if (cmd === 0x80 || (cmd === 0x90 && vel === 0)) {
         audioEngine.releaseVoice(`midi:${note}`, "gate");
@@ -3082,13 +3370,16 @@ export const AppShell: React.FC = () => {
 
   // Slice operations
   const insertSliceAt = (timeSec: number) => {
-    if (!buffer) return;
-    if (slices.length >= 32) {
+    const buf = activeBufferRef.current;
+    if (!buf) return;
+    const activeId = activeSamplerTrackRef.current?.id || null;
+    const currentSlices = slicesRef.current;
+    if (currentSlices.length >= 32) {
       flashStatus("Slice limit reached (32). Delete or merge a slice first.");
       return;
     }
     // Backfill stable ordinals for slices loaded from older sessions.
-    const prev = slices.map((s, i) => ({ ...s, ordinal: s.ordinal ?? i + 1 }));
+    const prev = currentSlices.map((s, i) => ({ ...s, ordinal: s.ordinal ?? i + 1 }));
     const nextOrdinal =
       prev.reduce((max, s) => Math.max(max, s.ordinal ?? s.index + 1), 0) + 1;
     const keys = getKeysForLayout(layout);
@@ -3116,59 +3407,53 @@ export const AppShell: React.FC = () => {
       shiftFrom = targetIdx + 1;
     } else {
       const newS = stampNew(
-        createSlice(prev.length, timeSec, Math.min(buffer.duration, timeSec + 1.0), layout)
+        createSlice(prev.length, timeSec, Math.min(buf.duration, timeSec + 1.0), layout)
       );
       next = [...prev, newS].sort((a, b) => a.start - b.start);
       shiftFrom = next.findIndex((s) => s.id === newS.id);
     }
     // Reindex only the internal array position for event/slice-index lookups.
     const reindexed = next.slice(0, 32).map((s, i) => ({ ...s, index: i }));
-    setSlices(reindexed);
-    // DAW events reference slices by array index; keep them pointing at the
-    // same audio after the insertion.
-    setDawTracks((tracks) =>
-      tracks.map((t) =>
-        t.type === "sampler" && t.events
-          ? {
-              ...t,
-              events: t.events.map((e) =>
-                e.sliceIndex >= shiftFrom ? { ...e, sliceIndex: e.sliceIndex + 1 } : e
-              ),
-            }
-          : t
-      )
-    );
+    commitSlices(reindexed, activeId);
+    // Only the active track's own chop bank was edited; its events follow the
+    // inserted index. Other sampler tracks keep their independent slices.
+    if (activeId && shiftFrom >= 0) {
+      setDawTracks((tracks) =>
+        tracks.map((t) =>
+          t.id === activeId
+            ? {
+                ...t,
+                slices: reindexed,
+                events: (t.events || []).map((e) =>
+                  e.sliceIndex >= shiftFrom ? { ...e, sliceIndex: e.sliceIndex + 1 } : e
+                ),
+              }
+            : t
+        )
+      );
+    }
   };
 
   const handleUpdateSlice = (id: string, patch: Partial<Slice>) => {
-    const max = buffer?.duration ?? Number.POSITIVE_INFINITY;
-    setSlices((prev) =>
-      prev.map((s) => {
-        if (s.id !== id) return s;
-        const next = { ...s, ...patch };
-        if (patch.start !== undefined || patch.end !== undefined) {
-          next.start = Math.max(0, Math.min(next.start, next.end - 0.01));
-          next.end = Math.min(max, Math.max(next.end, next.start + 0.01));
-        }
-        return next;
-      })
-    );
+    patchSlice(id, patch);
   };
 
   const handleDeleteSlice = (id: string) => {
-    const base = slices.map((s, i) => ({ ...s, ordinal: s.ordinal ?? i + 1 }));
+    const activeId = activeSamplerTrackRef.current?.id || null;
+    const base = slicesRef.current.map((s, i) => ({ ...s, ordinal: s.ordinal ?? i + 1 }));
     const idx = base.findIndex((s) => s.id === id);
-    // Deleting never renumbers or re-keys the remaining slices.
-    setSlices(base.filter((s) => s.id !== id).map((s, i) => ({ ...s, index: i })));
+    const nextSlices = base.filter((s) => s.id !== id).map((s, i) => ({ ...s, index: i }));
+    commitSlices(nextSlices, activeId);
     setSelectedSliceId((prev) => (prev === id ? null : prev));
-    if (idx >= 0) {
-      // Keep DAW clip events pointing at the same audio slices.
+    if (idx >= 0 && activeId) {
+      // Keep the active track's events pointing at the same audio slices.
       setDawTracks((tracks) =>
         tracks.map((t) =>
-          t.type === "sampler" && t.events
+          t.id === activeId
             ? {
                 ...t,
-                events: t.events
+                slices: nextSlices,
+                events: (t.events || [])
                   .filter((e) => e.sliceIndex !== idx)
                   .map((e) =>
                     e.sliceIndex > idx ? { ...e, sliceIndex: e.sliceIndex - 1 } : e
@@ -3182,11 +3467,22 @@ export const AppShell: React.FC = () => {
 
   const handleLayoutChange = (nextLayout: KeyboardLayout) => {
     setLayout(nextLayout);
-    setSlices((prev) => reassignKeyBindings(prev, nextLayout));
+    const activeId = activeSamplerTrackRef.current?.id || null;
+    const nextActive = reassignKeyBindings(slicesRef.current, nextLayout);
+    commitSlices(nextActive, activeId);
+    setDawTracks((tracks) =>
+      tracks.map((t) => {
+        if (t.id === activeId) return { ...t, slices: nextActive };
+        if (t.type === "sampler" && Array.isArray(t.slices)) {
+          return { ...t, slices: reassignKeyBindings(t.slices, nextLayout) };
+        }
+        return t;
+      })
+    );
   };
 
   const handleBatchPitch = (deltaSemis: number) => {
-    setSlices((prev) =>
+    commitSlices((prev) =>
       prev.map((s) => ({
         ...s,
         pitchSemitones: deltaSemis === 0 ? 0 : Math.max(-24, Math.min(24, s.pitchSemitones + deltaSemis)),
@@ -3196,9 +3492,10 @@ export const AppShell: React.FC = () => {
   };
 
   const handleExportSlice = async (slice: Slice) => {
-    if (!buffer) return;
+    const renderBuffer = activeBufferRef.current;
+    if (!renderBuffer) return;
     flashStatus(`Rendering "${slice.name}" through Fusion FX graph...`);
-    const wav = await renderSliceToWav(buffer, slice, fxGraph, projectBpm, 1.8);
+    const wav = await renderSliceToWav(renderBuffer, slice, fxGraph, projectBpm, 1.8);
     const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
     triggerDownload(wav, `${safeName}_${slice.name.replace(/\s+/g, "")}_${projectBpm}bpm.wav`);
     flashStatus(`Exported ${slice.name} as WAV!`);
@@ -3336,16 +3633,53 @@ export const AppShell: React.FC = () => {
   // slice/voice pipeline as Spotify capture and file import. Loops are sliced
   // on the bar grid at their native tempo; one-shots become a single chop.
   const handleLibrarySampleLoaded = useCallback(
-    (asset: SampleAsset, decoded: AudioBuffer) => {
+    (asset: SampleAsset, decoded: AudioBuffer, preferredTrackId?: string) => {
       const cur = latestRef.current;
-      // Deliberately not pushed onto the DAW undo stack: history snapshots do
-      // not include the sampler buffer/track, so undoing a load would restore
-      // slices from a different sample. File/Spotify loads behave the same way.
       const assetBpm =
         asset.bpm && asset.bpm >= 40 && asset.bpm <= 300 ? asset.bpm : cur.projectBpm;
-      audioEngine.setBuffer(decoded);
+
+      // Register the library asset in the project registry so this track can
+      // keep playing/editing its own chopped sample independently. The global
+      // `buffer` remains the legacy-main sample for old projects.
+      projectAssets.registerBuffer(
+        {
+          assetId: asset.id,
+          name: asset.name,
+          kind: "library",
+          packId: asset.packId,
+          type: asset.type === "other" ? "fx" : asset.type,
+          license: asset.license || "original",
+          author: asset.author,
+          sourceUrl: asset.source,
+        },
+        decoded
+      );
+      refreshAssetList();
+
+      let next: Slice[];
+      if (asset.type === "loop") {
+        next = sliceByBpm(decoded.duration, assetBpm, 4, cur.layout);
+      } else {
+        const single = createSlice(0, 0, Math.min(decoded.duration, 60), cur.layout);
+        next = [{ ...single, name: asset.name }];
+      }
+
+      const preferred = preferredTrackId
+        ? cur.dawTracks.find((t) => t.id === preferredTrackId && t.type === "sampler")
+        : undefined;
+      const target =
+        preferred ||
+        activeSamplerTrackRef.current ||
+        cur.dawTracks.find((t) => t.type === "sampler");
+      const targetId = target?.id || null;
+      if (targetId) {
+        setSelectedTrackId((prev) => (preferred ? targetId : prev));
+        setActiveSamplerTrackId(targetId);
+      }
+      commitSlices(next, targetId);
+      assignSampleToTrack(targetId, asset.id, next);
+      setSelectedSliceId(next[0]?.id || null);
       audioEngine.compileGraph(cur.fxGraph, assetBpm);
-      setBuffer(decoded);
       setTrack({
         uri: `cratelab:asset:${asset.id}`,
         name: asset.name,
@@ -3361,23 +3695,16 @@ export const AppShell: React.FC = () => {
       if (asset.type === "loop" && asset.bpm && asset.bpm !== cur.projectBpm) {
         setProjectBpm(asset.bpm);
       }
-      let next: Slice[];
-      if (asset.type === "loop") {
-        next = sliceByBpm(decoded.duration, assetBpm, 4, cur.layout);
-      } else {
-        const single = createSlice(0, 0, Math.min(decoded.duration, 60), cur.layout);
-        next = [{ ...single, name: asset.name }];
-      }
-      setSlices(next);
-      setSelectedSliceId(next[0]?.id || null);
       setActiveTab("sampler");
       flashStatus(
-        `Library: loaded "${asset.name}" (${decoded.duration.toFixed(2)}s, ${next.length} slice${
+        `Library: loaded "${asset.name}" into ${
+          target?.name || "new sampler"
+        } (${decoded.duration.toFixed(2)}s, ${next.length} slice${
           next.length === 1 ? "" : "s"
         })`
       );
     },
-    [flashStatus]
+    [assignSampleToTrack, commitSlices, flashStatus, refreshAssetList]
   );
 
   const handleLibraryKitLoaded = useCallback(
@@ -3493,6 +3820,7 @@ export const AppShell: React.FC = () => {
         loopRegion: s.loopRegion,
         activeFxBusId: s.activeFxBusId,
         projectBpm: s.projectBpm,
+        activeSamplerTrackId: activeSamplerTrackRef.current?.id || null,
         tracks: s.dawTracks.map((t) => ({
           id: t.id,
           type: t.type,
@@ -3510,10 +3838,26 @@ export const AppShell: React.FC = () => {
           drumGrid: t.drumGrid,
           synthSteps: t.synthSteps,
           events: t.events,
-          assetId: t.assetId || LEGACY_ASSET_ID,
-          assetName:
-            projectAssets.get(t.assetId || LEGACY_ASSET_ID)?.name || t.assetId || LEGACY_ASSET_ID,
+          assetId: t.noSample ? "" : t.assetId || LEGACY_ASSET_ID,
+          noSample: Boolean(t.noSample),
+          assetName: t.noSample
+            ? "No sample"
+            : projectAssets.get(t.assetId || LEGACY_ASSET_ID)?.name || t.assetId || LEGACY_ASSET_ID,
           clips: t.clips || [],
+          sliceCount: (Array.isArray(t.slices) ? t.slices : s.slices).length,
+          slices: (Array.isArray(t.slices) ? t.slices : s.slices).map((sl) => ({
+            index: sl.index,
+            ordinal: sl.ordinal ?? sl.index + 1,
+            id: sl.id,
+            name: sl.name,
+            keyBinding: sl.keyBinding,
+            start: Number(sl.start.toFixed(3)),
+            end: Number(sl.end.toFixed(3)),
+            pitchSemitones: sl.pitchSemitones,
+            reverse: sl.reverse,
+            gain: sl.gain,
+            triggerMode: sl.triggerMode,
+          })),
         })),
         fxBuses: s.fxBuses.map((b) => ({
           id: b.id,
@@ -3552,6 +3896,14 @@ export const AppShell: React.FC = () => {
     }, 150);
     return () => window.clearTimeout(t);
   }, [agentConnected, track, buffer, slices, fxGraph, activeTab, playMode, layout, drumPattern, drumVol, dawTracks, dawBars, swing, loopRegion, fxBuses, controllers, playbackSpeed, projectAssetList, automation, markers, timeSignature, countInBars, buildStateSnapshot]);
+
+  // Latest session/project callbacks for the long-lived agent bridge closure.
+  const buildFullSessionRef = useRef(buildFullSession);
+  buildFullSessionRef.current = buildFullSession;
+  const applyFullSessionRef = useRef(applyFullSession);
+  applyFullSessionRef.current = applyFullSession;
+  const handleLoadProjectJsonRef = useRef(handleLoadProjectJson);
+  handleLoadProjectJsonRef.current = handleLoadProjectJson;
 
   // Connect SSE AgentBridgeClient
   useEffect(() => {
@@ -3608,50 +3960,82 @@ export const AppShell: React.FC = () => {
             audioEngine.compileGraph(latestRef.current.fxGraph, latestRef.current.projectBpm);
             setBuffer(decoded);
             const auto = sliceByBpm(decoded.duration, latestRef.current.track.bpm, 1, latestRef.current.layout);
-            setSlices(auto);
+            const targetId = samplerTargetId();
+            const assetId = registerLoadedAsset(
+              decoded,
+              `${latestRef.current.track.name || "Spotify"} (Capture)`,
+              "capture"
+            );
+            commitSlices(auto, targetId);
+            assignSampleToTrack(targetId, assetId, auto);
+            if (targetId) setActiveSamplerTrackId(targetId);
             setSelectedSliceId(auto[0]?.id || null);
             flashStatus(`MCP: captured ${decoded.duration.toFixed(1)}s from Spotify (${auto.length} slices)`);
-            return { durationSec: decoded.duration, sliceCount: auto.length };
+            return { durationSec: decoded.duration, sliceCount: auto.length, assetId, trackId: targetId };
           }
 
           case "auto_slice": {
             pushUndoSnapshot();
-            if (!cur.buffer) throw new Error("No audio loaded. Call load_demo_sample or capture_spotify_audio first.");
+            const requestedTrack = args.trackId
+              ? cur.dawTracks.find((t) => t.id === String(args.trackId) && t.type === "sampler")
+              : null;
+            if (args.trackId && !requestedTrack) {
+              throw new Error(`Sampler track '${String(args.trackId)}' not found.`);
+            }
+            const targetTrack = requestedTrack || activeSamplerTrackRef.current;
+            const activeBuf = targetTrack
+              ? targetTrack.assetId && targetTrack.assetId !== LEGACY_ASSET_ID
+                ? projectAssets.getBuffer(targetTrack.assetId)
+                : cur.buffer
+              : activeBufferRef.current;
+            if (!activeBuf) throw new Error("No audio loaded on the target sampler track. Load a sample first.");
             const mode = String(args.mode || "transients");
             let next: Slice[];
             if (mode === "equal") {
-              next = sliceEqual(cur.buffer.duration, Number(args.count || 16), cur.layout);
+              next = sliceEqual(activeBuf.duration, Number(args.count || 16), cur.layout);
             } else if (mode === "bpm") {
-              next = sliceByBpm(cur.buffer.duration, Number(args.bpm || cur.projectBpm), Number(args.beatsPerSlice || 1), cur.layout);
+              next = sliceByBpm(activeBuf.duration, Number(args.bpm || cur.projectBpm), Number(args.beatsPerSlice || 1), cur.layout);
             } else {
               const sens = Number(args.sensitivity ?? 0.55);
               setSensitivity(sens);
-              next = sliceByTransients(cur.buffer, sens, cur.layout);
+              next = sliceByTransients(activeBuf, sens, cur.layout);
             }
-            setSlices(next);
-            setSelectedSliceId(next[0]?.id || null);
+            const targetTrackId = targetTrack?.id || null;
+            if (requestedTrack && requestedTrack.id !== activeSamplerTrackRef.current?.id) {
+              setDawTracks((prev) =>
+                prev.map((t) => (t.id === requestedTrack.id ? { ...t, slices: next } : t))
+              );
+              setSelectedSliceId(next[0]?.id || null);
+              setSelectedTrackId(requestedTrack.id);
+              setActiveSamplerTrackId(requestedTrack.id);
+            } else {
+              commitSlices(next, targetTrackId);
+              setSelectedSliceId(next[0]?.id || null);
+            }
             flashStatus(`MCP: auto-sliced (${mode}) into ${next.length} chops`);
-            return { sliceCount: next.length, slices: next.map((s) => ({ index: s.index, key: s.keyBinding, start: Number(s.start.toFixed(2)), end: Number(s.end.toFixed(2)) })) };
+            return { sliceCount: next.length, trackId: targetTrackId, slices: next.map((s) => ({ index: s.index, ordinal: s.ordinal, key: s.keyBinding, start: Number(s.start.toFixed(2)), end: Number(s.end.toFixed(2)) })) };
           }
 
           case "edit_slice": {
             pushUndoSnapshot();
             const idx = Number(args.sliceIndex);
-            const target = cur.slices[idx];
-            if (!target) throw new Error(`Slice index ${idx} not found (have ${cur.slices.length} slices).`);
+            const activeSlices = slicesRef.current;
+            const target = activeSlices[idx];
+            if (!target) throw new Error(`Slice index ${idx} not found (have ${activeSlices.length} slices).`);
             const patch: Partial<Slice> = {};
             const allowed: Array<keyof Slice> = [
               "name", "start", "end", "pitchSemitones", "detuneCents",
               "reverse", "gain", "pan", "attack", "decay", "sustain", "release",
-              "triggerMode", "chokeGroup",
+              "triggerMode", "chokeGroup", "ordinal", "keyBinding",
             ];
             for (const k of allowed) {
               if (args[k] !== undefined) (patch as any)[k] = args[k];
             }
-            setSlices((prev) => prev.map((s) => (s.id === target.id ? { ...s, ...patch } : s)));
+            patchSlice(target.id, patch);
             setSelectedSliceId(target.id);
-            flashStatus(`MCP: updated Chop ${idx + 1}`);
-            return { sliceIndex: idx, updated: patch };
+            const updated = slicesRef.current.find((s) => s.id === target.id) || target;
+            flashStatus(`MCP: updated Chop ${updated.ordinal ?? idx + 1}`);
+            return { sliceIndex: idx, updated: patch, slice: { ordinal: updated.ordinal, keyBinding: updated.keyBinding } };
           }
 
           case "batch_edit_slices": {
@@ -3664,19 +4048,21 @@ export const AppShell: React.FC = () => {
             for (const k of allowed) {
               if (args[k] !== undefined) (patch as any)[k] = args[k];
             }
-            setSlices((prev) => prev.map((s) => ({ ...s, ...patch })));
-            flashStatus(`MCP: updated all ${cur.slices.length} slices`);
-            return { count: cur.slices.length, updated: patch };
+            commitSlices((prev) => prev.map((s) => ({ ...s, ...patch })));
+            flashStatus(`MCP: updated all ${slicesRef.current.length} slices`);
+            return { count: slicesRef.current.length, updated: patch };
           }
 
           case "trigger_slice": {
             const idx = Number(args.sliceIndex ?? 0);
-            const target = cur.slices[idx];
+            const activeSlices = slicesRef.current;
+            const target = activeSlices[idx];
             if (!target) throw new Error(`Slice index ${idx} not found.`);
             setSelectedSliceId(target.id);
             audioEngine.triggerSlice(target, {
               chromaticOffset: Number(args.chromaticOffset || 0),
               velocity: Number(args.velocity ?? 1),
+              buffer: activeBufferRef.current ?? undefined,
             });
             return { played: target.name, sliceIndex: idx };
           }
@@ -3696,7 +4082,7 @@ export const AppShell: React.FC = () => {
 
             clearSequenceTimers();
             const schedulePass = () => {
-              const latestSlices = latestRef.current.slices;
+              const latestSlices = slicesRef.current;
               for (const step of steps) {
                 const delayMs = Math.max(0, Math.round(step.beatOffset * beatMs));
                 const tid = window.setTimeout(() => {
@@ -3706,6 +4092,7 @@ export const AppShell: React.FC = () => {
                     audioEngine.triggerSlice(sl, {
                       chromaticOffset: Number(step.chromaticOffset || 0),
                       velocity: Number(step.velocity ?? 1),
+                      buffer: activeBufferRef.current ?? undefined,
                     });
                   }
                 }, delayMs);
@@ -4037,9 +4424,10 @@ export const AppShell: React.FC = () => {
 
           case "export_slice_wav": {
             const idx = Number(args.sliceIndex ?? 0);
-            const target = cur.slices[idx];
-            if (!target || !cur.buffer) throw new Error("No slice/buffer available to export.");
-            const wav = await renderSliceToWav(cur.buffer, target, cur.fxGraph, cur.projectBpm, 1.8);
+            const target = slicesRef.current[idx];
+            const activeBuf = activeBufferRef.current;
+            if (!target || !activeBuf) throw new Error("No slice/buffer available to export.");
+            const wav = await renderSliceToWav(activeBuf, target, cur.fxGraph, cur.projectBpm, 1.8);
             const safeName = cur.track.name.replace(/[^a-z0-9]+/gi, "_");
             const filename = `${safeName}_${target.name.replace(/\s+/g, "")}_${cur.projectBpm}bpm.wav`;
             const savedPath = await saveWavViaBridge(wav, filename);
@@ -4089,10 +4477,11 @@ export const AppShell: React.FC = () => {
 
           // --- AI Acoustic Listening & Slice Inspection ---
           case "analyze_slices": {
-            if (!cur.buffer || cur.slices.length === 0) {
+            const activeBuf = activeBufferRef.current;
+            if (!activeBuf || slicesRef.current.length === 0) {
               throw new Error("No audio buffer or slices loaded.");
             }
-            const report = analyzeSlicesAcoustic(cur.buffer, cur.slices);
+            const report = analyzeSlicesAcoustic(activeBuf, slicesRef.current);
             return {
               track: cur.track.name,
               bpm: cur.track.bpm,
@@ -4111,20 +4500,21 @@ export const AppShell: React.FC = () => {
 
             if (target === "slice") {
               const idx = Number(args.sliceIndex ?? 0);
-              const sl = cur.slices[idx];
-              if (!sl || !cur.buffer) throw new Error("Slice or buffer not available.");
-              wavBlob = await renderSliceToWav(cur.buffer, sl, cur.fxGraph, cur.projectBpm, 1.5);
+              const sl = slicesRef.current[idx];
+              const activeBuf = activeBufferRef.current;
+              if (!sl || !activeBuf) throw new Error("Slice or buffer not available.");
+              wavBlob = await renderSliceToWav(activeBuf, sl, cur.fxGraph, cur.projectBpm, 1.5);
               decoded = await ctx.decodeAudioData(await wavBlob.arrayBuffer());
             } else if (target === "sample") {
-              if (!cur.buffer) throw new Error("No sample buffer loaded.");
-              decoded = cur.buffer;
-              const fullSlice = createSlice(0, 0, Math.min(cur.buffer.duration, 12), cur.layout);
-              wavBlob = await renderSliceToWav(cur.buffer, fullSlice, cur.fxGraph, cur.projectBpm, 1.0);
+              const activeBuf = activeBufferRef.current;
+              if (!activeBuf) throw new Error("No sample buffer loaded.");
+              const fullSlice = createSlice(0, 0, Math.min(activeBuf.duration, 12), cur.layout);
+              wavBlob = await renderSliceToWav(activeBuf, fullSlice, cur.fxGraph, cur.projectBpm, 1.0);
               decoded = await ctx.decodeAudioData(await wavBlob.arrayBuffer());
             } else {
               // Render the full arrangement through the mix console/master path so
               // analysis hears exactly what the app and stem exports hear.
-              const mixResult = await renderMasterMix(cur.buffer, cur.fxGraph, dawRef.current, {});
+              const mixResult = await renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer, cur.fxGraph, dawRef.current, {});
               wavBlob = mixResult.blob;
               decoded = await ctx.decodeAudioData(await wavBlob.arrayBuffer());
             }
@@ -4156,8 +4546,26 @@ export const AppShell: React.FC = () => {
             if (type === "drums" && args.preset) newTrk.drumGrid = getDrumPresetGrid(args.preset);
             setDawTracks((prev) => [...prev, newTrk]);
             setSelectedTrackId(newTrk.id);
+            if (type === "sampler") setActiveSamplerTrackId(newTrk.id);
             flashStatus(`MCP: added ${newTrk.name} (${type})`);
             return { trackId: newTrk.id, name: newTrk.name, type };
+          }
+
+          case "select_track": {
+            const tid = String(args.trackId || "");
+            const target = dawRef.current.tracks.find((t) => t.id === tid);
+            if (!target) throw new Error(`Track '${tid}' not found.`);
+            setSelectedTrackId(target.id);
+            if (target.type === "sampler") setActiveSamplerTrackId(target.id);
+            flashStatus(`MCP: selected track ${target.name} (${target.type})`);
+            return {
+              selectedTrackId: target.id,
+              name: target.name,
+              type: target.type,
+              sliceCount: target.type === "sampler"
+                ? (Array.isArray(target.slices) ? target.slices : slicesRef.current).length
+                : undefined,
+            };
           }
 
           case "update_daw_track": {
@@ -4182,6 +4590,7 @@ export const AppShell: React.FC = () => {
             if (args.preset && target.type === "drums") patch.drumGrid = getDrumPresetGrid(args.preset);
             if (typeof args.assetId === "string" && target.type === "sampler") {
               patch.assetId = args.assetId;
+              patch.noSample = false;
             }
             if (Array.isArray(args.clips) && target.type === "sampler") {
               patch.clips = args.clips
@@ -4583,7 +4992,8 @@ export const AppShell: React.FC = () => {
             if (Array.isArray(args.events)) {
               const targetId = args.trackId
                 ? String(args.trackId)
-                : dawRef.current.tracks.find((t) => t.type === "sampler")?.id;
+                : activeSamplerTrackRef.current?.id ||
+                  dawRef.current.tracks.find((t) => t.type === "sampler")?.id;
               if (targetId) {
                 const nextEvents = args.events.map((ev: any, i: number) => ({
                   id: `mcp-ev-${Date.now().toString(36)}-${i}`,
@@ -4643,21 +5053,15 @@ export const AppShell: React.FC = () => {
           }
 
           case "isolate_stems": {
-            if (!cur.buffer) throw new Error("No audio loaded to isolate stems from.");
             const mode = (args.mode === "instrumental" ? "instrumental" : "vocals") as "vocals" | "instrumental";
-            setIsIsolating(true);
-            flashStatus(`MCP: isolating ${mode} with BS-RoFormer GPU...`);
-            try {
-              const wavBlob = encodeWav(cur.buffer);
-              const stemArr = await isolateStemsViaBridge(wavBlob, mode);
-              const decoded = await audioEngine.decodeAudioFile(stemArr);
-              audioEngine.compileGraph(cur.fxGraph, cur.projectBpm);
-              setBuffer(decoded);
-              flashStatus(`MCP: isolated ${mode} cleanly (${decoded.duration.toFixed(1)}s)`);
-              return { mode, durationSec: Number(decoded.duration.toFixed(2)) };
-            } finally {
-              setIsIsolating(false);
-            }
+            const isolated = await handleIsolateStemRef.current(mode);
+            if (!isolated) throw new Error("No audio loaded to isolate stems from (or isolation failed).");
+            return {
+              mode: isolated.mode,
+              durationSec: Number(isolated.durationSec.toFixed(2)),
+              assetId: isolated.assetId,
+              trackId: isolated.trackId,
+            };
           }
 
           case "load_drum_kit": {
@@ -4933,7 +5337,7 @@ export const AppShell: React.FC = () => {
           }
 
           case "bounce_beat_wav": {
-            const mixResult = await renderMasterMix(cur.buffer, cur.fxGraph, dawRef.current, {});
+            const mixResult = await renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer, cur.fxGraph, dawRef.current, {});
             const safeName = cur.track.name.replace(/[^a-z0-9]+/gi, "_");
             const filename = String(args.filename || `${safeName}_Beat_${cur.projectBpm}bpm.wav`);
             const savedPath = await saveWavViaBridge(mixResult.blob, filename);
@@ -5066,7 +5470,7 @@ export const AppShell: React.FC = () => {
               return { loaded: true, kind: "drum-lane", lane, sampleName: name };
             }
             const buffer = await libraryClient.getAudioBuffer(asset.id);
-            handleLibrarySampleLoaded(asset, buffer);
+            handleLibrarySampleLoaded(asset, buffer, args.trackId ? String(args.trackId) : undefined);
             return {
               loaded: true,
               kind: "sampler",
@@ -5201,7 +5605,7 @@ export const AppShell: React.FC = () => {
             const st = { ...dawRef.current, mix: cur.mix };
             const report = describeMix(st, cur.mix);
             if (args.render !== false) {
-              const result = await renderMasterMix(cur.buffer, cur.fxGraph, st, {
+              const result = await renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer, cur.fxGraph, st, {
                 normalize: "off",
               });
               report.loudness = result.report;
@@ -5211,7 +5615,7 @@ export const AppShell: React.FC = () => {
               const stems: Array<Record<string, unknown>> = [];
               for (const t of cur.dawTracks) {
                 try {
-                  const res = await renderTrackStem(cur.buffer, cur.fxGraph, st, t.id, {});
+                  const res = await renderTrackStem(projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer, cur.fxGraph, st, t.id, {});
                   stems.push({
                     trackId: t.id,
                     name: t.name,
@@ -5261,7 +5665,7 @@ export const AppShell: React.FC = () => {
             const format = args.format === "wav24" ? "wav24" : "wav16";
             const normalizeMode =
               args.normalize === "peak" || args.normalize === "lufs" ? args.normalize : "off";
-            const result = await renderMasterMix(cur.buffer, cur.fxGraph, { ...dawRef.current, mix: cur.mix }, {
+            const result = await renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer, cur.fxGraph, { ...dawRef.current, mix: cur.mix }, {
               format,
               normalize: normalizeMode,
               targetLufs: typeof args.targetLufs === "number" ? args.targetLufs : cur.mix.master.targetLufs,
@@ -5298,7 +5702,7 @@ export const AppShell: React.FC = () => {
             const format = args.format === "wav24" ? "wav24" : "wav16";
             const normalizeMode =
               args.normalize === "peak" || args.normalize === "lufs" ? args.normalize : "off";
-            const result = await renderMasterMix(cur.buffer, cur.fxGraph, { ...dawRef.current, mix: cur.mix }, {
+            const result = await renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer, cur.fxGraph, { ...dawRef.current, mix: cur.mix }, {
               startBeat,
               endBeat,
               format,
@@ -5467,6 +5871,143 @@ export const AppShell: React.FC = () => {
               totalBeats: meterTotalBeats(cur.dawBars, cur.timeSignature),
             };
 
+          case "list_saved_sessions": {
+            const sessions = await listSavedSessions();
+            setSavedSessions(sessions);
+            return { sessions };
+          }
+
+          case "save_named_session": {
+            const id = `sess-${Date.now().toString(36)}`;
+            const name = String(
+              args.name || `${cur.track.name || "CrateLab Session"} (${cur.projectBpm} BPM)`
+            ).trim();
+            if (!name) throw new Error("save_named_session requires a non-empty name.");
+            const snap = await buildFullSessionRef.current(id, name);
+            const saved = await saveSessionRecord(snap);
+            if (!saved) {
+              throw new Error(
+                "Could not save session — IndexedDB is unavailable or full (audio recording may be too large)."
+              );
+            }
+            setSavedSessions(await listSavedSessions());
+            flashStatus(`Saved session "${name}"`);
+            return { ok: true, id, name, saved: true };
+          }
+
+          case "load_named_session": {
+            const sessions = await listSavedSessions();
+            const wantedId = typeof args.id === "string" ? args.id : "";
+            const wantedName = typeof args.name === "string" ? args.name.trim().toLowerCase() : "";
+            const match = sessions.find(
+              (s) =>
+                (wantedId && s.id === wantedId) ||
+                (wantedName && s.name.trim().toLowerCase() === wantedName)
+            );
+            if (!match) {
+              throw new Error(
+                `Session not found${wantedId ? ` (id '${wantedId}')` : wantedName ? ` (name '${args.name}')` : ""}. Use list_saved_sessions first.`
+              );
+            }
+            const sess = await loadSessionRecord(match.id);
+            if (!sess) throw new Error(`Could not read session '${match.id}' from IndexedDB.`);
+            pushUndoSnapshot();
+            await applyFullSessionRef.current(sess, `Loaded session "${sess.name}"`);
+            setSavedSessions(sessions);
+            return { ok: true, id: match.id, name: sess.name, bars: sess.bars };
+          }
+
+          case "delete_named_session": {
+            const sessions = await listSavedSessions();
+            const wantedId = typeof args.id === "string" ? args.id : "";
+            const wantedName = typeof args.name === "string" ? args.name.trim().toLowerCase() : "";
+            const match = sessions.find(
+              (s) =>
+                (wantedId && s.id === wantedId) ||
+                (wantedName && s.name.trim().toLowerCase() === wantedName)
+            );
+            if (!match) {
+              throw new Error("Session not found. Use list_saved_sessions first.");
+            }
+            await deleteSessionRecord(match.id);
+            setSavedSessions(await listSavedSessions());
+            flashStatus(`Deleted saved session "${match.name}"`);
+            return { ok: true, deleted: match.id, name: match.name };
+          }
+
+          case "export_project_json": {
+            const includeAudio = args.includeAudio !== false;
+            const legacyInUse = cur.dawTracks.some(
+              (t) =>
+                t.type === "sampler" &&
+                !t.noSample &&
+                (!t.assetId || t.assetId === LEGACY_ASSET_ID)
+            );
+            const assets = projectAssets.list().filter(
+              (a) => a.assetId !== LEGACY_ASSET_ID || legacyInUse || projectAssets.hasAudio(a.assetId)
+            );
+            const assetAudio: Record<string, string> = {};
+            if (includeAudio) {
+              for (const asset of assets) {
+                if (asset.assetId === LEGACY_ASSET_ID && !legacyInUse) continue;
+                const buf = projectAssets.getBuffer(asset.assetId);
+                if (!buf) continue;
+                try {
+                  assetAudio[asset.assetId] = await audioBufferToWavBase64(buf);
+                } catch {}
+              }
+            }
+            const payload = {
+              version: SESSION_SCHEMA_VERSION,
+              savedAt: Date.now(),
+              track: cur.track,
+              playbackSpeed: cur.playbackSpeed,
+              bars: cur.dawBars,
+              loopRegion: cur.loopRegion,
+              swing: cur.swing,
+              drumKit: cur.drumKit,
+              slices: cur.slices,
+              tracks: cur.dawTracks,
+              selectedTrackId: cur.selectedTrackId,
+              fxGraph: cur.fxGraph,
+              fxBuses: cur.fxBuses,
+              activeFxBusId: cur.activeFxBusId,
+              controllers: cur.controllers,
+              automation: cur.automation,
+              markers: cur.markers,
+              timeSignature: cur.timeSignature,
+              countInBars: cur.countInBars,
+              mix: cur.mix,
+              assets,
+              assetAudio,
+            };
+            const safeName = (cur.track.name || "CrateLab").replace(/[^a-z0-9]+/gi, "_");
+            const projectJson = JSON.stringify(payload, null, 2);
+            return {
+              ok: true,
+              filename: `${safeName}.cratelab.json`,
+              bytes: projectJson.length,
+              assets: assets.length,
+              embeddedAudio: includeAudio,
+              projectJson,
+            };
+          }
+
+          case "load_project_json": {
+            const jsonText = typeof args.json === "string" ? args.json : "";
+            if (!jsonText) throw new Error("load_project_json requires json text or filePath.");
+            try {
+              JSON.parse(jsonText);
+            } catch (err) {
+              throw new Error(`Project JSON is not valid JSON: ${String((err as Error)?.message || err)}`);
+            }
+            const file = new File([jsonText], "project.cratelab.json", {
+              type: "application/json",
+            });
+            await handleLoadProjectJsonRef.current(file);
+            return { ok: true, loaded: true, bytes: jsonText.length };
+          }
+
           case "set_project_info": {
             const patch: Partial<TrackMetadata> = {};
             if (typeof args.name === "string" && args.name.trim()) patch.name = args.name.trim();
@@ -5530,16 +6071,17 @@ export const AppShell: React.FC = () => {
   /* ------------------------------------------------------------------ */
 
   const rerunSlice = (mode: "transients" | "beat1" | "beat2" | "equal16" | "equal32") => {
-    if (!buffer) {
+    const buf = activeBufferRef.current;
+    if (!buf) {
       flashStatus("Load or capture audio before slicing");
       return;
     }
     let next: Slice[];
-    if (mode === "transients") next = sliceByTransients(buffer, sensitivity, layout);
-    else if (mode === "beat1") next = sliceByBpm(buffer.duration, track.bpm, 1, layout);
-    else if (mode === "beat2") next = sliceByBpm(buffer.duration, track.bpm, 2, layout);
-    else next = sliceEqual(buffer.duration, mode === "equal16" ? 16 : 32, layout);
-    setSlices(next);
+    if (mode === "transients") next = sliceByTransients(buf, sensitivity, layout);
+    else if (mode === "beat1") next = sliceByBpm(buf.duration, track.bpm, 1, layout);
+    else if (mode === "beat2") next = sliceByBpm(buf.duration, track.bpm, 2, layout);
+    else next = sliceEqual(buf.duration, mode === "equal16" ? 16 : 32, layout);
+    commitSlices(next);
     setSelectedSliceId(next[0]?.id || null);
     flashStatus(`Sliced into ${next.length} chops`);
   };
@@ -5743,8 +6285,8 @@ export const AppShell: React.FC = () => {
             tapTempo: handleTapTempo,
             toggleRecordPattern: handleToggleRecordPattern,
             togglePreview: () => {
-              if (!buffer) return;
-              const playing = audioEngine.togglePreview(0);
+              if (!activeBufferRef.current) return;
+              const playing = audioEngine.togglePreview(0, activeBufferRef.current);
               setIsPreviewing(playing);
               flashStatus(playing ? "Previewing — Shift+Space chops at the playhead" : "Preview stopped");
             },
@@ -5761,30 +6303,8 @@ export const AppShell: React.FC = () => {
             toggleCapture: handleToggleSpotifyCapture,
             syncTrack: handleSyncSpotifyTrack,
             toggleLiveFx: handleToggleLiveFx,
-            isolateVocals: async () => {
-              if (!buffer) return;
-              setIsIsolating(true);
-              setBusyLabel("Isolating vocals (BS-RoFormer)");
-              flashStatus("Isolating vocals with BS-RoFormer GPU...");
-              try {
-                const wavBlob = encodeWav(buffer);
-                const stemArr = await isolateStemsViaBridge(wavBlob, "vocals");
-                const decoded = await audioEngine.decodeAudioFile(stemArr);
-                audioEngine.compileGraph(fxGraph, projectBpm);
-                setBuffer(decoded);
-                flashStatus("Isolated pure vocals — ready to chop over your drums");
-              } catch (err) {
-                flashStatus(`Vocal isolation failed: ${String(err)}`, {
-                  label: "Retry",
-                  run: () => {
-                    setActiveTab("sampler");
-                    flashStatus("Press Isolate Vocals to try again");
-                  },
-                });
-              } finally {
-                setIsIsolating(false);
-                setBusyLabel(null);
-              }
+            isolateVocals: () => {
+              void handleIsolateStem("vocals");
             },
             loadDemo: handleLoadDemo,
             openImport: () => fileInputRef.current?.click(),
@@ -5795,7 +6315,7 @@ export const AppShell: React.FC = () => {
               window.open(url, "CrateLabStudio", "width=1460,height=920,menubar=no,toolbar=no");
               flashStatus(`Opened standalone window (${url})`);
             },
-            hasBuffer: Boolean(buffer),
+            hasBuffer: Boolean(activeBuffer),
             hasSelection: Boolean(selectedSlice),
             sliceTransients: () => rerunSlice("transients"),
             sliceOneBeat: () => rerunSlice("beat1"),
@@ -6113,7 +6633,7 @@ export const AppShell: React.FC = () => {
           <span className="cl-strip-label">Slice</span>
           <button
             className="cl-btn cl-btn-sm"
-            disabled={!buffer}
+            disabled={!activeBuffer}
             onClick={() => rerunSlice("transients")}
             title="Slice at detected transient attacks"
           >
@@ -6133,7 +6653,7 @@ export const AppShell: React.FC = () => {
           </Tip>
           <button
             className="cl-btn cl-btn-sm"
-            disabled={!buffer}
+            disabled={!activeBuffer}
             onClick={() => rerunSlice("beat1")}
             title="Slice every beat"
           >
@@ -6141,7 +6661,7 @@ export const AppShell: React.FC = () => {
           </button>
           <button
             className="cl-btn cl-btn-sm"
-            disabled={!buffer}
+            disabled={!activeBuffer}
             onClick={() => rerunSlice("beat2")}
             title="Slice every half bar"
           >
@@ -6149,7 +6669,7 @@ export const AppShell: React.FC = () => {
           </button>
           <button
             className="cl-btn cl-btn-sm"
-            disabled={!buffer}
+            disabled={!activeBuffer}
             onClick={() => rerunSlice("equal16")}
             title="Slice into 16 equal chops"
           >
@@ -6157,7 +6677,7 @@ export const AppShell: React.FC = () => {
           </button>
           <button
             className="cl-btn cl-btn-sm"
-            disabled={!buffer}
+            disabled={!activeBuffer}
             onClick={() => rerunSlice("equal32")}
             title="Slice into 32 equal chops"
           >
@@ -6165,30 +6685,11 @@ export const AppShell: React.FC = () => {
           </button>
           <button
             className={`cl-btn cl-btn-sm ${isIsolating ? "cl-btn-active" : ""}`}
-            disabled={!buffer || isIsolating}
+            disabled={!activeBuffer || isIsolating}
             aria-busy={isIsolating}
             title="Isolate pure vocals using frontier BS-RoFormer GPU model (strips original drums & instruments)"
-            onClick={async () => {
-              if (!buffer) return;
-              setIsIsolating(true);
-              setBusyLabel("Isolating vocals (BS-RoFormer)");
-              flashStatus("Isolating vocals with BS-RoFormer GPU...");
-              try {
-                const wavBlob = encodeWav(buffer);
-                const stemArr = await isolateStemsViaBridge(wavBlob, "vocals");
-                const decoded = await audioEngine.decodeAudioFile(stemArr);
-                audioEngine.compileGraph(fxGraph, projectBpm);
-                setBuffer(decoded);
-                flashStatus("Isolated pure vocals — ready to chop over your drums");
-              } catch (err) {
-                flashStatus(`Vocal isolation failed: ${String(err)}`, {
-                  label: "Open help",
-                  run: () => setHelpOpen(true),
-                });
-              } finally {
-                setIsIsolating(false);
-                setBusyLabel(null);
-              }
+            onClick={() => {
+              void handleIsolateStem("vocals");
             }}
           >
             {isIsolating ? "Isolating..." : "Isolate Vocals"}
@@ -6225,10 +6726,10 @@ export const AppShell: React.FC = () => {
           </Tip>
           <button
             className={`cl-btn cl-btn-sm ${isPreviewing ? "cl-btn-active" : ""}`}
-            disabled={!buffer}
+            disabled={!activeBuffer}
             aria-pressed={isPreviewing}
             onClick={() => {
-              const playing = audioEngine.togglePreview(0);
+              const playing = audioEngine.togglePreview(0, activeBufferRef.current);
               setIsPreviewing(playing);
               if (playing) flashStatus("Previewing — press Shift+Space to drop slice markers");
             }}
@@ -6318,7 +6819,7 @@ export const AppShell: React.FC = () => {
       {/* Interactive Waveform Display */}
       <div className="cl-wave-host">
         <WaveformCanvas
-          buffer={buffer}
+          buffer={activeBuffer}
           slices={slices}
           selectedSliceId={selectedSliceId}
           activeSliceIds={activeSliceIds}
@@ -6798,7 +7299,58 @@ export const AppShell: React.FC = () => {
             className={activeTab === "split" ? "cl-split-top" : "cl-sampler-pane"}
             data-tour="pads"
           >
-            {buffer || slices.length > 0 ? (
+            {activeTab === "sampler" && (
+              <div className="cl-sampler-track-bar" data-testid="sampler-track-bar">
+                <div className="cl-strip-group">
+                  <span className="cl-strip-label">Sampler Track</span>
+                  <select
+                    className="cl-select cl-select-sm"
+                    aria-label="Active sampler track"
+                    value={activeSamplerId || ""}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setSelectedTrackId(id);
+                      setActiveSamplerTrackId(id);
+                    }}
+                  >
+                    {dawTracks
+                      .filter((t) => t.type === "sampler")
+                      .map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                  </select>
+                  <button
+                    className="cl-btn cl-btn-xs"
+                    title="Add an independent sampler track"
+                    onClick={() => {
+                      pushUndoSnapshot();
+                      const nt = createNewDawTrack("sampler", dawTracks.length);
+                      setDawTracks((prev) => [...prev, nt]);
+                      setSelectedTrackId(nt.id);
+                      setActiveSamplerTrackId(nt.id);
+                      flashStatus(`Added sampler track: ${nt.name} — load a sample to chop it independently`);
+                    }}
+                  >
+                    + Sampler
+                  </button>
+                </div>
+                <div className="cl-sampler-track-status">
+                  <span className="cl-chip">
+                    {projectAssets.get(activeSamplerTrack?.assetId || LEGACY_ASSET_ID)?.name ||
+                      (activeSamplerTrack?.assetId && activeSamplerTrack.assetId !== LEGACY_ASSET_ID
+                        ? activeSamplerTrack.assetId
+                        : "Main Sample")}
+                  </span>
+                  <span className="cl-sampler-track-meta">
+                    {slices.length} chop{slices.length === 1 ? "" : "s"}
+                    {activeBuffer ? ` · ${activeBuffer.duration.toFixed(2)}s` : " · no audio yet"}
+                  </span>
+                </div>
+              </div>
+            )}
+            {activeBuffer || slices.length > 0 ? (
               <PadKeyboard
                 slices={slices}
                 selectedSliceId={selectedSliceId}
@@ -6815,19 +7367,20 @@ export const AppShell: React.FC = () => {
                   triggerSlice(s);
                 }}
                 onPadUp={(s) => {
-                  audioEngine.releaseVoice(`${s.id}:0`, s.triggerMode);
+                  audioEngine.releaseVoice(`pad:${activeSamplerIdRef.current || "main"}:${s.id}:0`, s.triggerMode);
                 }}
                 onChromaticDown={(semi) => {
                   if (!selectedSlice) return;
                   audioEngine.triggerSlice(selectedSlice, {
                     chromaticOffset: semi,
-                    voiceKey: `mouse:${semi}`,
+                    voiceKey: `mouse:${activeSamplerIdRef.current || "main"}:${semi}`,
+                    buffer: activeBufferRef.current ?? undefined,
                   });
                   setActiveChromatic((prev) => new Set(prev).add(semi));
                 }}
                 onChromaticUp={(semi) => {
                   if (selectedSlice) {
-                    audioEngine.releaseVoice(`mouse:${semi}`, selectedSlice.triggerMode);
+                    audioEngine.releaseVoice(`mouse:${activeSamplerIdRef.current || "main"}:${semi}`, selectedSlice.triggerMode);
                   }
                   setActiveChromatic((prev) => {
                     const next = new Set(prev);
@@ -6856,10 +7409,10 @@ export const AppShell: React.FC = () => {
               />
             )}
 
-            {activeTab === "sampler" && (buffer || slices.length > 0) && (
+            {activeTab === "sampler" && (activeBuffer || slices.length > 0) && (
               <SliceInspector
                 slice={selectedSlice}
-                maxTime={buffer?.duration}
+                maxTime={activeBuffer?.duration}
                 slices={slices}
                 onSelectSlice={setSelectedSliceId}
                 onUpdate={(patch) => {

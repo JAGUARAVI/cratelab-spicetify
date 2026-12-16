@@ -428,6 +428,11 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   }, [timelineZoom]);
 
   const selectedTrack = tracks.find((t) => t.id === selectedTrackId) || tracks[0] || null;
+  const selectedTrackSlices = selectedTrack
+    ? Array.isArray(selectedTrack.slices)
+      ? selectedTrack.slices
+      : slices
+    : slices;
 
   // Ghost notes for the piano roll: other synth tracks' steps, so the user can
   // write counter-lines against the rest of the arrangement.
@@ -684,6 +689,59 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
       onUpdateTrack(selectedTrack.id, { events: updated });
     };
 
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      windowDragCleanupRef.current = null;
+    };
+    windowDragCleanupRef.current?.();
+    windowDragCleanupRef.current = onUp;
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  // Drag/resize chop events directly on the arrangement track lanes.
+  const startLaneClipDrag = (
+    e: React.MouseEvent,
+    trk: DawTrack,
+    ev: SequencerEvent,
+    mode: "move" | "resize"
+  ) => {
+    if (trk.type !== "sampler") return;
+    e.stopPropagation();
+    const blockEl = e.currentTarget as HTMLElement;
+    const laneEl = blockEl.closest(".cl-lane-inner") as HTMLElement | null;
+    if (!laneEl) return;
+    onSelectTrack(trk.id);
+    onBeginArrangementEdit();
+    const rect = laneEl.getBoundingClientRect();
+    const startX = e.clientX;
+    const origEvents = (trk.events || []).map((item) => ({ ...item }));
+    clipDragHappenedRef.current = false;
+
+    const onMove = (me: MouseEvent) => {
+      const dx = me.clientX - startX;
+      if (Math.abs(dx) > 3) clipDragHappenedRef.current = true;
+      if (!clipDragHappenedRef.current) return;
+      const deltaBeatsRaw = (dx / Math.max(1, rect.width)) * totalBeats;
+      const deltaBeats = Math.round(deltaBeatsRaw / snapStepBeats) * snapStepBeats;
+      const updated = origEvents.map((item) => {
+        if (item.id !== ev.id) return item;
+        if (mode === "move") {
+          const nextStart = Math.max(
+            0,
+            Math.min(totalBeats - 0.25, item.beatStart + deltaBeats)
+          );
+          return { ...item, beatStart: nextStart };
+        }
+        const nextDur = Math.max(
+          0.25,
+          Math.min(totalBeats - item.beatStart, item.durationBeats + deltaBeats)
+        );
+        return { ...item, durationBeats: nextDur };
+      });
+      onUpdateTrack(trk.id, { events: updated });
+    };
     const onUp = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
@@ -1218,11 +1276,16 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                     {trk.type === "sampler" ? (
                       <select
                         className="cl-select cl-select-xs cl-track-sample-select"
-                        value={trk.assetId || LEGACY_ASSET_ID}
+                        value={trk.noSample ? "" : trk.assetId || LEGACY_ASSET_ID}
                         title="Default sample asset for this sampler track (its chop events play from it)"
                         onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => onAssignTrackAsset(trk.id, e.target.value)}
+                        onChange={(e) => {
+                          if (e.target.value) onAssignTrackAsset(trk.id, e.target.value);
+                        }}
                       >
+                        <option value="" disabled>
+                          No sample
+                        </option>
                         <option value={LEGACY_ASSET_ID}>Main Sample</option>
                         {assets
                           .filter((a) => a.assetId !== LEGACY_ASSET_ID)
@@ -1400,20 +1463,45 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                   })}
 
                   {trk.type === "sampler" &&
-                    (trk.events || []).map((ev) => (
-                      <div
-                        key={ev.id}
-                        className="cl-lane-block"
-                        style={{
-                          left: `${(ev.beatStart / totalBeats) * 100}%`,
-                          width: `${Math.max(1.2, (ev.durationBeats / totalBeats) * 100)}%`,
-                          background: slices[ev.sliceIndex]?.color || trk.color,
-                          opacity: mutedBarsSet.has(Math.floor(ev.beatStart / perBar)) ? 0.18 : 0.85,
-                          top: (trk.clips?.length || 0) > 0 ? 27 : undefined,
-                          bottom: (trk.clips?.length || 0) > 0 ? 4 : undefined,
-                        }}
-                      />
-                    ))}
+                    (trk.events || []).map((ev) => {
+                      const laneSlices = Array.isArray(trk.slices) ? trk.slices : slices;
+                      const laneSlice = laneSlices[ev.sliceIndex];
+                      return (
+                        <div
+                          key={ev.id}
+                          className="cl-lane-block"
+                          data-event-id={ev.id}
+                          role="button"
+                          tabIndex={-1}
+                          aria-label={`${laneSlice?.name || `Chop ${ev.sliceIndex + 1}`} at beat ${ev.beatStart}`}
+                          title={`${laneSlice?.name || `Chop ${ev.sliceIndex + 1}`} — drag to move · drag right edge to resize · double-click to delete`}
+                          style={{
+                            left: `${(ev.beatStart / totalBeats) * 100}%`,
+                            width: `${Math.max(1.2, (ev.durationBeats / totalBeats) * 100)}%`,
+                            background: laneSlice?.color || trk.color,
+                            opacity: mutedBarsSet.has(Math.floor(ev.beatStart / perBar)) ? 0.18 : 0.85,
+                            top: (trk.clips?.length || 0) > 0 ? 27 : undefined,
+                            bottom: (trk.clips?.length || 0) > 0 ? 4 : undefined,
+                          }}
+                          onMouseDown={(e) => startLaneClipDrag(e, trk, ev, "move")}
+                          onClick={(e) => e.stopPropagation()}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            onRemoveSamplerEvent(trk.id, ev.id);
+                          }}
+                        >
+                          <span className="cl-lane-block-label">
+                            {laneSlice?.keyBinding?.toUpperCase() || ev.sliceIndex + 1}
+                          </span>
+                          <span
+                            className="cl-lane-block-resize"
+                            title="Drag to resize chop length"
+                            onMouseDown={(e) => startLaneClipDrag(e, trk, ev, "resize")}
+                            onClick={(e) => e.stopPropagation()}
+                          />
+                        </div>
+                      );
+                    })}
 
                   {trk.type === "drums" &&
                     trk.drumGrid &&
@@ -1833,7 +1921,8 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
               const rel = Math.max(0, Math.min(0.999, (e.clientX - rect.left) / rect.width));
               const rawBeat = (viewStart + rel / timelineZoom) * totalBeats;
               const snapped = Math.floor(rawBeat / snapStepBeats) * snapStepBeats;
-              onAddSamplerEvent(selectedTrack.id, snapped, selectedSliceIndex);
+              const fallbackIdx = selectedTrackSlices.length > 0 ? Math.min(selectedSliceIndex, selectedTrackSlices.length - 1) : 0;
+              onAddSamplerEvent(selectedTrack.id, snapped, Math.max(0, fallbackIdx));
             }}
           >
             <div className="cl-timeline-inner" style={timelineInnerStyle}>
@@ -1861,7 +1950,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
             })}
 
             {(selectedTrack.events || []).map((ev) => {
-              const slice = slices[ev.sliceIndex];
+              const slice = selectedTrackSlices[ev.sliceIndex];
               const leftPct = (ev.beatStart / totalBeats) * 100;
               const widthPct = Math.max(1.8, (ev.durationBeats / totalBeats) * 100);
               const row = ev.sliceIndex % 4;

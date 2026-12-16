@@ -611,3 +611,39 @@ export const FX_PRESETS: FxPreset[] = [
     },
   },
 ];
+
+/**
+ * Named node configurations used across the built-in FX presets (for example
+ * "Half-Time Pump" is a `sidechain` node on a 1/2 division, and "Mike Dean
+ * Tape" is a `saturation` node in tape mode). Exposing these in the Fusion
+ * node library means every node a preset uses is directly addable by the same
+ * name and parameters, without guessing which generic node it maps to.
+ */
+export interface PresetNodeVariant {
+  id: string;
+  type: NodeType;
+  label: string;
+  params: Record<string, any>;
+}
+
+export const PRESET_NODE_VARIANTS: PresetNodeVariant[] = (() => {
+  const seen = new Set<string>();
+  const out: PresetNodeVariant[] = [];
+  for (const preset of FX_PRESETS) {
+    for (const node of preset.graph.nodes) {
+      if (node.type === "input" || node.type === "output") continue;
+      const def = NODE_DEFINITIONS[node.type];
+      if (!def?.deletable) continue;
+      const key = `${node.type}::${node.label}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        id: `${node.type}-${node.label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`,
+        type: node.type,
+        label: node.label,
+        params: { ...(node.params || {}) },
+      });
+    }
+  }
+  return out;
+})();

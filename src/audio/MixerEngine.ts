@@ -1383,8 +1383,13 @@ export async function renderArrangementAudio(
     }
 
     if (track.type === "sampler") {
-      const trackBuffer = track.assetId ? resolveAsset(track.assetId) : sourceBuffer;
+      const trackBuffer = track.noSample
+        ? null
+        : track.assetId
+          ? resolveAsset(track.assetId)
+          : sourceBuffer;
       const trackSr = trackBuffer?.sampleRate || sr;
+      const trackSlices = Array.isArray(track.slices) ? track.slices : state.slices;
       const sortedEvents = trackBuffer
         ? [...(track.events || [])].sort((a, b) => a.beatStart - b.beatStart)
         : [];
@@ -1394,7 +1399,7 @@ export async function renderArrangementAudio(
         if (ev.beatStart < renderStartBeat || ev.beatStart >= endBeat) continue;
         const barIdx = Math.floor(ev.beatStart / 4);
         if (mutedBars.has(barIdx)) continue;
-        const slice = state.slices[ev.sliceIndex];
+        const slice = trackSlices[ev.sliceIndex];
         if (!slice) continue;
         const startTime = (ev.beatStart - renderStartBeat) * secPerBeat;
         const startSample = Math.floor(slice.start * trackSr);
@@ -1416,7 +1421,7 @@ export async function renderArrangementAudio(
           for (let j = evIdx + 1; j < sortedEvents.length; j++) {
             const nextEv = sortedEvents[j];
             if (mutedBars.has(Math.floor(nextEv.beatStart / 4))) continue;
-            const nextSlice = state.slices[nextEv.sliceIndex];
+            const nextSlice = trackSlices[nextEv.sliceIndex];
             if (!nextSlice || nextSlice.chokeGroup !== slice.chokeGroup) continue;
             cutTime = (nextEv.beatStart - renderStartBeat) * secPerBeat;
             break;

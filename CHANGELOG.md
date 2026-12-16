@@ -3,6 +3,49 @@
 All notable changes to CrateLab are documented here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Per-sampler-track chop banks: each Sampler track owns its own decoded sample
+  asset and slice definitions, so two or more sampler tracks can be chopped,
+  sequenced, edited and bounced independently. Legacy projects fall back to the
+  project-wide slice bank and `legacy-main` asset.
+- Sampler tab track switcher and `+ Sampler` button with live sample/chop
+  status; loading a sample from the top bar, file import, capture, library or
+  MCP targets the active sampler track without replacing other tracks.
+- Slice identity editor in the Slice Inspector: renumber a slice (`#`) and set
+  or clear its single-key keyboard trigger; assigning a used number or key
+  swaps owners so labels stay unique. Exposed in MCP via `edit_slice`.
+- Drag-to-move and drag-to-resize chop blocks directly on arrangement track
+  lanes, matching the chop timeline interactions.
+- FX node library now includes "Preset Flavors" generated from every preset
+  node/label (including Half-Time Pump) so preset chains are fully rebuildable.
+- MCP: `select_track`, `load_sample({trackId})`, `auto_slice({trackId})`,
+  `list_saved_sessions`, `save_named_session`, `load_named_session`,
+  `delete_named_session`, `export_project_json` and `load_project_json`, plus
+  per-track slice summaries in state snapshots.
+
+### Changed
+
+- CrateLab stays mounted (audio and state alive) while navigating between
+  Spotify tabs instead of unmounting and stopping playback.
+- UI render and audio engine performance workstreams merged: isolated playhead
+  and meter updates, memoized clip lanes, rAF culling/DPR cap, cached scheduler
+  derivations, prepared slice buffers, streaming loudness, in-place FX updates,
+  faster offline bounce and ~4.8× faster WAV encoding.
+- Rust offline analysis sidecar evaluated and reverted; it was slower than the
+  in-process JS path for current workloads.
+
+### Fixed
+
+- Sequencer crash caused by a temporal-dead-zone reference to
+  `selectedSampleClipId`; regression test added.
+- New Sampler tracks start truly empty (`No sample`) instead of inheriting the
+  previous track's buffer or displaying misleading duration.
+- Isolated stems and captured/imported files register as per-track project
+  assets and no longer leak into other sampler tracks.
+
 ## [1.0.0] — 2026-12-16
 
 First integrated release. Six parallel workstreams were merged into one

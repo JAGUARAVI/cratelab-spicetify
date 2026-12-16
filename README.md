@@ -44,7 +44,7 @@ restored.*
 | **Mix** | Channel strips with EQ3, compressor, parallel mix, sidechain ducking and sends; master limiter, mono check, dim and LUFS/true-peak metering; A/B snapshots; multiple FX buses and send returns |
 | **Design** | Fusion-style node graph with 18 DSP nodes, eight studio chains, scopes, LFO/pump MOD controllers and per-track routing |
 | **Deliver** | Master bounce, range bounce with pre-roll, per-track and per-bus stems, 16/24-bit WAV, peak/LUFS normalisation and ZIP fallback |
-| **Automate** | 77-tool MCP server, project validation, runtime census, sample-library tools, MIDI, automation, mixer, stems and a bundled producer skill |
+| **Automate** | 86-tool MCP server, project validation, runtime census, sample-library tools, MIDI, automation, mixer, stems and a bundled producer skill |
 
 ## Screenshots
 

@@ -256,6 +256,7 @@ const TOOLS = [
       properties: {
         sampleId: { type: "string", description: "Stable asset id from search_samples" },
         name: { type: "string", description: "Sample name (used when sampleId is omitted)" },
+        trackId: { type: "string", description: "Optional sampler track id to load the sample onto (defaults to the active sampler track)" },
         lane: {
           type: "string",
           enum: ["kick", "sub808", "snare", "hatClosed", "hatOpen", "perc"],
@@ -305,12 +306,13 @@ const TOOLS = [
         beatsPerSlice: { type: "number", description: "For bpm: 0.5, 1, 2, or 4" },
         count: { type: "number", description: "For equal: 4, 8, 16, or 32" },
         bpm: { type: "number" },
+        trackId: { type: "string", description: "Optional sampler track id to slice (defaults to the active sampler track)" },
       },
     },
   },
 {
     name: "edit_slice",
-    description: "Edit a specific chop by its 0-based sliceIndex (pitch, reverse, trim start/end, ADSR, gain, pan, choke group).",
+    description: "Edit a specific chop by its 0-based sliceIndex (pitch, reverse, trim start/end, ADSR, gain, pan, choke group, stable slice ordinal and keyboard trigger key).",
     inputSchema: {
       type: "object",
       required: ["sliceIndex"],
@@ -330,6 +332,8 @@ const TOOLS = [
         release: { type: "number" },
         triggerMode: { type: "string", enum: ["oneshot", "gate", "loop"] },
         chokeGroup: { type: "integer", minimum: 0, maximum: 4 },
+        ordinal: { type: "integer", minimum: 1, maximum: 999, description: "Stable display number; assigning a used number swaps owners" },
+        keyBinding: { type: "string", maxLength: 1, description: "Single keyboard trigger key (lowercase); assigning a used key swaps owners, empty string clears it" },
       },
     },
   },
@@ -424,6 +428,18 @@ const TOOLS = [
         sendToFx: { type: "boolean", description: "Route this track through the Fusion Node FX graph" },
         synthVoice: { type: "string", enum: SYNTH_VOICE_IDS },
         preset: { type: "string", enum: ["graduation", "dontoliver", "boombap", "empty"] },
+      },
+    },
+  },
+{
+    name: "select_track",
+    description:
+      "Select a DAW track by id. Selecting a Sampler track also makes it the active target for slice editing, auto_slice, edit_slice and the Sampler tab.",
+    inputSchema: {
+      type: "object",
+      required: ["trackId"],
+      properties: {
+        trackId: { type: "string", description: "Track id from get_studio_state or add_daw_track" },
       },
     },
   },
@@ -1294,6 +1310,58 @@ const TOOLS = [
     inputSchema: { type: "object", properties: {} },
   },
 {
+    name: "list_saved_sessions",
+    description: "List named CrateLab sessions stored in IndexedDB for this Spotify profile (id, name, bars, bpm, savedAt, hasAudio).",
+    inputSchema: { type: "object", properties: {} },
+  },
+{
+    name: "save_named_session",
+    description: "Save the full current studio session (audio recording, tracks, clips, FX, mixer, automation, markers) under a name in IndexedDB. Returns the session id.",
+    inputSchema: {
+      type: "object",
+      properties: { name: { type: "string", description: "Session name (defaults to '<track> (<bpm> BPM)')" } },
+    },
+  },
+{
+    name: "load_named_session",
+    description: "Load a named session by id or exact name, restoring audio, arrangement, FX, mixer, automation and markers.",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" }, name: { type: "string" } },
+    },
+  },
+{
+    name: "delete_named_session",
+    description: "Delete a saved session by id or exact name from IndexedDB.",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" }, name: { type: "string" } },
+    },
+  },
+{
+    name: "export_project_json",
+    description: "Export the current project as a .cratelab.json document (arrangement, tracks, clips, FX, mixer, markers, automation and optionally embedded base64 WAV assets). Returns JSON text and optionally writes it to outputPath via the MCP process.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        outputPath: { type: "string", description: "Local path for the MCP process to write the project JSON" },
+        includeAudio: { type: "boolean", description: "Embed decoded project asset audio as base64 WAV (default true)" },
+        includeData: { type: "boolean", description: "Return projectJson in the response (default true unless outputPath is set)" },
+      },
+    },
+  },
+{
+    name: "load_project_json",
+    description: "Load a .cratelab.json project document from a local filePath (read by the MCP process) or a JSON string. Restores tracks, assets, FX, mixer, automation and markers.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        filePath: { type: "string", description: "Local path to a .cratelab.json file" },
+        json: { type: "string", description: "Raw .cratelab.json text (alternative to filePath)" },
+      },
+    },
+  },
+{
     name: "set_project_info",
     description:
       "Set the project's display metadata (name, artist, key, source BPM) used in session lists, stem filenames and screenshots. Does not change the DAW projectBpm.",
@@ -1592,7 +1660,7 @@ async function handleRequest(req) {
         "6. Build 16-20 bar songs using `mutedBars` on Drums/808 for Intro -> Drop 1 -> Drop 2 -> Outro dynamics, and use multi-bar `synthSteps` (`step: 0..63+`) & 32-step `drumGrid`.",
         "7. High-pass vocal FX around 240-290Hz, keep sub-808 tracks mono (`stereoWidth: 0`), widen pads (`stereoWidth: 1.5-1.8`), and ALWAYS listen to `bounce_beat_wav` / `listen_and_analyze` before finishing.",
         "8. Prefer the licensed built-in library over re-capturing Spotify: `list_sample_packs` -> `search_samples` (type/category/BPM/tags) -> `get_sample_info` -> `load_sample`. Loading a drum-kit asset registers all six lanes; pass `lane` to load_sample to replace a single drum lane. All built-in audio is original CrateLab synthesis (license: original); user imports are local-only (`user-import`).",
-        "9. Multi-sample engine: every sampler track owns a default `assetId` and its timeline can hold independent `SampleClip`s (`assetId`, `startBeat`, `endBeat`, `offsetSec`, `gain`, `fadeInSec`, `fadeOutSec`, `pitchSemitones`, `loop`, `reverse`). `legacy-main` is the old global buffer. Import/capture still loads `legacy-main`; use `create_test_sample` + `assign_sample_to_track` + `add_sample_clip` for per-track samples, `list_track_samples` to inspect assets/clips/cache, and `verify_multisample_engine` to prove two tracks render differently in mix + solo bounces.",
+        "9. Multi-sample engine: every sampler track owns a default `assetId`, its own chop bank (`track.slices`) and independent `SampleClip`s (`assetId`, `startBeat`, `endBeat`, `offsetSec`, `gain`, `fadeInSec`, `fadeOutSec`, `pitchSemitones`, `loop`, `reverse`). `legacy-main` is the old global buffer. `load_sample({sampleId, trackId})` loads a library sample onto a specific sampler track (loops are sliced on the bar grid, one-shots become one chop); `select_track({trackId})` makes any sampler track the active target for `auto_slice`, `edit_slice`, `batch_edit_slices`, `trigger_slice`, `analyze_slices` and `export_slice_wav`. `edit_slice` accepts `ordinal` (stable slice number) and `keyBinding` (single keyboard trigger); duplicates swap owners. Use `create_test_sample` + `assign_sample_to_track` + `add_sample_clip` for generated samples, `list_track_samples` to inspect assets/clips/cache, and `verify_multisample_engine` to prove two tracks render differently in mix + solo bounces.",
         "10. MIDI: `import_midi` reads a local `.mid` via `filePath` (format 0/1, any PPQ), maps channel 10 / GM drum notes onto the 6 drum lanes, creates a NovaSynth track per melodic channel (voice picked by register), applies tempo/meter/markers and grows the arrangement to fit (max 32 bars). `export_midi` writes a format-1 file with a conductor track (tempo, time signature, markers) and one track per arrangement track; sampler chops export as C1+sliceIndex notes.",
         "11. Automation: `set_automation` with `{trackId, param, points:[{beat,value,curve}]}` creates a drawn envelope for volume/pan/filterCutoff/send. Points use raw units (volume 0-1.4, pan -1..1, cutoff 40-18000 Hz, send 0-1). Drawn automation overrides LFO controllers for that parameter and is rendered identically in `bounce_beat_wav`.",
         "12. Structure: `add_marker` (`kind: 'section'` for colored bands), `set_time_signature`, `set_count_in`, `set_clip_fades` (gain + fadeInBeats/fadeOutBeats per clip), and `apply_template` for complete starter arrangements.",
@@ -1600,6 +1668,7 @@ async function handleRequest(req) {
         "14. Sidechain pump: `set_channel_strip({trackId: bassId, comp:{enabled:true, sidechainTrackId: kickTrackId, sidechainDepth:0.6, sidechainRelease:0.18, mix:1}})`. Parallel compression: `comp.mix` around 0.4 with makeup.",
         "15. Delivery: `export_stems(scope:'both')` for track + bus stems, `bounce_master` for the limited master, `bounce_selection` for a range. WAV 16/24-bit only (no bundled MP3 encoder). Hub-online renders land in the CrateLab renders folder.",
         "16. Capabilities & QA: call `get_capabilities` before planning. Features that are absent return `code: FEATURE_UNAVAILABLE` and never mutate state; do not retry them. Use `get_runtime_stats` after `stop_audio` to verify voices and graph nodes return to baseline, and `validate_project` before a bounce or hand-off. `get_project_summary`, `get_automation`, `list_markers` and `list_templates` are read-only.",
+        "17. Sessions and project files: `list_saved_sessions`, `save_named_session({name})`, `load_named_session({id|name})` and `delete_named_session({id|name})` manage full IndexedDB sessions (audio, tracks, clips, FX, mixer, automation, markers). `export_project_json({outputPath?, includeAudio?, includeData?})` writes/returns a `.cratelab.json` document; `load_project_json({filePath|json})` restores one (embedded asset audio is decoded back into the project registry).",
       ].join("\n");
       return reply(id, {
         contents: [{ uri, mimeType: "text/markdown", text: guideText }],
@@ -1666,6 +1735,29 @@ async function handleRequest(req) {
       }
       delete args.filePath;
     }
+    if (name === "load_project_json" && args.filePath) {
+      try {
+        args.json = fs.readFileSync(String(args.filePath), "utf8");
+        delete args.filePath;
+      } catch (err) {
+        return reply(id, {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(
+                { ok: false, code: "INVALID_ARGUMENT", error: `Cannot read project file: ${err.message}` },
+                null,
+                2
+              ),
+            },
+          ],
+          isError: true,
+        });
+      }
+    }
+    if (name === "export_project_json" && args.outputPath && args.includeData === undefined) {
+      args.includeData = false;
+    }
     if (name === "import_sample_audio" && args.filePath) {
       try {
         const filePath = String(args.filePath);
@@ -1710,6 +1802,15 @@ async function handleRequest(req) {
 
     const result = await callHubCommand(name, args, timeoutMs);
 
+    if (name === "export_project_json" && result.ok !== false && args.outputPath && result.projectJson) {
+      try {
+        fs.writeFileSync(String(args.outputPath), result.projectJson);
+        result.outputPath = args.outputPath;
+      } catch (err) {
+        result.outputWriteError = String(err);
+      }
+      if (args.includeData === false) delete result.projectJson;
+    }
     if (name === "export_midi" && result.ok !== false && args.outputPath && result.dataBase64) {
       try {
         fs.writeFileSync(String(args.outputPath), Buffer.from(result.dataBase64, "base64"));

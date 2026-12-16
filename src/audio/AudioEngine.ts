@@ -45,6 +45,7 @@ export class AudioEngine {
   /** Per-slice active voice counts so slice-highlight callbacks fire only on membership changes. */
   private activeSliceCounts = new Map<string, number>();
   private previewSource: AudioBufferSourceNode | null = null;
+  private previewBuffer: AudioBuffer | null = null;
   private previewStartCtxTime = 0;
   private previewStartOffset = 0;
 
@@ -601,28 +602,31 @@ export class AudioEngine {
   /**
    * Full buffer preview playback (used for listening and MPC-style Lazy Chopping).
    */
-  togglePreview(startSec = 0): boolean {
+  togglePreview(startSec = 0, bufferOverride?: AudioBuffer | null): boolean {
     if (this.previewSource) {
       this.stopPreview();
       return false;
     }
-    if (!this.buffer) return false;
+    const previewBuf = bufferOverride ?? this.buffer;
+    if (!previewBuf) return false;
     const ctx = this.ensureContext();
     if (!this.graph) return false;
 
     const src = ctx.createBufferSource();
-    src.buffer = this.buffer;
+    src.buffer = previewBuf;
     src.playbackRate.setValueAtTime(this.playbackSpeed, ctx.currentTime);
     src.connect(this.graph.input);
-    const offset = Math.max(0, Math.min(this.buffer.duration - 0.05, startSec));
+    const offset = Math.max(0, Math.min(previewBuf.duration - 0.05, startSec));
     src.start(ctx.currentTime, offset);
     this.previewSource = src;
+    this.previewBuffer = previewBuf;
     this.previewStartCtxTime = ctx.currentTime;
     this.previewStartOffset = offset;
 
     src.onended = () => {
       if (this.previewSource === src) {
         this.previewSource = null;
+        this.previewBuffer = null;
       }
     };
     return true;
@@ -636,6 +640,7 @@ export class AudioEngine {
       } catch {}
       this.previewSource = null;
     }
+    this.previewBuffer = null;
   }
 
   isPreviewing(): boolean {
@@ -646,11 +651,12 @@ export class AudioEngine {
    * Returns current playhead position in seconds (either from preview or most recent active slice).
    */
   getCurrentPlayheadSec(): number | null {
-    if (!this.ctx || !this.buffer) return null;
+    const activeBuf = this.previewBuffer || this.buffer;
+    if (!this.ctx || !activeBuf) return null;
     if (this.previewSource) {
       const elapsed = (this.ctx.currentTime - this.previewStartCtxTime) * this.playbackSpeed;
       const pos = this.previewStartOffset + elapsed;
-      return pos <= this.buffer.duration ? pos : null;
+      return pos <= activeBuf.duration ? pos : null;
     }
     // Otherwise return latest active voice playhead
     let latest: ActiveVoice | null = null;

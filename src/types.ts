@@ -296,8 +296,16 @@ export interface DawTrack {
    * (the pre-multi-sample global buffer), so old projects keep their sound.
    */
   assetId?: string;
+  /** True for a freshly added Sampler track that has no sample assigned yet. */
+  noSample?: boolean;
   /** Multi-sample timeline clips. Independent of the slice `events` timeline. */
   clips?: SampleClip[];
+  /**
+   * Per-sampler-track chop definitions. When present, this track's events
+   * index into its own slices and play from its own `assetId` buffer. Older
+   * projects omit this and fall back to the project-wide slices + legacy-main.
+   */
+  slices?: Slice[];
   drumGrid?: DrumStepGrid;
   mutedDrums?: DrumLaneId[];
   drumKitId?: string;

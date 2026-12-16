@@ -44,6 +44,30 @@ const TimeField: React.FC<{
   );
 };
 
+const OrdinalField: React.FC<{
+  value: number;
+  onCommit: (v: number) => void;
+}> = ({ value, onCommit }) => {
+  const [text, setText] = React.useState(String(value));
+  React.useEffect(() => setText(String(value)), [value]);
+  return (
+    <input
+      type="number"
+      min={1}
+      max={999}
+      step={1}
+      value={text}
+      aria-label="Slice number"
+      onChange={(e) => {
+        setText(e.target.value);
+        const n = parseInt(e.target.value, 10);
+        if (Number.isFinite(n) && n >= 1) onCommit(n);
+      }}
+      onBlur={() => setText(String(value))}
+    />
+  );
+};
+
 export const SliceInspector: React.FC<SliceInspectorProps> = ({
   slice,
   maxTime,
@@ -69,6 +93,9 @@ export const SliceInspector: React.FC<SliceInspectorProps> = ({
               onClick={() => onSelectSlice?.(s.id)}
             >
               <span className="cl-slice-list-num">#{s.ordinal ?? s.index + 1}</span>
+              <span className="cl-slice-list-key" title="Trigger key">
+                {s.keyBinding ? s.keyBinding.toUpperCase() : "—"}
+              </span>
               <span className="cl-slice-list-name">{s.name}</span>
               <span className="cl-slice-list-time">
                 {s.start.toFixed(2)}–{s.end.toFixed(2)}s
@@ -127,6 +154,48 @@ export const SliceInspector: React.FC<SliceInspectorProps> = ({
       </div>
 
       <div className="cl-inspector-grid">
+        {/* Stable slice number + keyboard trigger key */}
+        <div className="cl-param-group cl-slice-identity">
+          <div className="cl-bounds-title">Number &amp; Trigger</div>
+          <div className="cl-identity-grid">
+            <label>
+              <span>Slice #</span>
+              <OrdinalField
+                value={slice.ordinal ?? slice.index + 1}
+                onCommit={(v) => onUpdate({ ordinal: v })}
+              />
+            </label>
+            <label>
+              <span>Trigger key</span>
+              <input
+                type="text"
+                className="cl-key-input"
+                maxLength={1}
+                value={slice.keyBinding || ""}
+                placeholder="—"
+                aria-label="Slice trigger key"
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => {
+                  const clean = e.target.value.trim().toLowerCase();
+                  onUpdate({ keyBinding: clean ? clean.slice(-1) : "" });
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              className="cl-chip"
+              disabled={!slice.keyBinding}
+              onClick={() => onUpdate({ keyBinding: "" })}
+              title="Remove the keyboard trigger for this slice"
+            >
+              Clear key
+            </button>
+          </div>
+          <div className="cl-daw-sec-hint">
+            Numbers and keys are stable labels — assigning one already in use swaps owners.
+          </div>
+        </div>
+
         {/* Slice Bounds — human-editable start / end / duration */}
         <div className="cl-param-group cl-slice-bounds">
           <div className="cl-bounds-title">Slice Bounds</div>

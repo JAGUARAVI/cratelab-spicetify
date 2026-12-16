@@ -130,6 +130,8 @@ export function createNewDawTrack(type: DawTrackType, index: number, customName?
       sendToFx: true,
       mutedBars: [],
       events: [],
+      slices: [],
+      noSample: true,
     };
   }
   if (type === "drums") {
@@ -867,6 +869,7 @@ export class DawTransport {
   private resolveTrackBuffer(track: ArrangementState["tracks"][number]): AudioBuffer | null {
     // An explicit per-track asset must never silently play a different sample:
     // if it is missing/unloaded the track is silent (the UI marks it "missing").
+    if (track.noSample) return null;
     if (track.assetId) return projectAssets.getBuffer(track.assetId);
     return projectAssets.getBuffer(LEGACY_ASSET_ID) || audioEngine.getBuffer();
   }
@@ -1419,6 +1422,7 @@ export class DawTransport {
       const derived = getTrackDerived(track);
       const mutedBars = derived.mutedBars;
       const trackBuffer = this.resolveTrackBuffer(track);
+      const trackSlices = Array.isArray(track.slices) ? track.slices : st.slices;
       const strip = st.mix?.strips?.[track.id];
       const trackLanes = laneIndex.byTrack.get(track.id) || EMPTY_LANES;
       const trackCtrls = this.getTrackControllers(st.controllers, track.id);
@@ -1430,7 +1434,7 @@ export class DawTransport {
           if (mutedBars.has(barIdx)) continue;
           const delta = eventDeltaBeats(b, segStartBeat, segEndBeat, winLenBeats, loopStart, loopEnd);
           if (delta === null) continue;
-          const slice = st.slices[ev.sliceIndex];
+          const slice = trackSlices[ev.sliceIndex];
           if (!slice || (ev.gain ?? 1) <= 0.001 || ev.velocity <= 0.001) continue;
           const when = this.startCtxTime + (winStart + delta) * secPerBeat;
           const params = resolveParamsCached(track, b, trackCtrls, trackLanes);
@@ -1772,15 +1776,20 @@ export async function bounceArrangementToWav(
     if (track.type === "sampler") {
       // Per-track default asset replaces the legacy global buffer for chop
       // events; each clip below resolves its own asset independently.
-      const trackBuffer = track.assetId ? resolveAsset(track.assetId) : sourceBuffer;
+      const trackBuffer = track.noSample
+        ? null
+        : track.assetId
+          ? resolveAsset(track.assetId)
+          : sourceBuffer;
       const trackSr = trackBuffer?.sampleRate || sr;
+      const trackSlices = Array.isArray(track.slices) ? track.slices : state.slices;
       if (trackBuffer && track.events && track.events.length > 0) {
         const sortedEvents = [...track.events].sort((a, b) => a.beatStart - b.beatStart);
         for (let evIdx = 0; evIdx < sortedEvents.length; evIdx++) {
           const ev = sortedEvents[evIdx];
           const barIdx = Math.floor(ev.beatStart / perBar);
           if (mutedBars.has(barIdx)) continue;
-          const slice = state.slices[ev.sliceIndex];
+          const slice = trackSlices[ev.sliceIndex];
           if (!slice) continue;
           if ((ev.gain ?? 1) <= 0.001 || ev.velocity <= 0.001) continue;
           const startTime = ev.beatStart * secPerBeat;
@@ -1804,7 +1813,7 @@ export async function bounceArrangementToWav(
             for (let j = evIdx + 1; j < sortedEvents.length; j++) {
               const nextEv = sortedEvents[j];
               if (mutedBars.has(Math.floor(nextEv.beatStart / perBar))) continue;
-              const nextSlice = state.slices[nextEv.sliceIndex];
+              const nextSlice = trackSlices[nextEv.sliceIndex];
               if (!nextSlice || nextSlice.chokeGroup !== slice.chokeGroup) continue;
               cutTime = nextEv.beatStart * secPerBeat;
               break;

@@ -12,13 +12,34 @@ single connected UI surface (Spotify Desktop or the standalone popout).
 | Spotify | `search_spotify`, `play_spotify_track`, `control_spotify_playback`, `get_spotify_track_sections`, `sync_spotify_track`, `capture_spotify_audio` |
 | Library | `list_sample_packs`, `search_samples`, `get_sample_info`, `load_sample`, `get_library_stats` |
 | Sampling and slices | `load_demo_sample`, `analyze_slices`, `listen_and_analyze`, `auto_slice`, `edit_slice`, `batch_edit_slices`, `trigger_slice`, `play_sequence`, `export_slice_wav` |
-| Arrangement | `add_daw_track`, `update_daw_track`, `remove_daw_track`, `assign_sample_to_track`, `add_sample_clip`, `list_track_samples`, `create_test_sample`, `verify_multisample_engine`, `set_arrangement`, `set_drum_pattern`, `set_synth_pattern`, `set_groove` |
+| Arrangement | `add_daw_track`, `select_track`, `update_daw_track`, `remove_daw_track`, `assign_sample_to_track`, `add_sample_clip`, `list_track_samples`, `create_test_sample`, `verify_multisample_engine`, `set_arrangement`, `set_drum_pattern`, `set_synth_pattern`, `set_groove` |
+| Sessions and project files | `list_saved_sessions`, `save_named_session`, `load_named_session`, `delete_named_session`, `export_project_json`, `load_project_json` |
 | MIDI | `import_midi`, `export_midi` |
 | Automation and markers | `set_automation`, `get_automation`, `add_marker`, `list_markers`, `remove_marker`, `set_time_signature`, `set_count_in`, `set_clip_fades` |
 | Mixer and delivery | `set_channel_strip`, `set_master_strip`, `set_send_return`, `get_mix_report`, `export_stems`, `bounce_master`, `bounce_selection`, `create_mix_snapshot`, `recall_mix_snapshot`, `bounce_beat_wav` |
 | Templates | `list_templates`, `apply_template` |
 | FX and modulation | `toggle_live_fx`, `apply_fx_preset`, `add_fx_node`, `update_fx_node`, `remove_fx_node`, `select_fx_bus`, `update_fx_bus`, `add_fx_bus`, `remove_fx_bus`, `add_mod_controller`, `update_mod_controller`, `remove_mod_controller`, `connect_fx_nodes` |
 | UI and playback | `set_tab`, `set_playback_speed`, `stop_audio` |
+
+### Multi-track chopping and session files
+
+- `load_sample({ sampleId, trackId })` assigns the decoded sample asset and its
+  slice bank to that sampler track (loops slice on the bar grid; one-shots
+  become a single chop) without touching other sampler tracks. It also makes
+  that track the active Sampler editor target.
+- `select_track({ trackId })` selects any DAW track and, for sampler tracks,
+  switches the active chop editor/`auto_slice`/`edit_slice` target.
+- `auto_slice({ mode, ..., trackId? })` can slice a specific sampler track
+  directly. `edit_slice` accepts `ordinal` (stable display number) and
+  `keyBinding` (single lowercase trigger key; empty string clears it). Assigning
+  a number or key already in use swaps owners so labels stay unique.
+- `save_named_session`/`list_saved_sessions`/`load_named_session`/
+  `delete_named_session` manage full IndexedDB sessions (audio recording,
+  tracks, clips, FX, mixer, automation, markers).
+- `export_project_json({ outputPath?, includeAudio?, includeData? })` writes or
+  returns a `.cratelab.json` document; `load_project_json({ filePath|json })`
+  restores one. With `outputPath`, `projectJson` is omitted unless
+  `includeData: true`.
 
 The live catalogue is available at the `cratelab://tool-catalog` resource. The
 server reports version `2.1.0` and keeps `initialize.instructions`,
@@ -31,7 +52,9 @@ Call `get_capabilities` before planning. The current build reports every
 merged feature as available:
 
 - full sample-library browser and IndexedDB asset store;
-- per-track/per-clip multi-sample playback;
+- per-track/per-clip multi-sample playback with independent per-sampler chop
+  banks (`track.slices`), stable slice renumbering and editable keyboard
+  trigger keys;
 - MIDI import and export;
 - MOD controllers and drawn automation lanes;
 - markers, meter changes, count-in and templates;
