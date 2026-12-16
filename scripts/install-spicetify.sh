@@ -11,6 +11,15 @@ SPICETIFY_BIN="$(command -v spicetify || echo "$HOME/.spicetify/spicetify")"
 echo "[CrateLab] Building all bundles..."
 npm run build
 
+# Optional Rust offline audio-engine sidecar (analyze / peaks accelerator).
+# Skipped cleanly when cargo is unavailable or CRATELAB_SKIP_RUST=1; the hub and
+# app fall back to the JS analyzer when the binary is not installed.
+if [ "${CRATELAB_SKIP_RUST:-0}" != "1" ]; then
+  if [ -f "$(dirname "$0")/build-rust.mjs" ] && command -v node >/dev/null 2>&1; then
+    node "$(dirname "$0")/build-rust.mjs" --optional || true
+  fi
+fi
+
 echo "[CrateLab] Installing self-contained Custom App + bundled servers..."
 mkdir -p "$CUSTOM_APP_DST/server" "$CUSTOM_APP_DST/app" "$SPICETIFY_DIR/Extensions"
 cp -f dist/cratelab/index.js "$CUSTOM_APP_DST/index.js"
@@ -20,6 +29,13 @@ cp -f dist/cratelab/app/dev-bundle.js "$CUSTOM_APP_DST/app/dev-bundle.js"
 cp -f dist/cratelab/server/audio-capture-server.mjs "$CUSTOM_APP_DST/server/audio-capture-server.mjs"
 cp -f dist/cratelab/server/cratelab-mcp-server.mjs "$CUSTOM_APP_DST/server/cratelab-mcp-server.mjs"
 chmod +x "$CUSTOM_APP_DST/server/audio-capture-server.mjs" "$CUSTOM_APP_DST/server/cratelab-mcp-server.mjs"
+if [ -f dist/cratelab/server/cratelab-engine ]; then
+  cp -f dist/cratelab/server/cratelab-engine "$CUSTOM_APP_DST/server/cratelab-engine"
+  chmod +x "$CUSTOM_APP_DST/server/cratelab-engine"
+  echo "[CrateLab] Rust audio engine installed -> $CUSTOM_APP_DST/server/cratelab-engine"
+else
+  echo "[CrateLab] Rust audio engine not built (optional) — JS analyzer fallback remains active."
+fi
 cp -f dist/extensions/cratelab-ext.js "$EXT_DST"
 
 # Stop any manually started standalone bridge so the systemd service owns port 47891 cleanly

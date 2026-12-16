@@ -1,0 +1,27 @@
+[package]
+name = "cratelab-engine"
+version = "0.1.0"
+edition = "2021"
+description = "CrateLab offline audio analysis and waveform-peaks sidecar"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "cratelab-engine"
+path = "src/main.rs"
+
+[lib]
+name = "cratelab_engine"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+ebur128 = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
