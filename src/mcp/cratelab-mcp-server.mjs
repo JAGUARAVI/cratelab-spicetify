@@ -529,6 +529,22 @@ const TOOLS = [
     },
   },
 {
+    name: "import_sample_audio",
+    description:
+      "Import a local audio file (WAV/MP3/OGG/FLAC/M4A/AIFF) into the sample library as a user-import pack and register its decoded buffer as a project asset usable by assign_sample_to_track and add_sample_clip. Pass filePath (read by the MCP process) or dataBase64 plus fileName.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        filePath: { type: "string", description: "Local audio file path readable by the MCP process" },
+        dataBase64: { type: "string", description: "Base64 audio bytes (alternative to filePath)" },
+        fileName: { type: "string", description: "Filename used for type inference (e.g. dark-choir-c3.wav)" },
+        packName: { type: "string", description: "Library pack name (default Online CC0 Samples)" },
+        source: { type: "string", description: "Provenance note stored on the project asset" },
+        author: { type: "string", description: "Author or source credit" },
+      },
+    },
+  },
+{
     name: "create_test_sample",
     description:
       "Synthesize a deterministic, license-free tone/noise sample and register it as a project asset. Useful for verifying multi-sample playback (e.g. 220 Hz on track A, 660 Hz on track B) without external files.",
@@ -1278,6 +1294,20 @@ const TOOLS = [
     inputSchema: { type: "object", properties: {} },
   },
 {
+    name: "set_project_info",
+    description:
+      "Set the project's display metadata (name, artist, key, source BPM) used in session lists, stem filenames and screenshots. Does not change the DAW projectBpm.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        artist: { type: "string" },
+        key: { type: "string" },
+        bpm: { type: "number", minimum: 40, maximum: 240 },
+      },
+    },
+  },
+{
     name: "list_templates",
     description: "List built-in arrangement templates (empty, boom-bap, graduation, drill, synth beat) with BPM, bars, swing and track summaries.",
     inputSchema: { type: "object", properties: {} },
@@ -1635,6 +1665,28 @@ async function handleRequest(req) {
         });
       }
       delete args.filePath;
+    }
+    if (name === "import_sample_audio" && args.filePath) {
+      try {
+        const filePath = String(args.filePath);
+        args.dataBase64 = fs.readFileSync(filePath).toString("base64");
+        if (!args.fileName) args.fileName = path.basename(filePath);
+        delete args.filePath;
+      } catch (err) {
+        return reply(id, {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(
+                { ok: false, code: "INVALID_ARGUMENT", error: `Cannot read audio file: ${err.message}` },
+                null,
+                2
+              ),
+            },
+          ],
+          isError: true,
+        });
+      }
     }
     if (name === "export_midi" && args.outputPath && args.includeData === false) {
       // The UI has to send the bytes back for us to write them to disk.

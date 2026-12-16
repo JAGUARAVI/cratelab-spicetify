@@ -180,6 +180,71 @@ describe("arrangement UI rendering", () => {
     assert.match(html, /3\/4/);
   });
 
+  it("renders a selected sampler track that owns clips without a TDZ crash", () => {
+    const sampler = {
+      ...synthTrack(),
+      id: "s1",
+      name: "Hat Rolls",
+      type: "sampler" as const,
+      synthVoice: undefined,
+      synthSteps: [],
+      assetId: "a1",
+      clips: [
+        {
+          id: "c1",
+          trackId: "s1",
+          assetId: "a1",
+          startBeat: 0,
+          endBeat: 1,
+          offsetSec: 0,
+          gain: 0.9,
+          fadeInSec: 0.01,
+          fadeOutSec: 0.05,
+        },
+      ],
+    } as any;
+    const props: any = {
+      isPlaying: false,
+      isRecordingPattern: false,
+      currentBeat: 0,
+      currentStep16: 0,
+      bars: 4,
+      bpm: 140,
+      quantize: "1/16",
+      loopRegion: { enabled: false, startBeat: 0, endBeat: 16 },
+      swing: 0,
+      metronome: false,
+      timeSignature: { numerator: 4, denominator: 4 },
+      markers: [],
+      automation: [],
+      countInBars: 0,
+      fxBuses: [],
+      activeFxBusId: "fx-1",
+      controllers: [],
+      slices: [],
+      selectedSliceIndex: 0,
+      tracks: [sampler],
+      selectedTrackId: "s1",
+      drumKit: "trap-808",
+      assets: [
+        {
+          assetId: "a1",
+          name: "Hat Roll Sample",
+          kind: "library",
+          license: "original",
+          createdAt: 1,
+        },
+      ],
+      playbackSpeed: 1,
+      savedSessions: [],
+      canUndo: false,
+      canRedo: false,
+    };
+    const html = renderToString(React.createElement(DawSequencer, props));
+    assert.match(html, /cl-sample-clip/);
+    assert.match(html, /Hat Roll Sample|Hat Rolls/);
+  });
+
   it("renders an automation lane with points and an editable envelope", () => {
     const html = renderToString(
       <AutomationLanes

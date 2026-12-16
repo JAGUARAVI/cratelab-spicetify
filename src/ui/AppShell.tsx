@@ -4300,6 +4300,63 @@ export const AppShell: React.FC = () => {
             return { updated: true, trackId: targetId };
           }
 
+          case "import_sample_audio": {
+            await libraryClient.init();
+            const b64 = String(args.dataBase64 || "").replace(/^data:[^,]*,/, "");
+            if (!b64) throw new Error("import_sample_audio requires dataBase64 or filePath.");
+            const bytes = base64ToBytes(b64);
+            if (bytes.byteLength < 44) throw new Error("Audio payload is empty or truncated.");
+            const fileName = String(args.fileName || args.name || "imported-sample.wav");
+            const mime = /\.mp3$/i.test(fileName)
+              ? "audio/mpeg"
+              : /\.ogg$/i.test(fileName)
+                ? "audio/ogg"
+                : /\.flac$/i.test(fileName)
+                  ? "audio/flac"
+                  : /\.m4a$/i.test(fileName)
+                    ? "audio/mp4"
+                    : "audio/wav";
+            const file = new File([bytes as unknown as BlobPart], fileName, { type: mime });
+            const imported = await libraryClient.importAudioFiles([file], {
+              packName: String(args.packName || "Online CC0 Samples"),
+            });
+            const asset = imported.pack.assets[0];
+            if (!asset) {
+              throw new Error(
+                `Import failed: ${imported.skipped.map((s) => `${s.file}: ${s.reason}`).join("; ") || "no asset created"}`
+              );
+            }
+            const buffer = await libraryClient.getAudioBuffer(asset.id);
+            projectAssets.registerBuffer(
+              {
+                assetId: asset.id,
+                name: asset.name,
+                kind: "library",
+                packId: asset.packId,
+                type: asset.type === "other" ? "fx" : asset.type,
+                license: "user-import",
+                author: String(args.author || "Local import"),
+                sourceUrl: String(args.source || "Online audio imported into CrateLab"),
+              },
+              buffer
+            );
+            refreshAssetList();
+            flashStatus(`MCP: imported sample "${asset.name}"`);
+            return {
+              assetId: asset.id,
+              libraryAssetId: asset.id,
+              packId: imported.pack.id,
+              packName: imported.pack.name,
+              name: asset.name,
+              type: asset.type,
+              durationSec: Number(buffer.duration.toFixed(3)),
+              sampleRate: buffer.sampleRate,
+              channels: buffer.numberOfChannels,
+              persisted: imported.persisted,
+              warnings: imported.warnings,
+            };
+          }
+
           case "create_test_sample": {
             const ctx = audioEngine.ensureContext();
             const frequency = Math.max(20, Math.min(12000, Number(args.frequency ?? 440)));
@@ -5407,6 +5464,19 @@ export const AppShell: React.FC = () => {
               markers: [...cur.markers].sort((a, b) => a.beat - b.beat),
               totalBeats: meterTotalBeats(cur.dawBars, cur.timeSignature),
             };
+
+          case "set_project_info": {
+            const patch: Partial<TrackMetadata> = {};
+            if (typeof args.name === "string" && args.name.trim()) patch.name = args.name.trim();
+            if (typeof args.artist === "string" && args.artist.trim()) patch.artist = args.artist.trim();
+            if (typeof args.key === "string" && args.key.trim()) patch.key = args.key.trim();
+            if (typeof args.bpm === "number" && Number.isFinite(args.bpm)) {
+              patch.bpm = Math.max(40, Math.min(240, Math.round(args.bpm)));
+            }
+            setTrack((prev) => ({ ...prev, ...patch }));
+            if (patch.name) flashStatus(`Project: ${patch.name}`);
+            return { updated: true, patch };
+          }
 
           case "list_templates":
             return {

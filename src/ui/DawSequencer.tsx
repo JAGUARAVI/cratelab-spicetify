@@ -360,6 +360,17 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   const dragModeRef = useRef<"none" | "playhead" | "loopStart" | "loopEnd" | "loopMove">("none");
   const windowDragCleanupRef = useRef<(() => void) | null>(null);
 
+  // Selection/timeline UI state must be declared before the effects and the
+  // selected-clip lookup below. Declaring `selectedSampleClipId` after the
+  // `.find()` callback that reads it triggers a TDZ ReferenceError as soon as
+  // the selected track owns any clips (e.g. after multi-sample editing).
+  const [selectedClipIds, setSelectedClipIds] = useState<Set<string>>(new Set());
+  const [selectedSampleClipId, setSelectedSampleClipId] = useState<string | null>(null);
+  const [dropTrackId, setDropTrackId] = useState<string | null>(null);
+  const [clipboardClips, setClipboardClips] = useState<SequencerEvent[]>([]);
+  const [curveEditorId, setCurveEditorId] = useState<string | null>(null);
+  const [drumEditBar, setDrumEditBar] = useState(0);
+
   useEffect(() => {
     setDrumEditBar(0);
   }, [selectedTrackId]);
@@ -406,12 +417,6 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
 
   // Interactive Chop Timeline Selection, Copy/Paste/Duplicate/Delete, Drag-Move & Drag-Resize
   const timelineRef = useRef<HTMLDivElement | null>(null);
-  const [selectedClipIds, setSelectedClipIds] = useState<Set<string>>(new Set());
-  const [selectedSampleClipId, setSelectedSampleClipId] = useState<string | null>(null);
-  const [dropTrackId, setDropTrackId] = useState<string | null>(null);
-  const [clipboardClips, setClipboardClips] = useState<SequencerEvent[]>([]);
-  const [curveEditorId, setCurveEditorId] = useState<string | null>(null);
-  const [drumEditBar, setDrumEditBar] = useState(0);
   const clipDragHappenedRef = useRef(false);
 
   const snapStepBeats = quantize === "off" ? 0.125 : quantize === "1/16" ? 0.25 : quantize === "1/8" ? 0.5 : 1.0;
