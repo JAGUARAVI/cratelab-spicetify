@@ -40,11 +40,12 @@ restored.*
 | Workflow | Capabilities |
 |---|---|
 | **Sample** | Spotify capture, AI vocal/instrumental isolation, transient/BPM/equal/manual slicing, varispeed and per-slice pitch, reverse, ADSR, choke groups, Web MIDI and QWERTY/MPC layouts |
-| **Arrange** | Unlimited sampler, drum and NovaSynth tracks; playlist-style bar clips; multi-select clip editing; 1–32 bars; MIDI import/export; piano roll; drawn automation; markers and meter changes |
+| **Arrange** | Unlimited sampler, drum and NovaSynth tracks; playlist-style bar clips; multi-select clip editing; 1–128 bars; MIDI import/export; piano roll; drawn automation; markers and meter changes |
 | **Mix** | Channel strips with EQ3, compressor, parallel mix, sidechain ducking and sends; master limiter, mono check, dim and LUFS/true-peak metering; A/B snapshots; multiple FX buses and send returns |
 | **Design** | Fusion-style node graph with 18 DSP nodes, eight studio chains, scopes, LFO/pump MOD controllers and per-track routing |
 | **Deliver** | Master bounce, range bounce with pre-roll, per-track and per-bus stems, 16/24-bit WAV, peak/LUFS normalisation and ZIP fallback |
-| **Automate** | 86-tool MCP server, project validation, runtime census, sample-library tools, MIDI, automation, mixer, stems and a bundled producer skill |
+| **Perform** | Pre-master performance render cache with per-chunk ready map, live/performance playback switching, draft/studio quality, per-track freeze with live fader/pan/FX routing, and named-session versions with dated history and legacy IndexedDB recovery |
+| **Automate** | 92-tool MCP server, project validation, runtime census, sample-library tools, MIDI, automation, mixer, stems, render/freeze controls and a bundled producer skill |
 
 ## Screenshots
 

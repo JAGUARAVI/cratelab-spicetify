@@ -20,7 +20,8 @@ test("clampProjectBpm keeps tempo inside 40..240 and rejects non-finite", () => 
   assert.equal(clampProjectBpm(Number.NaN, 94), 94);
   assert.equal(clampProjectBpm(undefined, 110), 110);
   assert.equal(clampBars(0), 1);
-  assert.equal(clampBars(99), 32);
+  assert.equal(clampBars(56), 56);
+  assert.equal(clampBars(200), 128);
 });
 
 test("clampPlaybackSpeed keeps varispeed inside 0.5..1.5", () => {

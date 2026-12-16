@@ -1019,6 +1019,16 @@ export interface RenderArrangementOptions {
    * present in a range bounce instead of being chopped at the boundary.
    */
   preRollBeats?: number;
+  /** Render sample rate override (e.g. 32 kHz draft cache, 48 kHz studio). */
+  sampleRate?: number;
+  /**
+   * Render the selected track's post-channel-strip signal before volume/pan/
+   * width/FX routing (used by track source freeze). The returned buffer can be
+   * fed back through a neutral live channel chain for exact live routing.
+   */
+  preRouting?: boolean;
+  /** Skip the 20 Hz output high-pass when applyMaster is false (cache renders). */
+  bypassOutputHighpass?: boolean;
   /** Apply the master strip + limiter (default true). Stems usually disable this. */
   applyMaster?: boolean;
   includeReturns?: boolean;
@@ -1091,7 +1101,11 @@ export async function renderArrangementAudio(
   state: ArrangementState,
   opts: RenderArrangementOptions = {}
 ): Promise<RenderedMix> {
-  const sr = sourceBuffer?.sampleRate || 48000;
+  const requestedSampleRate =
+    typeof opts.sampleRate === "number" && Number.isFinite(opts.sampleRate)
+      ? Math.max(8000, Math.min(192000, opts.sampleRate))
+      : sourceBuffer?.sampleRate || 48000;
+  const sr = requestedSampleRate;
   const bpm = Number.isFinite(state.bpm) ? Math.max(40, Math.min(240, state.bpm)) : 94;
   const secPerBeat = 60 / bpm;
   const bars = Number.isFinite(state.bars) ? Math.max(1, state.bars) : 4;
@@ -1136,11 +1150,16 @@ export async function renderArrangementAudio(
   resetSynthGlideState();
 
   const masterIn = offline.createGain();
+  const preRouting = Boolean(opts.preRouting);
   let masterChain: MasterChain | null = null;
   if (applyMaster) {
     masterChain = createMasterChain(offline, mix.master);
     masterIn.connect(masterChain.input);
     masterChain.output.connect(offline.destination);
+  } else if (preRouting || opts.bypassOutputHighpass) {
+    // Cache/freeze renders must not add monitor filtering that playback will
+    // not apply; the live master chain is still used during cached playback.
+    masterIn.connect(offline.destination);
   } else {
     const hp = offline.createBiquadFilter();
     hp.type = "highpass";
@@ -1164,13 +1183,15 @@ export async function renderArrangementAudio(
   // back to it; compiling every bus for a one-track stem wastes CPU/time.
   const usedBusIds = new Set<string>();
   let needsMainFx = false;
-  for (const t of renderTracks) {
-    const busId = resolveTrackBusId(t, state);
-    if (busId !== "dry") usedBusIds.add(busId);
-    // Tracks that route to the legacy main graph, or to a bus id that no longer
-    // exists, fall back to the main Fusion graph exactly like live playback.
-    if (t.sendToFx && (!state.fxBuses?.some((b) => b.id === busId) || busId === "dry")) {
-      needsMainFx = true;
+  if (!preRouting) {
+    for (const t of renderTracks) {
+      const busId = resolveTrackBusId(t, state);
+      if (busId !== "dry") usedBusIds.add(busId);
+      // Tracks that route to the legacy main graph, or to a bus id that no longer
+      // exists, fall back to the main Fusion graph exactly like live playback.
+      if (t.sendToFx && (!state.fxBuses?.some((b) => b.id === busId) || busId === "dry")) {
+        needsMainFx = true;
+      }
     }
   }
 
@@ -1181,19 +1202,22 @@ export async function renderArrangementAudio(
   }
 
   const busEngines = new Map<string, NodeGraphEngine>();
-  for (const b of state.fxBuses || []) {
-    if (!usedBusIds.has(b.id)) continue;
-    const eng = new NodeGraphEngine(offline);
-    eng.compile(b.graph, bpm);
-    const bg = offline.createGain();
-    bg.gain.value = b.muted ? 0 : Math.max(0, Math.min(1.4, b.volume ?? 1));
-    eng.output.connect(bg).connect(masterIn);
-    busEngines.set(b.id, eng);
+  if (!preRouting) {
+    for (const b of state.fxBuses || []) {
+      if (!usedBusIds.has(b.id)) continue;
+      const eng = new NodeGraphEngine(offline);
+      eng.compile(b.graph, bpm);
+      const bg = offline.createGain();
+      bg.gain.value = b.muted ? 0 : Math.max(0, Math.min(1.4, b.volume ?? 1));
+      eng.output.connect(bg).connect(masterIn);
+      busEngines.set(b.id, eng);
+    }
   }
 
   // Dedicated send returns beyond the FX buses (reverb + delay).
   const returnChains = new Map<string, SendReturnChain>();
   const needReturns =
+    !preRouting &&
     includeReturns &&
     renderTracks.some((t) => {
       const s = mix.strips[t.id];
@@ -1255,22 +1279,26 @@ export async function renderArrangementAudio(
 
     const strip = mix.strips[track.id] || defaultChannelStrip(track.id);
     const chain = createChannelChain(offline, strip, false, track.volume);
-    const routed = routeTrackOutputSplit(
-      offline,
-      masterIn,
-      busNode,
-      track.volume,
-      track.pan,
-      track.stereoWidth ?? 1,
-      track.fxSendLevel ?? 1
-    );
-    chain.output.connect(routed.node);
-
-    if (needReturns) {
-      const verb = returnChains.get("verb");
-      const delay = returnChains.get("delay");
-      if (verb) chain.sendReverb.connect(verb.input);
-      if (delay) chain.sendDelay.connect(delay.input);
+    let routed: ReturnType<typeof routeTrackOutputSplit> | null = null;
+    if (preRouting) {
+      chain.output.connect(masterIn);
+    } else {
+      routed = routeTrackOutputSplit(
+        offline,
+        masterIn,
+        busNode,
+        track.volume,
+        track.pan,
+        track.stereoWidth ?? 1,
+        track.fxSendLevel ?? 1
+      );
+      chain.output.connect(routed.node);
+      if (needReturns) {
+        const verb = returnChains.get("verb");
+        const delay = returnChains.get("delay");
+        if (verb) chain.sendReverb.connect(verb.input);
+        if (delay) chain.sendDelay.connect(delay.input);
+      }
     }
 
     // Per-track ModControllers and drawn automation (volume/pan/send) across
@@ -1282,7 +1310,7 @@ export async function renderArrangementAudio(
       trackCtrls.length === 0 && trackLanes.length === 0
         ? resolveTrackParams(track, 0, EMPTY_CONTROLLERS, EMPTY_LANES)
         : null;
-    if (trackCtrls.length > 0 || trackLanes.length > 0) {
+    if (!preRouting && routed && (trackCtrls.length > 0 || trackLanes.length > 0)) {
       const hasLane = (param: AutomationLane["param"]) =>
         trackLanes.some((l) => l.param === param);
       const hasCtrl = (param: ModController["targetParam"]) =>
@@ -1698,6 +1726,29 @@ export async function renderTrackStem(
     endBeat: rendered.endBeat,
     durationSec: rendered.report.durationSec,
   };
+}
+
+/**
+ * Renders one track's source + channel strip before live volume/pan/FX routing.
+ * The buffer is intended for the render cache / track freeze path.
+ */
+export async function renderTrackFreezeAudio(
+  sourceBuffer: AudioBuffer | null,
+  fxGraph: FxGraphState,
+  state: ArrangementState,
+  trackId: string,
+  opts: { sampleRate?: number } = {}
+): Promise<RenderedMix> {
+  return renderArrangementAudio(sourceBuffer, fxGraph, state, {
+    trackIds: [trackId],
+    ignoreMuteSolo: true,
+    applyMaster: false,
+    includeReturns: false,
+    preRouting: true,
+    bypassOutputHighpass: true,
+    tailSeconds: 0,
+    sampleRate: opts.sampleRate,
+  });
 }
 
 /** Bounces every track routed to an FX return bus as a bus stem. */

@@ -145,6 +145,118 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body,
         await waitFor(() => resBlock.style.width !== widthBefore, 3000).catch(() => {});
         check("lane block resize changes length", resBlock.style.width !== widthBefore, widthBefore + " -> " + resBlock.style.width);
       }
+
+      // Render status bar + ready map + track freeze controls
+      await waitFor(() => q(".cl-render-status") && q(".cl-ready-map"), 5000);
+      const renderSelects = qa(".cl-render-select");
+      const freezeButtons = qa(".cl-track-freeze");
+      check(
+        "render status bar and ready map are visible",
+        !!q(".cl-render-status") && !!q(".cl-ready-map") &&
+          /Render full/.test(q(".cl-render-status").textContent || "") &&
+          /Render sections/.test(q(".cl-render-status").textContent || ""),
+        (q(".cl-render-status")?.textContent || "").slice(0, 90)
+      );
+      check(
+        "render quality and chunk selects are wired",
+        renderSelects.length >= 2 &&
+          [...renderSelects[0].options].some((o) => o.value === "draft") &&
+          [...renderSelects[0].options].some((o) => o.value === "studio") &&
+          [...renderSelects[1].options].some((o) => o.value === "4"),
+        renderSelects.map((s) => s.value).join("/")
+      );
+      check(
+        "track freeze controls render on arrangement tracks",
+        freezeButtons.length >= 4 &&
+          freezeButtons.every((b) => /Freeze/.test(b.getAttribute("aria-label") || "") && b.getAttribute("data-freeze-state") === "live"),
+        "buttons=" + freezeButtons.length
+      );
+
+      // Render a draft section, then switch playback to the cached performance mix.
+      // Let initial mount normalization (mix strips / autosave restore) settle first.
+      await wait(500);
+      nativeSet(renderSelects[0], "draft");
+      await waitFor(() => qa(".cl-render-select")[0]?.value === "draft", 3000);
+      clickText(".cl-render-status button", /^Render sections$/);
+      await waitFor(
+        () =>
+          q(".cl-ready-seg.is-ready") &&
+          (q(".cl-render-status")?.textContent || "").includes("1/1 sections cached"),
+        20000
+      );
+      const readyStatus = q(".cl-render-status")?.textContent || "";
+      const cacheText = q(".cl-render-cache strong")?.textContent || "0 B";
+      check(
+        "render sections completes and marks the ready map",
+        qa(".cl-ready-seg.is-ready").length >= 1 &&
+          readyStatus.includes("1/1 sections cached") &&
+          cacheText !== "0 B",
+        (q(".cl-ready-map")?.textContent || readyStatus).slice(0, 100) + " cache=" + cacheText
+      );
+      clickText(".cl-render-mode button", /^Performance$/);
+      await waitFor(() => /Performance mode/.test(q(".cl-render-status")?.textContent || ""), 4000);
+      check(
+        "performance playback mode activates from the render bar",
+        /Performance mode/.test(q(".cl-render-status")?.textContent || "") &&
+          q(".cl-render-mode button.active")?.textContent.trim() === "Performance",
+        q(".cl-render-status")?.textContent?.slice(0, 80) || ""
+      );
+      clickText(".cl-render-mode button", /^Live$/);
+      await waitFor(() => /Live engine/.test(q(".cl-render-status")?.textContent || ""), 4000);
+
+      // Freeze a track through the track row control, then unfreeze it.
+      const freezeBtn =
+        qa(".cl-track-freeze").find((b) => /Moog 808 Bass/.test(b.getAttribute("aria-label") || "")) ||
+        qa(".cl-track-freeze")[0];
+      freezeBtn.click();
+      await waitFor(() => freezeBtn.getAttribute("data-freeze-state") === "frozen", 15000);
+      check(
+        "track freeze renders a cached track and toggles frozen state",
+        freezeBtn.getAttribute("data-freeze-state") === "frozen" &&
+          freezeBtn.getAttribute("aria-pressed") === "true" &&
+          /Unfreeze/.test(freezeBtn.getAttribute("aria-label") || ""),
+        freezeBtn.getAttribute("title") || ""
+      );
+      freezeBtn.click();
+      await waitFor(() => freezeBtn.getAttribute("data-freeze-state") === "live", 4000);
+      check(
+        "track unfreeze returns the track to live synthesis",
+        freezeBtn.getAttribute("data-freeze-state") === "live" &&
+          freezeBtn.getAttribute("aria-pressed") === "false",
+        freezeBtn.getAttribute("title") || ""
+      );
+
+      // Saving the same name repeatedly creates a version history instead of clutter.
+      Object.defineProperty(window, "prompt", { configurable: true, value: () => "Night Drive" });
+      clickText("button", /^Save Session$/);
+      await waitFor(
+        () => (q(".cl-session-summary")?.textContent || "").includes("Sessions (1 versions · 1 names)"),
+        15000
+      );
+      clickText("button", /^Save Session$/);
+      await waitFor(
+        () => (q(".cl-session-summary")?.textContent || "").includes("Sessions (2 versions · 1 names)"),
+        15000
+      );
+      const menu = q(".cl-session-menu");
+      if (menu) menu.open = true;
+      await waitFor(() => q(".cl-session-group"), 4000);
+      const groupTitle = q(".cl-session-group-title")?.textContent || "";
+      const historySummary = q(".cl-session-history-summary")?.textContent || "";
+      const versionRows = qa(".cl-session-version");
+      const versionTime = q(".cl-session-version time");
+      check(
+        "same-name saves create a version group with history",
+        /Night Drive/.test(groupTitle) && /v2/.test(groupTitle) &&
+          historySummary.includes("History (2 versions)") && versionRows.length === 2,
+        groupTitle + " | " + historySummary
+      );
+      check(
+        "version history shows dates/times",
+        !!versionTime && !!versionTime.getAttribute("datetime") &&
+          (versionTime.textContent || "").length > 4,
+        versionTime ? versionTime.getAttribute("datetime") + " " + versionTime.textContent : "missing"
+      );
     } catch (err) {
       check("test script completed", false, String(err && err.stack || err));
     }
@@ -199,5 +311,5 @@ try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
 const data = JSON.parse(raw);
 for (const r of data.results) console.log(`${r.ok ? "✔" : "✖"} ${r.name}${r.detail ? " — " + r.detail : ""}`);
 if (data.errors?.length) console.log("PAGE ERRORS:", data.errors);
-console.log(data.ok ? "[features-ui] Sampler, slice labels, FX flavors and drag test passed." : "[features-ui] FAILED");
+console.log(data.ok ? "[features-ui] Sampler, render cache, session versions, slice labels and drag test passed." : "[features-ui] FAILED");
 process.exit(data.ok ? 0 : 1);

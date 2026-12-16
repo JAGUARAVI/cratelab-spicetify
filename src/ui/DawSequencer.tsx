@@ -32,6 +32,10 @@ import { AutomationLanes } from "./AutomationLanes";
 import { Tip } from "./Tooltip";
 import { announce } from "./a11y";
 import { PlayheadCursor, TransportPosition } from "./Playhead";
+import { ReadyMap } from "./ReadyMap";
+import { RenderStatusBar } from "./RenderStatusBar";
+import { SessionMenu } from "./SessionMenu";
+import type { RenderStatusUi, TrackFreezeUi } from "./renderUiTypes";
 import { playheadStore, readPlayheadBeat, usePlayhead } from "./playheadStore";
 
 interface DawSequencerProps {
@@ -65,6 +69,17 @@ interface DawSequencerProps {
   onSaveNamedSession: () => void;
   onLoadNamedSession: (id: string) => void;
   onDeleteNamedSession: (id: string) => void;
+  onDeleteNamedSessionGroup?: (key: string) => void;
+  renderStatus?: RenderStatusUi;
+  trackFreezeStates?: Record<string, TrackFreezeUi>;
+  onRenderPerformance?: (opts?: { mode?: "full" | "sections" }) => void;
+  onCancelRender?: () => void;
+  onClearRenderCache?: () => void;
+  onTogglePerformanceMode?: () => void;
+  onRenderQualityChange?: (quality: "draft" | "studio") => void;
+  onRenderChunkBarsChange?: (bars: number) => void;
+  onFreezeTrack?: (trackId: string) => void;
+  onUnfreezeTrack?: (trackId: string) => void;
   fxBuses: FxBus[];
   activeFxBusId: string;
   controllers: ModController[];
@@ -347,6 +362,17 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   onSaveNamedSession,
   onLoadNamedSession,
   onDeleteNamedSession,
+  onDeleteNamedSessionGroup,
+  renderStatus,
+  trackFreezeStates = {},
+  onRenderPerformance,
+  onCancelRender,
+  onClearRenderCache,
+  onTogglePerformanceMode,
+  onRenderQualityChange,
+  onRenderChunkBarsChange,
+  onFreezeTrack,
+  onUnfreezeTrack,
   fxBuses,
   activeFxBusId,
   controllers,
@@ -905,15 +931,12 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
             value={bars}
             onChange={(e) => onBarsChange(Number(e.target.value))}
           >
-            <option value={1}>1</option>
-            <option value={2}>2</option>
-            <option value={4}>4</option>
-            <option value={8}>8</option>
-            <option value={12}>12</option>
-            <option value={16}>16</option>
-            <option value={20}>20</option>
-            <option value={24}>24</option>
-            <option value={32}>32</option>
+            {![1, 2, 4, 8, 12, 16, 20, 24, 32, 48, 56, 64, 96, 128].includes(bars) && (
+              <option value={bars}>{bars}</option>
+            )}
+            {[1, 2, 4, 8, 12, 16, 20, 24, 32, 48, 56, 64, 96, 128].map((n) => (
+              <option key={n} value={n}>{n}</option>
+            ))}
           </select>
 
           <span className="cl-strip-label" style={{ marginLeft: 4 }}>Snap</span>
@@ -955,37 +978,12 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
             Save Session
           </button>
           {savedSessions.length > 0 && (
-            <details className="cl-session-menu">
-              <summary className="cl-btn cl-btn-sm" aria-label={`Saved sessions (${savedSessions.length})`}>Sessions ({savedSessions.length})</summary>
-              <div className="cl-session-popover">
-                {savedSessions.map((s) => (
-                  <div key={s.id} className="cl-session-row">
-                    <button
-                      className="cl-session-load"
-                      title={`Load "${s.name}"`}
-                      onClick={() => onLoadNamedSession(s.id)}
-                    >
-                      <span className="cl-session-name">{s.name}</span>
-                      <span className="cl-session-meta">
-                        {s.bars} bars · {s.bpm} BPM{s.hasAudio ? " · WAV" : ""}
-                      </span>
-                    </button>
-                    <button
-                      className="cl-icon-mini danger"
-                      title={`Delete "${s.name}"`}
-                      onClick={() => {
-                        if (window.confirm(`Delete saved session "${s.name}"? This cannot be undone.`)) {
-                          onDeleteNamedSession(s.id);
-                        }
-                      }}
-                    >
-                      <IconTrash size={10} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </details>
-
+            <SessionMenu
+              sessions={savedSessions}
+              onLoad={onLoadNamedSession}
+              onDelete={onDeleteNamedSession}
+              onDeleteGroup={onDeleteNamedSessionGroup}
+            />
           )}
           <button className="cl-btn cl-btn-sm" onClick={onSaveProject} title="Export project JSON file (Ctrl+S)">
             Export
@@ -1042,6 +1040,21 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
           </button>
         </div>
       </div>
+
+      {renderStatus ? (
+        <div className="cl-render-cache-shell">
+          <RenderStatusBar
+            status={renderStatus}
+            onRender={(opts) => onRenderPerformance?.(opts)}
+            onCancel={() => onCancelRender?.()}
+            onClearCache={() => onClearRenderCache?.()}
+            onTogglePerformanceMode={() => onTogglePerformanceMode?.()}
+            onQualityChange={(quality) => onRenderQualityChange?.(quality)}
+            onChunkBarsChange={(bars) => onRenderChunkBarsChange?.(bars)}
+          />
+          <ReadyMap status={renderStatus} loopRegion={loopRegion} height={22} showLabels />
+        </div>
+      ) : null}
 
       {/* Multi-Track Arrangement & Mixer Stack */}
       <div className="cl-daw-section" ref={arrangementRef}>
@@ -1384,6 +1397,35 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                   </div>
 
                   <div className="cl-track-row-actions" onClick={(e) => e.stopPropagation()}>
+                    {(onFreezeTrack || onUnfreezeTrack) && (() => {
+                      const freeze = trackFreezeStates[trk.id];
+                      const state = freeze?.state || "live";
+                      const frozen = state === "frozen" || state === "stale";
+                      return (
+                        <button
+                          className={`cl-icon-mini cl-track-freeze ${state}`}
+                          title={
+                            state === "rendering"
+                              ? `Rendering freeze for ${trk.name}…`
+                              : state === "frozen"
+                                ? `${trk.name} is frozen (${freeze?.detail || "cached"}). Click to unfreeze.`
+                                : state === "stale"
+                                  ? `${trk.name}'s freeze is stale. Click to return to live.`
+                                  : `Freeze ${trk.name} to a cached source render (fader/pan/FX stay live)`
+                          }
+                          aria-label={frozen ? `Unfreeze ${trk.name}` : `Freeze ${trk.name}`}
+                          aria-pressed={frozen}
+                          disabled={state === "rendering"}
+                          data-freeze-state={state}
+                          onClick={() => {
+                            if (frozen) onUnfreezeTrack?.(trk.id);
+                            else onFreezeTrack?.(trk.id);
+                          }}
+                        >
+                          {state === "rendering" ? "…" : state === "stale" ? "!" : "❄"}
+                        </button>
+                      );
+                    })()}
                     <button
                       className="cl-icon-mini"
                       title="Duplicate track"

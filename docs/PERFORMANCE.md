@@ -60,6 +60,39 @@ Decision: **do not ship a native audio sidecar.** The Rust branch remains in
 git history if a future batched/offline renderer needs it; the build,
 installer, hub and app are pure JS/Web Audio.
 
+## Render cache, track freeze and playback modes
+
+To keep large sessions responsive during playback, CrateLab layers an
+in-memory render cache (`src/audio/RenderCache.ts`) over the live scheduler:
+
+- **Performance mix (pre-master).** `renderArrangementAudio(..., { applyMaster:
+  false, bypassOutputHighpass: true, includeReturns: true })` renders chunks
+  into the cache. `DawTransport.setPerformancePlayback()` schedules those chunk
+  buffers instead of synthesizing tracks live, and the live master strip
+  (limiter, mono/dim, trims) still applies to playback. Fingerprints are
+  pre-master so mastering changes do not invalidate the mix.
+- **Render-ahead sections and ready map.** Projects are planned in configurable
+  bar chunks (1/2/4/8 bars). The status bar and `ReadyMap` show ready,
+  rendering, stale and empty sections per chunk, loop bounds, cache bytes,
+  render progress and quality. Full renders longer than 300 seconds fall back
+  to section rendering automatically; unfinished sections remain cached when
+  a render is cancelled.
+- **Quality options.** Draft renders at 32 kHz for iteration; Studio renders at
+  48 kHz for delivery. Any project, strip, tempo or render-setting change
+  invalidates the performance cache and switches playback back to Live.
+- **Track freeze.** `renderTrackFreezeAudio()` renders one sampler, drum or
+  synth track's source plus channel strip pre-routing. Frozen playback uses a
+  neutralized live channel chain so faders, pan, width, mute/solo, sends and
+  bus FX remain live. Fingerprints cover source events, strip EQ/comp,
+  tempo/meter/swing/speed, automation/controllers and sidechain key source;
+  fader/pan/routing edits intentionally do not stale a freeze. Stale freezes
+  are dropped automatically and their cache entries removed.
+- **LRU/pinning.** The cache is byte-budgeted (256 MB default), pins active
+  frozen-track buffers, and is invalidated wholesale on project/settings
+  changes. MCP exposes `get_render_status`, `render_performance_mix`,
+  `set_playback_mode`, `clear_render_cache`, `freeze_track` and
+  `unfreeze_track`.
+
 ## Implemented workstreams
 
 | Workstream | Branch / commit | Focus |

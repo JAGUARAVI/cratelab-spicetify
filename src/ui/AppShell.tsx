@@ -3,6 +3,7 @@ import { analyzeAudioBuffer, analyzeSlicesAcoustic } from "../audio/AudioAnalyze
 import { AGENT_CAPABILITIES, capabilitySnapshot } from "../agent/capabilities";
 import { validateProjectState } from "../agent/validation";
 import { audioEngine } from "../audio/AudioEngine";
+import { MAX_BARS } from "../audio/timing";
 import {
   bounceArrangementToWav,
   createDefaultDawTracks,
@@ -21,6 +22,17 @@ import {
 } from "../audio/DrumSynth";
 import { createDefaultParams, FX_PRESETS, NODE_DEFINITIONS } from "../audio/NodeDefinitions";
 import { applySlicePatch } from "../audio/sliceEdits";
+import {
+  planRenderSections,
+  renderCache,
+  type RenderCacheEntry,
+} from "../audio/RenderCache";
+import {
+  performanceRenderFingerprint,
+  staleTrackFreezeIds,
+  trackFreezeFingerprint,
+  type RenderFingerprintState,
+} from "../audio/renderFingerprints";
 import {
   CHROMATIC_KEY_MAP,
   createSlice,
@@ -44,8 +56,10 @@ import {
   normalizeMasterStrip,
   normalizeMixReturn,
   mixerEngine,
+  renderArrangementAudio,
   renderBusStem,
   renderMasterMix,
+  renderTrackFreezeAudio,
   renderTrackStem,
   resolveEffectiveFxBusId,
 } from "../audio/MixerEngine";
@@ -93,12 +107,16 @@ import {
   AUTOSAVE_SESSION_ID,
   deleteSessionRecord,
   FullDawSession,
+  groupSavedSessions,
   listSavedSessions,
   loadProject,
+  migrateSessionVersionMetadata,
   loadSessionMirror,
   loadSessionRecord,
+  planSessionVersion,
   SavedSessionMeta,
   SESSION_SCHEMA_VERSION,
+  sessionVersionGroup,
   saveProject,
   saveSessionRecord,
   saveSessionMirror,
@@ -134,6 +152,7 @@ import {
   TimeSignature,
   TrackMetadata,
   AutomationLane,
+  RenderQuality,
 } from "../types";
 import { announce, looksLikeError } from "./a11y";
 import { buildCommands, CommandDef } from "./commands";
@@ -188,6 +207,10 @@ import { PadKeyboard } from "./PadKeyboard";
 import { ShortcutSheet } from "./ShortcutSheet";
 import { SliceInspector } from "./SliceInspector";
 import { TEMPLATES, getTemplate, TemplateId } from "./templates";
+import { ReadyMap } from "./ReadyMap";
+import { RenderStatusBar } from "./RenderStatusBar";
+import { SessionMenu } from "./SessionMenu";
+import type { RenderChunkUi, RenderStatusUi, TrackFreezeUi } from "./renderUiTypes";
 import { selectContextualTip, TipBar } from "./Tips";
 import { ToastAction, ToastCenter, useToasts } from "./ToastCenter";
 import { Tip } from "./Tooltip";
@@ -310,6 +333,25 @@ export const AppShell: React.FC = () => {
   const [mix, setMix] = useState<MixState>(() => createDefaultMixState([]));
   const [lastMixReport, setLastMixReport] = useState<LoudnessReport | null>(null);
   const [savedSessions, setSavedSessions] = useState<SavedSessionMeta[]>([]);
+  // Render cache / performance playback / track freeze state.
+  const [renderPlaybackMode, setRenderPlaybackMode] = useState<"live" | "performance">("live");
+  const [renderQuality, setRenderQuality] = useState<RenderQuality>("studio");
+  const [renderChunkBars, setRenderChunkBars] = useState(4);
+  const [renderBusy, setRenderBusy] = useState(false);
+  const [renderProgress, setRenderProgress] = useState(0);
+  const [renderError, setRenderError] = useState<string | undefined>(undefined);
+  const [renderLastRenderedAt, setRenderLastRenderedAt] = useState<number | undefined>(undefined);
+  const [renderingChunkIds, setRenderingChunkIds] = useState<Set<string>>(() => new Set());
+  const [freezingTrackIds, setFreezingTrackIds] = useState<Set<string>>(() => new Set());
+  const [renderCacheRevision, setRenderCacheRevision] = useState(0);
+  const renderJobRef = useRef(0);
+  const renderBusyRef = useRef(false);
+  const lastRenderSettingsRef = useRef<string>("");
+  const renderSettingsAppliedRef = useRef<string>("");
+  const renderQualityRef = useRef<RenderQuality>(renderQuality);
+  renderQualityRef.current = renderQuality;
+  const renderChunkBarsRef = useRef(renderChunkBars);
+  renderChunkBarsRef.current = renderChunkBars;
   /**
    * Serializable asset metadata for the multi-sample engine. Decoded PCM lives
    * in `projectAssets`; this state exists so React re-renders when assets are
@@ -449,6 +491,205 @@ export const AppShell: React.FC = () => {
   const [markers, setMarkers] = useState<Marker[]>([]);
   const [timeSignature, setTimeSignature] = useState<TimeSignature>({ numerator: 4, denominator: 4 });
   const [countInBars, setCountInBars] = useState<number>(0);
+
+  // --- Render cache / performance playback descriptors -------------------
+  const renderFingerprintState = useMemo<RenderFingerprintState>(
+    () => ({
+      bpm: projectBpm,
+      bars: dawBars,
+      timeSignature,
+      swing,
+      playbackSpeed,
+      slices,
+      tracks: dawTracks,
+      fxBuses,
+      fxGraph,
+      mix,
+      controllers,
+      automation,
+      drumKit,
+    }),
+    [
+      projectBpm,
+      dawBars,
+      timeSignature,
+      swing,
+      playbackSpeed,
+      slices,
+      dawTracks,
+      fxBuses,
+      fxGraph,
+      mix,
+      controllers,
+      automation,
+      drumKit,
+    ]
+  );
+  const performanceFingerprint = useMemo(
+    () => performanceRenderFingerprint(renderFingerprintState),
+    [renderFingerprintState]
+  );
+  const renderFingerprintStateRef = useRef(renderFingerprintState);
+  renderFingerprintStateRef.current = renderFingerprintState;
+  const renderSampleRate = renderQuality === "draft" ? 32000 : 48000;
+  const renderTotalBeats = meterTotalBeats(dawBars, timeSignature);
+  const renderChunkPlan = useMemo(
+    () => planRenderSections(renderTotalBeats, beatsPerBar(timeSignature), renderChunkBars),
+    [renderTotalBeats, timeSignature, renderChunkBars]
+  );
+  const currentPerformanceEntries = useMemo(
+    () =>
+      renderCache
+        .find(
+          (entry) =>
+            entry.kind === "performance" &&
+            entry.fingerprint === performanceFingerprint &&
+            entry.sampleRate === renderSampleRate
+        )
+        .sort((a, b) => a.startBeat - b.startBeat || a.endBeat - b.endBeat),
+    [performanceFingerprint, renderSampleRate, renderCacheRevision]
+  );
+  const fullPerformanceEntry = currentPerformanceEntries.find(
+    (entry) => entry.startBeat <= 0.001 && entry.endBeat >= renderTotalBeats - 0.001
+  );
+  const cachedPerformanceEntryFor = (startBeat: number, endBeat: number) =>
+    fullPerformanceEntry ||
+    currentPerformanceEntries.find(
+      (entry) => entry.startBeat <= startBeat + 0.001 && entry.endBeat >= endBeat - 0.001
+    );
+  const renderChunks = useMemo<RenderChunkUi[]>(
+    () =>
+      renderChunkPlan.map((chunk) => {
+        const id = `${chunk.startBeat}-${chunk.endBeat}`;
+        if (cachedPerformanceEntryFor(chunk.startBeat, chunk.endBeat)) {
+          return { ...chunk, id, state: "ready" as const };
+        }
+        if (renderingChunkIds.has(id)) {
+          return { ...chunk, id, state: "rendering" as const };
+        }
+        const stale = renderCache.find(
+          (entry) =>
+            entry.kind === "performance" &&
+            Math.abs(entry.startBeat - chunk.startBeat) < 0.001 &&
+            Math.abs(entry.endBeat - chunk.endBeat) < 0.001 &&
+            (entry.fingerprint !== performanceFingerprint ||
+              entry.sampleRate !== renderSampleRate)
+        );
+        return { ...chunk, id, state: stale.length > 0 ? ("stale" as const) : ("empty" as const) };
+      }),
+    [
+      renderChunkPlan,
+      performanceFingerprint,
+      renderSampleRate,
+      renderCacheRevision,
+      renderingChunkIds,
+      fullPerformanceEntry,
+      currentPerformanceEntries,
+    ]
+  );
+  const buildPerformanceDescriptor = useCallback(() => {
+    const entries = currentPerformanceEntries;
+    if (entries.length === 0) return null;
+    const full = entries.find(
+      (entry) => entry.startBeat <= 0.001 && entry.endBeat >= renderTotalBeats - 0.001
+    );
+    const segments = full
+      ? [full]
+      : entries.filter((entry) => entry.startBeat >= 0 && entry.endBeat <= renderTotalBeats + 0.001);
+    if (segments.length === 0) return null;
+    const requiredPlan = loopRegion.enabled
+      ? planRenderSections(renderTotalBeats, beatsPerBar(timeSignature), renderChunkBars, loopRegion)
+      : renderChunkPlan;
+    if (requiredPlan.length === 0) return null;
+    const covered = (startBeat: number, endBeat: number) =>
+      segments.some(
+        (entry) => entry.startBeat <= startBeat + 0.001 && entry.endBeat >= endBeat - 0.001
+      );
+    if (!requiredPlan.every((chunk) => covered(chunk.startBeat, chunk.endBeat))) return null;
+    return {
+      fingerprint: performanceFingerprint,
+      bpm: projectBpm,
+      sampleRate: renderSampleRate,
+      segments: segments.map((entry) => ({
+        id: entry.id,
+        buffer: entry.buffer,
+        startBeat: entry.startBeat,
+        endBeat: entry.endBeat,
+      })),
+    };
+  }, [
+    currentPerformanceEntries,
+    renderTotalBeats,
+    loopRegion,
+    renderChunkPlan,
+    performanceFingerprint,
+    projectBpm,
+    renderSampleRate,
+    renderChunkBars,
+    timeSignature,
+  ]);
+  const renderStatus = useMemo<RenderStatusUi>(
+    () => ({
+      performanceMode: renderPlaybackMode === "performance",
+      rendering: renderBusy,
+      progress: renderProgress,
+      totalBeats: renderTotalBeats,
+      beatsPerBar: beatsPerBar(timeSignature),
+      chunkBars: renderChunkBars,
+      quality: renderQuality,
+      chunks: renderChunks,
+      cacheBytes: renderCache.memoryBytes,
+      lastRenderedAt: renderLastRenderedAt,
+      error: renderError,
+    }),
+    [
+      renderPlaybackMode,
+      renderBusy,
+      renderProgress,
+      renderTotalBeats,
+      timeSignature,
+      renderChunkBars,
+      renderQuality,
+      renderChunks,
+      renderCacheRevision,
+      renderLastRenderedAt,
+      renderError,
+    ]
+  );
+  const trackFreezeStates = useMemo<Record<string, TrackFreezeUi>>(() => {
+    const result: Record<string, TrackFreezeUi> = {};
+    for (const track of dawTracks) {
+      if (freezingTrackIds.has(track.id)) {
+        result[track.id] = { trackId: track.id, state: "rendering" };
+        continue;
+      }
+      if (!track.freeze) {
+        result[track.id] = { trackId: track.id, state: "live" };
+        continue;
+      }
+      const entry = renderCache.get(track.freeze.cacheId);
+      const valid =
+        Boolean(entry) &&
+        entry!.kind === "track" &&
+        entry!.trackId === track.id &&
+        entry!.fingerprint === track.freeze.fingerprint;
+      result[track.id] = {
+        trackId: track.id,
+        state: valid ? "frozen" : "stale",
+        renderedAt: track.freeze.createdAt,
+        detail: valid ? `${entry!.sampleRate} Hz · ${track.freeze.quality}` : "source changed",
+      };
+    }
+    return result;
+  }, [dawTracks, freezingTrackIds, renderCacheRevision]);
+  const renderStatusRef = useRef(renderStatus);
+  renderStatusRef.current = renderStatus;
+  const trackFreezeStatesRef = useRef(trackFreezeStates);
+  trackFreezeStatesRef.current = trackFreezeStates;
+  const renderPlaybackModeRef = useRef(renderPlaybackMode);
+  renderPlaybackModeRef.current = renderPlaybackMode;
+  const buildPerformanceDescriptorRef = useRef(buildPerformanceDescriptor);
+  buildPerformanceDescriptorRef.current = buildPerformanceDescriptor;
 
   // 60-step DAW Undo / Redo History Stack
   type HistorySnapshot = {
@@ -1971,7 +2212,18 @@ export const AppShell: React.FC = () => {
     // 2. Full IndexedDB restore (adds the captured/isolated audio recording).
     //    Only apply its state if it is NEWER than the mirror; otherwise a stale
     //    record would overwrite the latest mixer/FX edits.
-    listSavedSessions().then(setSavedSessions).catch(() => {});
+    migrateSessionVersionMetadata()
+      .then(async (changed) => {
+        const list = await listSavedSessions();
+        if (cancelled) return;
+        setSavedSessions(list);
+        if (changed > 0) {
+          flashStatus(
+            `Updated ${changed} saved session${changed === 1 ? "" : "s"} with version metadata`
+          );
+        }
+      })
+      .catch(() => {});
     const markReady = () => {
       if (cancelled) return;
       setPersistenceReady(true);
@@ -2102,13 +2354,21 @@ export const AppShell: React.FC = () => {
     const defaultName = `${track.name} (${projectBpm} BPM)`;
     const name = window.prompt("Save session name (includes audio recording, tracks, FX & synths):", defaultName);
     if (!name || !name.trim()) return;
-    const id = `sess-${Date.now().toString(36)}`;
-    const snap = await buildFullSession(id, name.trim());
+    const existing = await listSavedSessions();
+    const plan = planSessionVersion(existing, name.trim());
+    const snap = await buildFullSession(plan.id, plan.name);
+    snap.version = plan.version;
+    snap.versionGroup = plan.versionGroup;
+    snap.previousVersionId = plan.previousVersionId;
     const saved = await saveSessionRecord(snap);
     setSavedSessions(await listSavedSessions());
     if (saved) {
-      flashStatus(`Saved session "${name.trim()}"`);
-      pushToast({ kind: "success", message: `Session "${name.trim()}" saved` });
+      const versionLabel = plan.version > 1 ? ` v${plan.version}` : "";
+      flashStatus(`Saved session "${plan.name}"${versionLabel}`);
+      pushToast({
+        kind: "success",
+        message: `Session "${plan.name}"${versionLabel} saved`,
+      });
     } else {
       flashStatus(
         `⚠ Could not save "${name.trim()}" — IndexedDB is unavailable or full (audio recording may be too large).`,
@@ -2130,9 +2390,10 @@ export const AppShell: React.FC = () => {
       }
       pushUndoSnapshot();
       const hasAudio = Boolean(sess.audioWav && sess.audioWav.byteLength > 44);
-      await applyFullSession(sess, `Loaded session "${sess.name}"`);
+      const version = typeof sess.version === "number" ? ` v${sess.version}` : "";
+      await applyFullSession(sess, `Loaded session "${sess.name}"${version}`);
       if (!hasAudio) {
-        flashStatus(`Loaded "${sess.name}" — session has no audio, keeping the current sample`);
+        flashStatus(`Loaded "${sess.name}"${version} — session has no audio, keeping the current sample`);
       }
     },
     [pushUndoSnapshot, applyFullSession, flashStatus]
@@ -2142,7 +2403,31 @@ export const AppShell: React.FC = () => {
     async (id: string) => {
       await deleteSessionRecord(id);
       setSavedSessions(await listSavedSessions());
-      flashStatus("Deleted saved session");
+      flashStatus("Deleted saved session version");
+    },
+    [flashStatus]
+  );
+
+  const handleDeleteNamedSessionGroup = useCallback(
+    async (key: string) => {
+      const sessions = await listSavedSessions();
+      const group = groupSavedSessions(sessions).find((g) => g.key === key);
+      if (!group) {
+        flashStatus("Session group not found");
+        return;
+      }
+      if (
+        !window.confirm(
+          `Delete all ${group.versions.length} versions of "${group.latest.name}"? This cannot be undone.`
+        )
+      ) {
+        return;
+      }
+      for (const version of group.versions) {
+        await deleteSessionRecord(version.id);
+      }
+      setSavedSessions(await listSavedSessions());
+      flashStatus(`Deleted ${group.versions.length} versions of "${group.latest.name}"`);
     },
     [flashStatus]
   );
@@ -2595,8 +2880,8 @@ export const AppShell: React.FC = () => {
       const parsed = parseSmf(opts.bytes);
       const plan = planMidiImport(parsed, {
         maxBars: Number.isFinite(Number(opts.maxBars))
-          ? Math.min(32, Math.max(1, Math.round(Number(opts.maxBars))))
-          : 32,
+          ? Math.min(MAX_BARS, Math.max(1, Math.round(Number(opts.maxBars))))
+          : MAX_BARS,
         defaultBpm: d.bpm,
         fallbackTimeSignature: d.timeSignature,
       });
@@ -2633,7 +2918,7 @@ export const AppShell: React.FC = () => {
       const preserveLength = mode === "merge" || plan.synthTracks.length === 0;
       const targetBars = Math.max(
         1,
-        Math.min(32, Math.max(plan.bars, preserveLength ? d.bars : 1))
+        Math.min(MAX_BARS, Math.max(plan.bars, preserveLength ? d.bars : 1))
       );
       const sig = plan.timeSignature || d.timeSignature;
       const perBarSteps = Math.round(beatsPerBar(sig) * 4);
@@ -3095,6 +3380,435 @@ export const AppShell: React.FC = () => {
       return null;
     }
   }, [buffer, fxGraph, flashStatus]);
+
+  // --- Render cache: invalidation, performance render, track freeze ----------
+  const renderSettingsKey = `${performanceFingerprint}|${renderSampleRate}|${renderChunkBars}`;
+  useEffect(() => {
+    if (lastRenderSettingsRef.current === "") {
+      lastRenderSettingsRef.current = renderSettingsKey;
+      renderSettingsAppliedRef.current = renderSettingsKey;
+      return;
+    }
+    if (lastRenderSettingsRef.current === renderSettingsKey) {
+      renderSettingsAppliedRef.current = renderSettingsKey;
+      return;
+    }
+    lastRenderSettingsRef.current = renderSettingsKey;
+    // Any source/mix/quality/chunk change invalidates performance renders. The
+    // old buffers stay alive only for already-playing source nodes; the cache
+    // itself is cleared so a stale render can never be selected again.
+    const cancelledRender = renderBusyRef.current;
+    renderJobRef.current += 1;
+    renderBusyRef.current = false;
+    setRenderBusy(false);
+    setRenderProgress(0);
+    setRenderingChunkIds(new Set());
+    renderCache.invalidate((entry) => entry.kind === "performance");
+    setRenderCacheRevision((v) => v + 1);
+    if (cancelledRender) {
+      flashStatus("Project changed — render cancelled and performance cache cleared");
+    } else if (renderPlaybackMode === "performance") {
+      setRenderPlaybackMode("live");
+      dawTransportRef.current?.setPerformancePlayback(null);
+      flashStatus("Project changed — performance cache invalidated, switched to Live");
+    }
+    renderSettingsAppliedRef.current = renderSettingsKey;
+  }, [renderSettingsKey, renderPlaybackMode, flashStatus]);
+
+  // Keep track-freeze buffers pinned against LRU eviction.
+  useEffect(() => {
+    renderCache.setPinned(
+      dawTracks
+        .map((track) => track.freeze?.cacheId)
+        .filter((id): id is string => typeof id === "string" && id.length > 0)
+    );
+  }, [dawTracks, renderCacheRevision]);
+
+  // Remove freezes automatically when their source/strip/tempo dependencies change.
+  const staleFreezeIds = useMemo(
+    () => staleTrackFreezeIds(dawTracks, renderFingerprintState, renderCache),
+    [dawTracks, renderFingerprintState, renderCacheRevision]
+  );
+  const staleFreezeKey = staleFreezeIds.join("|");
+  useEffect(() => {
+    if (!staleFreezeKey) return;
+    const stale = new Set(staleFreezeIds);
+    setDawTracks((prev) =>
+      prev.map((track) => {
+        if (!track.freeze || !stale.has(track.id)) return track;
+        const { freeze: _freeze, ...rest } = track;
+        return rest;
+      })
+    );
+    renderCache.invalidate(
+      (entry) => entry.kind === "track" && !!entry.trackId && stale.has(entry.trackId)
+    );
+    setRenderCacheRevision((v) => v + 1);
+    dawTransportRef.current?.refreshFrozenTracks();
+    flashStatus("Frozen track source changed — returned to live synthesis");
+    // staleFreezeKey intentionally represents the identities; the array is fresh.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [staleFreezeKey]);
+
+  const handleRenderPerformance = useCallback(
+    async (
+      opts: {
+        mode?: "full" | "sections";
+        quality?: RenderQuality;
+        chunkBars?: number;
+      } = {}
+    ) => {
+      if (renderBusyRef.current) {
+        flashStatus("A render is already running — cancel it or wait for it to finish");
+        return false;
+      }
+      const mode = opts.mode === "sections" ? "sections" : "full";
+      const state = dawRef.current;
+      const totalBeats = meterTotalBeats(state.bars, state.timeSignature);
+      const sourceBuffer = projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer;
+      const fingerprint = renderFingerprintStateRef.current;
+      const fp = performanceRenderFingerprint(fingerprint);
+      const quality =
+        opts.quality === "draft" || opts.quality === "studio"
+          ? opts.quality
+          : renderQualityRef.current;
+      const chunkBars = Math.max(
+        1,
+        Math.min(16, Math.round(opts.chunkBars ?? renderChunkBarsRef.current))
+      );
+      const sampleRate = quality === "draft" ? 32000 : 48000;
+      const bpm = clampProjectBpm(state.bpm, 94);
+      const fullSeconds = totalBeats * (60 / bpm);
+      let planned =
+        mode === "sections"
+          ? planRenderSections(totalBeats, beatsPerBar(state.timeSignature), chunkBars)
+          : [{ startBeat: 0, endBeat: totalBeats }];
+      if (mode === "full" && fullSeconds > 300) {
+        planned = planRenderSections(totalBeats, beatsPerBar(state.timeSignature), chunkBars);
+        flashStatus("Long project — rendering in sections to protect the renderer");
+      }
+      if (planned.length === 0) {
+        flashStatus("Nothing to render");
+        return false;
+      }
+      const jobId = ++renderJobRef.current;
+      renderBusyRef.current = true;
+      setRenderBusy(true);
+      setRenderError(undefined);
+      setRenderProgress(0);
+      let completed = 0;
+      try {
+        for (const section of planned) {
+          if (jobId !== renderJobRef.current) return false;
+          const existing = renderCache.find(
+            (entry) =>
+              entry.kind === "performance" &&
+              entry.fingerprint === fp &&
+              entry.sampleRate === sampleRate &&
+              entry.startBeat <= section.startBeat + 0.001 &&
+              entry.endBeat >= section.endBeat - 0.001
+          );
+          if (existing.length > 0) {
+            completed++;
+            setRenderProgress(completed / planned.length);
+            continue;
+          }
+          const label = `${section.startBeat}-${section.endBeat}`;
+          setRenderingChunkIds((prev) => {
+            const next = new Set(prev);
+            next.add(label);
+            return next;
+          });
+          flashStatus(
+            `Rendering performance cache ${completed + 1}/${planned.length} (${Math.round(
+              ((completed + 1) / planned.length) * 100
+            )}%)…`
+          );
+          const rendered = await queueHeavyRender(() =>
+            renderArrangementAudio(sourceBuffer, fxGraph, state, {
+              startBeat: section.startBeat,
+              endBeat: section.endBeat,
+              applyMaster: false,
+              bypassOutputHighpass: true,
+              includeReturns: true,
+              ignoreMuteSolo: false,
+              sampleRate,
+              tailSeconds: mode === "full" ? 4 : 3,
+            })
+          );
+          if (jobId !== renderJobRef.current) return false;
+          renderCache.put({
+            kind: "performance",
+            fingerprint: fp,
+            startBeat: section.startBeat,
+            endBeat: section.endBeat,
+            bpm,
+            sampleRate,
+            label,
+            buffer: rendered.buffer,
+          });
+          completed++;
+          setRenderCacheRevision((v) => v + 1);
+          setRenderProgress(completed / planned.length);
+          setRenderingChunkIds((prev) => {
+            const next = new Set(prev);
+            next.delete(label);
+            return next;
+          });
+          // Yield so the renderer can reclaim the OfflineAudioContext and paint.
+          await new Promise<void>((resolve) => setTimeout(resolve, 30));
+        }
+        if (jobId !== renderJobRef.current) return false;
+        setRenderLastRenderedAt(Date.now());
+        setRenderProgress(1);
+        flashStatus(`Performance cache ready (${planned.length} section${planned.length === 1 ? "" : "s"})`);
+        return true;
+      } catch (err) {
+        if (jobId === renderJobRef.current) {
+          const message = err instanceof Error ? err.message : String(err);
+          setRenderError(message);
+          flashStatus(`Render failed: ${message}`);
+        }
+        return false;
+      } finally {
+        if (jobId === renderJobRef.current) {
+          renderBusyRef.current = false;
+          setRenderBusy(false);
+          setRenderingChunkIds(new Set());
+        }
+      }
+    },
+    [buffer, fxGraph, flashStatus, queueHeavyRender]
+  );
+
+  const handleCancelRender = useCallback(() => {
+    renderJobRef.current += 1;
+    renderBusyRef.current = false;
+    setRenderBusy(false);
+    setRenderProgress(0);
+    setRenderingChunkIds(new Set());
+    flashStatus("Render cancelled — completed sections remain cached");
+  }, [flashStatus]);
+
+  const handleClearRenderCache = useCallback(() => {
+    renderJobRef.current += 1;
+    renderBusyRef.current = false;
+    renderCache.clear();
+    setRenderBusy(false);
+    setRenderProgress(0);
+    setRenderingChunkIds(new Set());
+    setRenderLastRenderedAt(undefined);
+    setRenderError(undefined);
+    setDawTracks((prev) =>
+      prev.map((track) => {
+        if (!track.freeze) return track;
+        const { freeze: _freeze, ...rest } = track;
+        return rest;
+      })
+    );
+    setRenderCacheRevision((v) => v + 1);
+    setRenderPlaybackMode("live");
+    dawTransportRef.current?.setPerformancePlayback(null);
+    flashStatus("Render cache cleared — live synthesis restored");
+  }, [flashStatus]);
+
+  const handleSetRenderPlaybackMode = useCallback(
+    (mode: "live" | "performance") => {
+      if (mode === "live") {
+        if (isDawPlaying) handleStopRewind();
+        dawTransportRef.current?.setPerformancePlayback(null);
+        setRenderPlaybackMode("live");
+        flashStatus("Playback: Live engine");
+        return true;
+      }
+      const descriptor = buildPerformanceDescriptor();
+      if (!descriptor) {
+        flashStatus("No current performance render — click Render full or Render sections first");
+        return false;
+      }
+      if (isDawPlaying) handleStopRewind();
+      dawTransportRef.current?.setPerformancePlayback(descriptor);
+      setRenderPlaybackMode("performance");
+      flashStatus("Playback: cached performance mix");
+      return true;
+    },
+    [isDawPlaying, handleStopRewind, buildPerformanceDescriptor, flashStatus]
+  );
+
+  const handleTogglePerformanceMode = useCallback(() => {
+    handleSetRenderPlaybackMode(
+      renderPlaybackMode === "performance" ? "live" : "performance"
+    );
+  }, [renderPlaybackMode, handleSetRenderPlaybackMode]);
+
+  const handleQualityChange = useCallback(
+    (quality: RenderQuality) => {
+      setRenderQuality(quality);
+      if (renderPlaybackMode === "performance") {
+        setRenderPlaybackMode("live");
+        dawTransportRef.current?.setPerformancePlayback(null);
+      }
+    },
+    [renderPlaybackMode]
+  );
+  const handleChunkBarsChange = useCallback(
+    (bars: number) => {
+      setRenderChunkBars(Math.max(1, Math.min(16, Math.round(bars))));
+      if (renderPlaybackMode === "performance") {
+        setRenderPlaybackMode("live");
+        dawTransportRef.current?.setPerformancePlayback(null);
+      }
+    },
+    [renderPlaybackMode]
+  );
+
+  const handleFreezeTrack = useCallback(
+    async (trackId: string, options?: { quality?: RenderQuality }) => {
+      const state = dawRef.current;
+      const track = state.tracks.find((t) => t.id === trackId);
+      if (!track) {
+        flashStatus(`Track '${trackId}' not found`);
+        return false;
+      }
+      if (track.freeze) return true;
+      const hasContent =
+        (track.events && track.events.length > 0) ||
+        (track.clips && track.clips.length > 0) ||
+        (track.synthSteps && track.synthSteps.length > 0) ||
+        (track.drumGrid && Object.values(track.drumGrid).some((row) => row.some(Boolean)));
+      if (!hasContent) {
+        flashStatus(`"${track.name}" has no arrangement content to freeze`);
+        return false;
+      }
+      const fingerprintState = renderFingerprintStateRef.current;
+      const fp = trackFreezeFingerprint(track, fingerprintState);
+      const trackQuality = options?.quality || renderQualityRef.current;
+      const sampleRate = trackQuality === "draft" ? 32000 : 48000;
+      setFreezingTrackIds((prev) => new Set(prev).add(trackId));
+      try {
+        let entry = renderCache.find(
+          (candidate) =>
+            candidate.kind === "track" &&
+            candidate.trackId === trackId &&
+            candidate.fingerprint === fp &&
+            candidate.sampleRate === sampleRate
+        )[0];
+        if (!entry) {
+          const rendered = await queueHeavyRender(() =>
+            renderTrackFreezeAudio(
+              projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer,
+              fxGraph,
+              state,
+              trackId,
+              { sampleRate }
+            )
+          );
+          const currentFingerprint = trackFreezeFingerprint(
+            dawRef.current.tracks.find((t) => t.id === trackId) || track,
+            renderFingerprintStateRef.current
+          );
+          if (currentFingerprint !== fp) {
+            flashStatus("Track changed while freezing — try again");
+            return false;
+          }
+          entry = renderCache.put({
+            kind: "track",
+            fingerprint: fp,
+            startBeat: 0,
+            endBeat: meterTotalBeats(state.bars, state.timeSignature),
+            bpm: clampProjectBpm(state.bpm, 94),
+            sampleRate,
+            trackId,
+            label: track.name,
+            buffer: rendered.buffer,
+          });
+        }
+        setDawTracks((prev) =>
+          prev.map((candidate) =>
+            candidate.id === trackId
+              ? {
+                  ...candidate,
+                  freeze: {
+                    cacheId: entry!.id,
+                    fingerprint: fp,
+                    startBeat: entry!.startBeat,
+                    endBeat: entry!.endBeat,
+                    sampleRate: entry!.sampleRate,
+                    quality: trackQuality,
+                    createdAt: Date.now(),
+                  },
+                }
+              : candidate
+          )
+        );
+        setRenderCacheRevision((v) => v + 1);
+        dawTransportRef.current?.refreshFrozenTracks();
+        flashStatus(
+          `Frozen "${track.name}" at ${sampleRate / 1000} kHz — fader/pan/FX stay live`
+        );
+        return true;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        flashStatus(`Track freeze failed: ${message}`);
+        return false;
+      } finally {
+        setFreezingTrackIds((prev) => {
+          const next = new Set(prev);
+          next.delete(trackId);
+          return next;
+        });
+      }
+    },
+    [buffer, fxGraph, flashStatus, queueHeavyRender]
+  );
+
+  const handleUnfreezeTrack = useCallback(
+    (trackId: string) => {
+      const track = dawRef.current.tracks.find((t) => t.id === trackId);
+      if (!track) return;
+      setDawTracks((prev) =>
+        prev.map((candidate) => {
+          if (candidate.id !== trackId || !candidate.freeze) return candidate;
+          const { freeze: _freeze, ...rest } = candidate;
+          return rest;
+        })
+      );
+      renderCache.invalidate(
+        (entry) => entry.kind === "track" && entry.trackId === trackId
+      );
+      setRenderCacheRevision((v) => v + 1);
+      dawTransportRef.current?.refreshFrozenTracks();
+      flashStatus(`Unfroze "${track.name}" — live synthesis restored`);
+    },
+    [flashStatus]
+  );
+
+  // Stable handle for the MCP render command, which is created in a long-lived
+  // bridge effect and must see the latest project/cache.
+  const renderActionsRef = useRef<{
+    render: (opts?: {
+      mode?: "full" | "sections";
+      quality?: RenderQuality;
+      chunkBars?: number;
+    }) => Promise<boolean>;
+    clear: () => void;
+    freeze: (trackId: string, options?: { quality?: RenderQuality }) => Promise<boolean>;
+    unfreeze: (trackId: string) => void;
+    setMode: (mode: "live" | "performance") => boolean;
+  }>({
+    render: handleRenderPerformance,
+    clear: handleClearRenderCache,
+    freeze: handleFreezeTrack,
+    unfreeze: handleUnfreezeTrack,
+    setMode: handleSetRenderPlaybackMode,
+  });
+  renderActionsRef.current = {
+    render: handleRenderPerformance,
+    clear: handleClearRenderCache,
+    freeze: handleFreezeTrack,
+    unfreeze: handleUnfreezeTrack,
+    setMode: handleSetRenderPlaybackMode,
+  };
 
   // Stable handles for the MCP command switch so mix callbacks never force the
   // agent SSE client to reconnect on every fader move.
@@ -4883,7 +5597,7 @@ export const AppShell: React.FC = () => {
                 if (args.grid && typeof args.grid === "object") {
                   for (const [lane, steps] of Object.entries(args.grid)) {
                     if (Array.isArray(steps) && lane in nextGrid) {
-                      const len = Math.max(16, Math.min(512, steps.length));
+                      const len = Math.max(16, Math.min(MAX_BARS * 16, steps.length));
                       (nextGrid as any)[lane] = Array.from({ length: len }, (_, i) => Boolean(steps[i]));
                     }
                   }
@@ -5202,7 +5916,7 @@ export const AppShell: React.FC = () => {
 
           case "set_arrangement": {
             pushUndoSnapshot();
-            if (typeof args.bars === "number") setDawBars(Math.max(1, Math.min(32, args.bars)));
+            if (typeof args.bars === "number") setDawBars(Math.max(1, Math.min(MAX_BARS, args.bars)));
             if (args.quantize) setQuantize(args.quantize as QuantizeGrid);
             if (typeof args.swing === "number") setSwing(Math.max(0, Math.min(0.65, args.swing)));
             if (args.loopRegion && typeof args.loopRegion === "object") {
@@ -5344,7 +6058,7 @@ export const AppShell: React.FC = () => {
               mode: args.mode === "merge" ? "merge" : "replace",
               trackId: args.trackId ? String(args.trackId) : undefined,
               useFileTempo: args.useFileTempo !== false,
-              maxBars: typeof args.maxBars === "number" ? args.maxBars : 32,
+              maxBars: typeof args.maxBars === "number" ? args.maxBars : MAX_BARS,
             });
             return result;
           }
@@ -5975,6 +6689,158 @@ export const AppShell: React.FC = () => {
             };
           }
 
+          case "get_render_status": {
+            const status = renderStatusRef.current;
+            return {
+              ...status,
+              playbackMode: renderPlaybackModeRef.current,
+              performanceReady: Boolean(buildPerformanceDescriptorRef.current()),
+              frozenTracks: Object.values(trackFreezeStatesRef.current),
+              cacheEntries: renderCache
+                .list()
+                .map((entry) => ({
+                  id: entry.id,
+                  kind: entry.kind,
+                  startBeat: entry.startBeat,
+                  endBeat: entry.endBeat,
+                  sampleRate: entry.sampleRate,
+                  trackId: entry.trackId,
+                  bytes: entry.bytes,
+                })),
+            };
+          }
+
+          case "render_performance_mix": {
+            const quality =
+              args.quality === "draft" || args.quality === "studio"
+                ? (args.quality as RenderQuality)
+                : null;
+            const chunkBars =
+              typeof args.chunkBars === "number" && Number.isFinite(args.chunkBars)
+                ? Math.max(1, Math.min(16, Math.round(args.chunkBars)))
+                : null;
+            if (quality) setRenderQuality(quality);
+            if (chunkBars) setRenderChunkBars(chunkBars);
+            if (quality || chunkBars) {
+              // Wait for React to commit the new settings and for the cache
+              // invalidation effect to run before rendering with them; otherwise
+              // that effect could wipe the freshly rendered chunks.
+              const targetQuality = quality || renderQualityRef.current;
+              const targetChunkBars = chunkBars || renderChunkBarsRef.current;
+              const desiredKey = `${performanceRenderFingerprint(
+                renderFingerprintStateRef.current
+              )}|${targetQuality === "draft" ? 32000 : 48000}|${targetChunkBars}`;
+              const deadline = Date.now() + 1000;
+              while (
+                renderSettingsAppliedRef.current !== desiredKey &&
+                Date.now() < deadline
+              ) {
+                await new Promise<void>((resolve) => setTimeout(resolve, 10));
+              }
+            }
+            const mode = args.mode === "sections" ? "sections" : "full";
+            const renderOpts: {
+              mode?: "full" | "sections";
+              quality?: RenderQuality;
+              chunkBars?: number;
+            } = { mode };
+            if (quality) renderOpts.quality = quality;
+            if (chunkBars) renderOpts.chunkBars = chunkBars;
+            if (args.wait === false) {
+              void renderActionsRef.current.render(renderOpts).catch(() => {});
+              return {
+                ok: true,
+                started: true,
+                mode,
+                status: renderStatusRef.current,
+              };
+            }
+            const ok = await renderActionsRef.current.render(renderOpts);
+            await new Promise<void>((resolve) => setTimeout(resolve, 0));
+            if (!ok) {
+              throw new Error(
+                renderStatusRef.current.error || "Performance mix render did not complete"
+              );
+            }
+            return {
+              ok: true,
+              started: false,
+              mode,
+              status: {
+                ...renderStatusRef.current,
+                performanceReady: Boolean(buildPerformanceDescriptorRef.current()),
+              },
+            };
+          }
+
+          case "set_playback_mode": {
+            const mode = args.mode === "performance" ? "performance" : "live";
+            const ok = renderActionsRef.current.setMode(mode);
+            if (!ok) {
+              throw new Error(
+                "Performance playback needs a completed render for the current project revision. Run render_performance_mix first."
+              );
+            }
+            await new Promise<void>((resolve) => setTimeout(resolve, 0));
+            return {
+              ok: true,
+              mode,
+              status: renderStatusRef.current,
+            };
+          }
+
+          case "clear_render_cache": {
+            const clearedBytes = renderCache.memoryBytes;
+            const clearedEntries = renderCache.size;
+            renderActionsRef.current.clear();
+            await new Promise<void>((resolve) => setTimeout(resolve, 0));
+            return {
+              ok: true,
+              clearedEntries,
+              clearedBytes,
+              status: renderStatusRef.current,
+            };
+          }
+
+          case "freeze_track": {
+            const trackId = String(args.trackId || "");
+            if (!trackId) throw new Error("freeze_track requires trackId");
+            const quality =
+              args.quality === "draft" || args.quality === "studio"
+                ? (args.quality as RenderQuality)
+                : renderQualityRef.current;
+            const currentTrack = cur.dawTracks.find((t) => t.id === trackId);
+            if (!currentTrack) throw new Error(`Track '${trackId}' not found.`);
+            if (args.wait === false) {
+              void renderActionsRef.current.freeze(trackId, { quality }).catch(() => {});
+              return { ok: true, started: true, trackId };
+            }
+            const ok = await renderActionsRef.current.freeze(trackId, { quality });
+            if (!ok) throw new Error(`Could not freeze track '${trackId}'`);
+            await new Promise<void>((resolve) => setTimeout(resolve, 0));
+            return {
+              ok: true,
+              trackId,
+              freeze: trackFreezeStatesRef.current[trackId],
+              status: renderStatusRef.current,
+            };
+          }
+
+          case "unfreeze_track": {
+            const trackId = String(args.trackId || "");
+            if (!trackId) throw new Error("unfreeze_track requires trackId");
+            if (!cur.dawTracks.some((t) => t.id === trackId)) {
+              throw new Error(`Track '${trackId}' not found.`);
+            }
+            renderActionsRef.current.unfreeze(trackId);
+            await new Promise<void>((resolve) => setTimeout(resolve, 0));
+            return {
+              ok: true,
+              trackId,
+              status: renderStatusRef.current,
+            };
+          }
+
           case "create_mix_snapshot": {
             const slot = args.slot === "B" || args.name === "B" ? "B" : "A";
             const name = String(args.name || slot);
@@ -6122,16 +6988,34 @@ export const AppShell: React.FC = () => {
           case "list_saved_sessions": {
             const sessions = await listSavedSessions();
             setSavedSessions(sessions);
-            return { sessions };
+            const groups = groupSavedSessions(sessions).map((group) => ({
+              key: group.key,
+              name: group.latest.name,
+              latestId: group.latest.id,
+              latestVersion: group.latest.version,
+              versionCount: group.versions.length,
+              latestSavedAt: group.latest.savedAt,
+              versions: group.versions.map((version) => ({
+                id: version.id,
+                version: version.version,
+                savedAt: version.savedAt,
+                previousVersionId: version.previousVersionId,
+              })),
+            }));
+            return { sessions, groups };
           }
 
           case "save_named_session": {
-            const id = `sess-${Date.now().toString(36)}`;
             const name = String(
               args.name || `${cur.track.name || "CrateLab Session"} (${cur.projectBpm} BPM)`
             ).trim();
             if (!name) throw new Error("save_named_session requires a non-empty name.");
-            const snap = await buildFullSessionRef.current(id, name);
+            const existing = await listSavedSessions();
+            const plan = planSessionVersion(existing, name);
+            const snap = await buildFullSessionRef.current(plan.id, plan.name);
+            snap.version = plan.version;
+            snap.versionGroup = plan.versionGroup;
+            snap.previousVersionId = plan.previousVersionId;
             const saved = await saveSessionRecord(snap);
             if (!saved) {
               throw new Error(
@@ -6139,48 +7023,102 @@ export const AppShell: React.FC = () => {
               );
             }
             setSavedSessions(await listSavedSessions());
-            flashStatus(`Saved session "${name}"`);
-            return { ok: true, id, name, saved: true };
+            flashStatus(`Saved session "${plan.name}" v${plan.version}`);
+            return {
+              ok: true,
+              id: plan.id,
+              name: plan.name,
+              version: plan.version,
+              versionGroup: plan.versionGroup,
+              previousVersionId: plan.previousVersionId,
+              saved: true,
+            };
           }
 
           case "load_named_session": {
             const sessions = await listSavedSessions();
             const wantedId = typeof args.id === "string" ? args.id : "";
-            const wantedName = typeof args.name === "string" ? args.name.trim().toLowerCase() : "";
-            const match = sessions.find(
-              (s) =>
-                (wantedId && s.id === wantedId) ||
-                (wantedName && s.name.trim().toLowerCase() === wantedName)
-            );
+            const wantedName = typeof args.name === "string" ? args.name.trim() : "";
+            const wantedVersion =
+              typeof args.version === "number" && Number.isFinite(args.version)
+                ? Math.max(1, Math.round(args.version))
+                : null;
+            let match = wantedId ? sessions.find((s) => s.id === wantedId) : undefined;
+            if (!match && wantedName) {
+              const group = sessionVersionGroup(wantedName);
+              const versions = sessions
+                .filter(
+                  (s) =>
+                    s.versionGroup === group ||
+                    s.name.trim().toLowerCase() === wantedName.toLowerCase()
+                )
+                .sort((a, b) => b.version - a.version || b.savedAt - a.savedAt);
+              match =
+                (wantedVersion != null
+                  ? versions.find((s) => s.version === wantedVersion)
+                  : versions[0]) || undefined;
+            }
             if (!match) {
               throw new Error(
-                `Session not found${wantedId ? ` (id '${wantedId}')` : wantedName ? ` (name '${args.name}')` : ""}. Use list_saved_sessions first.`
+                `Session not found${wantedId ? ` (id '${wantedId}')` : wantedName ? ` (name '${args.name}'${wantedVersion ? ` v${wantedVersion}` : ""})` : ""}. Use list_saved_sessions first.`
               );
             }
             const sess = await loadSessionRecord(match.id);
             if (!sess) throw new Error(`Could not read session '${match.id}' from IndexedDB.`);
             pushUndoSnapshot();
-            await applyFullSessionRef.current(sess, `Loaded session "${sess.name}"`);
-            setSavedSessions(sessions);
-            return { ok: true, id: match.id, name: sess.name, bars: sess.bars };
+            await applyFullSessionRef.current(sess, `Loaded session "${sess.name}"${match.version > 1 ? ` v${match.version}` : ""}`);
+            setSavedSessions(await listSavedSessions());
+            return {
+              ok: true,
+              id: match.id,
+              name: sess.name,
+              version: match.version,
+              bars: sess.bars,
+            };
           }
 
           case "delete_named_session": {
             const sessions = await listSavedSessions();
             const wantedId = typeof args.id === "string" ? args.id : "";
-            const wantedName = typeof args.name === "string" ? args.name.trim().toLowerCase() : "";
-            const match = sessions.find(
-              (s) =>
-                (wantedId && s.id === wantedId) ||
-                (wantedName && s.name.trim().toLowerCase() === wantedName)
-            );
-            if (!match) {
+            const wantedName = typeof args.name === "string" ? args.name.trim() : "";
+            const allVersions = args.allVersions === true;
+            const wantedVersion =
+              typeof args.version === "number" && Number.isFinite(args.version)
+                ? Math.max(1, Math.round(args.version))
+                : null;
+            let matches = wantedId
+              ? sessions.filter((s) => s.id === wantedId)
+              : wantedName
+                ? sessions
+                    .filter(
+                      (s) =>
+                        s.versionGroup === sessionVersionGroup(wantedName) ||
+                        s.name.trim().toLowerCase() === wantedName.toLowerCase()
+                    )
+                    .sort((a, b) => b.version - a.version || b.savedAt - a.savedAt)
+                : [];
+            if (!wantedId && wantedName && !allVersions) {
+              matches =
+                wantedVersion != null
+                  ? matches.filter((s) => s.version === wantedVersion)
+                  : matches.slice(0, 1);
+            }
+            if (matches.length === 0) {
               throw new Error("Session not found. Use list_saved_sessions first.");
             }
-            await deleteSessionRecord(match.id);
+            for (const match of matches) await deleteSessionRecord(match.id);
             setSavedSessions(await listSavedSessions());
-            flashStatus(`Deleted saved session "${match.name}"`);
-            return { ok: true, deleted: match.id, name: match.name };
+            flashStatus(
+              matches.length === 1
+                ? `Deleted saved session "${matches[0].name}" v${matches[0].version}`
+                : `Deleted ${matches.length} versions of "${matches[0].name}"`
+            );
+            return {
+              ok: true,
+              deleted: matches.map((m) => m.id),
+              name: matches[0].name,
+              count: matches.length,
+            };
           }
 
           case "export_project_json": {
@@ -7296,6 +8234,21 @@ export const AppShell: React.FC = () => {
             onSaveNamedSession={handleSaveNamedSession}
             onLoadNamedSession={handleLoadNamedSession}
             onDeleteNamedSession={handleDeleteNamedSession}
+            onDeleteNamedSessionGroup={handleDeleteNamedSessionGroup}
+            renderStatus={renderStatus}
+            trackFreezeStates={trackFreezeStates}
+            onRenderPerformance={(opts) => {
+              void handleRenderPerformance(opts);
+            }}
+            onCancelRender={handleCancelRender}
+            onClearRenderCache={handleClearRenderCache}
+            onTogglePerformanceMode={handleTogglePerformanceMode}
+            onRenderQualityChange={handleQualityChange}
+            onRenderChunkBarsChange={handleChunkBarsChange}
+            onFreezeTrack={(trackId) => {
+              void handleFreezeTrack(trackId);
+            }}
+            onUnfreezeTrack={handleUnfreezeTrack}
             fxBuses={fxBuses}
             activeFxBusId={activeFxBusId}
             controllers={controllers}

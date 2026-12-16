@@ -344,7 +344,10 @@ export const ArrangementSettings: React.FC<ArrangementSettingsProps> = ({
           onChange={(e) => onChangeBars(Number(e.target.value))}
           title="Arrangement length in bars"
         >
-          {[1, 2, 4, 8, 12, 16, 20, 24, 32].map((n) => (
+          {![1, 2, 4, 8, 12, 16, 20, 24, 32, 48, 56, 64, 96, 128].includes(bars) && (
+            <option value={bars}>{bars}</option>
+          )}
+          {[1, 2, 4, 8, 12, 16, 20, 24, 32, 48, 56, 64, 96, 128].map((n) => (
             <option key={n} value={n}>
               {n}
             </option>

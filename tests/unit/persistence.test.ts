@@ -4,17 +4,21 @@ import {
   AUTOSAVE_SESSION_ID,
   SESSION_SCHEMA_VERSION,
   deleteUserFxChain,
+  groupSavedSessions,
   listSavedSessions,
   loadAllProjects,
   loadProject,
   loadSessionMirror,
   loadSessionRecord,
   loadUserFxChains,
+  planSessionVersion,
   saveProject,
   saveSessionMirror,
   saveSessionRecord,
   saveUserFxChain,
+  sessionVersionGroup,
   FullDawSession,
+  SavedSessionMeta,
 } from "../../src/store/persistence";
 import { createDefaultDawTracks } from "../../src/audio/DawTransport";
 
@@ -199,4 +203,150 @@ test("full session JSON export/import is lossless for arrangement fields", () =>
   // JSON cannot carry ArrayBuffer data; the real project export omits it, and
   // IndexedDB/mirror paths treat audio as a separate binary attachment.
   assert.equal(parsed.audioWav, undefined || parsed.audioWav);
+});
+
+function metaFixture(
+  overrides: Partial<SavedSessionMeta> & { id: string; name: string }
+): SavedSessionMeta {
+  return {
+    savedAt: 1_000,
+    trackName: "Demo",
+    bpm: 96,
+    bars: 8,
+    hasAudio: false,
+    version: 1,
+    versionGroup: sessionVersionGroup(overrides.name),
+    ...overrides,
+  };
+}
+
+test("sessionVersionGroup normalizes case and surrounding whitespace", () => {
+  assert.equal(sessionVersionGroup("  Night Drive "), "night drive");
+  assert.equal(sessionVersionGroup("NIGHT DRIVE"), "night drive");
+  assert.equal(sessionVersionGroup(""), "");
+  assert.equal(sessionVersionGroup(undefined as unknown as string), "");
+});
+
+test("three saves of the same name become versions 1, 2 and 3 with unique ids", () => {
+  const saves = [
+    { name: "Night Drive", now: 1_000 },
+    { name: "  NIGHT DRIVE  ", now: 2_000 },
+    { name: "night drive", now: 3_000 },
+  ];
+  const stored: SavedSessionMeta[] = [];
+
+  for (const save of saves) {
+    const plan = planSessionVersion(stored, save.name, save.now);
+    assert.match(plan.id, /^sess-[0-9a-z]+-v\d+$/);
+    stored.push(
+      metaFixture({
+        id: plan.id,
+        name: plan.name,
+        savedAt: plan.savedAt,
+        version: plan.version,
+        versionGroup: plan.versionGroup,
+        previousVersionId: plan.previousVersionId,
+      })
+    );
+  }
+
+  assert.deepEqual(stored.map((s) => s.version), [1, 2, 3]);
+  assert.deepEqual(stored.map((s) => s.savedAt), [1_000, 2_000, 3_000]);
+  assert.equal(new Set(stored.map((s) => s.id)).size, 3, "every version needs a unique id");
+  assert.equal(stored[0].previousVersionId, undefined);
+  assert.equal(stored[1].previousVersionId, stored[0].id);
+  assert.equal(stored[2].previousVersionId, stored[1].id);
+  assert.ok(stored.every((s) => s.versionGroup === "night drive"));
+  // Display name keeps the case the user typed, only trimmed.
+  assert.deepEqual(stored.map((s) => s.name), ["Night Drive", "NIGHT DRIVE", "night drive"]);
+});
+
+test("different names stay in separate groups and both start at version 1", () => {
+  const alpha = planSessionVersion([], "Alpha Beat", 5_000);
+  // The second save sees the first one, exactly as the UI flow does.
+  const beta = planSessionVersion(
+    [metaFixture({ id: alpha.id, name: alpha.name, version: alpha.version, savedAt: alpha.savedAt })],
+    "Beta Beat",
+    5_000
+  );
+  assert.equal(alpha.version, 1);
+  assert.equal(beta.version, 1);
+  assert.equal(alpha.versionGroup, "alpha beat");
+  assert.equal(beta.versionGroup, "beta beat");
+  assert.notEqual(alpha.id, beta.id, "same millisecond + different name must not share an id");
+
+  // Same millisecond and same name -> different versions, so the ids differ.
+  const secondAlpha = planSessionVersion(
+    [metaFixture({ id: alpha.id, name: alpha.name, version: 1, savedAt: alpha.savedAt })],
+    "alpha beat",
+    5_000
+  );
+  assert.equal(secondAlpha.version, 2);
+  assert.notEqual(secondAlpha.id, alpha.id);
+});
+
+test("id collisions in the same millisecond fall back to a unique suffix", () => {
+  const first = planSessionVersion([], "First", 7_000);
+  // A different name saved in the same millisecond wants the same base id.
+  const existing = [metaFixture({ id: first.id, name: first.name, savedAt: first.savedAt })];
+  const other = planSessionVersion(existing, "Second", 7_000);
+  assert.notEqual(other.id, first.id);
+  assert.match(other.id, new RegExp(`^${first.id}-2$`));
+});
+
+test("legacy records without version metadata count as v1 of their name group", () => {
+  const legacy = {
+    id: "legacy-old-beat",
+    name: "Old Beat",
+    savedAt: 100,
+    trackName: "Demo",
+    bpm: 96,
+    bars: 8,
+    hasAudio: false,
+  } as SavedSessionMeta;
+
+  const plan = planSessionVersion([legacy], "  OLD BEAT ", 900);
+  assert.equal(plan.version, 2);
+  assert.equal(plan.versionGroup, "old beat");
+  assert.equal(plan.previousVersionId, "legacy-old-beat");
+  assert.equal(plan.name, "OLD BEAT");
+});
+
+test("previousVersionId points at the latest version by version then savedAt", () => {
+  const existing = [
+    metaFixture({ id: "g-v1", name: "Groove", version: 1, savedAt: 900 }),
+    metaFixture({ id: "g-v3-old", name: "Groove", version: 3, savedAt: 500 }),
+    metaFixture({ id: "g-v3-new", name: "Groove", version: 3, savedAt: 800 }),
+  ];
+  const plan = planSessionVersion(existing, "groove", 1_000);
+  assert.equal(plan.version, 4);
+  assert.equal(plan.previousVersionId, "g-v3-new");
+});
+
+test("planSessionVersion ignores the autosave record", () => {
+  const autosave = metaFixture({ id: AUTOSAVE_SESSION_ID, name: "Auto-Save", version: 7 });
+  const plan = planSessionVersion([autosave], "Auto-Save", 1_000);
+  assert.equal(plan.version, 1);
+  assert.equal(plan.previousVersionId, undefined);
+});
+
+test("groupSavedSessions stacks versions per normalized name", () => {
+  const sessions = [
+    metaFixture({ id: "b-v1", name: "Bass Line", version: 1, savedAt: 100 }),
+    metaFixture({ id: "b-v2", name: "bass line", version: 2, savedAt: 300 }),
+    metaFixture({ id: "d-v1", name: "Drums", version: 1, savedAt: 200 }),
+  ];
+  const groups = groupSavedSessions(sessions);
+  assert.deepEqual(groups.map((g) => g.key), ["bass line", "drums"]);
+  assert.equal(groups[0].latest.id, "b-v2");
+  assert.equal(groups[0].name, "bass line");
+  assert.deepEqual(groups[0].versions.map((v) => v.id), ["b-v2", "b-v1"]);
+  assert.equal(groups[1].latest.id, "d-v1");
+  assert.deepEqual(groups[1].versions.map((v) => v.id), ["d-v1"]);
+
+  const withAutosave = groupSavedSessions([
+    ...sessions,
+    metaFixture({ id: AUTOSAVE_SESSION_ID, name: "Auto-Save" }),
+  ]);
+  assert.equal(withAutosave.length, 2, "autosave is not a user session group");
 });

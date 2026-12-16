@@ -23,13 +23,15 @@ import {
 } from "../../src/audio/timing";
 import { evalModController, quantizeBeat as transportQuantizeBeat } from "../../src/audio/DawTransport";
 
-test("bar/beat length is clamped to the supported 1..32 bars", () => {
+test("bar/beat length is clamped to the supported 1..128 bars", () => {
   assert.equal(totalBeatsForBars(1), 4);
   assert.equal(totalBeatsForBars(4), 16);
   assert.equal(totalBeatsForBars(32), 128);
+  assert.equal(totalBeatsForBars(56), 224);
+  assert.equal(totalBeatsForBars(128), 512);
   assert.equal(totalBeatsForBars(0), 4);
   assert.equal(totalBeatsForBars(MIN_BARS), 4);
-  assert.equal(totalBeatsForBars(MAX_BARS + 10), 128);
+  assert.equal(totalBeatsForBars(MAX_BARS + 10), MAX_BARS * 4);
   assert.equal(totalBeatsForBars(Number.NaN), 4);
 });
 

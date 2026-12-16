@@ -158,7 +158,7 @@ test("validation catches stale slice indices, dangling buses and bad ranges", ()
   ];
   input.tracks[1].fxBusId = "fx-ghost";
   input.bpm = 999;
-  input.bars = 100;
+  input.bars = 200;
   input.loopRegion = { enabled: true, startBeat: 10, endBeat: 5 };
   const result = validateProjectState(input);
   assert.equal(result.ok, false);

@@ -245,6 +245,12 @@ const NEW_TOOLS = [
   "export_project_json",
   "load_project_json",
   "select_track",
+  "get_render_status",
+  "render_performance_mix",
+  "set_playback_mode",
+  "clear_render_cache",
+  "freeze_track",
+  "unfreeze_track",
 ];
 
 before(async () => {
@@ -564,9 +570,21 @@ test("session, project-file, track selection and slice label tools forward corre
     result = await mcp.rpc("tools/call", { name: "load_named_session", arguments: { name: "Live Test" } });
     assert.equal(result.isError, false);
     assert.equal(hub.calls[hub.calls.length - 1].args.name, "Live Test");
+    result = await mcp.rpc("tools/call", {
+      name: "load_named_session",
+      arguments: { name: "Live Test", version: 2 },
+    });
+    assert.equal(result.isError, false);
+    assert.equal(hub.calls[hub.calls.length - 1].args.version, 2);
     result = await mcp.rpc("tools/call", { name: "delete_named_session", arguments: { id: "sess-1" } });
     assert.equal(result.isError, false);
     assert.equal(hub.calls[hub.calls.length - 1].args.id, "sess-1");
+    result = await mcp.rpc("tools/call", {
+      name: "delete_named_session",
+      arguments: { name: "Live Test", allVersions: true },
+    });
+    assert.equal(result.isError, false);
+    assert.equal(hub.calls[hub.calls.length - 1].args.allVersions, true);
     result = await mcp.rpc("tools/call", { name: "list_saved_sessions", arguments: {} });
     assert.equal(result.isError, false);
     assert.equal(hub.calls[hub.calls.length - 1].action, "list_saved_sessions");
@@ -608,6 +626,101 @@ test("session, project-file, track selection and slice label tools forward corre
   }
 });
 
+
+test("render cache and track freeze tools validate, route and document their semantics", async () => {
+  let before = hub.calls.length;
+  let result = await mcp.rpc("tools/call", { name: "get_render_status", arguments: {} });
+  assert.equal(result.isError, false);
+  assert.equal(hub.calls.length, before + 1);
+  assert.equal(hub.calls[hub.calls.length - 1].action, "get_render_status");
+
+  result = await mcp.rpc("tools/call", {
+    name: "render_performance_mix",
+    arguments: { mode: "sections", quality: "draft", chunkBars: 2, wait: false },
+  });
+  assert.equal(result.isError, false);
+  let call = hub.calls[hub.calls.length - 1];
+  assert.equal(call.action, "render_performance_mix");
+  assert.deepEqual(call.args, { mode: "sections", quality: "draft", chunkBars: 2, wait: false });
+
+  result = await mcp.rpc("tools/call", { name: "set_playback_mode", arguments: { mode: "performance" } });
+  assert.equal(result.isError, false);
+  assert.equal(hub.calls[hub.calls.length - 1].action, "set_playback_mode");
+  assert.equal(hub.calls[hub.calls.length - 1].args.mode, "performance");
+
+  result = await mcp.rpc("tools/call", { name: "clear_render_cache", arguments: {} });
+  assert.equal(result.isError, false);
+  assert.equal(hub.calls[hub.calls.length - 1].action, "clear_render_cache");
+
+  result = await mcp.rpc("tools/call", {
+    name: "freeze_track",
+    arguments: { trackId: "trk-synth-1", quality: "studio", wait: true },
+  });
+  assert.equal(result.isError, false);
+  call = hub.calls[hub.calls.length - 1];
+  assert.equal(call.action, "freeze_track");
+  assert.equal(call.args.trackId, "trk-synth-1");
+  assert.equal(call.args.quality, "studio");
+
+  result = await mcp.rpc("tools/call", {
+    name: "unfreeze_track",
+    arguments: { trackId: "trk-synth-1" },
+  });
+  assert.equal(result.isError, false);
+  assert.equal(hub.calls[hub.calls.length - 1].action, "unfreeze_track");
+  assert.equal(hub.calls[hub.calls.length - 1].args.trackId, "trk-synth-1");
+
+  // Invalid enums/ranges/missing required fields fail fast without touching the hub.
+  before = hub.calls.length;
+  const invalid = [
+    { name: "render_performance_mix", arguments: { mode: "loop" }, field: /mode/ },
+    { name: "render_performance_mix", arguments: { quality: "ultra" }, field: /quality/ },
+    { name: "render_performance_mix", arguments: { chunkBars: 0 }, field: /chunkBars/ },
+    { name: "render_performance_mix", arguments: { chunkBars: 17 }, field: /chunkBars/ },
+    { name: "set_playback_mode", arguments: {}, field: /mode/ },
+    { name: "set_playback_mode", arguments: { mode: "cached" }, field: /mode/ },
+    { name: "freeze_track", arguments: {}, field: /trackId/ },
+    { name: "freeze_track", arguments: { trackId: "t", quality: "ultra" }, field: /quality/ },
+    { name: "unfreeze_track", arguments: {}, field: /trackId/ },
+  ];
+  for (const item of invalid) {
+    const bad = await mcp.rpc("tools/call", { name: item.name, arguments: item.arguments });
+    assert.equal(bad.isError, true, `${item.name} rejects invalid args`);
+    const payload = JSON.parse(bad.content[0].text);
+    assert.equal(payload.code, "INVALID_ARGUMENT", `${item.name} code`);
+    assert.match(payload.error, item.field, `${item.name} names the bad field`);
+  }
+  assert.equal(hub.calls.length, before, "invalid render tool args must not reach the hub");
+
+  // Schemas spell out the modes/options and the rendered playback contracts.
+  const { tools } = await mcp.rpc("tools/list", {});
+  const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
+  assert.deepEqual(byName.render_performance_mix.inputSchema.properties.mode.enum, ["full", "sections"]);
+  assert.deepEqual(byName.render_performance_mix.inputSchema.properties.quality.enum, ["draft", "studio"]);
+  assert.equal(byName.render_performance_mix.inputSchema.properties.chunkBars.maximum, 16);
+  assert.deepEqual(byName.set_playback_mode.inputSchema.required, ["mode"]);
+  assert.deepEqual(byName.set_playback_mode.inputSchema.properties.mode.enum, ["live", "performance"]);
+  assert.deepEqual(byName.freeze_track.inputSchema.required, ["trackId"]);
+  assert.equal("quality" in byName.freeze_track.inputSchema.properties, true);
+  assert.deepEqual(byName.unfreeze_track.inputSchema.required, ["trackId"]);
+  assert.match(byName.render_performance_mix.description, /render cache/i);
+  assert.match(byName.freeze_track.description, /fader\/pan\/FX routing/);
+
+  // Session schemas expose version selection and whole-group deletion.
+  assert.ok("version" in byName.load_named_session.inputSchema.properties);
+  assert.ok("version" in byName.delete_named_session.inputSchema.properties);
+  assert.ok("allVersions" in byName.delete_named_session.inputSchema.properties);
+  assert.match(byName.save_named_session.description, /version/i);
+  assert.match(byName.list_saved_sessions.description, /version/i);
+
+  const guide = await mcp.rpc("resources/read", { uri: "cratelab://agent-guide" });
+  assert.match(guide.contents[0].text, /render_performance_mix/);
+  assert.match(guide.contents[0].text, /pre-master/);
+  assert.match(guide.contents[0].text, /pre-routing/);
+  assert.match(guide.contents[0].text, /freeze_track/);
+  assert.match(guide.contents[0].text, /set_playback_mode/);
+  assert.match(guide.contents[0].text, /allVersions/);
+});
 
 test("MCP schemas advertise handler aliases, node labels and multi-bar limits", async () => {
   const { tools } = await mcp.rpc("tools/list", {});

@@ -281,7 +281,7 @@ export interface MidiImportPlan {
 }
 
 export interface MidiImportOptions {
-  /** Cap on imported length (default 32 bars, the sequencer maximum). */
+  /** Cap on imported length (default 128 bars, the sequencer maximum). */
   maxBars?: number;
   /** Fallback tempo when the file has none. */
   defaultBpm?: number;
@@ -297,7 +297,7 @@ export interface MidiImportOptions {
  * project state — the caller decides how to merge the plan.
  */
 export function planMidiImport(file: SmfFile, options: MidiImportOptions = {}): MidiImportPlan {
-  const maxBars = Math.max(1, Math.min(64, options.maxBars ?? 32));
+  const maxBars = Math.max(1, Math.min(128, options.maxBars ?? 128));
   const warnings = [...file.warnings];
 
   const tempos = file.tracks.flatMap((t) => t.tempos).sort((a, b) => a.tick - b.tick);

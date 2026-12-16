@@ -495,15 +495,15 @@ const TOOLS = [
         },
         synthSteps: {
           type: "array",
-          description: "Synth 16th-note steps across multiple bars (step 0..511, midi 12..108, velocity, lengthSteps)",
+          description: "Synth 16th-note steps across multiple bars (step 0..2047, midi 12..108, velocity, lengthSteps)",
           items: {
             type: "object",
             required: ["step", "midi"],
             properties: {
-              step: { type: "integer", minimum: 0, maximum: 511 },
+              step: { type: "integer", minimum: 0, maximum: 2047 },
               midi: { type: "integer", minimum: 12, maximum: 108 },
               velocity: { type: "number", minimum: 0.1, maximum: 1 },
-              lengthSteps: { type: "integer", minimum: 1, maximum: 512 },
+              lengthSteps: { type: "integer", minimum: 1, maximum: 2048 },
             },
           },
         },
@@ -634,7 +634,7 @@ const TOOLS = [
 {
     name: "set_arrangement",
     description:
-      "Program a Sampler track's chop timeline (defaults to first Sampler track or specified trackId), set bar length (1-32 bars) / BPM / quantize / swing / loop region / playhead, and start or stop full multi-track arrangement playback.",
+      "Program a Sampler track's chop timeline (defaults to first Sampler track or specified trackId), set bar length (1-128 bars) / BPM / quantize / swing / loop region / playhead, and start or stop full multi-track arrangement playback.",
     inputSchema: {
       type: "object",
       properties: {
@@ -642,8 +642,8 @@ const TOOLS = [
         bars: {
           type: "integer",
           minimum: 1,
-          maximum: 32,
-          description: "Arrangement length in bars (UI supports 1-32, e.g. 16 or 20 for full songs)",
+          maximum: 128,
+          description: "Arrangement length in bars (UI supports 1-128, e.g. 16, 32, 56 or 64 for full songs)",
         },
         bpm: { type: "number", minimum: 40, maximum: 240 },
         quantize: { type: "string", enum: ["off", "1/16", "1/8", "1/4"] },
@@ -682,7 +682,7 @@ const TOOLS = [
 {
     name: "set_drum_pattern",
     description:
-      "Program a Drum track (defaults to first Drum track or specified trackId) with a preset or custom grids across 6 lanes (16-step default, multi-bar up to 512 steps).",
+      "Program a Drum track (defaults to first Drum track or specified trackId) with a preset or custom grids across 6 lanes (16-step default, multi-bar up to 2048 steps).",
     inputSchema: {
       type: "object",
       properties: {
@@ -690,8 +690,8 @@ const TOOLS = [
         preset: { type: "string", enum: ["graduation", "dontoliver", "boombap", "empty"] },
         grid: {
           type: "object",
-          description: "Lane id -> boolean/number step array (kick, sub808, snare, hatClosed, hatOpen, perc), 16..512 steps for multi-bar patterns",
-          additionalProperties: { type: "array", items: { type: ["boolean", "number"] }, minItems: 1, maxItems: 512 },
+          description: "Lane id -> boolean/number step array (kick, sub808, snare, hatClosed, hatOpen, perc), 16..2048 steps for multi-bar patterns",
+          additionalProperties: { type: "array", items: { type: ["boolean", "number"] }, minItems: 1, maxItems: 2048 },
         },
         mutedLanes: { type: "array", items: { type: "string" } },
         mutedBars: { type: "array", items: { type: "integer", minimum: 0 } },
@@ -702,7 +702,7 @@ const TOOLS = [
 {
     name: "set_synth_pattern",
     description:
-      "Program a Synth track (moog808, donSub, acidBass, junoPad, angelChoir, bladeRunner, rhodes, lofiKeys, crystalBell, pluck, brass, travisLead) with 16th-note MIDI steps across multiple bars (step 0..511, up to 32 bars).",
+      "Program a Synth track (moog808, donSub, acidBass, junoPad, angelChoir, bladeRunner, rhodes, lofiKeys, crystalBell, pluck, brass, travisLead) with 16th-note MIDI steps across multiple bars (step 0..2047, up to 128 bars).",
     inputSchema: {
       type: "object",
       properties: {
@@ -717,12 +717,12 @@ const TOOLS = [
               step: {
                 type: "integer",
                 minimum: 0,
-                maximum: 511,
-                description: "Absolute 16th-note step (16 per bar: bar 2 starts at 16, bar 3 at 32; up to 32 bars)",
+                maximum: 2047,
+                description: "Absolute 16th-note step (16 per bar: bar 2 starts at 16, bar 3 at 32; up to 128 bars)",
               },
               midi: { type: "integer", minimum: 12, maximum: 108 },
               velocity: { type: "number", minimum: 0.1, maximum: 1 },
-              lengthSteps: { type: "integer", minimum: 1, maximum: 512 },
+              lengthSteps: { type: "integer", minimum: 1, maximum: 2048 },
             },
           },
         },
@@ -1137,6 +1137,69 @@ const TOOLS = [
     },
   },
 {
+    name: "get_render_status",
+    description:
+      "Report playback state (live vs performance), render progress, cache readiness per beat chunk, render quality, total cache bytes, recent render errors and which tracks are frozen.",
+    inputSchema: { type: "object", properties: {} },
+  },
+{
+    name: "render_performance_mix",
+    description:
+      "Render the arrangement (or its loop/section plan) into the render cache so playback uses low-CPU cached audio. Waits for completion by default; a newer render or clear_render_cache cancels it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        mode: { type: "string", enum: ["full", "sections"], description: "Render the whole arrangement or only its section plan (default 'full')" },
+        quality: { type: "string", enum: ["draft", "studio"], description: "Draft for fast iteration, studio for delivery (default 'studio')" },
+        chunkBars: { type: "integer", minimum: 1, maximum: 16, description: "Beat-chunk size in bars (default engine value)" },
+        wait: { type: "boolean", description: "Block until the render finishes (default true)" },
+      },
+    },
+  },
+{
+    name: "set_playback_mode",
+    description:
+      "Switch playback between live synthesis and the cached performance mix. Performance mode requires a completed cache for the current project/revision.",
+    inputSchema: {
+      type: "object",
+      required: ["mode"],
+      properties: {
+        mode: { type: "string", enum: ["live", "performance"] },
+      },
+    },
+  },
+{
+    name: "clear_render_cache",
+    description:
+      "Clear performance, section and track-freeze cached audio, stop cached playback, and return the bytes freed and the number of cache entries removed.",
+    inputSchema: { type: "object", properties: {} },
+  },
+{
+    name: "freeze_track",
+    description:
+      "Render one sampler/drums/synth track's source + channel strip into the cache and use it for arrangement playback while keeping live fader/pan/FX routing. Waits by default.",
+    inputSchema: {
+      type: "object",
+      required: ["trackId"],
+      properties: {
+        trackId: { type: "string", description: "DAW track id to freeze" },
+        quality: { type: "string", enum: ["draft", "studio"], description: "Draft for fast iteration, studio for delivery (default 'studio')" },
+        wait: { type: "boolean", description: "Block until the freeze finishes (default true)" },
+      },
+    },
+  },
+{
+    name: "unfreeze_track",
+    description: "Remove a track freeze and return that track to live synthesis.",
+    inputSchema: {
+      type: "object",
+      required: ["trackId"],
+      properties: {
+        trackId: { type: "string", description: "DAW track id to unfreeze" },
+      },
+    },
+  },
+{
     name: "create_mix_snapshot",
     description:
       "Capture the current track faders/pans/widths/mutes/solos, channel strips and master strip as mix snapshot A or B (or a named snapshot).",
@@ -1162,7 +1225,7 @@ const TOOLS = [
 {
     name: "import_midi",
     description:
-      "Import a Standard MIDI File (format 0/1, PPQ-based) into the arrangement. Melodic tracks become NovaSynth tracks (auto voice by register), channel-10/GM percussion becomes a 6-lane drum grid, tempo/meter/markers are applied, and the arrangement grows to cover the file (max 32 bars). Reads a local .mid file when filePath is given, or accepts dataBase64.",
+      "Import a Standard MIDI File (format 0/1, PPQ-based) into the arrangement. Melodic tracks become NovaSynth tracks (auto voice by register), channel-10/GM percussion becomes a 6-lane drum grid, tempo/meter/markers are applied, and the arrangement grows to cover the file (max 128 bars). Reads a local .mid file when filePath is given, or accepts dataBase64.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1179,7 +1242,7 @@ const TOOLS = [
           description: "Optional existing synth/drum track to receive the imported material",
         },
         useFileTempo: { type: "boolean", description: "Apply the MIDI tempo (default true)" },
-        maxBars: { type: "integer", minimum: 1, maximum: 32 },
+        maxBars: { type: "integer", minimum: 1, maximum: 128 },
       },
     },
   },
@@ -1357,31 +1420,40 @@ const TOOLS = [
   },
 {
     name: "list_saved_sessions",
-    description: "List named CrateLab sessions stored in IndexedDB for this Spotify profile (id, name, bars, bpm, savedAt, hasAudio).",
+    description: "List named CrateLab sessions stored in IndexedDB with version metadata (id, name, version, versionGroup, previousVersionId, savedAt, bars, bpm, hasAudio) plus grouped version stacks. Legacy same-name records are normalized into versions automatically.",
     inputSchema: { type: "object", properties: {} },
   },
 {
     name: "save_named_session",
-    description: "Save the full current studio session (audio recording, tracks, clips, FX, mixer, automation, markers) under a name in IndexedDB. Returns the session id.",
+    description: "Save the full current studio session (audio recording, tracks, clips, FX, mixer, automation, markers) under a name in IndexedDB. Saving an existing name creates the next version in that name's group and returns id, version, versionGroup and previousVersionId.",
     inputSchema: {
       type: "object",
-      properties: { name: { type: "string", description: "Session name (defaults to '<track> (<bpm> BPM)')" } },
+      properties: { name: { type: "string", description: "Session name (defaults to '<track> (<bpm> BPM)'); reusing a name creates a new version" } },
     },
   },
 {
     name: "load_named_session",
-    description: "Load a named session by id or exact name, restoring audio, arrangement, FX, mixer, automation and markers.",
+    description: "Load a named session by id, or by name (latest version by default; pass version to load a specific version), restoring audio, arrangement, FX, mixer, automation and markers.",
     inputSchema: {
       type: "object",
-      properties: { id: { type: "string" }, name: { type: "string" } },
+      properties: {
+        id: { type: "string" },
+        name: { type: "string" },
+        version: { type: "integer", minimum: 1, description: "Specific version of the named session (defaults to latest)" },
+      },
     },
   },
 {
     name: "delete_named_session",
-    description: "Delete a saved session by id or exact name from IndexedDB.",
+    description: "Delete a saved session version by id, or by name (latest version by default; pass version for a specific version, or allVersions:true to delete the whole group).",
     inputSchema: {
       type: "object",
-      properties: { id: { type: "string" }, name: { type: "string" } },
+      properties: {
+        id: { type: "string" },
+        name: { type: "string" },
+        version: { type: "integer", minimum: 1 },
+        allVersions: { type: "boolean", description: "With name, delete every version in that name group" },
+      },
     },
   },
 {
@@ -1586,7 +1658,7 @@ async function handleRequest(req) {
       },
       serverInfo: SERVER_INFO,
       instructions:
-        "CrateLab MCP Rules: (1) ALWAYS pass explicit seekSeconds to play_spotify_track and capture_spotify_audio — Spotify resumes from the last pause/end timestamp if omitted. (2) Run isolate_stems(mode:'vocals') on any non-acapella sample so original drums never clash. (3) In set_arrangement events, ALWAYS use 'beatStart' (NOT 'startBeat'). (4) Lock BPM to varispeed phrase length and transpose 808/synth keys by 12*log2(playbackSpeed). (5) The hub routes each command to a single UI surface (Spotify Desktop preferred), so you do not need to close standalone windows. (6) Sampler tracks are multi-sample: use create_test_sample / assign_sample_to_track / add_sample_clip / list_track_samples. `legacy-main` is the main captured sample, so existing projects keep working. (7) Prefer the licensed built-in library (list_sample_packs / search_samples / load_sample). (8) MIDI: import_midi(filePath|dataBase64) maps GM percussion to drums and melodic tracks to NovaSynth; export_midi(outputPath) writes a format-1 file with tempo/meter/markers. (9) set_automation creates drawn envelopes (volume/pan/filterCutoff/send) that play live and in bounce_beat_wav. (10) Call get_capabilities and validate_project before planning or delivering; unavailable features fail closed with code=FEATURE_UNAVAILABLE. (11) Read resource cratelab://agent-guide for full workflow & pitfalls.",
+        "CrateLab MCP Rules: (1) ALWAYS pass explicit seekSeconds to play_spotify_track and capture_spotify_audio — Spotify resumes from the last pause/end timestamp if omitted. (2) Run isolate_stems(mode:'vocals') on any non-acapella sample so original drums never clash. (3) In set_arrangement events, ALWAYS use 'beatStart' (NOT 'startBeat'). (4) Lock BPM to varispeed phrase length and transpose 808/synth keys by 12*log2(playbackSpeed). (5) The hub routes each command to a single UI surface (Spotify Desktop preferred), so you do not need to close standalone windows. (6) Sampler tracks are multi-sample: use create_test_sample / assign_sample_to_track / add_sample_clip / list_track_samples. `legacy-main` is the main captured sample, so existing projects keep working. (7) Prefer the licensed built-in library (list_sample_packs / search_samples / load_sample). (8) MIDI: import_midi(filePath|dataBase64) maps GM percussion to drums and melodic tracks to NovaSynth; export_midi(outputPath) writes a format-1 file with tempo/meter/markers. (9) set_automation creates drawn envelopes (volume/pan/filterCutoff/send) that play live and in bounce_beat_wav. (10) Call get_capabilities and validate_project before planning or delivering; unavailable features fail closed with code=FEATURE_UNAVAILABLE. (11) Read resource cratelab://agent-guide for full workflow & pitfalls. (12) Performance: on heavy arrangements call render_performance_mix before set_playback_mode('performance'). Cached playback is pre-master, so the live master strip still applies; freeze_track caches a track's source+channel strip pre-routing, keeping faders/pans/bus FX live. Use get_render_status to check per-chunk readiness and clear_render_cache to reclaim bytes; any edit invalidates the affected cache.",
     });
   }
 
@@ -1710,14 +1782,15 @@ async function handleRequest(req) {
         "7. High-pass vocal FX around 240-290Hz, keep sub-808 tracks mono (`stereoWidth: 0`), widen pads (`stereoWidth: 1.5-1.8`), and ALWAYS listen to `bounce_beat_wav` / `listen_and_analyze` before finishing.",
         "8. Prefer the licensed built-in library over re-capturing Spotify: `list_sample_packs` -> `search_samples` (type/category/BPM/tags) -> `get_sample_info` -> `load_sample`. Loading a drum-kit asset registers all six lanes; pass `lane` to load_sample to replace a single drum lane. All built-in audio is original CrateLab synthesis (license: original); user imports are local-only (`user-import`).",
         "9. Multi-sample engine: every sampler track owns a default `assetId`, its own chop bank (`track.slices`) and independent `SampleClip`s (`assetId`, `startBeat`, `endBeat`, `offsetSec`, `gain`, `fadeInSec`, `fadeOutSec`, `pitchSemitones`, `loop`, `reverse`). `legacy-main` is the old global buffer. `load_sample({sampleId, trackId})` loads a library sample onto a specific sampler track (loops are sliced on the bar grid, one-shots become one chop); `select_track({trackId})` makes any sampler track the active target for `auto_slice`, `edit_slice`, `batch_edit_slices`, `trigger_slice`, `analyze_slices` and `export_slice_wav`. `edit_slice` accepts `ordinal` (stable slice number) and `keyBinding` (single keyboard trigger); duplicates swap owners. Use `create_test_sample` + `assign_sample_to_track` + `add_sample_clip` for generated samples, `list_track_samples` to inspect assets/clips/cache, and `verify_multisample_engine` to prove two tracks render differently in mix + solo bounces.",
-        "10. MIDI: `import_midi` reads a local `.mid` via `filePath` (format 0/1, any PPQ), maps channel 10 / GM drum notes onto the 6 drum lanes, creates a NovaSynth track per melodic channel (voice picked by register), applies tempo/meter/markers and grows the arrangement to fit (max 32 bars). `export_midi` writes a format-1 file with a conductor track (tempo, time signature, markers) and one track per arrangement track; sampler chops export as C1+sliceIndex notes.",
+        "10. MIDI: `import_midi` reads a local `.mid` via `filePath` (format 0/1, any PPQ), maps channel 10 / GM drum notes onto the 6 drum lanes, creates a NovaSynth track per melodic channel (voice picked by register), applies tempo/meter/markers and grows the arrangement to fit (max 128 bars). `export_midi` writes a format-1 file with a conductor track (tempo, time signature, markers) and one track per arrangement track; sampler chops export as C1+sliceIndex notes.",
         "11. Automation: `set_automation` with `{trackId, param, points:[{beat,value,curve}]}` creates a drawn envelope for volume/pan/filterCutoff/send. Points use raw units (volume 0-1.4, pan -1..1, cutoff 40-18000 Hz, send 0-1). Drawn automation overrides LFO controllers for that parameter and is rendered identically in `bounce_beat_wav`.",
         "12. Structure: `add_marker` (`kind: 'section'` for colored bands), `set_time_signature`, `set_count_in`, `set_clip_fades` (gain + fadeInBeats/fadeOutBeats per clip), and `apply_template` for complete starter arrangements.",
         "13. Mix console: set faders via `update_daw_track`, tone/dynamics via `set_channel_strip` (EQ3, compressor, parallel `comp.mix`, sends), and master via `set_master_strip`. Use `get_mix_report(render:true)` to check LUFS-I / true peak before delivery.",
         "14. Sidechain pump: `set_channel_strip({trackId: bassId, comp:{enabled:true, sidechainTrackId: kickTrackId, sidechainDepth:0.6, sidechainRelease:0.18, mix:1}})`. Parallel compression: `comp.mix` around 0.4 with makeup.",
         "15. Delivery: `export_stems(scope:'both')` for track + bus stems, `bounce_master` for the limited master, `bounce_selection` for a range. WAV 16/24-bit only (no bundled MP3 encoder). Hub-online renders land in the CrateLab renders folder.",
         "16. Capabilities & QA: call `get_capabilities` before planning. Features that are absent return `code: FEATURE_UNAVAILABLE` and never mutate state; do not retry them. Use `get_runtime_stats` after `stop_audio` to verify voices and graph nodes return to baseline, and `validate_project` before a bounce or hand-off. `get_project_summary`, `get_automation`, `list_markers` and `list_templates` are read-only.",
-        "17. Sessions and project files: `list_saved_sessions`, `save_named_session({name})`, `load_named_session({id|name})` and `delete_named_session({id|name})` manage full IndexedDB sessions (audio, tracks, clips, FX, mixer, automation, markers). `export_project_json({outputPath?, includeAudio?, includeData?})` writes/returns a `.cratelab.json` document; `load_project_json({filePath|json})` restores one (embedded asset audio is decoded back into the project registry).",
+        "17. Sessions and project files: `list_saved_sessions` returns flat sessions plus version groups. `save_named_session({name})` saves a new version automatically when the name already exists (v1, v2, ...); `load_named_session({id})` or `{name, version?}` (latest by default) restores audio, tracks, clips, FX, mixer, automation and markers; `delete_named_session({id})` or `{name, version?|allVersions?}` deletes individual versions or a whole group. Legacy same-name sessions are normalized into versions and migrated in IndexedDB on boot without touching their audio. `export_project_json({outputPath?, includeAudio?, includeData?})` writes/returns a `.cratelab.json` document; `load_project_json({filePath|json})` restores one.",
+        "18. Performance & render cache: on a heavy arrangement run `render_performance_mix({mode:'full'|'sections', quality:'draft'|'studio', chunkBars, wait})` before `set_playback_mode({mode:'performance'})`; cached playback is pre-master and the live master strip still applies. `get_render_status` shows live-vs-performance playback, render progress, per-beat-chunk cache readiness, quality, cache bytes, errors and frozen tracks. `freeze_track({trackId})` caches that track's source + channel strip pre-routing, so faders, pans and bus FX stay live; `unfreeze_track({trackId})` returns it to live synthesis. `clear_render_cache` stops cached playback and reclaims bytes. Any edit invalidates the affected cache.",
       ].join("\n");
       return reply(id, {
         contents: [{ uri, mimeType: "text/markdown", text: guideText }],
@@ -1842,9 +1915,11 @@ async function handleRequest(req) {
         : name === "listen_and_analyze" ||
           name === "bounce_beat_wav" ||
           name === "bounce_master" ||
-          name === "bounce_selection"
-        ? 90000
-        : name === "export_stems" || name === "get_mix_report"
+          name === "bounce_selection" ||
+          name === "export_stems" ||
+          name === "get_mix_report" ||
+          name === "render_performance_mix" ||
+          name === "freeze_track"
         ? 180000
         : 15000;
     const timeoutMs = Math.min(toolTimeoutMs, MAX_COMMAND_TIMEOUT_MS);

@@ -3,10 +3,14 @@ import assert from "node:assert/strict";
 import {
   AUTOSAVE_SESSION_ID,
   deleteSessionRecord,
+  groupSavedSessions,
   listSavedSessions,
   loadSessionRecord,
+  planSessionVersion,
   saveSessionRecord,
   FullDawSession,
+  SavedSessionMeta,
+  migrateSessionVersionMetadata,
 } from "../../src/store/persistence";
 import { createDefaultDawTracks } from "../../src/audio/DawTransport";
 
@@ -228,4 +232,150 @@ test("missing stores and unopenable databases fail softly", async () => {
   assert.equal(await loadSessionRecord("x"), null);
   assert.deepEqual(await listSavedSessions(), []);
   await deleteSessionRecord("x"); // must not throw
+});
+
+function toMeta(plan: {
+  id: string;
+  name: string;
+  savedAt: number;
+  version: number;
+  versionGroup: string;
+  previousVersionId?: string;
+}): SavedSessionMeta {
+  return {
+    id: plan.id,
+    name: plan.name,
+    savedAt: plan.savedAt,
+    trackName: "Demo",
+    bpm: 96,
+    bars: 4,
+    hasAudio: true,
+    version: plan.version,
+    versionGroup: plan.versionGroup,
+    previousVersionId: plan.previousVersionId,
+  };
+}
+
+test("three saves of one name become versions 1-3 in IndexedDB and list as such", async () => {
+  (globalThis as any).indexedDB = new MockIndexedDB();
+  const metas: SavedSessionMeta[] = [];
+
+  for (const [name, now] of [
+    ["Night Drive", 11_000],
+    ["  NIGHT DRIVE ", 12_000],
+    ["night drive", 13_000],
+  ] as const) {
+    const plan = planSessionVersion(metas, name, now);
+    metas.push(toMeta(plan));
+    assert.equal(
+      await saveSessionRecord({
+        ...session(plan.id, plan.savedAt, plan.name),
+        version: plan.version,
+        versionGroup: plan.versionGroup,
+        previousVersionId: plan.previousVersionId,
+      }),
+      true
+    );
+  }
+
+  // saveSessionRecord spreads the session, so version metadata survives the round-trip.
+  const loaded = await loadSessionRecord(metas[1].id);
+  assert.ok(loaded);
+  assert.equal(loaded!.version, 2);
+  assert.equal(loaded!.versionGroup, "night drive");
+  assert.equal(loaded!.previousVersionId, metas[0].id);
+
+  const list = await listSavedSessions();
+  assert.deepEqual(list.map((s) => s.version), [3, 2, 1]);
+  assert.deepEqual(list.map((s) => s.id), [metas[2].id, metas[1].id, metas[0].id]);
+  assert.ok(list.every((s) => s.versionGroup === "night drive"));
+  assert.equal(list[0].previousVersionId, metas[1].id);
+  assert.equal(list[1].previousVersionId, metas[0].id);
+  assert.equal(list[2].previousVersionId, undefined);
+
+  const groups = groupSavedSessions(list);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].latest.id, metas[2].id);
+  assert.deepEqual(groups[0].versions.map((v) => v.version), [3, 2, 1]);
+});
+
+test("legacy IndexedDB records without version fields list as v1 of their name group", async () => {
+  (globalThis as any).indexedDB = new MockIndexedDB();
+  // `session()` only sets legacy fields: no version/versionGroup/previousVersionId.
+  assert.equal(await saveSessionRecord(session("legacy-1", 1_000, "Legacy Beat")), true);
+
+  const list = await listSavedSessions();
+  assert.equal(list.length, 1);
+  assert.equal(list[0].version, 1);
+  assert.equal(list[0].versionGroup, "legacy beat");
+  assert.equal("previousVersionId" in list[0], false);
+
+  // The next save of that name continues from the legacy v1.
+  const plan = planSessionVersion(list, "legacy beat", 2_000);
+  assert.equal(plan.version, 2);
+  assert.equal(plan.previousVersionId, "legacy-1");
+});
+
+test("session listing sorts by savedAt desc, then version desc, across names", async () => {
+  (globalThis as any).indexedDB = new MockIndexedDB();
+  const records = [
+    { id: "sort-v1", name: "Sort Test", version: 1, savedAt: 5_000 },
+    { id: "sort-v2", name: "Sort Test", version: 2, savedAt: 5_000 },
+    { id: "sort-v3", name: "Sort Test", version: 3, savedAt: 9_000 },
+    { id: "other-v1", name: "Other", version: 1, savedAt: 7_000 },
+  ];
+  for (const record of records) {
+    assert.equal(
+      await saveSessionRecord({
+        ...session(record.id, record.savedAt, record.name),
+        version: record.version,
+        versionGroup: record.name.toLowerCase(),
+      }),
+      true
+    );
+  }
+
+  const list = await listSavedSessions();
+  assert.deepEqual(
+    list.map((s) => s.id),
+    ["sort-v3", "other-v1", "sort-v2", "sort-v1"]
+  );
+
+  const groups = groupSavedSessions(list);
+  assert.deepEqual(groups.map((g) => g.key), ["sort test", "other"]);
+  assert.equal(groups[0].latest.id, "sort-v3");
+});
+
+
+test("legacy duplicate-name sessions normalize to version stack and migrate metadata safely", async () => {
+  (globalThis as any).indexedDB = new MockIndexedDB();
+  const older = { ...session("legacy-a", 1_000, "Hard Work"), audioWav: new Uint8Array(128).buffer };
+  const newer = { ...session("legacy-b", 2_500, "hard work"), audioWav: new Uint8Array(96).buffer };
+  assert.equal(await saveSessionRecord(older), true);
+  assert.equal(await saveSessionRecord(newer), true);
+
+  const listed = await listSavedSessions();
+  assert.deepEqual(
+    listed.map((s) => [s.id, s.version, s.versionGroup, s.previousVersionId]),
+    [
+      ["legacy-b", 2, "hard work", "legacy-a"],
+      ["legacy-a", 1, "hard work", undefined],
+    ]
+  );
+
+  const changed = await migrateSessionVersionMetadata();
+  assert.equal(changed, 2);
+  const a = await loadSessionRecord("legacy-a");
+  const b = await loadSessionRecord("legacy-b");
+  assert.equal(a?.version, 1);
+  assert.equal(a?.versionGroup, "hard work");
+  assert.equal(b?.version, 2);
+  assert.equal(b?.previousVersionId, "legacy-a");
+  assert.equal(a?.audioWav?.byteLength, 128);
+  assert.equal(b?.audioWav?.byteLength, 96);
+  assert.equal(await migrateSessionVersionMetadata(), 0);
+
+  const next = planSessionVersion(await listSavedSessions(), "Hard Work", 9_000);
+  assert.equal(next.version, 3);
+  assert.equal(next.previousVersionId, "legacy-b");
 });

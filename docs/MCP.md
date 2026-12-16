@@ -17,6 +17,7 @@ single connected UI surface (Spotify Desktop or the standalone popout).
 | MIDI | `import_midi`, `export_midi` |
 | Automation and markers | `set_automation`, `get_automation`, `add_marker`, `list_markers`, `remove_marker`, `set_time_signature`, `set_count_in`, `set_clip_fades` |
 | Mixer and delivery | `set_channel_strip`, `set_master_strip`, `set_send_return`, `get_mix_report`, `export_stems`, `bounce_master`, `bounce_selection`, `create_mix_snapshot`, `recall_mix_snapshot`, `bounce_beat_wav` |
+| Performance and render cache | `get_render_status`, `render_performance_mix`, `set_playback_mode`, `clear_render_cache`, `freeze_track`, `unfreeze_track` |
 | Templates | `list_templates`, `apply_template` |
 | FX and modulation | `toggle_live_fx`, `apply_fx_preset`, `add_fx_node`, `update_fx_node`, `remove_fx_node`, `select_fx_bus`, `update_fx_bus`, `add_fx_bus`, `remove_fx_bus`, `add_mod_controller`, `update_mod_controller`, `remove_mod_controller`, `connect_fx_nodes` |
 | UI and playback | `set_tab`, `set_playback_speed`, `stop_audio` |
@@ -34,6 +35,19 @@ single connected UI surface (Spotify Desktop or the standalone popout).
   checks automation lanes against existing track ids.
 - Heavy renders are serialized and yield between stems to keep the Spotify
   renderer stable during long exports.
+- Render cache: `render_performance_mix` renders the arrangement or its section
+  plan into the render cache, and `set_playback_mode({ mode: "performance" })`
+  plays from it. Performance mode requires a completed cache for the current
+  project revision. Cached playback is pre-master, so the live master strip
+  (limiter, mono/dim, trims) still applies.
+- Track freeze: `freeze_track({ trackId })` caches a sampler/drums/synth track's
+  source plus channel strip before routing, so fader, pan and bus FX remain
+  live; `unfreeze_track({ trackId })` returns it to live synthesis.
+- `get_render_status` reports playback mode, render progress, per-beat-chunk
+  cache readiness, quality, cache bytes, errors and frozen tracks.
+  `clear_render_cache` stops cached playback and returns bytes freed plus entry
+  count. Any edit invalidates the affected cache, and a newer render supersedes
+  an in-flight one.
 
 ### Multi-track chopping and session files
 

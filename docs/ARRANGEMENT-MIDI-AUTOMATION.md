@@ -69,7 +69,7 @@ Zero-dependency parser/writer, no DOM/Node APIs.
 - Each melodic channel becomes one NovaSynth track named after the MIDI track;
   register chooses the suggested voice (bass / keys / pad / bell).
 - Notes are quantized to 16ths (off-grid notes counted in warnings), deduped per
-  step+pitch (highest velocity wins), outside MIDI 12–108 or beyond 32 bars
+  step+pitch (highest velocity wins), outside MIDI 12–108 or beyond 128 bars
   dropped and counted.
 
 ---

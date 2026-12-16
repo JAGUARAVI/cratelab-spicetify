@@ -1,4 +1,5 @@
 import { AutomationCurve, AutomationLane, DawTrack, LoopRegion, Marker, ModController, TimeSignature } from "../types";
+import { MAX_BARS, MIN_BARS } from "../audio/timing";
 import { beatsPerBar, normalizeTimeSignature } from "./meter";
 
 export const MIN_PROJECT_BPM = 40;
@@ -23,7 +24,7 @@ export function clampPlaybackSpeed(value: unknown, fallback = 1): number {
 export function clampBars(value: unknown, fallback = 4): number {
   const n = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(n)) return fallback;
-  return Math.max(1, Math.min(32, Math.round(n)));
+  return Math.max(MIN_BARS, Math.min(MAX_BARS, Math.round(n)));
 }
 
 export interface SanitizedArrangementFields {

@@ -16,7 +16,9 @@ deliver and agent control inside Spotify Desktop.
 - 126-asset original sample library with a full browser and imports.
 - Command palette, onboarding, help, shortcuts, tips, templates and
   accessibility options.
-- 86-tool MCP server, project validation, benchmark and licence audit.
+- 92-tool MCP server, project validation, benchmark and licence audit.
+- Pre-master performance render cache, ready map, track freeze and versioned
+  named sessions with legacy IndexedDB migration.
 
 ## Next
 

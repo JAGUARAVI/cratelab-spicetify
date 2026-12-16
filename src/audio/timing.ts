@@ -8,7 +8,7 @@ import { LoopRegion, QuantizeGrid } from "../types";
  */
 
 export const MIN_BARS = 1;
-export const MAX_BARS = 32;
+export const MAX_BARS = 128;
 export const MIN_BPM = 40;
 export const MAX_BPM = 240;
 

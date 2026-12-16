@@ -11,6 +11,7 @@ import {
   measureLoudness,
   renderArrangementAudio,
   renderMasterMix,
+  renderTrackFreezeAudio,
   renderTrackStem,
 } from "../src/audio/MixerEngine";
 import { encodeWavPcm, renderSliceToWav } from "../src/audio/WavExporter";
@@ -784,6 +785,44 @@ async function testWavAndMeters(source: AudioBuffer) {
       "WAV encode round-trip preserves level and stereo",
       ok,
       `16=${wav16.byteLength}B 24=${wav24.byteLength}B rms=${out.report.rmsDb}dB`
+    );
+  });
+
+  await run("track freeze renders pre-routing source independent of fader and quality", async () => {
+    const trackLow = baseTrack({
+      id: "freeze-me",
+      type: "synth",
+      synthVoice: "moog808",
+      volume: 0.05,
+      pan: -0.8,
+      synthSteps: [
+        { step: 0, midi: 41, velocity: 0.85, lengthSteps: 8 },
+        { step: 8, midi: 44, velocity: 0.7, lengthSteps: 8 },
+      ],
+    });
+    const trackHigh = baseTrack({ ...trackLow, volume: 1.1, pan: 0.6 });
+    const mix = ensureMixState(undefined, [trackLow]);
+    const low = await renderTrackFreezeAudio(srBuffer(4), { nodes: [], connections: [] } as any, arrangement([trackLow], mix), trackLow.id, { sampleRate: 32000 });
+    const high = await renderTrackFreezeAudio(srBuffer(4), { nodes: [], connections: [] } as any, arrangement([trackHigh], mix), trackHigh.id, { sampleRate: 32000 });
+    let maxDiff = 0;
+    for (let ch = 0; ch < Math.min(low.buffer.numberOfChannels, high.buffer.numberOfChannels); ch++) {
+      const a = low.buffer.getChannelData(ch);
+      const b = high.buffer.getChannelData(ch);
+      for (let i = 0; i < Math.min(a.length, b.length); i++) {
+        maxDiff = Math.max(maxDiff, Math.abs(a[i] - b[i]));
+      }
+    }
+    const expectedDuration = 2 * 4 * SEC_PER_BEAT;
+    const ok =
+      low.buffer.sampleRate === 32000 &&
+      high.buffer.sampleRate === 32000 &&
+      Math.abs(low.buffer.duration - expectedDuration) < 0.05 &&
+      maxDiff < 1e-6 &&
+      rmsOf(low.buffer, 0.1, 0.9) > 0.005;
+    record(
+      "track freeze renders pre-routing source independent of fader and quality",
+      ok,
+      `sr=${low.buffer.sampleRate} dur=${low.buffer.duration.toFixed(2)} diff=${maxDiff.toExponential(2)} rms=${rmsOf(low.buffer, 0.1, 0.9).toFixed(3)}`
     );
   });
 

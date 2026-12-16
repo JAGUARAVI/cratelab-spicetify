@@ -274,6 +274,19 @@ export interface ModController {
 
 export type DawTrackType = "sampler" | "drums" | "synth";
 
+export type RenderQuality = "draft" | "studio";
+
+/** Metadata for a cached/frozen render. Audio lives in the in-memory render cache. */
+export interface TrackFreezeState {
+  cacheId: string;
+  fingerprint: string;
+  startBeat: number;
+  endBeat: number;
+  sampleRate: number;
+  quality: RenderQuality;
+  createdAt: number;
+}
+
 export interface DawTrack {
   id: string;
   name: string;
@@ -298,6 +311,8 @@ export interface DawTrack {
   assetId?: string;
   /** True for a freshly added Sampler track that has no sample assigned yet. */
   noSample?: boolean;
+  /** Arrangement render frozen in the render cache (source + channel strip, pre-routing). */
+  freeze?: TrackFreezeState;
   /** Multi-sample timeline clips. Independent of the slice `events` timeline. */
   clips?: SampleClip[];
   /**

@@ -30,6 +30,7 @@ import { encodeWav } from "./WavExporter";
 import { buildMasterChain } from "./masterSpec";
 import { projectAssets } from "../samples/assetRegistry";
 import { clipsInFlightAt, clipsStartingInWindow, eventDeltaBeats, resolveClipPlay } from "../samples/clipScheduler";
+import { renderCache, type RenderCacheEntry } from "./RenderCache";
 import { LEGACY_ASSET_ID, SampleClip } from "../samples/clipModel";
 import { evalModController, resolveTrackParams, TrackParamValues } from "../automation/automation";
 import {
@@ -46,6 +47,28 @@ export { evalModController };
 export { quantizeBeat } from "./timing";
 
 const TRACK_COLORS = ["#e2e8f0", "#38bdf8", "#a78bfa", "#34d399", "#fb923c", "#f472b6", "#facc15"];
+
+/** Neutralized strip for frozen-source playback: strip DSP is already in the buffer. */
+const frozenPlaybackStrips = new WeakMap<ChannelStrip, ChannelStrip>();
+function frozenPlaybackStrip(strip: ChannelStrip): ChannelStrip {
+  const cached = frozenPlaybackStrips.get(strip);
+  if (cached) return cached;
+  const neutral: ChannelStrip = {
+    ...strip,
+    inputTrimDb: 0,
+    outputTrimDb: 0,
+    eq: { ...strip.eq, enabled: false },
+    comp: {
+      ...strip.comp,
+      enabled: false,
+      sidechainTrackId: null,
+      sidechainDepth: 0,
+    },
+    sends: { ...strip.sends },
+  };
+  frozenPlaybackStrips.set(strip, neutral);
+  return neutral;
+}
 
 export function createDefaultDawTracks(): DawTrack[] {
   return [
@@ -601,6 +624,22 @@ function triggerMetronomeClick(ctx: BaseAudioContext, dest: AudioNode, t: number
   osc.stop(t + 0.038);
 }
 
+/** One pre-rendered performance-mix segment (pre-master, usually a chunk). */
+export interface CachedPlaybackSegment {
+  id: string;
+  buffer: AudioBuffer;
+  startBeat: number;
+  endBeat: number;
+}
+
+/** Pre-rendered full/section performance mix handed to the transport. */
+export interface CachedPlaybackDescriptor {
+  fingerprint: string;
+  bpm: number;
+  sampleRate: number;
+  segments: CachedPlaybackSegment[];
+}
+
 /**
  * High-precision Unlimited Multi-Track DAW Master Transport & Lookahead Scheduler.
  * Supports scrubbing/seeking to any beat, draggable Loop Region, MPC Swing, Metronome,
@@ -630,6 +669,7 @@ export class DawTransport {
   /** Debounced mid-clip resume after scrubbing while the transport runs. */
   private pendingClipResumeAt: number | null = null;
   private pendingClipResumeBeat = 0;
+  private performancePlayback: CachedPlaybackDescriptor | null = null;
 
   // Steady-state scheduler caches keyed by immutable state references.
   private lanesCache: {
@@ -1004,9 +1044,12 @@ export class DawTransport {
     // before the loop end keeps sounding over the new pass.
     audioEngine.stopVoicesByPrefix("clip:", 0.006);
     const when = this.startCtxTime + (winStart + wrapDelta) * secPerBeat;
+    audioEngine.stopVoicesByPrefix("freeze:", 0.006);
+    this.scheduleFrozenTracks(loopStart, when);
     const atBeat = loopStart + 0.0001;
     for (const track of activeTracks) {
       if (track.type !== "sampler" || !track.clips || track.clips.length === 0) continue;
+      if (this.getFrozenEntry(track)) continue;
       if (track.volume <= 0.005) continue;
       const mutedBars = getTrackDerived(track).mutedBars;
       const routing = this.resolveBus(track, st, masterDest, audioEngine.getFxInput());
@@ -1026,6 +1069,7 @@ export class DawTransport {
     const when = Math.max(ctx.currentTime + 0.02, this.startCtxTime + 0.01);
     for (const track of activeTracks) {
       if (track.type !== "sampler" || !track.clips || track.clips.length === 0) continue;
+      if (this.getFrozenEntry(track)) continue;
       if (track.volume <= 0.005) continue;
       const mutedBars = getTrackDerived(track).mutedBars;
       const routing = this.resolveBus(track, st, masterDest, audioEngine.getFxInput());
@@ -1133,6 +1177,172 @@ export class DawTransport {
     return ((raw % totalBeats) + totalBeats) % totalBeats;
   }
 
+  /**
+   * Enables/disables cached performance-mix playback. Segment buffers are
+   * pre-master renders (the live master chain still applies). Passing null
+   * immediately returns playback to the live graph on the next start/seek.
+   */
+  setPerformancePlayback(descriptor: CachedPlaybackDescriptor | null) {
+    this.performancePlayback = descriptor;
+    const ctx = audioEngine.getContext();
+    if (!ctx) return;
+    audioEngine.stopVoicesByPrefix("cache:", 0.006);
+    if (descriptor && this.running) {
+      this.schedulePerformancePlayback(this.playheadBeat, ctx.currentTime + 0.02);
+    }
+  }
+
+  getPerformancePlayback(): CachedPlaybackDescriptor | null {
+    return this.performancePlayback;
+  }
+
+  private schedulePerformancePlayback(fromBeat: number, when: number, untilBeat?: number): void {
+    const desc = this.performancePlayback;
+    if (!desc || desc.segments.length === 0) return;
+    const ctx = audioEngine.getContext();
+    const dest = audioEngine.getMasterOutput();
+    if (!ctx || !dest) return;
+    const st = this.getState();
+    const totalBeats = Math.max(1, meterTotalBeats(st.bars, st.timeSignature));
+    const bpm = Math.max(40, Math.min(240, st.bpm || desc.bpm || 94));
+    const secPerBeat = 60 / bpm;
+    const loop = st.loopRegion;
+    const loopActive =
+      Boolean(loop?.enabled) &&
+      Number(loop?.endBeat) > Number(loop?.startBeat) + 0.25;
+    const loopStart = loopActive ? Math.max(0, Math.min(totalBeats - 0.5, loop!.startBeat)) : 0;
+    const loopEnd = loopActive ? Math.max(loopStart + 0.5, Math.min(totalBeats, loop!.endBeat)) : totalBeats;
+    const endBeat = Math.max(fromBeat, Math.min(untilBeat ?? loopEnd, loopEnd));
+    if (endBeat <= fromBeat + 0.001) return;
+    const segments = [...desc.segments].sort((a, b) => a.startBeat - b.startBeat);
+    for (const segment of segments) {
+      if (segment.endBeat <= fromBeat + 0.001 || segment.startBeat >= endBeat) continue;
+      const start = Math.max(fromBeat, segment.startBeat);
+      const offsetSec = Math.max(0, (start - segment.startBeat) * secPerBeat);
+      if (offsetSec >= segment.buffer.duration - 0.002) continue;
+      const timelineEnd = Math.min(endBeat, segment.endBeat);
+      const timelineSec = Math.max(0.002, (timelineEnd - start) * secPerBeat);
+      // Outside a loop, let the segment's rendered FX tail continue naturally
+      // into the next chunk. In loop mode the tail is cut at the brace.
+      const durationSec = Math.min(
+        segment.buffer.duration - offsetSec,
+        loopActive ? timelineSec : segment.buffer.duration - offsetSec
+      );
+      if (durationSec <= 0.002) continue;
+      const segmentWhen = when + Math.max(0, (segment.startBeat - fromBeat) * secPerBeat);
+      const play = {
+        readOffsetSec: offsetSec,
+        sourceSpanSec: durationSec,
+        durationSec,
+        playbackRate: 1,
+        gain: 1,
+        fadeInSec: 0,
+        fadeOutSec: 0,
+        loop: false,
+        loopStartSec: offsetSec,
+        loopEndSec: offsetSec + durationSec,
+        reverse: false,
+        skippedSec: offsetSec,
+      };
+      audioEngine.triggerSampleClip(play, {
+        buffer: segment.buffer,
+        dest,
+        when: Math.max(ctx.currentTime, segmentWhen),
+        voiceKey: `cache:${desc.fingerprint}:${segment.id}`,
+      });
+    }
+  }
+
+  private getFrozenEntry(track: ArrangementState["tracks"][number]): RenderCacheEntry | null {
+    const freeze = track.freeze;
+    if (!freeze) return null;
+    const entry = renderCache.get(freeze.cacheId);
+    if (!entry || entry.kind !== "track" || entry.trackId !== track.id) return null;
+    if (entry.fingerprint !== freeze.fingerprint) return null;
+    return entry;
+  }
+
+  private getTrackPlaybackStrip(
+    track: ArrangementState["tracks"][number],
+    st: ArrangementState
+  ): ChannelStrip | undefined {
+    const strip = st.mix?.strips?.[track.id];
+    if (!strip) return undefined;
+    return this.getFrozenEntry(track) ? frozenPlaybackStrip(strip) : strip;
+  }
+
+  private scheduleFrozenTracks(fromBeat: number, when: number): void {
+    const ctx = audioEngine.getContext();
+    const masterDest = audioEngine.getMasterOutput();
+    const fxDest = audioEngine.getFxInput();
+    if (!ctx || !masterDest) return;
+    const st = this.getState();
+    const totalBeats = Math.max(1, meterTotalBeats(st.bars, st.timeSignature));
+    const bpm = Math.max(40, Math.min(240, st.bpm || 94));
+    const secPerBeat = 60 / bpm;
+    const { loopStart, loopEnd } = this.getLoopBounds(st);
+    const loopActive = Boolean(st.loopRegion?.enabled && loopEnd > loopStart + 0.25);
+    const endBeat = loopActive ? loopEnd : totalBeats;
+    if (fromBeat >= endBeat - 0.001) return;
+    const active = this.getActiveTracksCached(st.tracks).active;
+    const lanes = st.automation;
+    const laneIndex = this.getLaneIndex(lanes);
+    for (const track of active) {
+      const entry = this.getFrozenEntry(track);
+      if (!entry) continue;
+      const start = Math.max(fromBeat, entry.startBeat);
+      if (start >= endBeat - 0.001) continue;
+      const offsetSec = Math.max(0, (start - entry.startBeat) * secPerBeat);
+      if (offsetSec >= entry.buffer.duration - 0.002) continue;
+      const timelineSec = Math.max(0.002, (endBeat - start) * secPerBeat);
+      const durationSec = Math.min(entry.buffer.duration - offsetSec, timelineSec);
+      if (durationSec <= 0.002) continue;
+      const routing = this.resolveBus(track, st, masterDest, fxDest);
+      const params = resolveParamsCached(
+        track,
+        start,
+        this.getTrackControllers(st.controllers, track.id),
+        laneIndex.byTrack.get(track.id) || EMPTY_LANES
+      );
+      const trackBus = this.getLiveTrackBus(
+        ctx,
+        track,
+        routing,
+        params,
+        when,
+        this.getTrackPlaybackStrip(track, st)
+      );
+      const play = {
+        readOffsetSec: offsetSec,
+        sourceSpanSec: durationSec,
+        durationSec,
+        playbackRate: 1,
+        gain: 1,
+        fadeInSec: 0,
+        fadeOutSec: 0,
+        loop: false,
+        loopStartSec: offsetSec,
+        loopEndSec: offsetSec + durationSec,
+        reverse: false,
+        skippedSec: offsetSec,
+      };
+      audioEngine.triggerSampleClip(play, {
+        buffer: entry.buffer,
+        dest: trackBus,
+        when: Math.max(ctx.currentTime, when + Math.max(0, (entry.startBeat - fromBeat) * secPerBeat)),
+        voiceKey: `freeze:${track.id}:${entry.id}`,
+      });
+    }
+  }
+
+  /** Re-arm frozen track buffers after a freeze/unfreeze while running. */
+  refreshFrozenTracks(): void {
+    const ctx = audioEngine.getContext();
+    if (!ctx || !this.running) return;
+    audioEngine.stopVoicesByPrefix("freeze:", 0.006);
+    this.scheduleFrozenTracks(this.playheadBeat, ctx.currentTime + 0.02);
+  }
+
   seekToBeat(beat: number) {
     const st = this.getState();
     const totalBeats = Math.max(1, meterTotalBeats(st.bars, st.timeSignature));
@@ -1148,8 +1358,15 @@ export class DawTransport {
       // Cut the voices that belonged to the old position, then let the scrub
       // settle for ~90 ms before resuming any clip the playhead landed inside.
       audioEngine.stopVoicesByPrefix("clip:", 0.008);
+      audioEngine.stopVoicesByPrefix("cache:", 0.008);
+      audioEngine.stopVoicesByPrefix("freeze:", 0.008);
       this.pendingClipResumeAt = ctx.currentTime + 0.09;
       this.pendingClipResumeBeat = clamped;
+      if (this.performancePlayback) {
+        this.schedulePerformancePlayback(clamped, this.startCtxTime);
+      } else {
+        this.scheduleFrozenTracks(clamped, this.startCtxTime);
+      }
     }
     this.onBeatUpdate?.(clamped, stepInBar(clamped, st.timeSignature));
   }
@@ -1207,7 +1424,14 @@ export class DawTransport {
     }
     // Starting/restarting mid-song must hear clips whose head is behind us.
     audioEngine.stopVoicesByPrefix("clip:", 0.008);
-    this.scheduleClipResumes(startAt);
+    audioEngine.stopVoicesByPrefix("cache:", 0.008);
+    audioEngine.stopVoicesByPrefix("freeze:", 0.008);
+    if (this.performancePlayback) {
+      this.schedulePerformancePlayback(startAt, this.startCtxTime);
+    } else {
+      this.scheduleFrozenTracks(startAt, this.startCtxTime);
+      this.scheduleClipResumes(startAt);
+    }
   }
 
   pause() {
@@ -1220,6 +1444,8 @@ export class DawTransport {
     // Clip voices are routed through live track buses that are about to be
     // disposed; stop them explicitly so they don't linger as orphans.
     audioEngine.stopVoicesByPrefix("clip:", 0.008);
+    audioEngine.stopVoicesByPrefix("cache:", 0.008);
+    audioEngine.stopVoicesByPrefix("freeze:", 0.008);
     this.disposeLiveBuses();
     mixerEngine.resetMeters();
   }
@@ -1306,7 +1532,7 @@ export class DawTransport {
     // 0. Continuous drawn automation: update each automated track's live bus at
     // the current playhead so volume/pan/send sweeps are smooth even between
     // notes. (Filter cutoff is applied at note-on, identically in the bounce.)
-    if (laneIndex.any) {
+    if (!this.performancePlayback && laneIndex.any) {
       for (const track of activeTracks) {
         const trackLanes = laneIndex.byTrack.get(track.id);
         if (!trackLanes) continue;
@@ -1323,7 +1549,29 @@ export class DawTransport {
           routing,
           params,
           ctx.currentTime,
-          st.mix?.strips?.[track.id]
+          this.getTrackPlaybackStrip(track, st)
+        );
+      }
+    }
+
+    // Frozen tracks still need live fader/pan/send updates even without lanes.
+    if (!this.performancePlayback) {
+      for (const track of activeTracks) {
+        if (!this.getFrozenEntry(track)) continue;
+        const routing = this.resolveBus(track, st, masterDest, fxDest);
+        const params = resolveParamsCached(
+          track,
+          curSongBeat,
+          this.getTrackControllers(st.controllers, track.id),
+          laneIndex.byTrack.get(track.id) || EMPTY_LANES
+        );
+        this.getLiveTrackBus(
+          ctx,
+          track,
+          routing,
+          params,
+          ctx.currentTime,
+          this.getTrackPlaybackStrip(track, st)
         );
       }
     }
@@ -1353,6 +1601,34 @@ export class DawTransport {
     );
     const winLenBeats = winEnd - winStart;
     const wrapped = segEndBeat < segStartBeat;
+
+    if (this.performancePlayback) {
+      if (wrapped) {
+        // Stop the previous loop pass's cached voices and restart from the
+        // brace at the exact boundary in context time.
+        audioEngine.stopVoicesByPrefix("cache:", 0.006);
+        const wrapDelta = loopEnd - segStartBeat;
+        this.schedulePerformancePlayback(
+          loopStart,
+          this.startCtxTime + (winStart + Math.max(0, wrapDelta)) * secPerBeat
+        );
+      }
+      // Metronome remains live in performance mode (the cached mix does not
+      // contain clicks).
+      if (st.metronome) {
+        const beatUnitSteps = Math.max(1, Math.round(16 / Math.max(1, sig?.denominator || 4)));
+        for (let absStep = firstAbsStep; absStep <= lastAbsStep; absStep++) {
+          if (absStep < 0) continue;
+          const elapsedAtStep = absStep * 0.25;
+          const songBeat = mapElapsedWithBounds(anchor, elapsedAtStep, loopStart, loopEnd, loopLen, totalBeats);
+          const stepInBarNow = stepInBarFast(songBeat, perBar, perBarSteps);
+          if (stepInBarNow % beatUnitSteps !== 0) continue;
+          const t = Math.max(ctx.currentTime, this.startCtxTime + elapsedAtStep * secPerBeat);
+          triggerMetronomeClick(ctx, masterDest, t, stepInBarNow === 0);
+        }
+      }
+      return;
+    }
 
     if (wrapped) {
       this.scheduleClipsAtLoopWrap(
@@ -1412,6 +1688,7 @@ export class DawTransport {
     }
 
     for (const track of active.samplers) {
+      if (this.getFrozenEntry(track)) continue;
       if (track.volume <= 0.005) continue;
       const events = track.events;
       const hasEvents = Boolean(events && events.length > 0);
@@ -1519,6 +1796,7 @@ export class DawTransport {
 
       for (const prep of drumPrep) {
         const track = prep.track;
+        if (this.getFrozenEntry(track)) continue;
         if (prep.derived.mutedBars.has(barIdx)) continue;
         if (!track.drumGrid) continue;
         const patternStep =
@@ -1543,6 +1821,7 @@ export class DawTransport {
 
       for (const prep of synthPrep) {
         const track = prep.track;
+        if (this.getFrozenEntry(track)) continue;
         if (prep.derived.mutedBars.has(barIdx)) continue;
         const steps = track.synthSteps;
         if (!steps || steps.length === 0) continue;
