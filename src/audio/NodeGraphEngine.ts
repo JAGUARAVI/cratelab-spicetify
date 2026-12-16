@@ -101,16 +101,23 @@ export function createDspNode(
 
       const out = ctx.createGain();
       input.connect(dcBlock).connect(masterGain);
+      let limiterConnected: boolean | null = null;
 
       const apply = (params: Record<string, number | string | boolean>) => {
         smooth(ctx, masterGain.gain, Number(params.volume ?? 0.9));
-        masterGain.disconnect();
-        limiter.disconnect();
-        if (params.limiter !== false) {
-          masterGain.connect(limiter);
-          limiter.connect(out);
-        } else {
-          masterGain.connect(out);
+        const wantLimiter = params.limiter !== false;
+        if (wantLimiter !== limiterConnected) {
+          // Only rewire when the bypass state actually flips; rewriting the
+          // connections on every knob tick causes avoidable graph churn.
+          masterGain.disconnect();
+          limiter.disconnect();
+          if (wantLimiter) {
+            masterGain.connect(limiter);
+            limiter.connect(out);
+          } else {
+            masterGain.connect(out);
+          }
+          limiterConnected = wantLimiter;
         }
       };
       apply(p);
@@ -608,11 +615,16 @@ export function createDspNode(
       input.connect(dry).connect(out);
       input.connect(shaper).connect(tone).connect(wet).connect(out);
 
+      let curveKey = "";
       const apply = (params: Record<string, number | string | boolean>) => {
         const mode = (String(params.mode ?? "tape") as SaturationMode);
         const drive = Number(params.drive ?? 0.35);
         const mix = Number(params.mix ?? 0.65);
-        shaper.curve = makeSaturationCurve(mode, drive);
+        const nextCurveKey = `${mode}:${drive}`;
+        if (nextCurveKey !== curveKey) {
+          shaper.curve = makeSaturationCurve(mode, drive);
+          curveKey = nextCurveKey;
+        }
         smooth(ctx, tone.frequency, Number(params.tone ?? 9500));
         smooth(ctx, dry.gain, 1 - mix);
         smooth(ctx, wet.gain, mix * 0.92);
@@ -658,8 +670,13 @@ export function createDspNode(
         try { wowLfo.stop(); crackleSrc.stop(); } catch {}
       });
 
+      let lastBits = Number.NaN;
       const apply = (params: Record<string, number | string | boolean>) => {
-        crusher.curve = makeBitcrushCurve(Number(params.bits ?? 9));
+        const bits = Number(params.bits ?? 9);
+        if (bits !== lastBits) {
+          crusher.curve = makeBitcrushCurve(bits);
+          lastBits = bits;
+        }
         smooth(ctx, lp.frequency, Number(params.tone ?? 3800));
         smooth(ctx, crackleGain.gain, Number(params.crackle ?? 0.14));
         smooth(ctx, wowDepth.gain, Number(params.wow ?? 0.0025));
@@ -825,6 +842,46 @@ export function createDspNode(
 }
 
 /**
+ * Structural fingerprint of a Fusion graph. Param/position edits keep the same
+ * signature, so an engine can update values in place instead of rebuilding the
+ * whole DSP chain on every node drag or slider tick.
+ */
+export function graphStructureSignature(g: FxGraphState): string {
+  const nodes = g.nodes
+    .map((n) => `${n.id}:${n.type}:${n.bypassed ? 1 : 0}`)
+    .sort()
+    .join("|");
+  const conns = g.connections
+    .map((c) => `${c.fromNodeId}>${c.toNodeId}:${c.fromPort}:${c.toPort}`)
+    .sort()
+    .join("|");
+  return `${nodes}||${conns}`;
+}
+
+function copyParams(
+  params: Record<string, number | string | boolean>
+): Record<string, number | string | boolean> {
+  const out: Record<string, number | string | boolean> = {};
+  for (const key of Object.keys(params)) out[key] = params[key];
+  return out;
+}
+
+function paramsEqual(
+  a: Record<string, number | string | boolean> | undefined,
+  b: Record<string, number | string | boolean>
+): boolean {
+  if (!a) return false;
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const key of bKeys) {
+    if (!Object.prototype.hasOwnProperty.call(a, key)) return false;
+    if (!Object.is(a[key], b[key])) return false;
+  }
+  return true;
+}
+
+/**
  * Compiles a visual FxGraphState into a live Web Audio API signal graph.
  */
 export class NodeGraphEngine {
@@ -838,6 +895,10 @@ export class NodeGraphEngine {
   private entryNode: GainNode;
   private exitNode: GainNode;
   private bpm = 120;
+  private compiled = false;
+  private structureSig = "";
+  private compiledBpm = 0;
+  private appliedParams = new Map<string, Record<string, number | string | boolean>>();
 
   constructor(ctx: BaseAudioContext) {
     this.ctx = ctx;
@@ -859,21 +920,49 @@ export class NodeGraphEngine {
 
   setBpm(bpm: number, graph: FxGraphState) {
     this.bpm = bpm;
+    this.compiledBpm = bpm;
     for (const nodeData of graph.nodes) {
       const inst = this.instances.get(nodeData.id);
-      if (inst) inst.updateParams(nodeData.params, bpm);
+      if (inst) {
+        inst.updateParams(nodeData.params, bpm);
+        this.appliedParams.set(nodeData.id, copyParams(nodeData.params));
+      }
     }
   }
 
   updateNodeParams(nodeId: string, params: Record<string, number | string | boolean>) {
     const inst = this.instances.get(nodeId);
-    if (inst) {
-      inst.updateParams(params, this.bpm);
-    }
+    if (!inst) return;
+    if (paramsEqual(this.appliedParams.get(nodeId), params)) return;
+    inst.updateParams(params, this.bpm);
+    this.appliedParams.set(nodeId, copyParams(params));
   }
 
   compile(graph: FxGraphState, bpm: number) {
+    const sig = graphStructureSignature(graph);
+    // Same topology: update changed parameters in place so dragging a node or
+    // turning a knob never tears down/recreates the DSP graph (and its native
+    // Web Audio nodes). Bypass/type/connection edits still rebuild below.
+    if (this.compiled && this.structureSig === sig) {
+      const bpmChanged = this.compiledBpm !== bpm;
+      this.bpm = bpm;
+      this.compiledBpm = bpm;
+      for (const nodeData of graph.nodes) {
+        const inst = this.instances.get(nodeData.id);
+        if (!inst) continue;
+        if (bpmChanged || !paramsEqual(this.appliedParams.get(nodeData.id), nodeData.params)) {
+          inst.updateParams(nodeData.params, bpm);
+          this.appliedParams.set(nodeData.id, copyParams(nodeData.params));
+        }
+      }
+      return;
+    }
+
     this.bpm = bpm;
+    this.compiledBpm = bpm;
+    this.structureSig = sig;
+    this.compiled = true;
+    this.appliedParams.clear();
     // Tear down previous instances cleanly
     this.entryNode.disconnect();
     for (const inst of this.instances.values()) {
@@ -885,6 +974,7 @@ export class NodeGraphEngine {
     for (const nodeData of graph.nodes) {
       const inst = createDspNode(this.ctx, nodeData, bpm);
       this.instances.set(nodeData.id, inst);
+      this.appliedParams.set(nodeData.id, copyParams(nodeData.params));
     }
 
     // Wire connections safely (avoiding feedback cycles)
@@ -941,6 +1031,9 @@ export class NodeGraphEngine {
       inst.dispose();
     }
     this.instances.clear();
+    this.appliedParams.clear();
+    this.compiled = false;
+    this.structureSig = "";
     this.exitNode.disconnect();
   }
 }

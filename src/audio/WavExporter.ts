@@ -1,5 +1,6 @@
 import { FxGraphState, MixFormat, Slice } from "../types";
 import { NodeGraphEngine } from "./NodeGraphEngine";
+import { getSliceBuffer } from "./bufferUtils";
 
 /**
  * Encodes an AudioBuffer as a 16-bit PCM RIFF WAV Blob.
@@ -20,46 +21,84 @@ export function encodeWavPcm(buffer: AudioBuffer, bitDepth: 16 | 24 = 16): Blob 
   const blockAlign = numChannels * bytesPerSample;
   const dataSize = numFrames * blockAlign;
   const arrayBuffer = new ArrayBuffer(44 + dataSize);
-  const view = new DataView(arrayBuffer);
+  const header = new DataView(arrayBuffer);
 
   const writeStr = (offset: number, str: string) => {
     for (let i = 0; i < str.length; i++) {
-      view.setUint8(offset + i, str.charCodeAt(i));
+      header.setUint8(offset + i, str.charCodeAt(i));
     }
   };
 
   writeStr(0, "RIFF");
-  view.setUint32(4, 36 + dataSize, true);
+  header.setUint32(4, 36 + dataSize, true);
   writeStr(8, "WAVE");
   writeStr(12, "fmt ");
-  view.setUint32(16, 16, true); // PCM chunk size
-  view.setUint16(20, 1, true); // PCM format
-  view.setUint16(22, numChannels, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * blockAlign, true);
-  view.setUint16(32, blockAlign, true);
-  view.setUint16(34, bitDepth, true);
+  header.setUint32(16, 16, true); // PCM chunk size
+  header.setUint16(20, 1, true); // PCM format
+  header.setUint16(22, numChannels, true);
+  header.setUint32(24, sampleRate, true);
+  header.setUint32(28, sampleRate * blockAlign, true);
+  header.setUint16(32, blockAlign, true);
+  header.setUint16(34, bitDepth, true);
   writeStr(36, "data");
-  view.setUint32(40, dataSize, true);
+  header.setUint32(40, dataSize, true);
 
-  const channels: Float32Array[] = [];
-  for (let ch = 0; ch < numChannels; ch++) {
-    channels.push(buffer.getChannelData(ch));
-  }
+  const ch0 = numChannels > 0 ? buffer.getChannelData(0) : new Float32Array(0);
+  const ch1 = numChannels > 1 ? buffer.getChannelData(1) : null;
 
-  let offset = 44;
-  for (let i = 0; i < numFrames; i++) {
-    for (let ch = 0; ch < numChannels; ch++) {
-      const sample = Math.max(-1, Math.min(1, channels[ch][i]));
-      if (bitDepth === 24) {
-        const v = Math.round(sample < 0 ? sample * 0x800000 : sample * 0x7fffff);
-        view.setUint8(offset, v & 0xff);
-        view.setUint8(offset + 1, (v >> 8) & 0xff);
-        view.setUint8(offset + 2, (v >> 16) & 0xff);
-        offset += 3;
-      } else {
-        view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
-        offset += 2;
+  if (bitDepth === 16) {
+    // 44 is 2-byte aligned, so a typed view writes PCM directly (same ToInt16
+    // truncation as DataView#setInt16) without a per-sample method call.
+    const out = new Int16Array(arrayBuffer, 44, numFrames * numChannels);
+    let o = 0;
+    if (ch1) {
+      for (let i = 0; i < numFrames; i++) {
+        let s = ch0[i];
+        if (s < -1) s = -1;
+        else if (s > 1) s = 1;
+        out[o++] = s < 0 ? s * 0x8000 : s * 0x7fff;
+        s = ch1[i];
+        if (s < -1) s = -1;
+        else if (s > 1) s = 1;
+        out[o++] = s < 0 ? s * 0x8000 : s * 0x7fff;
+      }
+    } else {
+      for (let i = 0; i < numFrames; i++) {
+        let s = ch0[i];
+        if (s < -1) s = -1;
+        else if (s > 1) s = 1;
+        out[o++] = s < 0 ? s * 0x8000 : s * 0x7fff;
+      }
+    }
+  } else {
+    const out = new Uint8Array(arrayBuffer, 44, dataSize);
+    let o = 0;
+    if (ch1) {
+      for (let i = 0; i < numFrames; i++) {
+        let s = ch0[i];
+        if (s < -1) s = -1;
+        else if (s > 1) s = 1;
+        let v = Math.round(s < 0 ? s * 0x800000 : s * 0x7fffff);
+        out[o++] = v & 0xff;
+        out[o++] = (v >> 8) & 0xff;
+        out[o++] = (v >> 16) & 0xff;
+        s = ch1[i];
+        if (s < -1) s = -1;
+        else if (s > 1) s = 1;
+        v = Math.round(s < 0 ? s * 0x800000 : s * 0x7fffff);
+        out[o++] = v & 0xff;
+        out[o++] = (v >> 8) & 0xff;
+        out[o++] = (v >> 16) & 0xff;
+      }
+    } else {
+      for (let i = 0; i < numFrames; i++) {
+        let s = ch0[i];
+        if (s < -1) s = -1;
+        else if (s > 1) s = 1;
+        const v = Math.round(s < 0 ? s * 0x800000 : s * 0x7fffff);
+        out[o++] = v & 0xff;
+        out[o++] = (v >> 8) & 0xff;
+        out[o++] = (v >> 16) & 0xff;
       }
     }
   }
@@ -105,20 +144,10 @@ export async function renderSliceToWav(
   graphEngine.compile(fxGraph, bpm);
   graphEngine.output.connect(offline.destination);
 
-  // Extract slice buffer (reversing if needed)
+  // Prepared slice buffer (reversing / caching shared with the bounce path).
   const startSample = Math.floor(slice.start * sr);
   const endSample = Math.min(sourceBuffer.length, Math.floor(slice.end * sr));
-  const frameCount = Math.max(1, endSample - startSample);
-  const sliceBuf = offline.createBuffer(sourceBuffer.numberOfChannels, frameCount, sr);
-  for (let ch = 0; ch < sourceBuffer.numberOfChannels; ch++) {
-    const src = sourceBuffer.getChannelData(ch);
-    const dst = sliceBuf.getChannelData(ch);
-    if (slice.reverse) {
-      for (let i = 0; i < frameCount; i++) dst[i] = src[endSample - 1 - i];
-    } else {
-      for (let i = 0; i < frameCount; i++) dst[i] = src[startSample + i];
-    }
-  }
+  const sliceBuf = getSliceBuffer(offline, sourceBuffer, startSample, endSample, slice.reverse);
 
   const srcNode = offline.createBufferSource();
   srcNode.buffer = sliceBuf;

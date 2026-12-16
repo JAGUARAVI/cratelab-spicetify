@@ -467,7 +467,11 @@ export function resetSynthGlideState() {
   lastFreqByTrack.clear();
 }
 
+const driveCurveCache = new Map<number, Float32Array<ArrayBuffer>>();
+
 function makeDriveCurve(amount: number): Float32Array<ArrayBuffer> {
+  const cached = driveCurveCache.get(amount);
+  if (cached) return cached;
   const n = 257; // Odd length guarantees exact center sample x=0 -> 0.0 (zero DC offset)
   const curve = new Float32Array(new ArrayBuffer(n * 4));
   const k = 1 + amount * 14;
@@ -475,6 +479,11 @@ function makeDriveCurve(amount: number): Float32Array<ArrayBuffer> {
     const x = (i * 2) / (n - 1) - 1;
     curve[i] = Math.tanh(x * k) / Math.tanh(k);
   }
+  if (driveCurveCache.size >= 16) {
+    const oldest = driveCurveCache.keys().next().value;
+    if (oldest !== undefined) driveCurveCache.delete(oldest);
+  }
+  driveCurveCache.set(amount, curve);
   return curve;
 }
 
