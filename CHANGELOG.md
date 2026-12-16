@@ -45,6 +45,39 @@ All notable changes to CrateLab are documented here. The project follows
   previous track's buffer or displaying misleading duration.
 - Isolated stems and captured/imported files register as per-track project
   assets and no longer leak into other sampler tracks.
+- `isolate_stems` now keeps the cached `legacy-main` asset in sync with the
+  live buffer (and restores/imports refresh it too), so offline bounces and
+  `get_mix_report` always render the isolated audio instead of the old mix.
+- Applying a template (`apply_template` / UI templates) fully resets project
+  tempo, 1.0× playback speed, slice banks/pitch, FX graph, FX buses, mix
+  strips, controllers, automation, markers and loop brace; stale state from the
+  previous session can no longer leak into the new project.
+- Loading sessions/project JSON sanitizes persisted state: clamps BPM to
+  40–240, playback speed to 0.5–1.5, re-routes dangling FX bus ids, drops
+  automation/controllers targeting deleted tracks, clamps the loop region and
+  removes markers outside the song. `validate_project` now also reports stale
+  automation lanes.
+- Removing tracks (UI and MCP `remove_daw_track`) cleans automation lanes,
+  MOD controllers and mixer strips that referenced the deleted track.
+- `listen_and_analyze(target:"sample")` renders the full sample at its exact
+  duration with no 12 s truncation and no artificial 1 s trailing silence; the
+  MCP server no longer strips the tool's `target` argument when forwarding it
+  through the Hub.
+- Imported open hats infer `drumLane: "hatOpen"` (fixes `Open Hat 01` being
+  tagged closed); stored user packs are normalized on load too.
+- Legacy sample asset names follow the current track title instead of keeping
+  a stale previous-track name.
+- `get_project_summary` reports each track's effective FX bus (`sendToFx: true`
+  without an explicit bus reports the default bus, not `"dry"`).
+- `update_fx_node` now supports renaming a node via `label` (schema + handler).
+- Heavy offline renders (master/range/stem bounces, stem reports, mix reports,
+  sample analysis) are serialized through a render queue, yield between stems
+  and stream hub-saved stems immediately instead of retaining every blob in
+  memory, reducing crash risk during long multi-track exports.
+- MCP schemas now expose handler aliases and full ranges (`trackId`, `id`,
+  `types`, `data`, `countInBars`, `label`, 32-bar/511-step synth and drum
+  patterns, detailed event/step item schemas); `install-spicetify.sh` verifies
+  the installed UI and MCP server match the fresh build.
 
 ## [1.0.0] — 2026-12-16
 

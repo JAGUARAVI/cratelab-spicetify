@@ -220,6 +220,11 @@ const TOOLS = [
           enum: ["kick", "snare", "hat", "perc", "808", "bass", "keys", "pluck", "pad", "brass", "vocal", "fx", "loop", "drumkit", "other"],
           description: "Exact sample type filter",
         },
+        types: {
+          type: "array",
+          items: { type: "string", enum: ["kick", "snare", "hat", "perc", "808", "bass", "keys", "pluck", "pad", "brass", "vocal", "fx", "loop", "drumkit", "other"] },
+          description: "Match any of these sample types (alternative to singular type)",
+        },
         category: {
           type: "string",
           enum: ["drums", "kits", "bass", "melodic", "vocals", "loops", "fx", "other"],
@@ -243,6 +248,7 @@ const TOOLS = [
       type: "object",
       properties: {
         sampleId: { type: "string", description: "Stable asset id from search_samples/list_sample_packs" },
+        id: { type: "string", description: "Alias for sampleId" },
         name: { type: "string", description: "Sample name (used when sampleId is omitted; fuzzy match)" },
       },
     },
@@ -255,6 +261,7 @@ const TOOLS = [
       type: "object",
       properties: {
         sampleId: { type: "string", description: "Stable asset id from search_samples" },
+        id: { type: "string", description: "Alias for sampleId" },
         name: { type: "string", description: "Sample name (used when sampleId is omitted)" },
         trackId: { type: "string", description: "Optional sampler track id to load the sample onto (defaults to the active sampler track)" },
         lane: {
@@ -468,8 +475,38 @@ const TOOLS = [
         synthVoice: { type: "string", enum: SYNTH_VOICE_IDS },
         synthPatch: { type: "object", description: "Partial NovaSynth patch merged onto the current patch" },
         preset: { type: "string", enum: ["graduation", "dontoliver", "boombap", "empty"] },
-        events: { type: "array", items: { type: "object" } },
-        synthSteps: { type: "array", items: { type: "object" } },
+        events: {
+          type: "array",
+          description: "Sampler chop events (sliceIndex/beatStart/durationBeats/chromaticOffset/velocity/gain/fadeInBeats/fadeOutBeats)",
+          items: {
+            type: "object",
+            required: ["sliceIndex", "beatStart"],
+            properties: {
+              sliceIndex: { type: "integer", minimum: 0 },
+              beatStart: { type: "number", minimum: 0 },
+              durationBeats: { type: "number", minimum: 0.05 },
+              chromaticOffset: { type: "integer", minimum: -48, maximum: 48 },
+              velocity: { type: "number", minimum: 0.1, maximum: 1 },
+              gain: { type: "number", minimum: 0, maximum: 4 },
+              fadeInBeats: { type: "number", minimum: 0, maximum: 64 },
+              fadeOutBeats: { type: "number", minimum: 0, maximum: 64 },
+            },
+          },
+        },
+        synthSteps: {
+          type: "array",
+          description: "Synth 16th-note steps across multiple bars (step 0..511, midi 12..108, velocity, lengthSteps)",
+          items: {
+            type: "object",
+            required: ["step", "midi"],
+            properties: {
+              step: { type: "integer", minimum: 0, maximum: 511 },
+              midi: { type: "integer", minimum: 12, maximum: 108 },
+              velocity: { type: "number", minimum: 0.1, maximum: 1 },
+              lengthSteps: { type: "integer", minimum: 1, maximum: 512 },
+            },
+          },
+        },
         assetId: {
           type: "string",
           description: "Sampler tracks only: default sample asset id (use 'legacy-main' for the main captured sample)",
@@ -554,6 +591,7 @@ const TOOLS = [
         filePath: { type: "string", description: "Local audio file path readable by the MCP process" },
         dataBase64: { type: "string", description: "Base64 audio bytes (alternative to filePath)" },
         fileName: { type: "string", description: "Filename used for type inference (e.g. dark-choir-c3.wav)" },
+        name: { type: "string", description: "Alias for fileName when fileName is omitted" },
         packName: { type: "string", description: "Library pack name (default Online CC0 Samples)" },
         source: { type: "string", description: "Provenance note stored on the project asset" },
         author: { type: "string", description: "Author or source credit" },
@@ -650,7 +688,11 @@ const TOOLS = [
       properties: {
         trackId: { type: "string" },
         preset: { type: "string", enum: ["graduation", "dontoliver", "boombap", "empty"] },
-        grid: { type: "object", description: "Lane id -> boolean/number step array (kick, sub808, snare, hatClosed, hatOpen, perc)" },
+        grid: {
+          type: "object",
+          description: "Lane id -> boolean/number step array (kick, sub808, snare, hatClosed, hatOpen, perc), 16..512 steps for multi-bar patterns",
+          additionalProperties: { type: "array", items: { type: ["boolean", "number"] }, minItems: 1, maxItems: 512 },
+        },
         mutedLanes: { type: "array", items: { type: "string" } },
         mutedBars: { type: "array", items: { type: "integer", minimum: 0 } },
         volume: { type: "number", minimum: 0, maximum: 1.5 },
@@ -660,7 +702,7 @@ const TOOLS = [
 {
     name: "set_synth_pattern",
     description:
-      "Program a Synth track (moog808, donSub, acidBass, junoPad, angelChoir, bladeRunner, rhodes, lofiKeys, crystalBell, pluck, brass, travisLead) with 16th-note MIDI steps across multiple bars (step 0..63+).",
+      "Program a Synth track (moog808, donSub, acidBass, junoPad, angelChoir, bladeRunner, rhodes, lofiKeys, crystalBell, pluck, brass, travisLead) with 16th-note MIDI steps across multiple bars (step 0..511, up to 32 bars).",
     inputSchema: {
       type: "object",
       properties: {
@@ -675,12 +717,12 @@ const TOOLS = [
               step: {
                 type: "integer",
                 minimum: 0,
-                maximum: 255,
-                description: "Absolute 16th-note step (16 per bar: bar 2 starts at 16, bar 3 at 32, ...)",
+                maximum: 511,
+                description: "Absolute 16th-note step (16 per bar: bar 2 starts at 16, bar 3 at 32; up to 32 bars)",
               },
               midi: { type: "integer", minimum: 12, maximum: 108 },
               velocity: { type: "number", minimum: 0.1, maximum: 1 },
-              lengthSteps: { type: "integer", minimum: 1, maximum: 64 },
+              lengthSteps: { type: "integer", minimum: 1, maximum: 512 },
             },
           },
         },
@@ -796,12 +838,13 @@ const TOOLS = [
   },
 {
     name: "update_fx_node",
-    description: "Update live parameters or toggle bypass on an existing Fusion FX node by nodeId.",
+    description: "Update an existing Fusion FX node by nodeId: rename its label, change live parameters, or toggle bypass.",
     inputSchema: {
       type: "object",
       required: ["nodeId"],
       properties: {
         nodeId: { type: "string" },
+        label: { type: "string", description: "New display label for the node" },
         bypassed: { type: "boolean" },
         params: { type: "object" },
       },
@@ -892,9 +935,9 @@ const TOOLS = [
     description: "Update an existing MOD controller: wave, custom curve, rate, depth, target track/param, or enable state.",
     inputSchema: {
       type: "object",
-      required: ["controllerId"],
       properties: {
         controllerId: { type: "string" },
+        id: { type: "string", description: "Alias for controllerId" },
         name: { type: "string" },
         enabled: { type: "boolean" },
         wave: { type: "string", enum: ["pump", "sine", "triangle", "saw", "square", "custom"] },
@@ -911,8 +954,10 @@ const TOOLS = [
     description: "Remove a MOD controller by id.",
     inputSchema: {
       type: "object",
-      required: ["controllerId"],
-      properties: { controllerId: { type: "string" } },
+      properties: {
+        controllerId: { type: "string" },
+        id: { type: "string", description: "Alias for controllerId" },
+      },
     },
   },
 {
@@ -1014,9 +1059,9 @@ const TOOLS = [
       "Adjust a send return beyond the FX buses ('verb' or 'delay'): level, mute, reverb size, damping / delay tone, and delay feedback.",
     inputSchema: {
       type: "object",
-      required: ["returnId"],
       properties: {
         returnId: { type: "string", enum: ["verb", "delay"] },
+        id: { type: "string", enum: ["verb", "delay"], description: "Alias for returnId" },
         level: { type: "number", minimum: 0, maximum: 1.4 },
         muted: { type: "boolean" },
         decay: { type: "number", minimum: 0.05, maximum: 8, description: "Reverb size in seconds or delay time in seconds" },
@@ -1123,6 +1168,7 @@ const TOOLS = [
       properties: {
         filePath: { type: "string", description: "Absolute path to a .mid/.midi file readable by the MCP process" },
         dataBase64: { type: "string", description: "Base64 Standard MIDI File bytes (alternative to filePath)" },
+        data: { type: "array", items: { type: "integer", minimum: 0, maximum: 255 }, description: "Raw SMF byte array (alternative to dataBase64)" },
         mode: {
           type: "string",
           enum: ["replace", "merge"],
@@ -1230,8 +1276,8 @@ const TOOLS = [
       type: "object",
       properties: {
         bars: { type: "integer", minimum: 0, maximum: 2 },
+        countInBars: { type: "integer", minimum: 0, maximum: 2, description: "Alias for bars" },
       },
-      required: ["bars"],
     },
   },
 {
@@ -1254,13 +1300,13 @@ const TOOLS = [
 {
     name: "apply_template",
     description:
-      "Replace the arrangement with a complete starter template (boombap-90, trap-808-140, lofi-82, empty-8, waltz-3-4). Undoable.",
+      "Replace the arrangement with a complete starter template (boombap-90, trap-808-140, lofi-82, empty-8, waltz-3-4). Resets speed to 1x, clears stale slice modulation, FX graph/buses, controllers, automation, markers, loop and mix strips. Undoable.",
     inputSchema: {
       type: "object",
       properties: {
         templateId: { type: "string" },
+        id: { type: "string", description: "Alias for templateId" },
       },
-      required: ["templateId"],
     },
   },
 {
@@ -1412,7 +1458,10 @@ async function callHubCommand(action, args = {}, timeoutMs = 20000) {
       ? args.target
       : undefined;
   const forwardedArgs = { ...(args || {}) };
-  delete forwardedArgs.target;
+  // Only strip `target` when it was actually a surface-routing control value.
+  // Tools like listen_and_analyze use `target: "sample" | "slice" | "arrangement"`
+  // as a real feature argument and must receive it intact.
+  if (target !== undefined) delete forwardedArgs.target;
 
   const controller = new AbortController();
   const abortTimer = setTimeout(() => controller.abort(), Math.max(2500, timeoutMs + 1500));

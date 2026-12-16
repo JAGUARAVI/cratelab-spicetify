@@ -131,14 +131,21 @@ export async function renderSliceToWav(
   slice: Slice,
   fxGraph: FxGraphState,
   bpm: number,
-  tailSeconds = 2.0
+  tailSeconds = 2.0,
+  options?: { exactDuration?: number }
 ): Promise<Blob> {
   const sr = sourceBuffer.sampleRate;
   const sliceLen = Math.max(0.05, slice.end - slice.start);
   const rate = Math.pow(2, (slice.pitchSemitones + slice.detuneCents / 100) / 12);
   const playDuration = sliceLen / rate;
-  const totalSec = playDuration + Math.max(slice.release, tailSeconds);
-  const offline = new OfflineAudioContext(2, Math.ceil(totalSec * sr), sr);
+  const exactDuration =
+    typeof options?.exactDuration === "number" &&
+    Number.isFinite(options.exactDuration) &&
+    options.exactDuration > 0
+      ? options.exactDuration
+      : undefined;
+  const totalSec = exactDuration ?? playDuration + Math.max(slice.release, tailSeconds);
+  const offline = new OfflineAudioContext(2, Math.max(1, Math.ceil(totalSec * sr)), sr);
 
   const graphEngine = new NodeGraphEngine(offline);
   graphEngine.compile(fxGraph, bpm);

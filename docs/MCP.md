@@ -21,6 +21,20 @@ single connected UI surface (Spotify Desktop or the standalone popout).
 | FX and modulation | `toggle_live_fx`, `apply_fx_preset`, `add_fx_node`, `update_fx_node`, `remove_fx_node`, `select_fx_bus`, `update_fx_bus`, `add_fx_bus`, `remove_fx_bus`, `add_mod_controller`, `update_mod_controller`, `remove_mod_controller`, `connect_fx_nodes` |
 | UI and playback | `set_tab`, `set_playback_speed`, `stop_audio` |
 
+### Reliability notes
+
+- `isolate_stems` updates both the sampler track's new asset and the legacy
+  `legacy-main` cache, so live playback, bounces and `get_mix_report` all agree.
+- `apply_template` resets tempo, playback speed, slice banks, FX graph/buses,
+  controllers, automation, markers, loop and mix strips for a clean state.
+- `listen_and_analyze({ target: "sample" })` renders the full sample at its
+  exact duration (no trailing silence).
+- `update_fx_node` accepts `label` to rename a node. `get_project_summary`
+  reports the effective bus for `sendToFx` tracks. `validate_project` also
+  checks automation lanes against existing track ids.
+- Heavy renders are serialized and yield between stems to keep the Spotify
+  renderer stable during long exports.
+
 ### Multi-track chopping and session files
 
 - `load_sample({ sampleId, trackId })` assigns the decoded sample asset and its

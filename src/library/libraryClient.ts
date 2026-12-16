@@ -20,6 +20,7 @@ import {
   categoryOf,
   inferAssetTypeFromName,
   inferBpmFromName,
+  inferDrumLaneFromName,
   inferKeyFromName,
   inferTagsFromName,
   isBuiltinPackId,
@@ -90,7 +91,22 @@ function dataUrlToArrayBuffer(dataUrl: string): ArrayBuffer {
 }
 
 function stripBlobFields(asset: StoredAsset): SampleAsset {
-  const { blob: _blob, mime: _mime, fileName: _fileName, ...meta } = asset;
+  const { blob: _blob, mime: _mime, fileName, ...meta } = asset;
+  if (meta.type === "hat") {
+    const combined = `${fileName || ""} ${meta.file || ""} ${meta.name || ""}`;
+    const inferred = inferDrumLaneFromName(combined, "hat");
+    if (inferred && meta.drumLane !== inferred) {
+      // Only override when the name/file explicitly mentions open/closed; a
+      // generic "hat-01" keeps an imported manifest's explicit lane.
+      const explicitOpen = /(open[_\-\s]*hat|openhat|hat[_\-\s]*open|\bohat\b|\boh\b|open[_\-\s]*hh)/.test(
+        combined.toLowerCase()
+      );
+      const explicitClosed = /(closed[_\-\s]*hat|closedhat|hat[_\-\s]*closed|\bchh?\b|\bhh\b|hi[_\-\s]*hat)/.test(
+        combined.toLowerCase()
+      );
+      if (explicitOpen || explicitClosed) return { ...meta, drumLane: inferred };
+    }
+  }
   return meta;
 }
 
@@ -910,9 +926,7 @@ export class LibraryClient {
           source: "User-imported audio (local only)",
           description: `Imported from ${fileName}. Stored locally and never redistributed.`,
           waveformPeaks: peaks.peaks,
-          drumLane: type === "kick" || type === "snare" || type === "hat" || type === "perc" || type === "808"
-            ? (type === "hat" ? "hatClosed" : type === "808" ? "sub808" : type)
-            : undefined,
+          drumLane: inferDrumLaneFromName(file.name, type),
           channels: decoded.numberOfChannels,
           sampleRate: decoded.sampleRate,
           sizeBytes: file.size,

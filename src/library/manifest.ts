@@ -9,6 +9,7 @@ import {
   SampleAsset,
   SamplePack,
 } from "./types";
+import type { DrumLaneId } from "../types";
 
 const PACK_ID_RE = /^[a-z0-9][a-z0-9._-]*$/i;
 const ASSET_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
@@ -129,6 +130,19 @@ export function inferAssetTypeFromName(fileName: string): AssetType {
     return "fx";
   }
   return "other";
+}
+
+/** Best-effort drum-lane assignment for imported one-shots. */
+export function inferDrumLaneFromName(fileName: string, type: AssetType): DrumLaneId | undefined {
+  const n = fileName.toLowerCase();
+  if (type === "hat") {
+    // Open-hat names include "open hat", "open-hat", "openhat", "oh", "ohat".
+    const isOpen = /(open[_\-\s]*hat|openhat|hat[_\-\s]*open|\bohat\b|\boh\b|open[_\-\s]*hh)/.test(n);
+    return isOpen ? "hatOpen" : "hatClosed";
+  }
+  if (type === "808") return "sub808";
+  if (type === "kick" || type === "snare" || type === "perc") return type;
+  return undefined;
 }
 
 export function inferBpmFromName(fileName: string): number | undefined {

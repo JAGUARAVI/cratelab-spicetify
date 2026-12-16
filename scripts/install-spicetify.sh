@@ -22,6 +22,23 @@ cp -f dist/cratelab/server/cratelab-mcp-server.mjs "$CUSTOM_APP_DST/server/crate
 chmod +x "$CUSTOM_APP_DST/server/audio-capture-server.mjs" "$CUSTOM_APP_DST/server/cratelab-mcp-server.mjs"
 cp -f dist/extensions/cratelab-ext.js "$EXT_DST"
 
+# Verify the installed UI and MCP server are byte-identical to the fresh build
+# (prevents stale CustomApp JS/server mismatches after a build).
+cmp -s dist/cratelab/server/cratelab-mcp-server.mjs "$CUSTOM_APP_DST/server/cratelab-mcp-server.mjs" || {
+  echo "[CrateLab] ERROR: installed MCP server differs from dist build." >&2
+  exit 1
+}
+for needle in export_project_json save_named_session load_project_json select_track update_fx_node; do
+  grep -q "$needle" "$CUSTOM_APP_DST/index.js" || {
+    echo "[CrateLab] ERROR: installed index.js is missing handler '$needle' (stale build)." >&2
+    exit 1
+  }
+  grep -q "$needle" "$CUSTOM_APP_DST/server/cratelab-mcp-server.mjs" || {
+    echo "[CrateLab] ERROR: installed MCP server is missing tool '$needle' (stale build)." >&2
+    exit 1
+  }
+done
+
 # Stop any manually started standalone bridge so the systemd service owns port 47891 cleanly
 pkill -f "audio-capture-server.mjs" 2>/dev/null || true
 

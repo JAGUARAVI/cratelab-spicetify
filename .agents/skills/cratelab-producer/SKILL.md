@@ -138,6 +138,8 @@ Never guess tempo or key after speeding up or slowing down a sample:
   - `list_saved_sessions` / `save_named_session({name})` / `load_named_session({id|name})` / `delete_named_session({id|name})` manage full IndexedDB sessions including audio, tracks, clips, FX, mixer, automation and markers.
   - `export_project_json({outputPath?, includeAudio?, includeData?})` writes/returns a `.cratelab.json`; `load_project_json({filePath|json})` restores one (embedded WAV assets are decoded back into the project registry).
 - **Licensing discipline**: built-ins are `original` CrateLab synthesis; user imports are local-only `user-import`. Never present imported audio as licensable/redistributable. Use `get_sample_info` to cite `license`, `author` and `source`.
+- **Metadata quirks fixed**: imported open hats infer `drumLane: "hatOpen"` from names like `open-hat-01.wav`; user packs normalize stale lanes on load. Legacy sample names follow the current project title.
+- **Listening & templates**: `listen_and_analyze({ target: "sample" })` renders the full active sample at its exact duration (no trailing silence). `apply_template` resets playback speed to 1×, clears stale slice banks/pitch, FX graph/buses, controllers, automation, markers, loop and mix strips; use `update_fx_node({ nodeId, label })` to rename FX nodes. `get_project_summary` reports the effective bus for `sendToFx` tracks.
 - **Library stats**: `get_library_stats` reports totals, per-type counts and browser storage quota; `get_studio_state().library` confirms initialization/readiness.
 
 ## 9. MIDI Import / Export

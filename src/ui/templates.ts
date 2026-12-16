@@ -33,6 +33,8 @@ function samplerTrack(id: string, name: string, opts: Partial<DawTrack> = {}): D
     sendToFx: true,
     mutedBars: [],
     events: [],
+    slices: [],
+    noSample: true,
     ...opts,
   };
 }

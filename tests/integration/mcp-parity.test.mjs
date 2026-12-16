@@ -406,6 +406,20 @@ test("target routing is forwarded as a control field, not as feature args", asyn
   assert.equal(payload.routedTarget, "web");
 });
 
+test("listen_and_analyze keeps its feature target argument (not confused with routing)", async () => {
+  const before = hub.calls.length;
+  const result = await mcp.rpc("tools/call", {
+    name: "listen_and_analyze",
+    arguments: { target: "sample", saveWav: false },
+  });
+  assert.equal(result.isError, false);
+  assert.equal(hub.calls.length, before + 1);
+  const call = hub.calls[hub.calls.length - 1];
+  assert.equal(call.action, "listen_and_analyze");
+  assert.equal(call.args.target, "sample");
+  assert.equal(call.args.saveWav, false);
+});
+
 test("no-connected-UI errors are surfaced as a tool error, not a crash", async () => {
   const result = await mcp.rpc("tools/call", {
     name: "stop_audio",
@@ -495,7 +509,8 @@ test("state snapshots expose capabilities, catalogue metadata and markers", () =
   assert.match(src, /markers: s\.markers/);
   assert.match(src, /markers: d\.markers/);
   assert.match(src, /getRuntimeStats\(\)/);
-  assert.match(src, /setMarkers\(Array\.isArray\(sess\.markers\)/);
+  assert.match(src, /sanitizeLoadedArrangement/);
+  assert.match(src, /setMarkers\(sanitized\.markers\)/);
 });
 
 
@@ -591,4 +606,33 @@ test("session, project-file, track selection and slice label tools forward corre
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+
+test("MCP schemas advertise handler aliases, node labels and multi-bar limits", async () => {
+  const { tools } = await mcp.rpc("tools/list", {});
+  const props = (name) => tools.find((t) => t.name === name).inputSchema.properties || {};
+  for (const key of ["sampleId", "id", "name"]) {
+    assert.ok(key in props("get_sample_info"), `get_sample_info.${key}`);
+    assert.ok(key in props("load_sample"), `load_sample.${key}`);
+  }
+  assert.ok("types" in props("search_samples"));
+  assert.ok("name" in props("import_sample_audio"));
+  assert.ok("data" in props("import_midi"));
+  assert.ok("countInBars" in props("set_count_in"));
+  assert.ok("id" in props("apply_template"));
+  assert.ok("id" in props("update_mod_controller"));
+  assert.ok("id" in props("remove_mod_controller"));
+  assert.ok("id" in props("set_send_return"));
+  assert.ok("label" in props("update_fx_node"));
+  assert.ok(props("update_daw_track").synthSteps.items.properties.step.maximum >= 511);
+  assert.ok(props("set_synth_pattern").steps.items.properties.step.maximum >= 511);
+  assert.ok(props("set_drum_pattern").grid.additionalProperties.maxItems >= 512);
+
+  const src = fs.readFileSync(appShellPath, "utf8");
+  assert.match(src, /typeof args\.label/);
+  assert.match(src, /label: nextLabel/);
+  assert.match(src, /resolveEffectiveFxBusId\(t, cur\.fxBuses\)/);
+  const validationSrc = fs.readFileSync(path.join(root, "src/agent/validation.ts"), "utf8");
+  assert.match(validationSrc, /AUTOMATION_TRACK_MISSING/);
 });

@@ -1065,13 +1065,21 @@ export function estimateTailSeconds(state: ArrangementState, mix: MixState): num
   return Math.min(14, tail);
 }
 
-function resolveTrackBusId(track: DawTrack, state: ArrangementState): string {
-  const defaultFxBusId = state.fxBuses?.[0]?.id || "fx-1";
+/** Effective bus a track plays through (mirrors live playback routing). */
+export function resolveEffectiveFxBusId(
+  track: Pick<DawTrack, "fxBusId" | "sendToFx">,
+  fxBuses?: Array<{ id: string }>
+): string {
+  const defaultFxBusId = fxBuses?.[0]?.id || "fx-1";
   return track.fxBusId && track.fxBusId !== "dry"
     ? track.fxBusId
     : track.sendToFx
       ? defaultFxBusId
       : "dry";
+}
+
+function resolveTrackBusId(track: DawTrack, state: ArrangementState): string {
+  return resolveEffectiveFxBusId(track, state.fxBuses);
 }
 
 const EMPTY_LANES: AutomationLane[] = [];

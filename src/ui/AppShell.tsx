@@ -47,6 +47,7 @@ import {
   renderBusStem,
   renderMasterMix,
   renderTrackStem,
+  resolveEffectiveFxBusId,
 } from "../audio/MixerEngine";
 import { blobToBytes, createZip } from "../audio/ZipWriter";
 import { encodeWav, renderSliceToWav, triggerDownload } from "../audio/WavExporter";
@@ -150,6 +151,12 @@ import { parseSmf, writeSmf } from "../midi/smf";
 import { buildArrangementSmf, planMidiImport } from "../midi/arrangementMidi";
 import { base64ToBytes, bytesToBase64, saveMidiViaBridge } from "../midi/midiBridge";
 import { ARRANGEMENT_TEMPLATES, findTemplate } from "../arrangement/templates";
+import {
+  clampBars,
+  clampPlaybackSpeed,
+  clampProjectBpm,
+  sanitizeLoadedArrangement,
+} from "../arrangement/sanitize";
 import { EmptyState, LoadingOverlay } from "./EmptyState";
 import { HelpPanel } from "./HelpPanel";
 import {
@@ -196,6 +203,30 @@ import {
 import { WaveformCanvas } from "./WaveformCanvas";
 
 type WorkspaceTab = "sampler" | "library" | "sequencer" | "fusion" | "split" | "mixer";
+
+/** Fresh default FX return buses (also used when applying a template). */
+function createDefaultFxBuses(): FxBus[] {
+  return [
+    {
+      id: "fx-1",
+      name: "Main FX Bus",
+      color: "#38bdf8",
+      volume: 1.0,
+      muted: false,
+      graph: JSON.parse(JSON.stringify(FX_PRESETS[0].graph)),
+    },
+    {
+      id: "fx-2",
+      name: "Drum / Synth Glue",
+      color: "#a78bfa",
+      volume: 0.9,
+      muted: false,
+      graph: JSON.parse(
+        JSON.stringify((FX_PRESETS.find((p) => p.id === "sp404_crate") || FX_PRESETS[0]).graph)
+      ),
+    },
+  ];
+}
 
 export const AppShell: React.FC = () => {
   const [track, setTrack] = useState<TrackMetadata>({
@@ -272,24 +303,7 @@ export const AppShell: React.FC = () => {
   const [loopRegion, setLoopRegion] = useState<LoopRegion>({ enabled: false, startBeat: 0, endBeat: 16 });
   const [swing, setSwing] = useState<number>(0);
   const [metronome, setMetronome] = useState<boolean>(false);
-  const [fxBuses, setFxBuses] = useState<FxBus[]>(() => [
-    {
-      id: "fx-1",
-      name: "Main FX Bus",
-      color: "#38bdf8",
-      volume: 1.0,
-      muted: false,
-      graph: JSON.parse(JSON.stringify(FX_PRESETS[0].graph)),
-    },
-    {
-      id: "fx-2",
-      name: "Drum / Synth Glue",
-      color: "#a78bfa",
-      volume: 0.9,
-      muted: false,
-      graph: JSON.parse(JSON.stringify((FX_PRESETS.find((p) => p.id === "sp404_crate") || FX_PRESETS[0]).graph)),
-    },
-  ]);
+  const [fxBuses, setFxBuses] = useState<FxBus[]>(() => createDefaultFxBuses());
   const [activeFxBusId, setActiveFxBusId] = useState<string>("fx-1");
   const [controllers, setControllers] = useState<ModController[]>([]);
   // Mix console: channel strips, master strip, send returns and A/B snapshots.
@@ -328,6 +342,8 @@ export const AppShell: React.FC = () => {
       : buffer;
   const activeBufferRef = useRef<AudioBuffer | null>(null);
   activeBufferRef.current = activeBuffer;
+  const trackNameRef = useRef(track.name);
+  trackNameRef.current = track.name;
 
   const commitSlices = useCallback(
     (updater: Slice[] | ((prev: Slice[]) => Slice[]), trackId?: string | null): Slice[] => {
@@ -552,6 +568,44 @@ export const AppShell: React.FC = () => {
     [refreshAssetList]
   );
 
+  /**
+   * Updates the legacy-main asset to match the current global buffer. Called on
+   * every operation that replaces the live sample (sessions, project import,
+   * stem isolation, mirror restore) so offline renders can never keep a stale
+   * pre-isolation / pre-restore buffer in the registry.
+   */
+  const registerLegacyMainBuffer = useCallback(
+    (audioBuffer: AudioBuffer, name?: string) => {
+      const existing = projectAssets.get(LEGACY_ASSET_ID);
+      projectAssets.registerBuffer(
+        {
+          assetId: LEGACY_ASSET_ID,
+          name: name?.trim() || existing?.name || "Main Sample (legacy)",
+          kind: "legacy",
+          license: "user-import",
+        },
+        audioBuffer
+      );
+      refreshAssetList();
+    },
+    [refreshAssetList]
+  );
+
+  // Serializes heavy offline renders (bounces, stems, mix reports) so two
+  // concurrent commands cannot allocate overlapping OfflineAudioContexts and
+  // pressure the Spotify renderer's heap.
+  const heavyRenderQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const queueHeavyRender = useCallback(function queueHeavyRender<T>(
+    task: () => Promise<T>
+  ): Promise<T> {
+    const run = heavyRenderQueueRef.current.catch(() => undefined).then(task);
+    heavyRenderQueueRef.current = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  }, []);
+
   // Keep every asset the arrangement references pinned in the decoded-buffer
   // cache; LRU eviction then only targets genuinely unused samples.
   useEffect(() => {
@@ -565,31 +619,25 @@ export const AppShell: React.FC = () => {
    */
   useEffect(() => {
     if (!buffer) return;
-    // Only register the legacy single-buffer asset when an older sampler track
-    // actually falls back to it. New loads register their own per-track asset,
-    // so this avoids duplicating the PCM in memory and in saved projects.
+    // Legacy tracks from older projects fall back to `legacy-main`. Register
+    // the global buffer once if it is missing, and keep the display name in
+    // sync with the current track instead of preserving a stale title.
     const legacyInUse = dawTracks.some(
       (t) =>
         t.type === "sampler" &&
         !t.noSample &&
         (!t.assetId || t.assetId === LEGACY_ASSET_ID)
     );
-    if (!legacyInUse || projectAssets.hasAudio(LEGACY_ASSET_ID)) return;
+    if (!legacyInUse) return;
+    const desiredName = `${track.name || "Project"} (Main Sample)`;
     const existing = projectAssets.get(LEGACY_ASSET_ID);
-    projectAssets.registerBuffer(
-      {
-        assetId: LEGACY_ASSET_ID,
-        name:
-          existing?.kind === "legacy" && existing.name
-            ? existing.name
-            : `${track.name || "Project"} (Main Sample)`,
-        kind: "legacy",
-        license: "user-import",
-      },
-      buffer
-    );
-    refreshAssetList();
-  }, [buffer, track.name, refreshAssetList, dawTracks]);
+    if (!projectAssets.hasAudio(LEGACY_ASSET_ID)) {
+      registerLegacyMainBuffer(buffer, desiredName);
+    } else if (existing?.kind === "legacy" && existing.name !== desiredName) {
+      projectAssets.updateMetadata(LEGACY_ASSET_ID, { name: desiredName });
+      refreshAssetList();
+    }
+  }, [buffer, track.name, refreshAssetList, dawTracks, registerLegacyMainBuffer]);
 
   // Compile initial FX graph & wire active voice listener
   useEffect(() => {
@@ -907,6 +955,10 @@ export const AppShell: React.FC = () => {
         const assetId = registerLoadedAsset(decoded, label, "capture", {
           type: mode === "vocals" ? "vocal" : "loop",
         });
+        // Keep the legacy-main registry entry in lockstep with the live
+        // buffer too: offline renders read assets by id, so a stale cached
+        // legacy-main would otherwise bounce the un-isolated original mix.
+        registerLegacyMainBuffer(decoded, label);
         setBuffer(decoded);
         assignSampleToTrack(targetId, assetId, slicesRef.current);
         if (targetId) setActiveSamplerTrackId(targetId);
@@ -927,10 +979,105 @@ export const AppShell: React.FC = () => {
         setBusyLabel(null);
       }
     },
-    [fxGraph, projectBpm, track.name, flashStatus, registerLoadedAsset, assignSampleToTrack]
+    [fxGraph, projectBpm, track.name, flashStatus, registerLoadedAsset, assignSampleToTrack, registerLegacyMainBuffer]
   );
   const handleIsolateStemRef = useRef(handleIsolateStem);
   handleIsolateStemRef.current = handleIsolateStem;
+
+  /**
+   * Applies a starter template to a clean, valid project state: resets tempo,
+   * speed, slice modulation/banks, FX graph/buses, controllers, automation,
+   * markers, loop and mix console so stale state from the previous session can
+   * never leak into the new arrangement.
+   */
+  const applyTemplateCore = useCallback(
+    (template: {
+      id: string;
+      name: string;
+      bpm: number;
+      bars: number;
+      swing?: number;
+      timeSignature?: TimeSignature;
+      markers?: Marker[];
+      drumKit?: string;
+      build: () => DawTrack[];
+    }) => {
+      const tracks = template.build();
+      const bpm = clampProjectBpm(template.bpm, 94);
+      const bars = clampBars(template.bars, 4);
+      const timeSignature = normalizeTimeSignature(
+        template.timeSignature || { numerator: 4, denominator: 4 }
+      );
+      const totalBeats = bars * beatsPerBar(timeSignature);
+      const swing = Math.max(0, Math.min(0.65, Number(template.swing) || 0));
+      const markers = (Array.isArray(template.markers) ? template.markers : [])
+        .filter((m) => m && Number.isFinite(m.beat) && m.beat >= 0 && m.beat <= totalBeats)
+        .map((m) => ({ ...m }));
+
+      // Stop transport / live voices before swapping the arrangement.
+      const transport = dawTransportRef.current;
+      if (transport?.isRunning()) transport.stop();
+      transport?.seekToBeat(0);
+      audioEngine.stopAllVoices();
+      audioEngine.stopPreview();
+      setIsDawPlaying(false);
+      setIsRecordingPattern(false);
+      setIsPreviewing(false);
+      playheadStore.set(0, 0);
+
+      // Reset stale per-slice modulation and drop the previous sampler bank.
+      slicesRef.current = [];
+      setSlices([]);
+      setSelectedSliceId(null);
+      setPlaybackSpeed(1);
+      audioEngine.setPlaybackSpeed(1);
+
+      // Fresh tracks, mixer strips, automation, controllers and markers.
+      setDawTracks(tracks);
+      setMix(createDefaultMixState(tracks));
+      setSelectedTrackId(tracks[0]?.id || "");
+      setActiveSamplerTrackId(tracks.find((t) => t.type === "sampler")?.id || null);
+      setDawBars(bars);
+      setProjectBpm(bpm);
+      setSwing(swing);
+      setTimeSignature(timeSignature);
+      setMarkers(markers);
+      setAutomation([]);
+      setControllers([]);
+      setCountInBars(0);
+      setLoopRegion({ enabled: false, startBeat: 0, endBeat: Math.min(totalBeats, 16) });
+      setLastMixReport(null);
+
+      // Reset FX buses and the active Fusion graph to pristine defaults.
+      const defaultBuses = createDefaultFxBuses();
+      const defaultGraph = JSON.parse(JSON.stringify(FX_PRESETS[0].graph)) as FxGraphState;
+      setFxBuses(defaultBuses);
+      setActiveFxBusId(defaultBuses[0].id);
+      setFxGraph(defaultGraph);
+      audioEngine.setBpm(bpm, defaultGraph);
+      audioEngine.compileGraph(defaultGraph, bpm);
+      audioEngine.syncFxBuses(defaultBuses, bpm);
+
+      const kit = template.drumKit || "trap-808";
+      setDrumKit(kit);
+      const ctx = audioEngine.ensureContext();
+      loadDrumKitFromHub(ctx, BRIDGE_URL, kit).catch(() => {});
+
+      return {
+        id: template.id,
+        name: template.name,
+        bars,
+        bpm,
+        swing,
+        timeSignature,
+        markers: markers.length,
+        trackCount: tracks.length,
+      };
+    },
+    []
+  );
+  const applyTemplateCoreRef = useRef(applyTemplateCore);
+  applyTemplateCoreRef.current = applyTemplateCore;
 
   // Keep freshest unlimited multi-track DAW arrangement state accessible to DawTransport
   const dawRef = useRef({
@@ -1142,7 +1289,7 @@ export const AppShell: React.FC = () => {
     setDawBars(snap.dawBars);
     setLoopRegion(snap.loopRegion);
     setSwing(snap.swing);
-    setProjectBpm(snap.bpm);
+    setProjectBpm(clampProjectBpm(snap.bpm));
     setSlices(snap.slices);
     setFxBuses(snap.fxBuses);
     setActiveFxBusId(snap.activeFxBusId);
@@ -1153,8 +1300,8 @@ export const AppShell: React.FC = () => {
     setCountInBars(snap.countInBars ?? 0);
 
     if (snap.mix) setMix(ensureMixState(snap.mix, snap.dawTracks));
-    setPlaybackSpeed(snap.playbackSpeed);
-    audioEngine.setPlaybackSpeed(snap.playbackSpeed);
+    setPlaybackSpeed(clampPlaybackSpeed(snap.playbackSpeed));
+    audioEngine.setPlaybackSpeed(clampPlaybackSpeed(snap.playbackSpeed));
     if (snap.drumKit && snap.drumKit !== dawRef.current.drumKit) {
       setDrumKit(snap.drumKit);
       restoreDrumKit(snap.drumKit).catch(() => {});
@@ -1356,6 +1503,7 @@ export const AppShell: React.FC = () => {
         version: SESSION_SCHEMA_VERSION,
         savedAt: Date.now(),
         track,
+        projectBpm: d.bpm,
         playbackSpeed: d.playbackSpeed,
         bars: d.bars,
         loopRegion: d.loopRegion,
@@ -1419,96 +1567,125 @@ export const AppShell: React.FC = () => {
             try {
               const decoded = await decodeWavBase64(ctx, b64);
               const meta = migration.assets.find((a) => a.assetId === assetId);
-              projectAssets.registerBuffer(
-                {
-                  assetId,
-                  name: meta?.name || assetId,
-                  kind: meta?.kind || (assetId === LEGACY_ASSET_ID ? "legacy" : "import"),
-                  packId: meta?.packId,
-                  type: meta?.type,
-                  license: meta?.license || "user-import",
-                  author: meta?.author,
-                  sourceUrl: meta?.sourceUrl,
-                  createdAt: meta?.createdAt,
-                },
-                decoded
-              );
-              decodedAssets++;
               if (assetId === LEGACY_ASSET_ID) {
+                const legacyName = `${data.track?.name || meta?.name || "Project"} (Main Sample)`;
+                registerLegacyMainBuffer(decoded, legacyName);
                 audioEngine.setBuffer(decoded);
                 setBuffer(decoded);
+              } else {
+                projectAssets.registerBuffer(
+                  {
+                    assetId,
+                    name: meta?.name || assetId,
+                    kind: meta?.kind || "import",
+                    packId: meta?.packId,
+                    type: meta?.type,
+                    license: meta?.license || "user-import",
+                    author: meta?.author,
+                    sourceUrl: meta?.sourceUrl,
+                    createdAt: meta?.createdAt,
+                  },
+                  decoded
+                );
               }
+              decodedAssets++;
             } catch {}
           }
           refreshAssetList();
         }
 
+        const rawTracks: DawTrack[] =
+          Array.isArray(data.tracks) && data.tracks.length > 0
+            ? (data.tracks as DawTrack[])
+            : dawRef.current.tracks;
+        const loadedBuses: FxBus[] =
+          Array.isArray(data.fxBuses) && data.fxBuses.length > 0
+            ? (data.fxBuses as FxBus[])
+            : dawRef.current.fxBuses;
+        const sanitized = sanitizeLoadedArrangement({
+          bpm: data.projectBpm ?? projectBpm,
+          playbackSpeed: data.playbackSpeed ?? 1,
+          bars: data.bars ?? dawRef.current.bars,
+          timeSignature: data.timeSignature,
+          tracks: rawTracks,
+          fxBuses: loadedBuses,
+          automation: Array.isArray(data.automation) ? data.automation : [],
+          controllers: Array.isArray(data.controllers) ? data.controllers : [],
+          markers: Array.isArray(data.markers) ? data.markers : [],
+          loopRegion:
+            data.loopRegion && typeof data.loopRegion === "object"
+              ? (data.loopRegion as LoopRegion)
+              : undefined,
+        });
+        const tracks = sanitized.tracks;
         if (data.track && typeof data.track === "object") {
           setTrack((prev) => ({ ...prev, ...data.track }));
         }
-        if (typeof data.bars === "number" && Number.isFinite(data.bars)) setDawBars(data.bars);
-        if (data.loopRegion && typeof data.loopRegion === "object") setLoopRegion(data.loopRegion);
-        if (typeof data.swing === "number") setSwing(data.swing);
-        if (typeof data.playbackSpeed === "number") {
-          setPlaybackSpeed(data.playbackSpeed);
-          audioEngine.setPlaybackSpeed(data.playbackSpeed);
-        }
-        if (Array.isArray(data.slices)) setSlices(data.slices);
-        if (Array.isArray(data.tracks) && data.tracks.length > 0) {
-          const tracks = data.tracks as DawTrack[];
-          setDawTracks(tracks);
-          const restoredSel =
-            typeof data.selectedTrackId === "string" ? data.selectedTrackId : null;
-          setSelectedTrackId((current) => {
-            const prefer = restoredSel || current;
-            return tracks.some((t) => t.id === prefer) ? prefer : tracks[0].id;
-          });
-          setActiveSamplerTrackId((prev) => {
-            const prefer = restoredSel || prev;
-            return (
-              tracks.find((t) => t.id === prefer && t.type === "sampler")?.id ||
-              tracks.find((t) => t.id === prev && t.type === "sampler")?.id ||
-              tracks.find((t) => t.type === "sampler")?.id ||
-              null
-            );
-          });
-        }
-        if (Array.isArray(data.fxBuses) && data.fxBuses.length > 0) {
-          setFxBuses(data.fxBuses);
-          const activeId = typeof data.activeFxBusId === "string" ? data.activeFxBusId : data.fxBuses[0].id;
-          setActiveFxBusId(activeId);
-          const graphToLoad =
-            data.fxBuses.find((b: FxBus) => b.id === activeId)?.graph || data.fxGraph;
-          if (graphToLoad) {
-            setFxGraph(graphToLoad);
-            audioEngine.compileGraph(graphToLoad, data.track?.bpm || track.bpm);
-          }
-        } else if (data.fxGraph) {
-          setFxGraph(data.fxGraph);
-          audioEngine.compileGraph(data.fxGraph, data.track?.bpm || track.bpm);
-        }
-        if (Array.isArray(data.controllers)) setControllers(data.controllers);
-        setAutomation(Array.isArray(data.automation) ? data.automation : []);
-        setMarkers(Array.isArray(data.markers) ? data.markers : []);
-        setTimeSignature(
-          data.timeSignature && typeof data.timeSignature === "object"
-            ? normalizeTimeSignature(data.timeSignature)
-            : { numerator: 4, denominator: 4 }
+        setDawBars(sanitized.bars);
+        setLoopRegion(sanitized.loopRegion);
+        setSwing(
+          typeof data.swing === "number" ? Math.max(0, Math.min(0.65, data.swing)) : 0
         );
+        setTimeSignature(sanitized.timeSignature);
+        setProjectBpm(sanitized.bpm);
+        setPlaybackSpeed(sanitized.playbackSpeed);
+        audioEngine.setPlaybackSpeed(sanitized.playbackSpeed);
+        if (Array.isArray(data.slices)) {
+          setSlices(
+            (data.slices as Slice[]).map((sl, i) => ({ ...sl, ordinal: sl.ordinal ?? i + 1, index: i }))
+          );
+        }
+        setDawTracks(tracks);
+        const restoredSel =
+          typeof data.selectedTrackId === "string" ? data.selectedTrackId : null;
+        setSelectedTrackId((current) => {
+          const prefer = restoredSel || current;
+          return tracks.some((t) => t.id === prefer) ? prefer : tracks[0]?.id || current;
+        });
+        setActiveSamplerTrackId((prev) => {
+          const prefer = restoredSel || prev;
+          return (
+            tracks.find((t) => t.id === prefer && t.type === "sampler")?.id ||
+            tracks.find((t) => t.id === prev && t.type === "sampler")?.id ||
+            tracks.find((t) => t.type === "sampler")?.id ||
+            null
+          );
+        });
+        setControllers(sanitized.controllers);
+        setAutomation(sanitized.automation);
+        setMarkers(sanitized.markers);
         setCountInBars(
           typeof data.countInBars === "number"
             ? Math.max(0, Math.min(2, data.countInBars))
             : 0
         );
+        if (Array.isArray(data.fxBuses) && data.fxBuses.length > 0) {
+          setFxBuses(loadedBuses);
+          const activeId =
+            typeof data.activeFxBusId === "string" &&
+            loadedBuses.some((b) => b.id === data.activeFxBusId)
+              ? data.activeFxBusId
+              : loadedBuses[0].id;
+          setActiveFxBusId(activeId);
+          const graphToLoad =
+            loadedBuses.find((b) => b.id === activeId)?.graph || data.fxGraph;
+          if (graphToLoad) {
+            setFxGraph(graphToLoad);
+            audioEngine.compileGraph(graphToLoad, sanitized.bpm);
+          }
+        } else if (data.fxGraph) {
+          setFxGraph(data.fxGraph);
+          audioEngine.compileGraph(data.fxGraph, sanitized.bpm);
+        }
+        audioEngine.setBpm(sanitized.bpm, data.fxBuses
+          ? loadedBuses.find((b) => b.id === data.activeFxBusId)?.graph || data.fxGraph || fxGraph
+          : data.fxGraph || fxGraph);
 
-        const restoredTracks = Array.isArray(data.tracks)
-          ? (data.tracks as DawTrack[])
-          : dawRef.current.tracks;
         if (data.mix && typeof data.mix === "object") {
-          setMix(ensureMixState(data.mix as MixState, restoredTracks));
-        } else if (restoredTracks.length > 0) {
+          setMix(ensureMixState(data.mix as MixState, tracks));
+        } else if (tracks.length > 0) {
           // Older project files predate the mix console: start from neutral strips.
-          setMix(createDefaultMixState(restoredTracks));
+          setMix(createDefaultMixState(tracks));
         }
         if (typeof data.drumKit === "string" && data.drumKit) {
           setDrumKit(data.drumKit);
@@ -1528,7 +1705,15 @@ export const AppShell: React.FC = () => {
         });
       }
     },
-    [pushUndoSnapshot, track.bpm, flashStatus, refreshAssetList]
+    [
+      pushUndoSnapshot,
+      track.bpm,
+      projectBpm,
+      fxGraph,
+      flashStatus,
+      refreshAssetList,
+      registerLegacyMainBuffer,
+    ]
   );
 
   // --- Full Session Auto-Save & Named Session Persistence (IndexedDB with Audio Recording) ---
@@ -1613,6 +1798,28 @@ export const AppShell: React.FC = () => {
       const hasLegacyAudio = Boolean(incoming.audioWav && incoming.audioWav.byteLength > 44);
       const migration = migrateProjectSession(incoming, { hasLegacyAudio });
       const sess = migration.session as unknown as FullDawSession;
+      const restoredTracksRaw: DawTrack[] =
+        Array.isArray(sess.tracks) && sess.tracks.length > 0
+          ? sess.tracks
+          : dawRef.current.tracks;
+      const restoredBusesRaw: FxBus[] =
+        Array.isArray(sess.fxBuses) && sess.fxBuses.length > 0
+          ? sess.fxBuses
+          : dawRef.current.fxBuses;
+      const sanitized = sanitizeLoadedArrangement({
+        bpm: typeof sess.projectBpm === "number" ? sess.projectBpm : sess.track?.bpm,
+        playbackSpeed: sess.playbackSpeed,
+        bars: typeof sess.bars === "number" ? sess.bars : dawRef.current.bars,
+        timeSignature: sess.timeSignature,
+        tracks: restoredTracksRaw,
+        fxBuses: restoredBusesRaw,
+        automation: Array.isArray(sess.automation) ? sess.automation : [],
+        controllers: Array.isArray(sess.controllers) ? sess.controllers : [],
+        markers: Array.isArray(sess.markers) ? sess.markers : [],
+        loopRegion: sess.loopRegion,
+      });
+      const restoredTracks = sanitized.tracks;
+      const restoredBuses = restoredBusesRaw;
       if (migration.assets.length > 0) {
         projectAssets.setMetadata(migration.assets);
         refreshAssetList();
@@ -1620,7 +1827,7 @@ export const AppShell: React.FC = () => {
       // Pin everything this arrangement references *before* decoding its
       // buffers: registering many assets under memory pressure must never evict
       // one that the restored clips need.
-      projectAssets.setPinnedAssets(referencedAssetIds(sess.tracks || []));
+      projectAssets.setPinnedAssets(referencedAssetIds(restoredTracks));
 
       // Restore decoded audio for every independent asset before the
       // arrangement starts referencing it.
@@ -1653,54 +1860,46 @@ export const AppShell: React.FC = () => {
         refreshAssetList();
       }
       if (sess.track) setTrack(sess.track);
-      const restoredBpm = typeof sess.projectBpm === "number" ? sess.projectBpm : sess.track?.bpm;
-      if (typeof restoredBpm === "number") setProjectBpm(restoredBpm);
-      if (typeof sess.bars === "number") setDawBars(sess.bars);
-      if (sess.loopRegion) setLoopRegion(sess.loopRegion);
-      if (typeof sess.swing === "number") setSwing(sess.swing);
-      if (typeof sess.playbackSpeed === "number") {
-        setPlaybackSpeed(sess.playbackSpeed);
-        audioEngine.setPlaybackSpeed(sess.playbackSpeed);
-      }
+      setProjectBpm(sanitized.bpm);
+      setDawBars(sanitized.bars);
+      setLoopRegion(sanitized.loopRegion);
+      setSwing(
+        typeof sess.swing === "number" ? Math.max(0, Math.min(0.65, sess.swing)) : 0
+      );
+      setPlaybackSpeed(sanitized.playbackSpeed);
+      audioEngine.setPlaybackSpeed(sanitized.playbackSpeed);
       if (Array.isArray(sess.slices)) {
         setSlices(
           sess.slices.map((s, i) => ({ ...s, ordinal: s.ordinal ?? i + 1, index: i }))
         );
       }
-      if (Array.isArray(sess.tracks) && sess.tracks.length > 0) {
-        const tracks = sess.tracks;
-        setDawTracks(tracks);
-        // Keep an explicit ?track= deep link or the current selection when that
-        // track still exists; only fall back to the first track otherwise.
-        setSelectedTrackId((current) => {
-          const prefer = sess.selectedTrackId || current;
-          return tracks.some((t) => t.id === prefer) ? prefer : tracks[0].id;
-        });
-        setActiveSamplerTrackId((prev) => {
-          const prefer = sess.selectedTrackId || prev;
-          return (
-            tracks.find((t) => t.id === prefer && t.type === "sampler")?.id ||
-            tracks.find((t) => t.id === prev && t.type === "sampler")?.id ||
-            tracks.find((t) => t.type === "sampler")?.id ||
-            null
-          );
-        });
-      }
-      if (Array.isArray(sess.fxBuses) && sess.fxBuses.length > 0) setFxBuses(sess.fxBuses);
-      if (Array.isArray(sess.controllers)) setControllers(sess.controllers);
-      setAutomation(Array.isArray(sess.automation) ? sess.automation : []);
-      setMarkers(Array.isArray(sess.markers) ? sess.markers : []);
-      setTimeSignature(
-        sess.timeSignature && typeof sess.timeSignature === "object"
-          ? normalizeTimeSignature(sess.timeSignature)
-          : { numerator: 4, denominator: 4 }
-      );
+      setDawTracks(restoredTracks);
+      // Keep an explicit ?track= deep link or the current selection when that
+      // track still exists; only fall back to the first track otherwise.
+      setSelectedTrackId((current) => {
+        const prefer = sess.selectedTrackId || current;
+        return restoredTracks.some((t) => t.id === prefer)
+          ? prefer
+          : restoredTracks[0]?.id || current;
+      });
+      setActiveSamplerTrackId((prev) => {
+        const prefer = sess.selectedTrackId || prev;
+        return (
+          restoredTracks.find((t) => t.id === prefer && t.type === "sampler")?.id ||
+          restoredTracks.find((t) => t.id === prev && t.type === "sampler")?.id ||
+          restoredTracks.find((t) => t.type === "sampler")?.id ||
+          null
+        );
+      });
+      if (Array.isArray(sess.fxBuses) && sess.fxBuses.length > 0) setFxBuses(restoredBuses);
+      setControllers(sanitized.controllers);
+      setAutomation(sanitized.automation);
+      setMarkers(sanitized.markers);
+      setTimeSignature(sanitized.timeSignature);
       setCountInBars(
         typeof sess.countInBars === "number" ? Math.max(0, Math.min(2, sess.countInBars)) : 0
       );
 
-      const restoredTracks =
-        sess.tracks && sess.tracks.length > 0 ? sess.tracks : dawRef.current.tracks;
       if (sess.mix) {
         setMix(ensureMixState(sess.mix, restoredTracks));
       } else if (restoredTracks.length > 0) {
@@ -1709,17 +1908,19 @@ export const AppShell: React.FC = () => {
       if (sess.fxGraph || (sess.fxBuses && sess.fxBuses.length > 0)) {
         // Make the Node FX editor open the bus that actually carries the sampler
         // track, not a stale `activeFxBusId` pointing at an unused bus.
-        const buses = sess.fxBuses || [];
+        const buses = restoredBuses;
         const trackBusIds = new Set(
-          (sess.tracks || [])
+          restoredTracks
             .filter((t) => t.sendToFx && t.fxBusId && t.fxBusId !== "dry")
             .map((t) => t.fxBusId as string)
         );
-        const sampler = (sess.tracks || []).find((t) => t.type === "sampler");
+        const sampler = restoredTracks.find((t) => t.type === "sampler");
         const samplerBus =
           sampler?.fxBusId && sampler.fxBusId !== "dry" ? sampler.fxBusId : undefined;
         let preferredBusId =
-          sess.activeFxBusId && buses.some((b) => b.id === sess.activeFxBusId) && trackBusIds.has(sess.activeFxBusId)
+          sess.activeFxBusId &&
+          buses.some((b) => b.id === sess.activeFxBusId) &&
+          (trackBusIds.has(sess.activeFxBusId) || buses[0]?.id === sess.activeFxBusId)
             ? sess.activeFxBusId
             : samplerBus || buses[0]?.id;
         if (preferredBusId) setActiveFxBusId(preferredBusId);
@@ -1727,9 +1928,14 @@ export const AppShell: React.FC = () => {
         const graphToLoad = activeBusGraph || sess.fxGraph;
         if (graphToLoad) {
           setFxGraph(graphToLoad);
-          audioEngine.compileGraph(graphToLoad, sess.track?.bpm || 94);
+          audioEngine.compileGraph(graphToLoad, sanitized.bpm);
         }
       }
+      const mainGraph =
+        sess.fxGraph ||
+        restoredBuses.find((b) => b.id === (sess.activeFxBusId || ""))?.graph ||
+        restoredBuses[0]?.graph;
+      if (mainGraph) audioEngine.setBpm(sanitized.bpm, mainGraph);
       if (sess.drumKit) {
         setDrumKit(sess.drumKit);
         restoreDrumKit(sess.drumKit).catch(() => {});
@@ -1738,18 +1944,9 @@ export const AppShell: React.FC = () => {
         try {
           const ctx = audioEngine.ensureContext();
           const decoded = await ctx.decodeAudioData(sess.audioWav.slice(0));
-          const existingLegacy = projectAssets.get(LEGACY_ASSET_ID);
-          projectAssets.registerBuffer(
-            {
-              assetId: LEGACY_ASSET_ID,
-              name:
-                existingLegacy?.kind === "legacy" && existingLegacy.name
-                  ? existingLegacy.name
-                  : `${sess.track?.name || "Project"} (Main Sample)`,
-              kind: "legacy",
-              license: "user-import",
-            },
-            decoded
+          registerLegacyMainBuffer(
+            decoded,
+            `${sess.track?.name || trackNameRef.current || "Project"} (Main Sample)`
           );
           audioEngine.setBuffer(decoded);
           setBuffer(decoded);
@@ -1757,7 +1954,7 @@ export const AppShell: React.FC = () => {
       }
       flashStatus(label);
     },
-    [flashStatus, refreshAssetList]
+    [flashStatus, refreshAssetList, registerLegacyMainBuffer]
   );
 
   // Restore last Auto-Saved session (including audio recording!) + load saved session list on startup
@@ -1844,6 +2041,10 @@ export const AppShell: React.FC = () => {
             try {
               const decoded = await ctx.decodeAudioData(saved.audioWav.slice(0));
               if (cancelled) return;
+              registerLegacyMainBuffer(
+                decoded,
+                `${saved.track?.name || trackNameRef.current || "Project"} (Main Sample)`
+              );
               audioEngine.setBuffer(decoded);
               setBuffer(decoded);
               restoredMain = true;
@@ -1875,7 +2076,7 @@ export const AppShell: React.FC = () => {
       window.clearTimeout(readyTimer);
       window.clearTimeout(audioPendingTimer);
     };
-  }, [applyFullSession, flashStatus, refreshAssetList]);
+  }, [applyFullSession, flashStatus, refreshAssetList, registerLegacyMainBuffer]);
 
   // Debounced Auto-Save whenever session state or audio recording changes
   useEffect(() => {
@@ -2340,28 +2541,10 @@ export const AppShell: React.FC = () => {
         return;
       }
       pushUndoSnapshot();
-      const tracks = template.build();
-      setDawTracks(tracks);
-      setSelectedTrackId(tracks[0]?.id || "");
-      setDawBars(template.bars);
-      setProjectBpm(template.bpm);
-      audioEngine.setBpm(template.bpm, fxGraph);
-      setSwing(template.swing);
-      setTimeSignature({ ...template.timeSignature });
-      setMarkers(template.markers.map((m) => ({ ...m })));
-      setAutomation([]);
-      if (template.drumKit) {
-        setDrumKit(template.drumKit);
-        const ctx = audioEngine.ensureContext();
-        loadDrumKitFromHub(ctx, BRIDGE_URL, template.drumKit).catch(() => {});
-      }
-      const perBar = beatsPerBar(template.timeSignature);
-      setLoopRegion({ enabled: false, startBeat: 0, endBeat: Math.min(template.bars * perBar, 16) });
-      dawTransportRef.current?.seekToBeat(0);
-      playheadStore.set(0, 0);
-      flashStatus(`Applied template "${template.name}"`);
+      applyTemplateCore(template);
+      flashStatus(`Applied template "${template.name}" — clean FX, 1.0× speed, 0st slices`);
     },
-    [pushUndoSnapshot, flashStatus, fxGraph]
+    [pushUndoSnapshot, flashStatus, applyTemplateCore]
   );
 
   const buildMidiForProject = useCallback(() => {
@@ -2461,7 +2644,7 @@ export const AppShell: React.FC = () => {
 
       // Tempo / meter / length
       if (opts.useFileTempo !== false && plan.bpm) {
-        const bpm = Math.round(plan.bpm);
+        const bpm = clampProjectBpm(plan.bpm, d.bpm);
         setProjectBpm(bpm);
         audioEngine.setBpm(bpm, d.fxBuses.find((b) => b.id === d.activeFxBusId)?.graph || latestRef.current.fxGraph);
       }
@@ -2765,7 +2948,9 @@ export const AppShell: React.FC = () => {
         flashStatus("No tracks to export");
         return;
       }
-      const stems: Array<{ name: string; blob: Blob; report: LoudnessReport }> = [];
+      type StemEntry = { name: string; report: LoudnessReport; blob?: Blob };
+      const stems: StemEntry[] = [];
+      const savedPaths: string[] = [];
       const errors: string[] = [];
       const usedNames = new Set<string>();
       const uniqueName = (raw: string) => {
@@ -2779,50 +2964,55 @@ export const AppShell: React.FC = () => {
         return candidate;
       };
       const base = `${sanitizeFileName(track.name)}_${projectBpm}bpm`;
+      const sourceBuf = projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer;
+
+      // Render sequentially, save through the hub immediately when online (so
+      // blobs do not pile up in the renderer's heap), and yield between stems
+      // so heavy multi-track exports cannot starve the UI/GC thread.
+      const collectStem = async (name: string, render: () => Promise<{ blob: Blob; report: LoudnessReport }>) => {
+        try {
+          const result = await queueHeavyRender(render);
+          if (bridgeOnline) {
+            const path = await saveWavViaBridge(result.blob, name);
+            if (path) {
+              savedPaths.push(path);
+              stems.push({ name, report: result.report });
+            } else {
+              stems.push({ name, blob: result.blob, report: result.report });
+            }
+          } else {
+            stems.push({ name, blob: result.blob, report: result.report });
+          }
+        } catch (err) {
+          errors.push(`${name}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        await new Promise<void>((resolve) => setTimeout(resolve, 25));
+      };
 
       if (opts.scope !== "buses") {
         for (let i = 0; i < st.tracks.length; i++) {
           const t = st.tracks[i];
           flashStatus(`Rendering stem ${i + 1}/${st.tracks.length}: ${t.name}…`);
-          try {
-            const result = await renderTrackStem(projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer, fxGraph, st, t.id, opts);
-            stems.push({
-              name: uniqueName(`${base}_${sanitizeFileName(t.name)}.wav`),
-              blob: result.blob,
-              report: result.report,
-            });
-          } catch (err) {
-            errors.push(`${t.name}: ${err instanceof Error ? err.message : String(err)}`);
-          }
+          const stemName = uniqueName(`${base}_${sanitizeFileName(t.name)}.wav`);
+          await collectStem(stemName, () =>
+            renderTrackStem(sourceBuf, fxGraph, st, t.id, opts)
+          );
         }
       }
 
       if (opts.scope !== "tracks") {
         const buses = st.fxBuses || [];
-        const defaultBusId = buses[0]?.id || "fx-1";
         for (const bus of buses) {
           if (opts.busId && bus.id !== opts.busId) continue;
-          const hasTracks = st.tracks.some((t) => {
-            const target =
-              t.fxBusId && t.fxBusId !== "dry"
-                ? t.fxBusId
-                : t.sendToFx
-                  ? defaultBusId
-                  : "dry";
-            return target === bus.id;
-          });
+          const hasTracks = st.tracks.some(
+            (t) => resolveEffectiveFxBusId(t, buses) === bus.id
+          );
           if (!hasTracks) continue;
           flashStatus(`Rendering bus stem "${bus.name}"…`);
-          try {
-            const result = await renderBusStem(projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer, fxGraph, st, bus.id, opts);
-            stems.push({
-              name: uniqueName(`${base}_Bus_${sanitizeFileName(bus.name)}.wav`),
-              blob: result.blob,
-              report: result.report,
-            });
-          } catch (err) {
-            errors.push(`bus ${bus.name}: ${err instanceof Error ? err.message : String(err)}`);
-          }
+          const stemName = uniqueName(`${base}_Bus_${sanitizeFileName(bus.name)}.wav`);
+          await collectStem(stemName, () =>
+            renderBusStem(sourceBuf, fxGraph, st, bus.id, opts)
+          );
         }
       }
 
@@ -2833,19 +3023,15 @@ export const AppShell: React.FC = () => {
         return { count: 0, savedPaths: [], errors, reports: [] };
       }
 
-      const savedPaths: string[] = [];
-      const unsaved: typeof stems = [];
+      const reports = stems.map((stem) => ({
+        name: stem.name,
+        lufsIntegrated: Number.isFinite(stem.report.integratedLufs)
+          ? stem.report.integratedLufs
+          : null,
+        truePeakDb: stem.report.truePeakDb,
+      }));
+      const unsaved = stems.filter((stem): stem is StemEntry & { blob: Blob } => Boolean(stem.blob));
       let downloadedZip = false;
-      if (bridgeOnline) {
-        for (const stem of stems) {
-          const path = await saveWavViaBridge(stem.blob, stem.name);
-          if (path) savedPaths.push(path);
-          else unsaved.push(stem);
-        }
-      } else {
-        unsaved.push(...stems);
-      }
-
       if (unsaved.length > 0) {
         try {
           const zipEntries = await Promise.all(
@@ -2863,13 +3049,7 @@ export const AppShell: React.FC = () => {
             savedPaths,
             errors,
             downloadedZip,
-            reports: stems.map((stem) => ({
-              name: stem.name,
-              lufsIntegrated: Number.isFinite(stem.report.integratedLufs)
-                ? stem.report.integratedLufs
-                : null,
-              truePeakDb: stem.report.truePeakDb,
-            })),
+            reports,
           };
         }
       }
@@ -2887,13 +3067,7 @@ export const AppShell: React.FC = () => {
         savedPaths,
         errors,
         downloadedZip,
-        reports: stems.map((stem) => ({
-          name: stem.name,
-          lufsIntegrated: Number.isFinite(stem.report.integratedLufs)
-            ? stem.report.integratedLufs
-            : null,
-          truePeakDb: stem.report.truePeakDb,
-        })),
+        reports,
       };
     },
     [buffer, fxGraph, track.name, projectBpm, bridgeOnline, sanitizeFileName, flashStatus]
@@ -3693,7 +3867,7 @@ export const AppShell: React.FC = () => {
         bars: [],
       });
       if (asset.type === "loop" && asset.bpm && asset.bpm !== cur.projectBpm) {
-        setProjectBpm(asset.bpm);
+        setProjectBpm(clampProjectBpm(asset.bpm, cur.projectBpm));
       }
       setActiveTab("sampler");
       flashStatus(
@@ -3832,6 +4006,7 @@ export const AppShell: React.FC = () => {
           sendToFx: t.sendToFx,
           stereoWidth: t.stereoWidth,
           fxBusId: t.fxBusId,
+          effectiveFxBusId: resolveEffectiveFxBusId(t, s.fxBuses),
           synthVoice: t.synthVoice,
           mutedBars: t.mutedBars || [],
           mutedDrums: t.mutedDrums || [],
@@ -4071,8 +4246,11 @@ export const AppShell: React.FC = () => {
             const steps: Array<{ sliceIndex: number; beatOffset: number; chromaticOffset?: number; velocity?: number }> =
               Array.isArray(args.steps) ? args.steps : [];
             if (steps.length === 0) throw new Error("steps array is required.");
-            const seqBpm = Number(args.bpm || cur.projectBpm || 94);
-            if (args.bpm) setProjectBpm(seqBpm);
+            const seqBpm = clampProjectBpm(args.bpm ?? cur.projectBpm ?? 94, cur.projectBpm || 94);
+            if (args.bpm) {
+              setProjectBpm(seqBpm);
+              audioEngine.setBpm(seqBpm, cur.fxGraph);
+            }
             const beatMs = (60 / seqBpm) * 1000;
             const totalBeats = Number(
               args.lengthBeats ||
@@ -4124,19 +4302,22 @@ export const AppShell: React.FC = () => {
 
           case "set_groove": {
             const pattern = (args.pattern || cur.drumPattern) as DrumPattern;
+            const grooveBpm = args.bpm
+              ? clampProjectBpm(args.bpm, cur.projectBpm)
+              : cur.projectBpm;
             if (args.bpm) {
-              const b = Number(args.bpm);
-              setProjectBpm(b);
-              audioEngine.setBpm(b, cur.fxGraph);
+              setProjectBpm(grooveBpm);
+              audioEngine.setBpm(grooveBpm, cur.fxGraph);
             }
             if (typeof args.volume === "number") {
-              setDrumVol(args.volume);
-              audioEngine.setDrumVolume(args.volume);
+              const vol = Math.max(0, Math.min(1, args.volume));
+              setDrumVol(vol);
+              audioEngine.setDrumVolume(vol);
             }
             setDrumPattern(pattern);
             audioEngine.setDrumPattern(pattern);
             flashStatus(`MCP: set groove: ${pattern} @ ${args.bpm || cur.projectBpm} BPM`);
-            return { pattern, bpm: args.bpm || cur.projectBpm };
+            return { pattern, bpm: args.bpm ? grooveBpm : cur.projectBpm };
           }
 
           case "apply_fx_preset": {
@@ -4349,19 +4530,30 @@ export const AppShell: React.FC = () => {
             if (!target) throw new Error(`FX node '${nodeId}' not found.`);
             const nextParams = { ...target.params, ...(args.params || {}) };
             const nextBypassed = typeof args.bypassed === "boolean" ? args.bypassed : target.bypassed;
-            const structural = nextBypassed !== target.bypassed;
+            const nextLabel =
+              typeof args.label === "string" && args.label.trim()
+                ? args.label.trim()
+                : target.label;
             const nextNodes = cur.fxGraph.nodes.map((n) =>
-              n.id === nodeId ? { ...n, params: nextParams, bypassed: nextBypassed } : n
+              n.id === nodeId
+                ? { ...n, label: nextLabel, params: nextParams, bypassed: nextBypassed }
+                : n
             );
             const nextGraph: FxGraphState = { nodes: nextNodes, connections: cur.fxGraph.connections };
             setFxGraph(nextGraph);
-            if (structural) {
+            if (nextBypassed !== target.bypassed) {
               audioEngine.compileGraph(nextGraph, cur.projectBpm);
+              audioEngine.updateNodeParams(nodeId, nextParams);
             } else {
               audioEngine.updateNodeParams(nodeId, nextParams);
             }
-            flashStatus(`MCP: tweaked ${target.label}`);
-            return { nodeId, bypassed: nextBypassed, params: nextParams };
+            flashStatus(`MCP: updated ${nextLabel}`);
+            return {
+              nodeId,
+              label: nextLabel,
+              bypassed: nextBypassed,
+              params: nextParams,
+            };
           }
 
           case "remove_fx_node": {
@@ -4503,18 +4695,33 @@ export const AppShell: React.FC = () => {
               const sl = slicesRef.current[idx];
               const activeBuf = activeBufferRef.current;
               if (!sl || !activeBuf) throw new Error("Slice or buffer not available.");
-              wavBlob = await renderSliceToWav(activeBuf, sl, cur.fxGraph, cur.projectBpm, 1.5);
+              wavBlob = await queueHeavyRender(() =>
+                renderSliceToWav(activeBuf, sl, cur.fxGraph, cur.projectBpm, 1.5)
+              );
               decoded = await ctx.decodeAudioData(await wavBlob.arrayBuffer());
             } else if (target === "sample") {
               const activeBuf = activeBufferRef.current;
               if (!activeBuf) throw new Error("No sample buffer loaded.");
-              const fullSlice = createSlice(0, 0, Math.min(activeBuf.duration, 12), cur.layout);
-              wavBlob = await renderSliceToWav(activeBuf, fullSlice, cur.fxGraph, cur.projectBpm, 1.0);
+              // Render the full sample to its exact source duration: no 12 s
+              // truncation and no artificial trailing tail silence.
+              const fullSlice = createSlice(0, 0, activeBuf.duration, cur.layout);
+              wavBlob = await queueHeavyRender(() =>
+                renderSliceToWav(
+                  activeBuf,
+                  fullSlice,
+                  cur.fxGraph,
+                  cur.projectBpm,
+                  0,
+                  { exactDuration: activeBuf.duration }
+                )
+              );
               decoded = await ctx.decodeAudioData(await wavBlob.arrayBuffer());
             } else {
               // Render the full arrangement through the mix console/master path so
               // analysis hears exactly what the app and stem exports hear.
-              const mixResult = await renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer, cur.fxGraph, dawRef.current, {});
+              const mixResult = await queueHeavyRender(() =>
+                renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer, cur.fxGraph, dawRef.current, {})
+              );
               wavBlob = mixResult.blob;
               decoded = await ctx.decodeAudioData(await wavBlob.arrayBuffer());
             }
@@ -4633,10 +4840,33 @@ export const AppShell: React.FC = () => {
           }
 
           case "remove_daw_track": {
-            pushUndoSnapshot();
             const tid = String(args.trackId);
-            setDawTracks((prev) => (prev.length > 1 ? prev.filter((t) => t.id !== tid) : prev));
-            return { removed: tid };
+            if (!cur.dawTracks.some((t) => t.id === tid)) {
+              throw new Error(`Track '${tid}' not found.`);
+            }
+            if (cur.dawTracks.length <= 1) {
+              throw new Error("Cannot remove the last track.");
+            }
+            pushUndoSnapshot();
+            const remaining = cur.dawTracks.filter((t) => t.id !== tid);
+            setDawTracks(remaining);
+            // Remove references to the deleted track from automation,
+            // controllers, and mixer strips so the project stays valid.
+            setAutomation((prev) => prev.filter((lane) => lane.trackId !== tid));
+            setControllers((prev) => prev.filter((ctrl) => ctrl.targetTrackId !== tid));
+            setMix((prev) => {
+              const strips = { ...prev.strips };
+              delete strips[tid];
+              return { ...prev, strips, activeSnapshotId: null };
+            });
+            setSelectedTrackId((current) =>
+              current === tid && remaining[0] ? remaining[0].id : current
+            );
+            setActiveSamplerTrackId((prev) => {
+              if (prev && prev !== tid && remaining.some((t) => t.id === prev)) return prev;
+              return remaining.find((t) => t.type === "sampler")?.id || null;
+            });
+            return { removed: tid, remaining: remaining.map((t) => t.id) };
           }
 
           case "set_drum_pattern": {
@@ -4976,18 +5206,34 @@ export const AppShell: React.FC = () => {
             if (args.quantize) setQuantize(args.quantize as QuantizeGrid);
             if (typeof args.swing === "number") setSwing(Math.max(0, Math.min(0.65, args.swing)));
             if (args.loopRegion && typeof args.loopRegion === "object") {
+              const totalBeats =
+                clampBars(args.bars ?? dawRef.current.bars, dawRef.current.bars) *
+                beatsPerBar(
+                  args.timeSignature && typeof args.timeSignature === "object"
+                    ? normalizeTimeSignature(args.timeSignature)
+                    : dawRef.current.timeSignature
+                );
+              const rawStart = Number(args.loopRegion.startBeat ?? 0);
+              const rawEnd = Number(args.loopRegion.endBeat ?? Math.min(16, totalBeats));
+              const startBeat = Number.isFinite(rawStart)
+                ? Math.max(0, Math.min(totalBeats - 0.5, rawStart))
+                : 0;
+              const endBeat = Number.isFinite(rawEnd)
+                ? Math.max(startBeat + 0.5, Math.min(totalBeats, rawEnd))
+                : Math.min(totalBeats, startBeat + 16);
               setLoopRegion({
-                enabled: Boolean(args.loopRegion.enabled),
-                startBeat: Number(args.loopRegion.startBeat ?? 0),
-                endBeat: Number(args.loopRegion.endBeat ?? 16),
+                enabled: Boolean(args.loopRegion.enabled) && endBeat > startBeat,
+                startBeat,
+                endBeat,
               });
             }
             if (typeof args.seekBeat === "number") {
               handleSeekBeat(args.seekBeat);
             }
             if (typeof args.bpm === "number") {
-              setProjectBpm(args.bpm);
-              audioEngine.setBpm(args.bpm, cur.fxGraph);
+              const bpm = clampProjectBpm(args.bpm, cur.projectBpm);
+              setProjectBpm(bpm);
+              audioEngine.setBpm(bpm, cur.fxGraph);
             }
             if (Array.isArray(args.events)) {
               const targetId = args.trackId
@@ -5308,36 +5554,22 @@ export const AppShell: React.FC = () => {
             }
             // Template application through MCP skips the confirm() dialog.
             pushUndoSnapshot();
-            const tracks = template.build();
-            setDawTracks(tracks);
-            setSelectedTrackId(tracks[0]?.id || "");
-            setDawBars(template.bars);
-            setProjectBpm(template.bpm);
-            audioEngine.setBpm(template.bpm, cur.fxGraph);
-            setSwing(template.swing);
-            setTimeSignature({ ...template.timeSignature });
-            setMarkers(template.markers.map((m) => ({ ...m })));
-            setAutomation([]);
-            if (template.drumKit) {
-              setDrumKit(template.drumKit);
-              const ctx = audioEngine.ensureContext();
-              loadDrumKitFromHub(ctx, BRIDGE_URL, template.drumKit).catch(() => {});
-            }
-            setLoopRegion({ enabled: false, startBeat: 0, endBeat: Math.min(template.bars * beatsPerBar(template.timeSignature), 16) });
-            dawTransportRef.current?.seekToBeat(0);
-            flashStatus(`MCP: applied template "${template.name}"`);
+            const info = applyTemplateCoreRef.current(template);
+            flashStatus(`MCP: applied template "${template.name}" — reset FX/speed/slice pitch`);
             return {
               applied: true,
-              templateId,
-              bars: template.bars,
-              bpm: template.bpm,
-              timeSignature: template.timeSignature,
-              trackCount: tracks.length,
+              templateId: info.id,
+              bars: info.bars,
+              bpm: info.bpm,
+              timeSignature: info.timeSignature,
+              trackCount: info.trackCount,
             };
           }
 
           case "bounce_beat_wav": {
-            const mixResult = await renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer, cur.fxGraph, dawRef.current, {});
+            const mixResult = await queueHeavyRender(() =>
+              renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer, cur.fxGraph, dawRef.current, {})
+            );
             const safeName = cur.track.name.replace(/[^a-z0-9]+/gi, "_");
             const filename = String(args.filename || `${safeName}_Beat_${cur.projectBpm}bpm.wav`);
             const savedPath = await saveWavViaBridge(mixResult.blob, filename);
@@ -5604,18 +5836,24 @@ export const AppShell: React.FC = () => {
           case "get_mix_report": {
             const st = { ...dawRef.current, mix: cur.mix };
             const report = describeMix(st, cur.mix);
+            const sourceBuf = projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer;
             if (args.render !== false) {
-              const result = await renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer, cur.fxGraph, st, {
-                normalize: "off",
-              });
+              const result = await queueHeavyRender(() =>
+                renderMasterMix(sourceBuf, cur.fxGraph, st, {
+                  normalize: "off",
+                })
+              );
               report.loudness = result.report;
               setLastMixReport(result.report);
+              await new Promise<void>((resolve) => setTimeout(resolve, 25));
             }
             if (args.includeStems === true) {
               const stems: Array<Record<string, unknown>> = [];
-              for (const t of cur.dawTracks) {
+              for (const t of st.tracks) {
                 try {
-                  const res = await renderTrackStem(projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer, cur.fxGraph, st, t.id, {});
+                  const res = await queueHeavyRender(() =>
+                    renderTrackStem(sourceBuf, cur.fxGraph, st, t.id, {})
+                  );
                   stems.push({
                     trackId: t.id,
                     name: t.name,
@@ -5628,6 +5866,9 @@ export const AppShell: React.FC = () => {
                     error: err instanceof Error ? err.message : String(err),
                   });
                 }
+                // Yield between OfflineAudioContext renders so Chromium can
+                // reclaim the previous render buffer and keep the UI responsive.
+                await new Promise<void>((resolve) => setTimeout(resolve, 30));
               }
               return { ...report, stems };
             }
@@ -5665,13 +5906,15 @@ export const AppShell: React.FC = () => {
             const format = args.format === "wav24" ? "wav24" : "wav16";
             const normalizeMode =
               args.normalize === "peak" || args.normalize === "lufs" ? args.normalize : "off";
-            const result = await renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer, cur.fxGraph, { ...dawRef.current, mix: cur.mix }, {
-              format,
-              normalize: normalizeMode,
-              targetLufs: typeof args.targetLufs === "number" ? args.targetLufs : cur.mix.master.targetLufs,
-              fadeInSec: typeof args.fadeInSec === "number" ? args.fadeInSec : 0,
-              fadeOutSec: typeof args.fadeOutSec === "number" ? args.fadeOutSec : 0,
-            });
+            const result = await queueHeavyRender(() =>
+              renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer, cur.fxGraph, { ...dawRef.current, mix: cur.mix }, {
+                format,
+                normalize: normalizeMode,
+                targetLufs: typeof args.targetLufs === "number" ? args.targetLufs : cur.mix.master.targetLufs,
+                fadeInSec: typeof args.fadeInSec === "number" ? args.fadeInSec : 0,
+                fadeOutSec: typeof args.fadeOutSec === "number" ? args.fadeOutSec : 0,
+              })
+            );
             setLastMixReport(result.report);
             const safeName = cur.track.name.replace(/[^a-z0-9]+/gi, "_");
             const filename = String(
@@ -5702,15 +5945,17 @@ export const AppShell: React.FC = () => {
             const format = args.format === "wav24" ? "wav24" : "wav16";
             const normalizeMode =
               args.normalize === "peak" || args.normalize === "lufs" ? args.normalize : "off";
-            const result = await renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer, cur.fxGraph, { ...dawRef.current, mix: cur.mix }, {
-              startBeat,
-              endBeat,
-              format,
-              normalize: normalizeMode,
-              targetLufs: typeof args.targetLufs === "number" ? args.targetLufs : cur.mix.master.targetLufs,
-              fadeInSec: typeof args.fadeInSec === "number" ? args.fadeInSec : 0,
-              fadeOutSec: typeof args.fadeOutSec === "number" ? args.fadeOutSec : 0,
-            });
+            const result = await queueHeavyRender(() =>
+              renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer, cur.fxGraph, { ...dawRef.current, mix: cur.mix }, {
+                startBeat,
+                endBeat,
+                format,
+                normalize: normalizeMode,
+                targetLufs: typeof args.targetLufs === "number" ? args.targetLufs : cur.mix.master.targetLufs,
+                fadeInSec: typeof args.fadeInSec === "number" ? args.fadeInSec : 0,
+                fadeOutSec: typeof args.fadeOutSec === "number" ? args.fadeOutSec : 0,
+              })
+            );
             setLastMixReport(result.report);
             const safeName = cur.track.name.replace(/[^a-z0-9]+/gi, "_");
             const filename = String(
@@ -5830,7 +6075,9 @@ export const AppShell: React.FC = () => {
                 pan: t.pan,
                 muted: t.muted,
                 solo: t.solo,
-                fxBusId: t.fxBusId || "dry",
+                fxBusId: resolveEffectiveFxBusId(t, cur.fxBuses),
+                sendToFx: Boolean(t.sendToFx),
+                explicitFxBusId: t.fxBusId,
                 events: t.events?.length || 0,
                 synthNotes: t.synthSteps?.length || 0,
                 clips: t.clips?.length || 0,
@@ -5851,6 +6098,7 @@ export const AppShell: React.FC = () => {
               tracks: cur.dawTracks,
               fxBuses: cur.fxBuses,
               controllers: cur.controllers,
+              automation: cur.automation,
               markers: cur.markers,
               loopRegion: cur.loopRegion,
               quantize: cur.quantize,
@@ -5959,8 +6207,10 @@ export const AppShell: React.FC = () => {
             }
             const payload = {
               version: SESSION_SCHEMA_VERSION,
+              schemaVersion: SESSION_SCHEMA_VERSION,
               savedAt: Date.now(),
               track: cur.track,
+              projectBpm: cur.projectBpm,
               playbackSpeed: cur.playbackSpeed,
               bars: cur.dawBars,
               loopRegion: cur.loopRegion,
@@ -6182,15 +6432,17 @@ export const AppShell: React.FC = () => {
 
   const applyTemplate = (id: TemplateId) => {
     const template = getTemplate(id);
-    const tracks = template.build();
-    if (isDawPlaying) handleStopRewind();
-    audioEngine.stopAllVoices();
     pushUndoSnapshot();
-    setDawTracks(tracks);
-    setSelectedTrackId(tracks[0]?.id || "trk-sampler-1");
-    setDawBars(template.bars);
-    setProjectBpm(template.bpm);
-    setLoopRegion({ enabled: false, startBeat: 0, endBeat: Math.min(template.bars * 4, 16) });
+    applyTemplateCore({
+      id: template.id,
+      name: template.name,
+      bpm: template.bpm,
+      bars: template.bars,
+      swing: 0,
+      timeSignature: { numerator: 4, denominator: 4 },
+      markers: [],
+      build: template.build,
+    });
     setActiveTab("sequencer");
     flashStatus(`Template "${template.name}" loaded — ${template.bpm} BPM, ${template.bars} bars`);
     pushToast({
@@ -6476,7 +6728,7 @@ export const AppShell: React.FC = () => {
                 max={240}
                 value={projectBpm}
                 aria-label="Project tempo in beats per minute"
-                onChange={(e) => setProjectBpm(Number(e.target.value) || 120)}
+                onChange={(e) => setProjectBpm(clampProjectBpm(e.target.value, projectBpm))}
               />
             </Tip>
           </div>
@@ -6719,8 +6971,9 @@ export const AppShell: React.FC = () => {
               aria-label="Global sample playback speed"
               onChange={(e) => {
                 const v = Number(e.target.value);
-                setPlaybackSpeed(v);
-                audioEngine.setPlaybackSpeed(v);
+                const speed = clampPlaybackSpeed(v);
+                setPlaybackSpeed(speed);
+                audioEngine.setPlaybackSpeed(speed);
               }}
             />
           </Tip>
@@ -7130,14 +7383,23 @@ export const AppShell: React.FC = () => {
               setSelectedTrackId(dup.id);
             }}
             onRemoveTrack={(id) => {
+              if (dawTracks.length <= 1) return;
               pushUndoSnapshot();
-              setDawTracks((prev) => {
-                if (prev.length <= 1) return prev;
-                const next = prev.filter((t) => t.id !== id);
-                if (selectedTrackId === id && next[0]) setSelectedTrackId(next[0].id);
-                return next;
-              });
+              const remaining = dawTracks.filter((t) => t.id !== id);
+              setDawTracks((prev) => (prev.length <= 1 ? prev : prev.filter((t) => t.id !== id)));
+              if (selectedTrackId === id && remaining[0]) setSelectedTrackId(remaining[0].id);
+              if (activeSamplerTrackId === id) {
+                setActiveSamplerTrackId(
+                  remaining.find((t) => t.type === "sampler")?.id || null
+                );
+              }
               setAutomation((prev) => prev.filter((l) => l.trackId !== id));
+              setControllers((prev) => prev.filter((c) => c.targetTrackId !== id));
+              setMix((prev) => {
+                const strips = { ...prev.strips };
+                delete strips[id];
+                return { ...prev, strips, activeSnapshotId: null };
+              });
             }}
             onUpdateTrack={(id, patch) => {
               if ("events" in patch || "synthSteps" in patch || "mutedBars" in patch || "drumGrid" in patch) {

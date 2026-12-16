@@ -13,7 +13,7 @@ import {
   renderMasterMix,
   renderTrackStem,
 } from "../src/audio/MixerEngine";
-import { encodeWavPcm } from "../src/audio/WavExporter";
+import { encodeWavPcm, renderSliceToWav } from "../src/audio/WavExporter";
 import { extractSidechainHits } from "../src/audio/mixUtils";
 import { DawTrack, MixState, Slice } from "../src/types";
 import type { ArrangementState } from "../src/audio/DawTransport";
@@ -784,6 +784,38 @@ async function testWavAndMeters(source: AudioBuffer) {
       "WAV encode round-trip preserves level and stereo",
       ok,
       `16=${wav16.byteLength}B 24=${wav24.byteLength}B rms=${out.report.rmsDb}dB`
+    );
+  });
+
+  await run("renderSliceToWav exactDuration matches sample length without trailing tail", async () => {
+    const source = srBuffer(1.5);
+    const full = slice("full", 0, 0, 1.5);
+    const dryGraph = {
+      nodes: [
+        { id: "in", type: "input", label: "In", x: 0, y: 0, bypassed: false, params: {} },
+        { id: "out", type: "output", label: "Out", x: 100, y: 0, bypassed: false, params: {} },
+      ],
+      connections: [
+        { id: "c", fromNodeId: "in", fromPort: 0, toNodeId: "out", toPort: 0 },
+      ],
+    } as any;
+    const exact = await renderSliceToWav(source, full, dryGraph, 120, 0, {
+      exactDuration: source.duration,
+    });
+    const decodedExact = await new OfflineAudioContext(2, 1, source.sampleRate).decodeAudioData(
+      await exact.arrayBuffer()
+    );
+    const tailed = await renderSliceToWav(source, full, dryGraph, 120, 1.0);
+    const decodedTailed = await new OfflineAudioContext(2, 1, source.sampleRate).decodeAudioData(
+      await tailed.arrayBuffer()
+    );
+    const ok =
+      Math.abs(decodedExact.duration - source.duration) < 0.03 &&
+      Math.abs(decodedTailed.duration - (source.duration + 1.0)) < 0.05;
+    record(
+      "renderSliceToWav exactDuration matches sample length without trailing tail",
+      ok,
+      `exact=${decodedExact.duration.toFixed(3)} tailed=${decodedTailed.duration.toFixed(3)} src=${source.duration.toFixed(3)}`
     );
   });
 }

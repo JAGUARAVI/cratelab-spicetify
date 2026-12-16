@@ -1,4 +1,5 @@
 import {
+  AutomationLane,
   DawTrack,
   FxBus,
   LoopRegion,
@@ -16,6 +17,7 @@ export interface ProjectValidationInput {
   tracks: DawTrack[];
   fxBuses: FxBus[];
   controllers: ModController[];
+  automation?: AutomationLane[];
   markers?: ProjectMarker[];
   loopRegion?: LoopRegion;
   quantize?: QuantizeGrid;
@@ -61,6 +63,7 @@ export function validateProjectState(input: ProjectValidationInput): ProjectVali
   const slices = Array.isArray(input.slices) ? input.slices : [];
   const fxBuses = Array.isArray(input.fxBuses) ? input.fxBuses : [];
   const controllers = Array.isArray(input.controllers) ? input.controllers : [];
+  const automation = Array.isArray(input.automation) ? input.automation : [];
   const markers = Array.isArray(input.markers) ? input.markers : [];
   const bars = Number(input.bars);
   const bpm = Number(input.bpm);
@@ -182,6 +185,16 @@ export function validateProjectState(input: ProjectValidationInput): ProjectVali
       }
     }
   });
+
+  for (const lane of automation) {
+    if (!ids.has(lane.trackId)) {
+      errors.push({
+        code: "AUTOMATION_TRACK_MISSING",
+        message: `Automation lane '${lane.id || lane.param}' targets missing track '${lane.trackId}'`,
+        trackId: lane.trackId,
+      });
+    }
+  }
 
   for (const c of controllers) {
     if (!ids.has(c.targetTrackId)) {
