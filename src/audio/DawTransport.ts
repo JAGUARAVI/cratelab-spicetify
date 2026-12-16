@@ -13,10 +13,11 @@ import {
   TimeSignature,
 } from "../types";
 import { audioEngine } from "./AudioEngine";
-import { getReversedBuffer } from "./bufferUtils";
+import { getReversedBuffer, getSliceBuffer } from "./bufferUtils";
 import { triggerClipVoice } from "./ClipVoice";
 import { DRUM_LANES, getDrumPresetGrid, triggerDrumVoice, triggerSynthVoice } from "./DrumSynth";
 import {
+  ChannelChain,
   defaultChannelStrip,
   mixerEngine,
   renderArrangementAudio,
@@ -198,6 +199,196 @@ function getSynthPatternSteps(steps: { step: number }[], perBarSteps = 16): numb
   return bars * perBarSteps;
 }
 
+type SequencerEventList = NonNullable<DawTrack["events"]>;
+type SynthStepList = NonNullable<DawTrack["synthSteps"]>;
+type SynthStep = SynthStepList[number];
+
+const EMPTY_DRUM_HITS: DrumLaneId[] = [];
+const EMPTY_SYNTH_HITS: SynthStep[] = [];
+const EMPTY_LANES: AutomationLane[] = [];
+const EMPTY_CONTROLLERS: ModController[] = [];
+
+interface TrackDerived {
+  mutedBarsRef?: number[];
+  mutedBars: Set<number>;
+  eventsRef?: SequencerEventList;
+  sortedEvents: SequencerEventList;
+  drumGridRef?: DawTrack["drumGrid"];
+  drumMutedRef?: DrumLaneId[];
+  drumPerBarSteps: number;
+  drumPatternBars: number;
+  drumHits: DrumLaneId[][];
+  synthRef?: SynthStepList;
+  synthPerBarSteps: number;
+  synthPatLen: number;
+  synthHits: SynthStep[][];
+}
+
+const trackDerivedCache = new WeakMap<DawTrack, TrackDerived>();
+
+function getTrackDerived(track: DawTrack): TrackDerived {
+  let d = trackDerivedCache.get(track);
+  if (!d) {
+    d = {
+      mutedBars: new Set(),
+      sortedEvents: [],
+      drumPerBarSteps: 0,
+      drumPatternBars: 1,
+      drumHits: [],
+      synthPerBarSteps: 0,
+      synthPatLen: 16,
+      synthHits: [],
+    };
+    trackDerivedCache.set(track, d);
+  }
+  if (d.mutedBarsRef !== track.mutedBars) {
+    d.mutedBarsRef = track.mutedBars;
+    d.mutedBars = new Set(track.mutedBars || []);
+  }
+  if (d.eventsRef !== track.events) {
+    d.eventsRef = track.events;
+    d.sortedEvents = track.events
+      ? [...track.events].sort((a, b) => a.beatStart - b.beatStart)
+      : [];
+  }
+  return d;
+}
+
+function getDrumPattern(
+  track: DawTrack,
+  d: TrackDerived,
+  perBarSteps: number
+): { patternBars: number; hits: DrumLaneId[][] } {
+  if (
+    d.drumGridRef === track.drumGrid &&
+    d.drumMutedRef === track.mutedDrums &&
+    d.drumPerBarSteps === perBarSteps &&
+    d.drumHits.length > 0
+  ) {
+    return { patternBars: d.drumPatternBars, hits: d.drumHits };
+  }
+  const grid = track.drumGrid;
+  const muted = new Set(track.mutedDrums || []);
+  let longest = 1;
+  for (const lane of DRUM_LANES) {
+    const len = grid?.[lane.id]?.length ?? 0;
+    if (len > longest) longest = len;
+  }
+  const patternBars = Math.max(1, Math.ceil(longest / perBarSteps));
+  const total = patternBars * perBarSteps;
+  const hits: DrumLaneId[][] = new Array(total);
+  for (let ps = 0; ps < total; ps++) {
+    let list: DrumLaneId[] | null = null;
+    for (const lane of DRUM_LANES) {
+      const arr = grid?.[lane.id];
+      if (!arr || arr.length === 0 || muted.has(lane.id)) continue;
+      if (arr[ps % arr.length]) {
+        if (!list) list = [];
+        list.push(lane.id);
+      }
+    }
+    hits[ps] = list || EMPTY_DRUM_HITS;
+  }
+  d.drumGridRef = track.drumGrid;
+  d.drumMutedRef = track.mutedDrums;
+  d.drumPerBarSteps = perBarSteps;
+  d.drumPatternBars = patternBars;
+  d.drumHits = hits;
+  return { patternBars, hits };
+}
+
+function getSynthPattern(
+  track: DawTrack,
+  d: TrackDerived,
+  perBarSteps: number
+): { patLen: number; hits: SynthStep[][] } {
+  const steps = track.synthSteps;
+  if (
+    steps &&
+    d.synthRef === steps &&
+    d.synthPerBarSteps === perBarSteps &&
+    d.synthHits.length > 0
+  ) {
+    return { patLen: d.synthPatLen, hits: d.synthHits };
+  }
+  if (!steps || steps.length === 0) {
+    d.synthRef = steps;
+    d.synthPerBarSteps = perBarSteps;
+    d.synthPatLen = perBarSteps;
+    d.synthHits = [];
+    return { patLen: perBarSteps, hits: [] };
+  }
+  const patLen = getSynthPatternSteps(steps, perBarSteps);
+  const hits: SynthStep[][] = new Array(patLen);
+  for (let i = 0; i < patLen; i++) hits[i] = EMPTY_SYNTH_HITS;
+  for (const note of steps) {
+    const idx = note.step % patLen;
+    if (hits[idx] === EMPTY_SYNTH_HITS) hits[idx] = [note];
+    else hits[idx].push(note);
+  }
+  d.synthRef = steps;
+  d.synthPerBarSteps = perBarSteps;
+  d.synthPatLen = patLen;
+  d.synthHits = hits;
+  return { patLen, hits };
+}
+
+const staticParamsCache = new WeakMap<
+  DawTrack,
+  { volume: number; pan: number; send: number; params: TrackParamValues }
+>();
+
+function resolveParamsCached(
+  track: DawTrack,
+  beat: number,
+  controllers: ModController[],
+  lanes: AutomationLane[]
+): TrackParamValues {
+  if (controllers.length === 0 && lanes.length === 0) {
+    const sendBase = track.fxSendLevel ?? 1;
+    const cached = staticParamsCache.get(track);
+    if (
+      cached &&
+      cached.volume === track.volume &&
+      cached.pan === track.pan &&
+      cached.send === sendBase
+    ) {
+      return cached.params;
+    }
+    const params = resolveTrackParams(track, beat, controllers, lanes);
+    staticParamsCache.set(track, {
+      volume: track.volume,
+      pan: track.pan,
+      send: sendBase,
+      params,
+    });
+    return params;
+  }
+  return resolveTrackParams(track, beat, controllers, lanes);
+}
+
+function mapElapsedWithBounds(
+  anchorSongBeat: number,
+  elapsedBeats: number,
+  loopStart: number,
+  loopEnd: number,
+  loopLen: number,
+  totalBeats: number
+): number {
+  const raw = anchorSongBeat + elapsedBeats;
+  if (raw >= loopStart && raw < loopEnd) return raw;
+  if (raw >= loopEnd) {
+    return loopStart + (((raw - loopStart) % loopLen) + loopLen) % loopLen;
+  }
+  return ((raw % totalBeats) + totalBeats) % totalBeats;
+}
+
+function stepInBarFast(beat: number, perBar: number, perBarSteps: number): number {
+  const inBar = ((beat % perBar) + perBar) % perBar;
+  const step = Math.floor(inBar * 4);
+  return step < 0 ? 0 : step > perBarSteps - 1 ? perBarSteps - 1 : step;
+}
+
 interface RoutedTrackOutput {
   node: GainNode;
   panner: StereoPannerNode;
@@ -271,11 +462,19 @@ function routeTrackOutput(
 }
 
 export interface LiveTrackBus extends RoutedTrackOutput {
+  /** Destination node new voices should connect to. */
   input: GainNode;
   width: number;
   master: AudioNode;
   bus: AudioNode | null;
   extras: AudioNode[];
+  /** Mixer channel chain wrapping this track, when a persisted strip exists. */
+  channel?: ChannelChain;
+  channelKey?: string;
+  stripRef?: ChannelStrip;
+  /** Last scheduled fader/pan/send values, used to skip identical automation. */
+  lastParams?: { volume: number; pan: number; send: number };
+  lastParamWhen?: number;
 }
 
 /**
@@ -292,15 +491,35 @@ export function createLiveTrackBus(
   volume: number,
   pan: number,
   width: number,
-  send = 1
+  send = 1,
+  strip?: ChannelStrip,
+  trackId?: string,
+  channelKey?: string
 ): LiveTrackBus {
   const routed = routeTrackOutput(ctx, master, bus, volume, pan, width, send);
+  let input: GainNode = routed.node;
+  let channel: ChannelChain | undefined;
+  let resolvedChannelKey: string | undefined;
+  if (strip && trackId) {
+    const key = channelKey || `${trackId}:bus`;
+    // One shared channel chain per live track bus: feeds the fader/pan/split
+    // network rather than creating a second parallel graph.
+    channel = mixerEngine.getLiveChannel(ctx, trackId, strip, volume, key);
+    try {
+      channel.output.connect(routed.node);
+    } catch {}
+    input = channel.input;
+    resolvedChannelKey = key;
+  }
   return {
     ...routed,
-    input: routed.node,
+    input,
     width: Math.max(0, Math.min(2, width)),
     master,
     bus,
+    channel,
+    channelKey: resolvedChannelKey,
+    stripRef: strip,
   };
 }
 
@@ -312,19 +531,49 @@ function applyLiveBusParams(
   timeConstant = 0.012
 ) {
   const at = Math.max(0, when);
-  bus.input.gain.setTargetAtTime(Math.max(0, Math.min(1.5, params.volume)), at, timeConstant);
-  bus.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, params.pan)), at, timeConstant);
-  if (bus.dryGain) {
-    bus.dryGain.gain.setTargetAtTime(Math.max(0, Math.min(1, 1 - params.send)), at, timeConstant);
+  const volume = Math.max(0, Math.min(1.5, params.volume));
+  const pan = Math.max(-1, Math.min(1, params.pan));
+  const send = Math.max(0, Math.min(1, params.send));
+  const last = bus.lastParams;
+  const ordered = last !== undefined && (bus.lastParamWhen ?? Infinity) <= at + 1e-9;
+  if (ordered && last!.volume === volume && last!.pan === pan && last!.send === send) return;
+  const fader = bus.node.gain;
+  if (!ordered || last!.volume !== volume) {
+    fader.setTargetAtTime(volume, at, timeConstant);
   }
-  if (bus.wetGain) {
-    bus.wetGain.gain.setTargetAtTime(Math.max(0, Math.min(1, params.send)), at, timeConstant);
+  if (!ordered || last!.pan !== pan) {
+    bus.panner.pan.setTargetAtTime(pan, at, timeConstant);
   }
+  if (bus.dryGain && (!ordered || last!.send !== send)) {
+    bus.dryGain.gain.setTargetAtTime(1 - send, at, timeConstant);
+  }
+  if (bus.wetGain && (!ordered || last!.send !== send)) {
+    bus.wetGain.gain.setTargetAtTime(send, at, timeConstant);
+  }
+  if (bus.channel && bus.stripRef && (!ordered || last!.volume !== volume)) {
+    const sends = bus.stripRef.sends;
+    const rev = Math.max(0, Math.min(1, sends.reverb || 0)) * volume;
+    const dly = Math.max(0, Math.min(1, sends.delay || 0)) * volume;
+    bus.channel.sendReverb.gain.setTargetAtTime(rev, at, timeConstant);
+    bus.channel.sendDelay.gain.setTargetAtTime(dly, at, timeConstant);
+  }
+  if (last) {
+    last.volume = volume;
+    last.pan = pan;
+    last.send = send;
+  } else {
+    bus.lastParams = { volume, pan, send };
+  }
+  bus.lastParamWhen = at;
 }
 
 export function disposeLiveTrackBus(bus: LiveTrackBus) {
   try {
+    if (bus.channelKey) mixerEngine.releaseChannel(bus.channelKey);
+  } catch {}
+  try {
     bus.input.disconnect();
+    bus.node.disconnect();
     bus.panner.disconnect();
     if (bus.dryGain) bus.dryGain.disconnect();
     if (bus.wetGain) bus.wetGain.disconnect();
@@ -366,9 +615,250 @@ export class DawTransport {
   private getState: () => ArrangementState;
   private onBeatUpdate?: (beat: number, step16: number) => void;
   private liveBuses = new Map<string, LiveTrackBus>();
+  private routeCache = new WeakMap<
+    DawTrack,
+    {
+      bus: AudioNode | null;
+      master: AudioNode;
+      fxDest: AudioNode | null;
+      key: string;
+      routing: { bus: AudioNode | null; master: AudioNode; key: string };
+    }
+  >();
   /** Debounced mid-clip resume after scrubbing while the transport runs. */
   private pendingClipResumeAt: number | null = null;
   private pendingClipResumeBeat = 0;
+
+  // Steady-state scheduler caches keyed by immutable state references.
+  private lanesCache: {
+    ref: AutomationLane[] | undefined;
+    any: boolean;
+    byTrack: Map<string, AutomationLane[]>;
+  } | null = null;
+  private ctrlsCache: {
+    ref: ModController[] | undefined;
+    byTrack: Map<string, ModController[]>;
+  } | null = null;
+  private activeCache: {
+    tracks: DawTrack[];
+    refs: DawTrack[];
+    solo: boolean[];
+    muted: boolean[];
+    active: DawTrack[];
+    samplers: DawTrack[];
+    drums: DawTrack[];
+    synths: DawTrack[];
+  } | null = null;
+  private sidechainCache: {
+    mix: MixState | undefined;
+    tracks: DawTrack[];
+    totalBeats: number;
+    entries: Array<{
+      targetId: string;
+      depth: number;
+      release: number;
+      hits: number[];
+    }>;
+  } | null = null;
+  private prepCache: {
+    active: NonNullable<DawTransport["activeCache"]>;
+    perBarSteps: number;
+    lanesRef: AutomationLane[] | undefined;
+    ctrlsRef: ModController[] | undefined;
+    mixRef: MixState | undefined;
+    drums: Array<{
+      track: DawTrack;
+      derived: TrackDerived;
+      pattern: { patternBars: number; hits: DrumLaneId[][] };
+      lanes: AutomationLane[];
+      ctrls: ModController[];
+      strip: ChannelStrip | undefined;
+    }>;
+    synths: Array<{
+      track: DawTrack;
+      derived: TrackDerived;
+      pattern: { patLen: number; hits: SynthStep[][] };
+      lanes: AutomationLane[];
+      ctrls: ModController[];
+      strip: ChannelStrip | undefined;
+    }>;
+  } | null = null;
+
+  private getSchedulePreps(
+    active: NonNullable<DawTransport["activeCache"]>,
+    perBarSteps: number,
+    lanes: AutomationLane[] | undefined,
+    controllers: ModController[] | undefined,
+    mix: MixState | undefined
+  ) {
+    const cached = this.prepCache;
+    if (
+      cached &&
+      cached.active === active &&
+      cached.perBarSteps === perBarSteps &&
+      cached.lanesRef === lanes &&
+      cached.ctrlsRef === controllers &&
+      cached.mixRef === mix
+    ) {
+      return cached;
+    }
+    const laneIndex = this.getLaneIndex(lanes);
+    const drums = active.drums.map((track) => {
+      const derived = getTrackDerived(track);
+      return {
+        track,
+        derived,
+        pattern: track.drumGrid
+          ? getDrumPattern(track, derived, perBarSteps)
+          : { patternBars: 1, hits: [] as DrumLaneId[][] },
+        lanes: laneIndex.byTrack.get(track.id) || EMPTY_LANES,
+        ctrls: this.getTrackControllers(controllers, track.id),
+        strip: mix?.strips?.[track.id],
+      };
+    });
+    const synths = active.synths.map((track) => {
+      const derived = getTrackDerived(track);
+      return {
+        track,
+        derived,
+        pattern:
+          track.synthSteps && track.synthSteps.length > 0
+            ? getSynthPattern(track, derived, perBarSteps)
+            : { patLen: perBarSteps, hits: [] as SynthStep[][] },
+        lanes: laneIndex.byTrack.get(track.id) || EMPTY_LANES,
+        ctrls: this.getTrackControllers(controllers, track.id),
+        strip: mix?.strips?.[track.id],
+      };
+    });
+    this.prepCache = {
+      active,
+      perBarSteps,
+      lanesRef: lanes,
+      ctrlsRef: controllers,
+      mixRef: mix,
+      drums,
+      synths,
+    };
+    return this.prepCache;
+  }
+
+  private getLaneIndex(lanes: AutomationLane[] | undefined) {
+    if (this.lanesCache && this.lanesCache.ref === lanes) return this.lanesCache;
+    const byTrack = new Map<string, AutomationLane[]>();
+    let any = false;
+    if (lanes) {
+      for (const lane of lanes) {
+        if (!lane.enabled || lane.points.length === 0) continue;
+        any = true;
+        const list = byTrack.get(lane.trackId);
+        if (list) list.push(lane);
+        else byTrack.set(lane.trackId, [lane]);
+      }
+    }
+    this.lanesCache = { ref: lanes, any, byTrack };
+    return this.lanesCache;
+  }
+
+  private getTrackLanes(lanes: AutomationLane[] | undefined, trackId: string): AutomationLane[] {
+    return this.getLaneIndex(lanes).byTrack.get(trackId) || EMPTY_LANES;
+  }
+
+  private getControllerIndex(controllers: ModController[] | undefined) {
+    if (this.ctrlsCache && this.ctrlsCache.ref === controllers) return this.ctrlsCache;
+    const byTrack = new Map<string, ModController[]>();
+    if (controllers) {
+      for (const ctrl of controllers) {
+        if (!ctrl.enabled) continue;
+        const list = byTrack.get(ctrl.targetTrackId);
+        if (list) list.push(ctrl);
+        else byTrack.set(ctrl.targetTrackId, [ctrl]);
+      }
+    }
+    this.ctrlsCache = { ref: controllers, byTrack };
+    return this.ctrlsCache;
+  }
+
+  private getTrackControllers(
+    controllers: ModController[] | undefined,
+    trackId: string
+  ): ModController[] {
+    return this.getControllerIndex(controllers).byTrack.get(trackId) || EMPTY_CONTROLLERS;
+  }
+
+  private getActiveTracksCached(tracks: DawTrack[]) {
+    const cached = this.activeCache;
+    if (cached && cached.tracks === tracks && cached.refs.length === tracks.length) {
+      let same = true;
+      for (let i = 0; i < tracks.length; i++) {
+        const t = tracks[i];
+        if (t !== cached.refs[i] || t.solo !== cached.solo[i] || t.muted !== cached.muted[i]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return cached;
+    }
+    const hasSolo = tracks.some((t) => t.solo);
+    const active = tracks.filter((t) => (hasSolo ? t.solo : !t.muted));
+    const entry = {
+      tracks,
+      refs: tracks.slice(),
+      solo: tracks.map((t) => t.solo),
+      muted: tracks.map((t) => t.muted),
+      active,
+      samplers: active.filter((t) => t.type === "sampler"),
+      drums: active.filter((t) => t.type === "drums"),
+      synths: active.filter((t) => t.type === "synth"),
+    };
+    this.activeCache = entry;
+    return entry;
+  }
+
+  private getSidechainEntries(mix: MixState | undefined, tracks: DawTrack[], totalBeats: number) {
+    const cached = this.sidechainCache;
+    if (
+      cached &&
+      cached.mix === mix &&
+      cached.tracks === tracks &&
+      cached.totalBeats === totalBeats
+    ) {
+      return cached.entries;
+    }
+    const entries: Array<{
+      targetId: string;
+      depth: number;
+      release: number;
+      hits: number[];
+    }> = [];
+    if (mix) {
+      const hitCache = new Map<string, number[]>();
+      for (const targetTrack of tracks) {
+        const strip = mix.strips[targetTrack.id];
+        if (
+          !strip?.comp.enabled ||
+          !strip.comp.sidechainTrackId ||
+          strip.comp.sidechainDepth <= 0.005
+        ) {
+          continue;
+        }
+        const source = tracks.find((t) => t.id === strip.comp.sidechainTrackId);
+        if (!source) continue;
+        let hits = hitCache.get(source.id);
+        if (!hits) {
+          hits = extractSidechainHits(source, totalBeats);
+          hitCache.set(source.id, hits);
+        }
+        entries.push({
+          targetId: targetTrack.id,
+          depth: strip.comp.sidechainDepth,
+          release: strip.comp.sidechainRelease,
+          hits,
+        });
+      }
+    }
+    this.sidechainCache = { mix, tracks, totalBeats, entries };
+    return entries;
+  }
 
   /**
    * Decoded buffer for a sampler track's default asset. Falls back to the
@@ -402,12 +892,31 @@ export class DawTransport {
         : track.sendToFx
           ? defaultFxBusId
           : "dry";
+    let bus: AudioNode | null = null;
+    let key = "dry";
     if (busId !== "dry") {
       const input = audioEngine.getBusInput(busId);
-      if (input) return { bus: input, master: masterDest, key: `bus:${busId}` };
-      if (track.sendToFx && fxDest) return { bus: fxDest, master: masterDest, key: "fx:main" };
+      if (input) {
+        bus = input;
+        key = `bus:${busId}`;
+      } else if (track.sendToFx && fxDest) {
+        bus = fxDest;
+        key = "fx:main";
+      }
     }
-    return { bus: null, master: masterDest, key: "dry" };
+    const cached = this.routeCache.get(track);
+    if (
+      cached &&
+      cached.bus === bus &&
+      cached.master === masterDest &&
+      cached.fxDest === fxDest &&
+      cached.key === key
+    ) {
+      return cached.routing;
+    }
+    const routing = { bus, master: masterDest, key };
+    this.routeCache.set(track, { bus, master: masterDest, fxDest, key, routing });
+    return routing;
   }
 
   /**
@@ -438,8 +947,20 @@ export class DawTransport {
     if (!play) return;
 
     const route = routing ?? this.resolveBus(track, st, masterDest, audioEngine.getFxInput() || masterDest);
-    const params = resolveTrackParams(track, clip.startBeat, st.controllers, st.automation);
-    const trackBus = this.getLiveTrackBus(ctx, track, route, params, when);
+    const params = resolveParamsCached(
+      track,
+      clip.startBeat,
+      this.getTrackControllers(st.controllers, track.id),
+      this.getTrackLanes(st.automation, track.id)
+    );
+    const trackBus = this.getLiveTrackBus(
+      ctx,
+      track,
+      route,
+      params,
+      when,
+      st.mix?.strips?.[track.id]
+    );
     const sourceBuffer = clip.reverse
       ? audioEngine.getReversedBufferFor(buffer) || buffer
       : buffer;
@@ -484,7 +1005,7 @@ export class DawTransport {
     for (const track of activeTracks) {
       if (track.type !== "sampler" || !track.clips || track.clips.length === 0) continue;
       if (track.volume <= 0.005) continue;
-      const mutedBars = new Set(track.mutedBars || []);
+      const mutedBars = getTrackDerived(track).mutedBars;
       const routing = this.resolveBus(track, st, masterDest, audioEngine.getFxInput());
       for (const clip of clipsInFlightAt(track.clips, atBeat)) {
         if (mutedBars.has(Math.floor(clip.startBeat / 4))) continue;
@@ -498,12 +1019,12 @@ export class DawTransport {
     const masterDest = audioEngine.getMasterOutput();
     if (!ctx || !masterDest) return;
     const st = this.getState();
-    const activeTracks = getActiveTracks(st.tracks);
+    const activeTracks = this.getActiveTracksCached(st.tracks).active;
     const when = Math.max(ctx.currentTime + 0.02, this.startCtxTime + 0.01);
     for (const track of activeTracks) {
       if (track.type !== "sampler" || !track.clips || track.clips.length === 0) continue;
       if (track.volume <= 0.005) continue;
-      const mutedBars = new Set(track.mutedBars || []);
+      const mutedBars = getTrackDerived(track).mutedBars;
       const routing = this.resolveBus(track, st, masterDest, audioEngine.getFxInput());
       for (const clip of clipsInFlightAt(track.clips, fromBeat)) {
         if (mutedBars.has(Math.floor(clip.startBeat / 4))) continue;
@@ -517,7 +1038,8 @@ export class DawTransport {
     track: ArrangementState["tracks"][number],
     routing: { bus: AudioNode | null; master: AudioNode; key: string },
     params: TrackParamValues,
-    when?: number
+    when?: number,
+    strip?: ChannelStrip
   ): AudioNode {
     const width = Math.max(0, Math.min(2, track.stereoWidth ?? 1));
     // One bus per track + routing. Continuous automation and note scheduling must
@@ -529,7 +1051,8 @@ export class DawTransport {
       !bus ||
       bus.bus !== routing.bus ||
       bus.master !== routing.master ||
-      Math.abs(bus.width - width) > 0.03
+      Math.abs(bus.width - width) > 0.03 ||
+      Boolean(bus.channelKey) !== Boolean(strip)
     ) {
       if (bus) disposeLiveTrackBus(bus);
       bus = createLiveTrackBus(
@@ -539,9 +1062,17 @@ export class DawTransport {
         params.volume,
         params.pan,
         width,
-        params.send
+        params.send,
+        strip,
+        track.id,
+        key
       );
       this.liveBuses.set(key, bus);
+    } else if (strip && bus.channelKey && bus.stripRef !== strip) {
+      // Strip edits are pushed through the existing chain in place; the bus
+      // topology is never rebuilt for parameter-only changes.
+      mixerEngine.getLiveChannel(ctx, track.id, strip, params.volume, bus.channelKey);
+      bus.stripRef = strip;
     }
     // Schedule the level/pan at the hit time so lookahead-scheduled steps are
     // modulated where they actually sound (offline bounce automates the same way).
@@ -728,15 +1259,34 @@ export class DawTransport {
     const winEnd = nowElapsedBeats + lookaheadBeats;
     this.lastTickElapsedBeats = winEnd;
 
-    const curSongBeat = this.mapElapsedToSongBeat(nowElapsedBeats, st);
+    // Reuse scalar loop bounds in the hot tick (avoids an object per 20 ms tick).
+    let loopStart = 0;
+    let loopEnd = totalBeats;
+    let loopLen = totalBeats;
+    const lr = st.loopRegion;
+    if (lr && lr.enabled && lr.endBeat > lr.startBeat + 0.25) {
+      loopStart = Math.max(0, Math.min(totalBeats - 0.5, lr.startBeat));
+      loopEnd = Math.max(loopStart + 0.5, Math.min(totalBeats, lr.endBeat));
+      loopLen = loopEnd - loopStart;
+    }
+    const anchor = this.anchorSongBeat;
+    const curSongBeat = mapElapsedWithBounds(
+      anchor,
+      nowElapsedBeats,
+      loopStart,
+      loopEnd,
+      loopLen,
+      totalBeats
+    );
     this.playheadBeat = curSongBeat;
-    this.onBeatUpdate?.(curSongBeat, stepInBar(curSongBeat, sig));
+    this.onBeatUpdate?.(curSongBeat, stepInBarFast(curSongBeat, perBar, perBarSteps));
 
     const masterDest = audioEngine.getMasterOutput();
     const fxDest = audioEngine.getFxInput();
     if (!masterDest) return;
 
-    const activeTracks = getActiveTracks(st.tracks);
+    const active = this.getActiveTracksCached(st.tracks);
+    const activeTracks = active.active;
     const swing = Math.max(0, Math.min(0.65, st.swing || 0));
 
     // Debounced mid-clip resume after scrubbing while playing: seekToBeat()
@@ -748,20 +1298,30 @@ export class DawTransport {
       this.scheduleClipResumes(resumeBeat);
     }
     const lanes = st.automation;
+    const laneIndex = this.getLaneIndex(lanes);
 
     // 0. Continuous drawn automation: update each automated track's live bus at
     // the current playhead so volume/pan/send sweeps are smooth even between
     // notes. (Filter cutoff is applied at note-on, identically in the bounce.)
-    if (lanes && lanes.some((l) => l.enabled && l.points.length > 0)) {
+    if (laneIndex.any) {
       for (const track of activeTracks) {
-        const trackLanes = lanes.filter((l) => l.enabled && l.trackId === track.id && l.points.length > 0);
-        if (trackLanes.length === 0) continue;
+        const trackLanes = laneIndex.byTrack.get(track.id);
+        if (!trackLanes) continue;
         const routing = this.resolveBus(track, st, masterDest, fxDest);
-        const params = resolveTrackParams(track, curSongBeat, st.controllers, trackLanes);
-        const bus = this.getLiveTrackBus(ctx, track, routing, params, ctx.currentTime);
-        // If no source is currently sounding, the bus is still correct for the
-        // next scheduled hit; keep it referenced (no-op).
-        void bus;
+        const params = resolveParamsCached(
+          track,
+          curSongBeat,
+          this.getTrackControllers(st.controllers, track.id),
+          trackLanes
+        );
+        this.getLiveTrackBus(
+          ctx,
+          track,
+          routing,
+          params,
+          ctx.currentTime,
+          st.mix?.strips?.[track.id]
+        );
       }
     }
 
@@ -772,10 +1332,23 @@ export class DawTransport {
 
     // 1. Schedule Sampler Track chop events + multi-sample clips
     //    (both support arbitrary unquantized beatStart!)
-    const segStartBeat = this.mapElapsedToSongBeat(winStart, st);
-    const segEndBeat = this.mapElapsedToSongBeat(winEnd, st);
+    const segStartBeat = mapElapsedWithBounds(
+      anchor,
+      winStart,
+      loopStart,
+      loopEnd,
+      loopLen,
+      totalBeats
+    );
+    const segEndBeat = mapElapsedWithBounds(
+      anchor,
+      winEnd,
+      loopStart,
+      loopEnd,
+      loopLen,
+      totalBeats
+    );
     const winLenBeats = winEnd - winStart;
-    const { loopStart, loopEnd } = this.getLoopBounds(st);
     const wrapped = segEndBeat < segStartBeat;
 
     if (wrapped) {
@@ -791,64 +1364,67 @@ export class DawTransport {
       );
     }
 
-    // Dedicated sidechain ducks (kick -> bass etc.). The same key-hit extraction
-    // and duck shape run in the offline renderer, so stems pump identically.
-    const mixState = st.mix;
-    if (mixState) {
-      const hitCache = new Map<string, number[]>();
-      for (const targetTrack of st.tracks) {
-        const strip = mixState.strips[targetTrack.id];
-        if (
-          !strip?.comp.enabled ||
-          !strip.comp.sidechainTrackId ||
-          strip.comp.sidechainDepth <= 0.005
-        ) {
-          continue;
-        }
-        const source = st.tracks.find((t) => t.id === strip.comp.sidechainTrackId);
-        if (!source) continue;
-        let hits = hitCache.get(source.id);
-        if (!hits) {
-          hits = extractSidechainHits(source, totalBeats);
-          hitCache.set(source.id, hits);
-        }
-        for (const h of hits) {
-          let delta: number;
-          if (!wrapped) {
-            delta = h - segStartBeat;
-          } else if (h > segStartBeat) {
-            delta = h - segStartBeat;
-          } else {
-            delta = loopEnd - segStartBeat + (h - loopStart);
+    // Dedicated sidechain ducks (kick -> bass etc.). Cached key hits + bounded
+    // window scan: only hits inside (segStart, segStart+len] are visited.
+    if (st.mix) {
+      const entries = this.getSidechainEntries(st.mix, st.tracks, totalBeats);
+      for (const entry of entries) {
+        const hits = entry.hits;
+        if (!wrapped) {
+          let lo = 0;
+          let hi = hits.length;
+          while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (hits[mid] < segStartBeat) lo = mid + 1;
+            else hi = mid;
           }
-          // Include delta === 0 so the kick on beat 1 ducks the bass at transport
-          // start; the lookahead window never overlaps a hit twice.
-          if (!(delta >= 0 && delta <= winLenBeats)) continue;
-          const when = this.startCtxTime + (winStart + delta) * secPerBeat;
-          mixerEngine.scheduleDuck(
-            targetTrack.id,
-            when,
-            strip.comp.sidechainDepth,
-            strip.comp.sidechainRelease
-          );
+          for (let k = lo; k < hits.length; k++) {
+            const delta = hits[k] - segStartBeat;
+            if (delta > winLenBeats) break;
+            if (!(delta >= 0)) continue;
+            const when = this.startCtxTime + (winStart + delta) * secPerBeat;
+            mixerEngine.scheduleDuck(
+              entry.targetId,
+              when,
+              entry.depth,
+              entry.release
+            );
+          }
+        } else {
+          for (const h of hits) {
+            let delta: number;
+            if (h > segStartBeat) {
+              delta = h - segStartBeat;
+            } else {
+              delta = loopEnd - segStartBeat + (h - loopStart);
+            }
+            // Include delta === 0 so the kick on beat 1 ducks the bass at transport
+            // start; the lookahead window never overlaps a hit twice.
+            if (!(delta >= 0 && delta <= winLenBeats)) continue;
+            const when = this.startCtxTime + (winStart + delta) * secPerBeat;
+            mixerEngine.scheduleDuck(entry.targetId, when, entry.depth, entry.release);
+          }
         }
       }
     }
 
-    for (const track of activeTracks) {
-      if (track.type !== "sampler") continue;
+    for (const track of active.samplers) {
       if (track.volume <= 0.005) continue;
-      const hasEvents = Boolean(track.events && track.events.length > 0);
+      const events = track.events;
+      const hasEvents = Boolean(events && events.length > 0);
       const hasClips = Boolean(track.clips && track.clips.length > 0);
       if (!hasEvents && !hasClips) continue;
 
       const samplerRouting = this.resolveBus(track, st, masterDest, fxDest);
-      const mutedBars = new Set(track.mutedBars || []);
+      const derived = getTrackDerived(track);
+      const mutedBars = derived.mutedBars;
       const trackBuffer = this.resolveTrackBuffer(track);
+      const strip = st.mix?.strips?.[track.id];
+      const trackLanes = laneIndex.byTrack.get(track.id) || EMPTY_LANES;
+      const trackCtrls = this.getTrackControllers(st.controllers, track.id);
 
       if (hasEvents) {
-        const orderedEvents = [...(track.events || [])].sort((a, b) => a.beatStart - b.beatStart);
-        for (const ev of orderedEvents) {
+        for (const ev of derived.sortedEvents) {
           const b = ev.beatStart;
           const barIdx = Math.floor(b / perBar);
           if (mutedBars.has(barIdx)) continue;
@@ -857,26 +1433,31 @@ export class DawTransport {
           const slice = st.slices[ev.sliceIndex];
           if (!slice || (ev.gain ?? 1) <= 0.001 || ev.velocity <= 0.001) continue;
           const when = this.startCtxTime + (winStart + delta) * secPerBeat;
-          const params = resolveTrackParams(track, b, st.controllers, lanes);
-          const trackBus = this.getLiveTrackBus(ctx, track, samplerRouting, params, when);
-          audioEngine.triggerSlice(
-            {
-              ...slice,
-              pan: Math.max(-1, Math.min(1, slice.pan)),
-            },
-            {
-              chromaticOffset: ev.chromaticOffset,
-              velocity: ev.velocity,
-              gain: ev.gain ?? 1,
-              voiceKey: `seq:${track.id}:${ev.id}`,
-              dest: trackBus,
-              when,
-              buffer: trackBuffer,
-              gateSec: ev.durationBeats > 0 ? ev.durationBeats * secPerBeat : undefined,
-              fadeInSec: ev.fadeInBeats ? ev.fadeInBeats * secPerBeat : undefined,
-              fadeOutSec: ev.fadeOutBeats ? ev.fadeOutBeats * secPerBeat : undefined,
-            }
+          const params = resolveParamsCached(track, b, trackCtrls, trackLanes);
+          const trackBus = this.getLiveTrackBus(
+            ctx,
+            track,
+            samplerRouting,
+            params,
+            when,
+            strip
           );
+          const normalizedSlice =
+            slice.pan >= -1 && slice.pan <= 1
+              ? slice
+              : { ...slice, pan: Math.max(-1, Math.min(1, slice.pan)) };
+          audioEngine.triggerSlice(normalizedSlice, {
+            chromaticOffset: ev.chromaticOffset,
+            velocity: ev.velocity,
+            gain: ev.gain ?? 1,
+            voiceKey: `seq:${track.id}:${ev.id}`,
+            dest: trackBus,
+            when,
+            buffer: trackBuffer,
+            gateSec: ev.durationBeats > 0 ? ev.durationBeats * secPerBeat : undefined,
+            fadeInSec: ev.fadeInBeats ? ev.fadeInBeats * secPerBeat : undefined,
+            fadeOutSec: ev.fadeOutBeats ? ev.fadeOutBeats * secPerBeat : undefined,
+          });
         }
       }
 
@@ -898,79 +1479,105 @@ export class DawTransport {
     }
 
     // 2. Schedule 16th-note grid steps for Metronome, Drums, and Multi-Bar NovaSynth tracks
+    const beatUnitSteps = Math.max(1, Math.round(16 / Math.max(1, sig?.denominator || 4)));
+    const drums = active.drums;
+    const synths = active.synths;
+    // Pre-resolve track-local patterns/automation/controller lists once per
+    // arrangement edit, not every 20 ms tick.
+    const prep = this.getSchedulePreps(active, perBarSteps, lanes, st.controllers, st.mix);
+    const drumPrep = prep.drums;
+    const synthPrep = prep.synths;
+
     for (let absStep = firstAbsStep; absStep <= lastAbsStep; absStep++) {
       if (absStep < 0) continue;
       const elapsedAtStep = absStep * 0.25;
-      const songBeat = this.mapElapsedToSongBeat(elapsedAtStep, st);
+      const songBeat = mapElapsedWithBounds(
+        anchor,
+        elapsedAtStep,
+        loopStart,
+        loopEnd,
+        loopLen,
+        totalBeats
+      );
       const barIdx = Math.floor(songBeat / perBar);
-      const stepInBarNow = stepInBar(songBeat, sig);
-      const swingOffsetSec = isSwungStep(songBeat, sig) ? swing * 0.125 * secPerBeat : 0;
-      const stepTime = Math.max(ctx.currentTime, this.startCtxTime + elapsedAtStep * secPerBeat + swingOffsetSec);
+      const stepInBarNow = stepInBarFast(songBeat, perBar, perBarSteps);
+      const swingOffsetSec = stepInBarNow % 2 === 1 ? swing * 0.125 * secPerBeat : 0;
+      const stepTime = Math.max(
+        ctx.currentTime,
+        this.startCtxTime + elapsedAtStep * secPerBeat + swingOffsetSec
+      );
 
       // Metronome pulses on the meter's beat unit (quarter notes in x/4,
       // eighth notes in x/8), with the bar downbeat accented.
-      const beatUnitSteps = Math.max(1, Math.round(16 / Math.max(1, sig?.denominator || 4)));
       if (st.metronome && stepInBarNow % beatUnitSteps === 0) {
         triggerMetronomeClick(ctx, masterDest, stepTime, stepInBarNow === 0);
       }
 
-      for (const track of activeTracks) {
-        if (track.mutedBars && track.mutedBars.includes(barIdx)) continue;
+      for (const prep of drumPrep) {
+        const track = prep.track;
+        if (prep.derived.mutedBars.has(barIdx)) continue;
+        if (!track.drumGrid) continue;
+        const patternStep =
+          (barIdx % prep.pattern.patternBars) * perBarSteps + stepInBarNow;
+        const hits = prep.pattern.hits[patternStep];
+        if (!hits || hits.length === 0) continue;
+        const paramsAtStep = resolveParamsCached(track, songBeat, prep.ctrls, prep.lanes);
+        if (paramsAtStep.volume <= 0.005) continue;
+        const routing = this.resolveBus(track, st, masterDest, fxDest);
+        const trackBus = this.getLiveTrackBus(
+          ctx,
+          track,
+          routing,
+          paramsAtStep,
+          stepTime,
+          prep.strip
+        );
+        for (const lane of hits) {
+          triggerDrumVoice(ctx, trackBus, lane, stepTime, 0.9);
+        }
+      }
 
-        if (track.type === "drums" && track.drumGrid) {
-          const mutedSet = new Set(track.mutedDrums || []);
-          const longest = Math.max(
-            1,
-            ...DRUM_LANES.map((l) => track.drumGrid?.[l.id]?.length ?? 0)
+      for (const prep of synthPrep) {
+        const track = prep.track;
+        if (prep.derived.mutedBars.has(barIdx)) continue;
+        const steps = track.synthSteps;
+        if (!steps || steps.length === 0) continue;
+        const patStep = (barIdx * perBarSteps + stepInBarNow) % prep.pattern.patLen;
+        const hits = prep.pattern.hits[patStep];
+        if (!hits || hits.length === 0) continue;
+        const paramsAtStep = resolveParamsCached(track, songBeat, prep.ctrls, prep.lanes);
+        if (paramsAtStep.volume <= 0.005) continue;
+        const routing = this.resolveBus(track, st, masterDest, fxDest);
+        const trackBus = this.getLiveTrackBus(
+          ctx,
+          track,
+          routing,
+          paramsAtStep,
+          stepTime,
+          prep.strip
+        );
+        const voice = track.synthVoice || "moog808";
+        const baseCutoff = track.synthPatch?.filterCutoff ?? 1200;
+        const cutoff =
+          paramsAtStep.filterCutoffHz ??
+          Math.max(60, Math.min(18000, baseCutoff * paramsAtStep.filterCutoffMult));
+        const modPatch =
+          track.synthPatch && Math.abs(cutoff - baseCutoff) > 0.5
+            ? { ...track.synthPatch, filterCutoff: cutoff }
+            : track.synthPatch;
+        for (const note of hits) {
+          const durSec = Math.max(0.08, (note.lengthSteps || 2.5) * 0.25 * secPerBeat);
+          triggerSynthVoice(
+            ctx,
+            trackBus,
+            note.midi,
+            voice,
+            durSec,
+            stepTime,
+            note.velocity,
+            modPatch,
+            track.id
           );
-          const patternBars = Math.max(1, Math.ceil(longest / perBarSteps));
-          const patternStep = (barIdx % patternBars) * perBarSteps + stepInBarNow;
-          const hits: DrumLaneId[] = [];
-          for (const lane of DRUM_LANES) {
-            const arr = track.drumGrid[lane.id];
-            if (!arr || arr.length === 0 || mutedSet.has(lane.id)) continue;
-            if (arr[patternStep % arr.length]) hits.push(lane.id);
-          }
-          if (hits.length === 0) continue;
-          const paramsAtStep = resolveTrackParams(track, songBeat, st.controllers, lanes);
-          if (paramsAtStep.volume <= 0.005) continue;
-          const routing = this.resolveBus(track, st, masterDest, fxDest);
-          const trackBus = this.getLiveTrackBus(ctx, track, routing, paramsAtStep, stepTime);
-          for (const lane of hits) {
-            triggerDrumVoice(ctx, trackBus, lane, stepTime, 0.9);
-          }
-        } else if (track.type === "synth" && track.synthSteps && track.synthSteps.length > 0) {
-          const patLen = getSynthPatternSteps(track.synthSteps, perBarSteps);
-          const patStep = (barIdx * perBarSteps + stepInBarNow) % patLen;
-          const hits = track.synthSteps.filter((n) => n.step % patLen === patStep);
-          if (hits.length === 0) continue;
-          const paramsAtStep = resolveTrackParams(track, songBeat, st.controllers, lanes);
-          if (paramsAtStep.volume <= 0.005) continue;
-          const routing = this.resolveBus(track, st, masterDest, fxDest);
-          const trackBus = this.getLiveTrackBus(ctx, track, routing, paramsAtStep, stepTime);
-          const voice = track.synthVoice || "moog808";
-          const baseCutoff = track.synthPatch?.filterCutoff ?? 1200;
-          const cutoff =
-            paramsAtStep.filterCutoffHz ??
-            Math.max(60, Math.min(18000, baseCutoff * paramsAtStep.filterCutoffMult));
-          const modPatch =
-            track.synthPatch && Math.abs(cutoff - baseCutoff) > 0.5
-              ? { ...track.synthPatch, filterCutoff: cutoff }
-              : track.synthPatch;
-          for (const note of hits) {
-            const durSec = Math.max(0.08, (note.lengthSteps || 2.5) * 0.25 * secPerBeat);
-            triggerSynthVoice(
-              ctx,
-              trackBus,
-              note.midi,
-              voice,
-              durSec,
-              stepTime,
-              note.velocity,
-              modPatch,
-              track.id
-            );
-          }
         }
       }
     }
@@ -1102,26 +1709,63 @@ export async function bounceArrangementToWav(
     // smooth enough for long fades while staying trivial to render, and uses the
     // exact same resolver as live playback so the bounce matches what was heard.
     if (trackCtrls.length > 0 || trackLanes.length > 0) {
-      const samples = Math.max(2, Math.ceil(totalBeats * 32));
-      const writeAt = (beat: number, t: number, first: boolean) => {
-        const params = resolveTrackParams(track, beat, trackCtrls, trackLanes);
-        const volume = Math.max(0.0001, params.volume);
+      const autoVolume = trackLanes.some((l) => l.param === "volume") || trackCtrls.some((c) => c.targetParam === "volume" && c.depth > 0.005);
+      const autoPan = trackLanes.some((l) => l.param === "pan") || trackCtrls.some((c) => c.targetParam === "pan" && c.depth > 0.005);
+      const autoSend = trackLanes.some((l) => l.param === "send");
+      const exact =
+        trackCtrls.length === 0 &&
+        trackLanes.every((l) => l.points.every((pt) => pt.curve === "linear"));
+      const writeParam = (
+        param: AudioParam,
+        value: number,
+        t: number,
+        first: boolean,
+        last: { value: number },
+        automated: boolean
+      ) => {
+        if (!automated) return;
         if (first) {
-          trackGain.gain.setValueAtTime(volume, t);
-          routed.panner.pan.setValueAtTime(params.pan, t);
-          routed.dryGain?.gain.setValueAtTime(1 - params.send, t);
-          routed.wetGain?.gain.setValueAtTime(params.send, t);
-        } else {
-          trackGain.gain.linearRampToValueAtTime(volume, t);
-          routed.panner.pan.linearRampToValueAtTime(params.pan, t);
-          routed.dryGain?.gain.linearRampToValueAtTime(1 - params.send, t);
-          routed.wetGain?.gain.linearRampToValueAtTime(params.send, t);
+          param.setValueAtTime(value, t);
+          last.value = value;
+        } else if (value !== last.value) {
+          param.linearRampToValueAtTime(value, t);
+          last.value = value;
         }
       };
-      writeAt(0, 0, true);
-      for (let i = 1; i <= samples; i++) {
-        const beat = (i / samples) * totalBeats;
-        writeAt(beat, beat * secPerBeat, false);
+      const lastVol = { value: NaN };
+      const lastPan = { value: NaN };
+      const lastDry = { value: NaN };
+      const lastWet = { value: NaN };
+      const writeAt = (beat: number, t: number, first: boolean) => {
+        const params = resolveParamsCached(track, beat, trackCtrls, trackLanes);
+        writeParam(trackGain.gain, Math.max(0.0001, params.volume), t, first, lastVol, autoVolume);
+        writeParam(routed.panner.pan, params.pan, t, first, lastPan, autoPan);
+        if (routed.dryGain) writeParam(routed.dryGain.gain, 1 - params.send, t, first, lastDry, autoSend);
+        if (routed.wetGain) writeParam(routed.wetGain.gain, params.send, t, first, lastWet, autoSend);
+      };
+      if (exact) {
+        const beats: number[] = [0, totalBeats];
+        for (const lane of trackLanes) {
+          for (const pt of lane.points) {
+            if (pt.beat > 0 && pt.beat < totalBeats) beats.push(pt.beat);
+          }
+        }
+        beats.sort((a, b) => a - b);
+        let prev = Number.NaN;
+        let first = true;
+        for (const beat of beats) {
+          if (beat === prev) continue;
+          prev = beat;
+          writeAt(beat, beat * secPerBeat, first);
+          first = false;
+        }
+      } else {
+        const samples = Math.max(2, Math.ceil(totalBeats * 32));
+        writeAt(0, 0, true);
+        for (let i = 1; i <= samples; i++) {
+          const beat = (i / samples) * totalBeats;
+          writeAt(beat, beat * secPerBeat, false);
+        }
       }
     }
 
@@ -1142,18 +1786,7 @@ export async function bounceArrangementToWav(
           const startTime = ev.beatStart * secPerBeat;
           const startSample = Math.floor(slice.start * trackSr);
           const endSample = Math.min(trackBuffer.length, Math.floor(slice.end * trackSr));
-          const frameCount = Math.max(1, endSample - startSample);
-
-          const sliceBuf = offline.createBuffer(trackBuffer.numberOfChannels, frameCount, trackSr);
-          for (let ch = 0; ch < trackBuffer.numberOfChannels; ch++) {
-            const src = trackBuffer.getChannelData(ch);
-            const dst = sliceBuf.getChannelData(ch);
-            if (slice.reverse) {
-              for (let i = 0; i < frameCount; i++) dst[i] = src[endSample - 1 - i];
-            } else {
-              for (let i = 0; i < frameCount; i++) dst[i] = src[startSample + i];
-            }
-          }
+          const sliceBuf = getSliceBuffer(offline, trackBuffer, startSample, endSample, slice.reverse);
 
           const srcNode = offline.createBufferSource();
           srcNode.buffer = sliceBuf;
@@ -1275,7 +1908,7 @@ export async function bounceArrangementToWav(
         const patStep = (barIdx * perBarSteps + stepInBarNow) % patLen;
         const swingOffset = isSwungStep(beat, sig) ? swing * 0.125 * secPerBeat : 0;
         const t = beat * secPerBeat + swingOffset;
-        const params = resolveTrackParams(track, beat, state.controllers, state.automation);
+        const params = resolveParamsCached(track, beat, trackCtrls, trackLanes);
         const baseCutoff = track.synthPatch?.filterCutoff ?? 1200;
         const cutoff =
           params.filterCutoffHz ??

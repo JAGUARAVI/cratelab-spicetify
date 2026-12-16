@@ -4,7 +4,7 @@ import { getReversedBuffer } from "./bufferUtils";
 import { triggerClipVoice } from "./ClipVoice";
 import { DrumMachine } from "./DrumMachine";
 import { createMasterChain, defaultMasterStrip, MasterChain } from "./MixerEngine";
-import { NodeGraphEngine } from "./NodeGraphEngine";
+import { graphStructureSignature, NodeGraphEngine } from "./NodeGraphEngine";
 import { encodeWav } from "./WavExporter";
 import { buildMasterChain } from "./masterSpec";
 
@@ -31,19 +31,6 @@ interface ActiveVoice {
  * signature, so buses can update values in place instead of rebuilding the whole
  * DSP chain on every node drag or slider tick.
  */
-function graphStructureSignature(g: FxGraphState): string {
-  const nodes = g.nodes
-    .map((n) => `${n.id}:${n.type}:${n.bypassed ? 1 : 0}`)
-    .sort()
-    .join("|");
-  const conns = g.connections
-    .map((c) => `${c.fromNodeId}>${c.toNodeId}:${c.fromPort}:${c.toPort}`)
-    .sort()
-    .join("|");
-  return `${nodes}||${conns}`;
-}
-
-
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private graph: NodeGraphEngine | null = null;
@@ -55,6 +42,8 @@ export class AudioEngine {
 
   private buffer: AudioBuffer | null = null;
   private activeVoices = new Map<string, ActiveVoice>();
+  /** Per-slice active voice counts so slice-highlight callbacks fire only on membership changes. */
+  private activeSliceCounts = new Map<string, number>();
   private previewSource: AudioBufferSourceNode | null = null;
   private previewStartCtxTime = 0;
   private previewStartOffset = 0;
@@ -470,12 +459,12 @@ export class AudioEngine {
     };
 
     this.activeVoices.set(voiceKey, voice);
-    this.notifyActiveSlices();
+    this.addSliceVoice(slice.id);
 
     src.onended = () => {
       if (this.activeVoices.get(voiceKey) === voice) {
         this.activeVoices.delete(voiceKey);
-        this.notifyActiveSlices();
+        this.removeSliceVoice(voice.sliceId);
       }
       try {
         src.disconnect();
@@ -541,12 +530,12 @@ export class AudioEngine {
       dest,
     };
     this.activeVoices.set(voiceKey, voice);
-    this.notifyActiveSlices();
+    this.addSliceVoice(voice.sliceId);
 
     handle.source.onended = () => {
       if (this.activeVoices.get(voiceKey) === voice) {
         this.activeVoices.delete(voiceKey);
-        this.notifyActiveSlices();
+        this.removeSliceVoice(voice.sliceId);
       }
       try {
         handle.source.disconnect();
@@ -587,7 +576,7 @@ export class AudioEngine {
       v.source.stop(t + fadeSec + 0.005);
     } catch {}
     this.activeVoices.delete(voiceKey);
-    this.notifyActiveSlices();
+    this.removeSliceVoice(v.sliceId);
   }
 
   stopAllVoices() {
@@ -860,10 +849,25 @@ export class AudioEngine {
     return this.liveFxActive;
   }
 
+  private addSliceVoice(sliceId: string) {
+    const count = this.activeSliceCounts.get(sliceId) || 0;
+    this.activeSliceCounts.set(sliceId, count + 1);
+    if (count === 0) this.notifyActiveSlices();
+  }
+
+  private removeSliceVoice(sliceId: string) {
+    const count = this.activeSliceCounts.get(sliceId) || 0;
+    if (count <= 1) {
+      this.activeSliceCounts.delete(sliceId);
+      if (count === 1) this.notifyActiveSlices();
+    } else {
+      this.activeSliceCounts.set(sliceId, count - 1);
+    }
+  }
+
   private notifyActiveSlices() {
     if (!this.onActiveSlicesChange) return;
-    const set = new Set<string>();
-    for (const v of this.activeVoices.values()) set.add(v.sliceId);
+    const set = new Set<string>(this.activeSliceCounts.keys());
     this.onActiveSlicesChange(set);
   }
 }

@@ -46,6 +46,28 @@ import {
 
 const PEAK_BUCKETS = 96;
 
+/**
+ * Resampled waveform views are derived purely from a peak array, so cache them
+ * per source-array/bucket count. Keying by the source array identity means a
+ * replaced manifest/cached peak array invalidates automatically via WeakMap.
+ */
+const resampledPeaksCache = new WeakMap<number[], Map<number, number[]>>();
+const kitPeaksCache = new WeakMap<object, Map<number, number[]>>();
+
+function resamplePeaksCached(peaks: number[] | undefined, buckets: number): number[] {
+  if (!peaks || peaks.length === 0) return new Array(Math.max(1, buckets)).fill(0);
+  let byBuckets = resampledPeaksCache.get(peaks);
+  if (!byBuckets) {
+    byBuckets = new Map();
+    resampledPeaksCache.set(peaks, byBuckets);
+  }
+  const cached = byBuckets.get(buckets);
+  if (cached) return cached;
+  const out = resamplePeaks(peaks, buckets);
+  byBuckets.set(buckets, out);
+  return out;
+}
+
 function logWarn(message: string, err?: unknown) {
   if (err) console.warn(`[CrateLab Library] ${message}`, err);
   else console.warn(`[CrateLab Library] ${message}`);
@@ -546,44 +568,57 @@ export class LibraryClient {
   getPeaksSync(id: string, buckets = PEAK_BUCKETS): number[] {
     const asset = this.assets.get(id);
     if (asset?.waveformPeaks && isValidPeaks(asset.waveformPeaks)) {
-      return resamplePeaks(asset.waveformPeaks, buckets);
+      return resamplePeaksCached(asset.waveformPeaks, buckets);
     }
     if (asset?.type === "drumkit" && asset.kitLanes) {
-      // Kit rows show a composite of their lane waveforms (max envelope).
-      const lanePeaks = DRUM_LANE_IDS.map((lane) => {
+      // Kit rows show a composite of their lane waveforms (max envelope). Cache
+      // the composite per asset object/bucket width.
+      let byBuckets = kitPeaksCache.get(asset);
+      const cachedKit = byBuckets?.get(buckets);
+      if (cachedKit) return cachedKit;
+      let hasLane = false;
+      const out = new Array(buckets).fill(0);
+      for (const lane of DRUM_LANE_IDS) {
         const ref = asset.kitLanes?.[lane];
         const laneAsset = ref ? this.assets.get(ref) : undefined;
-        return laneAsset?.waveformPeaks && isValidPeaks(laneAsset.waveformPeaks)
-          ? resamplePeaks(laneAsset.waveformPeaks, buckets)
-          : null;
-      }).filter((p): p is number[] => Boolean(p));
-      if (lanePeaks.length > 0) {
-        return new Array(buckets).fill(0).map((_, i) =>
-          Math.max(...lanePeaks.map((p) => p[i] || 0))
-        );
+        if (!laneAsset?.waveformPeaks || !isValidPeaks(laneAsset.waveformPeaks)) continue;
+        hasLane = true;
+        const lanePeaks = resamplePeaksCached(laneAsset.waveformPeaks, buckets);
+        for (let i = 0; i < out.length; i++) {
+          const v = lanePeaks[i] || 0;
+          if (v > out[i]) out[i] = v;
+        }
+      }
+      if (hasLane) {
+        if (!byBuckets) {
+          byBuckets = new Map();
+          kitPeaksCache.set(asset, byBuckets);
+        }
+        byBuckets.set(buckets, out);
+        return out;
       }
     }
     const cached = this.peaksCache.get(id);
-    if (cached) return resamplePeaks(cached, buckets);
+    if (cached) return resamplePeaksCached(cached, buckets);
     return new Array(buckets).fill(0);
   }
 
   async getPeaks(id: string, buckets = PEAK_BUCKETS): Promise<number[]> {
     const asset = this.assertAsset(id);
     if (asset.waveformPeaks && isValidPeaks(asset.waveformPeaks)) {
-      return resamplePeaks(asset.waveformPeaks, buckets);
+      return resamplePeaksCached(asset.waveformPeaks, buckets);
     }
     const cached = this.peaksCache.get(id) || (await readCachedPeaks(id));
     if (cached && isValidPeaks(cached)) {
       this.peaksCache.set(id, cached);
-      return resamplePeaks(cached, buckets);
+      return resamplePeaksCached(cached, buckets);
     }
     try {
       const buffer = await this.getAudioBuffer(id);
       const computed = computeWaveformPeaks(buffer, PEAK_BUCKETS);
       this.peaksCache.set(id, computed.peaks);
       await cachePeaks(id, computed.peaks);
-      return resamplePeaks(computed.peaks, buckets);
+      return resamplePeaksCached(computed.peaks, buckets);
     } catch (err) {
       logWarn(`Waveform unavailable for ${asset.name}`, err);
       return new Array(buckets).fill(0);

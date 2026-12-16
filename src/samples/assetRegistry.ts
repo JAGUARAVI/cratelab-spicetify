@@ -75,7 +75,8 @@ export interface RegisterBufferInput {
 export class AudioAssetRegistry {
   private assets = new Map<string, ProjectAsset>();
   private buffers = new Map<string, AudioBuffer>();
-  private peaks = new Map<string, WaveformPeaks>();
+  /** Per-asset peak cache keyed by bucket count (LRU-bounded per asset). */
+  private peaks = new Map<string, Map<number, number[]>>();
   private usedAt = new Map<string, number>();
   /** Asset ids referenced by the arrangement; never LRU-evicted. */
   private pinned = new Set<string>([LEGACY_ASSET_ID]);
@@ -237,11 +238,12 @@ export class AudioAssetRegistry {
   getPeaks(assetId: string, buckets = 96): number[] {
     const buf = this.getBuffer(assetId);
     if (!buf || buf.length === 0) return [];
-    const cached = this.peaks.get(assetId);
-    if (cached && cached.buckets === buckets) return cached.peaks;
+    const byBuckets = this.peaks.get(assetId);
+    const cached = byBuckets?.get(buckets);
+    if (cached) return cached;
     const data = buf.getChannelData(0);
     const step = Math.max(1, Math.floor(data.length / buckets));
-    const out: number[] = [];
+    const out: number[] = new Array(buckets);
     for (let b = 0; b < buckets; b++) {
       const start = b * step;
       const end = Math.min(data.length, start + step);
@@ -250,9 +252,21 @@ export class AudioAssetRegistry {
         const v = data[i] < 0 ? -data[i] : data[i];
         if (v > peak) peak = v;
       }
-      out.push(Math.min(1, peak));
+      out[b] = peak > 1 ? 1 : peak;
     }
-    this.peaks.set(assetId, { peaks: out, buckets });
+    let map = byBuckets;
+    if (!map) {
+      map = new Map();
+      this.peaks.set(assetId, map);
+    }
+    // Bound variants per asset so alternating UI bucket widths never thrash the
+    // dominant width out of the cache.
+    while (map.size >= 8) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+    map.set(buckets, out);
     return out;
   }
 
