@@ -1,5 +1,7 @@
-node_modules
+node_modules/
 dist/
+.test-dist/
+.bench/
 .ai-venv/
 .ai-models/
 .uv-cache/
@@ -7,11 +9,9 @@ dist/
 .DS_Store
 *.wav
 *.cratelab.json
-# Built-in sample-library audio (original CrateLab synthesis) is intentionally committed
+# Built-in sample-library audio (original CrateLab synthesis) is committed
 !src/library/packs/**/*.wav
-# Test scratch profiles and generated fixtures
+# Small generated test fixtures are committed so clean checkouts can audit
+!tests/fixtures/*.wav
+# Scratch profiles and generated fixtures
 tests/.tmp/
-# Symlinked dependency tree in worktrees
-node_modules
-.test-dist/
-.bench/

@@ -1,12 +1,22 @@
-# CrateLab Demo Audio
+# CrateLab demo audio
 
-## User-Tweaked Les Fleurs
+## Les Fleurs — user-tweaked graduation flip
 
-- **File:** `les_fleurs_user_tweaked_demo.mp3` (320 kbps)
-- **Source master:** local `user-tweaked-les-fleurs.wav` (54 s, 48 kHz, 16-bit)
-- **Tempo/key:** 96 BPM, B♭ major, 20 bars
-- **Built in:** CrateLab — Spotify capture, AI vocal isolation, varispeed slicing, NovaSynth, Fusion FX, multi-track arrangement, Hook A layer, MOD pan, WAV bounce.
+- **Audio:** `les_fleurs_user_tweaked_demo.mp3` (320 kbps, 54 s)
+- **Master:** `user-tweaked-les-fleurs.wav` (48 kHz, 16-bit; local export, not committed)
+- **Cover:** `demo-cover.png`
+- **Video:** `cratelab-demo.mp4` (28 s, 1080p, H.264/AAC)
+- **Tempo and key:** 96 BPM, B-flat major, 20 bars
+- **Built in:** CrateLab — Spotify capture, AI vocal isolation, varispeed
+  slicing, NovaSynth, Fusion FX, multi-track arrangement, Hook A layer, MOD pan
+  and a WAV master bounce.
 
-### Rights
+## Rights
 
-This demo samples **Minnie Riperton – “Les Fleurs”**. It is a fan/demo derivative and is **not cleared for commercial distribution**. It is provided for demonstration only, is **not covered by the repository's MIT license**, and must not be redistributed commercially or included in a sample pack. If you need a fully redistributable demo, replace it with an original CrateLab-generated track.
+This demo samples **Minnie Riperton — “Les Fleurs”**. It is a fan/demo
+derivative and is **not cleared for commercial distribution**. It is provided
+for demonstration only, is **not covered by the repository's MIT licence**, and
+must not be redistributed commercially or included in a sample pack.
+
+If you need a fully redistributable demo, replace it with an original
+CrateLab-generated track.

@@ -16,8 +16,8 @@ registered as asset **`legacy-main`**, and any sampler track without an
 
 `src/library/types.ts` defines the library contract (`SampleAsset`, `SamplePack`,
 `AssetType`, `LicenseInfo`) and the registry-facing `ProjectAsset` metadata.
-Workstream A owns the full browser/manifest/store; this engine only needs the
-metadata shape and is tolerant of extra fields.
+The library layer owns the full browser, manifest and IndexedDB store; this
+engine only needs the metadata shape and is tolerant of extra fields.
 
 ```ts
 // src/types.ts (DawTrack additions)
@@ -56,7 +56,7 @@ grid without re-rendering the sample.
 | File | Purpose |
 |---|---|
 | `src/library/types.ts` | Roadmap §4.3 library contract (packs/manifests), re-exporting the engine's runtime asset types |
-| `src/samples/assetContract.ts` | Runtime `ProjectAsset`/drag contract — survives workstream A replacing `library/types.ts` |
+| `src/samples/assetContract.ts` | Runtime `ProjectAsset` and drag contract used by the library and the engine |
 | `src/samples/clipModel.ts` | `SampleClip` model, factories, clamping, fallback ids (`legacy-main`) |
 | `src/samples/clipScheduler.ts` | **Pure** timing/envelope math used by live + bounce + tests |
 | `src/samples/assetRegistry.ts` | Project asset registry, decoded-buffer LRU cache, waveform peaks |
@@ -277,10 +277,10 @@ per-clip assets.
 
 - **Library contract**: `src/library/types.ts` holds the roadmap §4.3 manifest
   types and re-exports the runtime contract from `src/samples/assetContract.ts`.
-  If workstream A replaces `library/types.ts` wholesale, the engine keeps
-  compiling and persisting because it imports `ProjectAsset`/`AssetDragPayload`
-  from `assetContract.ts`. Drag parsing accepts any `application/x-cratelab*`
-  MIME, `text/plain` ids and OS audio files, and both `assetId`/`id` fields.
+  The engine imports `ProjectAsset` and `AssetDragPayload` from that contract, so
+  the manifest/store can evolve without breaking clip persistence. Drag parsing
+  accepts any `application/x-cratelab*` MIME, `text/plain` ids and OS audio
+  files, and both `assetId`/`id` fields.
 - **AudioBuffer across contexts**: decoded buffers are created in the live
   context and reused by `OfflineAudioContext` (permitted by Web Audio; sample
   rate conversion is handled by the source node). Fixtures/tests use 48 kHz.
@@ -290,7 +290,7 @@ per-clip assets.
 - **Asset audio from the library**: a dragged library card whose audio has not
   been decoded/loaded into the project registry can be assigned as metadata, but
   adding a clip requires decoded audio (clear status message). The library
-  loader (workstream A) can call `projectAssets.registerBuffer` to attach it.
+  loader can call `projectAssets.registerBuffer` to attach it.
 - **Undo after deletion** is safe because PCM is not released on clip delete;
   memory stays bounded by the registry budget.
 - **Loop region**: the bounce renders the full arrangement (existing behavior);

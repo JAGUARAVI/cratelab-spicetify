@@ -190,7 +190,11 @@ for (const file of manifest.files || []) {
     info.push(`file '${normalized}' (${file.license}) is documentation-only — not sample content.`);
   }
   if (!fs.existsSync(path.join(root, normalized))) {
-    errors.push(`declared file '${normalized}' does not exist`);
+    if (file.optional) {
+      info.push(`optional file '${normalized}' is not present in this checkout.`);
+    } else {
+      errors.push(`declared file '${normalized}' does not exist`);
+    }
   }
 }
 
@@ -204,9 +208,11 @@ for (const file of undeclared) {
   errors.push(`undeclared audio file: '${file}' — declare it in a pack or docs/audio-manifest.json`);
 }
 
-for (const file of declaredFiles.keys()) {
+for (const [file, meta] of declaredFiles.entries()) {
   if (!foundAudio.some((f) => rel(f) === file)) {
-    warnings.push(`declared file '${file}' is not present in this checkout (still valid metadata).`);
+    if (!meta.optional) {
+      warnings.push(`declared file '${file}' is not present in this checkout (still valid metadata).`);
+    }
   }
 }
 

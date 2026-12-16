@@ -1,33 +1,56 @@
-# Bundled Audio & Sample Licences
+# Bundled audio and sample licences
 
 CrateLab only bundles audio with explicit provenance. The machine-readable
-source of truth is [`../src/agent/builtin-library.json`](../src/agent/builtin-library.json);
-`npm run audit:licenses` enforces it (catalogue metadata + every audio file in
-the repo).
+source of truth is:
 
-## Catalogue packs
+- `src/library/packs/*/manifest.ts` for bundled sample packs;
+- [`audio-manifest.json`](audio-manifest.json) for documentation demos and test
+  fixtures.
+
+`npm run audit:licenses` checks both and fails on any undeclared audio file.
+
+## Built-in packs
 
 | Pack | Licence | Contents | Redistributable |
 |---|---|---|---|
-| CrateLab Originals (`cratelab-originals`) | `original` | Procedural "Lush Fm9 Vocal Soul Loop" generated in-app (`generateDemoSampleBuffer`) | Yes |
-| CrateLab Drum Kits (`cratelab-drums`) | `user-import` | TR-808 Trap, Graduation Stadium, Boom-Bap MPC — served by the local Hub from the user's install (`~/.config/spicetify/CustomApps/cratelab/kits`) | No — never bundle these WAVs |
+| CrateLab Core — Drum Kits | `original` | 6 kits × 6 lanes (36 one-shots + 6 kit definitions) | Yes |
+| CrateLab Core — Instruments | `original` | 42 bass, keys, pad, pluck, brass and lead one-shots | Yes |
+| CrateLab Core — Loops | `original` | 12 tempo-tagged drum, chord, bass and vocal loops | Yes |
+| CrateLab Core — FX | `original` | 18 risers, impacts, textures and transitions | Yes |
+| CrateLab Core — Vocal Chops | `original` | 12 synthesized vocal chops | Yes |
 
-The drum-kit manifest describes 3 kits × 6 lanes (kick, 808 sub, snare, closed
-hat, open hat, perc). Kit audio is intentionally **not** in this repository; the
-Hub serves it from the local installation, so redistribution obligations stay
-with the user's kit source.
+All 120 WAV files were generated for CrateLab by
+`scripts/generate-library-audio.py`. They contain no third-party recordings,
+commercial pack content or Spotify captures. Every asset records `license`,
+`source`, `author`, tags and (where relevant) BPM/key.
+
+User-imported packs stay in IndexedDB on the local machine and are marked
+`user-import`. They are never bundled or redistributed.
 
 ## Documentation audio
 
 | File | Licence | Redistributable | Notes |
 |---|---|---|---|
-| `docs/demo/les_fleurs_graduation_cratelab_demo.mp3` | `documentation-demo` | **No** | Produced in CrateLab from a captured Spotify track. It is a documentation demo only and must not be treated as a sample-pack asset or redistributed. |
+| `docs/demo/les_fleurs_user_tweaked_demo.mp3` | `documentation-demo` | No | Demo bounce sampling Minnie Riperton — “Les Fleurs” |
+| `docs/demo/user-tweaked-les-fleurs.wav` | `documentation-demo` | No | 48 kHz master of the same demo session; local export, not committed |
+
+The demo recording is provided for demonstration only. It is not covered by
+the MIT licence and must not be redistributed commercially or included in a
+sample pack. See [`demo/README.md`](demo/README.md).
+
+## Test fixtures
+
+`tests/fixtures/multisample-220hz.wav` and
+`tests/fixtures/multisample-660hz.wav` are generated sine tones used by the
+multi-sample test suite. Licence: `original`. They are committed so a clean
+checkout can run the audit before generating fixtures.
 
 ## Rules for new content
 
-1. Add the pack/asset (or `files[]` entry) to `src/agent/builtin-library.json`
-   with `license`, `source`, `author` and `tags` before committing audio.
-2. Prefer CC0/public-domain or generated content. Do not bundle Spotify-captured
-   audio, commercial packs, or "free" packs whose licence forbids redistribution.
+1. Add the pack/asset to its manifest, or add a non-pack file to
+   `docs/audio-manifest.json`, before committing audio.
+2. Prefer CC0, public-domain or original generated content. Do not bundle
+   Spotify-captured audio, commercial packs, or “free” packs whose licence
+   forbids redistribution.
 3. User-imported packs stay local and are marked `user-import`.
 4. Run `npm run audit:licenses -- --strict` before release.

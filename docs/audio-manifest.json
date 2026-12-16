@@ -12,9 +12,10 @@
     {
       "path": "docs/demo/user-tweaked-les-fleurs.wav",
       "license": "documentation-demo",
-      "source": "CrateLab 48 kHz master bounce of the user-tweaked Les Fleurs session",
+      "source": "CrateLab 48 kHz master of the user-tweaked Les Fleurs session (local export; not committed)",
       "author": "CrateLab user session",
-      "redistributable": false
+      "redistributable": false,
+      "optional": true
     },
     {
       "path": "tests/fixtures/multisample-220hz.wav",

@@ -1,14 +1,13 @@
 # CrateLab UX / Onboarding / Accessibility
 
-This document describes the discoverability, comfort and accessibility layer added in
-Workstream E of `docs/DAW-ROADMAP.md`. It is written for the next agent or maintainer who
-touches `src/ui/AppShell.tsx` or any of the `src/ui/` shell components.
+This document describes the discoverability, comfort and accessibility layer described here. It is written for contributors who
+touch `src/ui/AppShell.tsx` or any of the `src/ui/` shell components.
 
 ## Feature map
 
 | Surface | Entry point | Module |
 |---|---|---|
-| Command palette (63 actions) | `Ctrl/Cmd+K`, top-bar **Commands** | `commands.ts`, `CommandPalette.tsx` |
+| Command palette (65 actions) | `Ctrl/Cmd+K`, top-bar **Commands** | `commands.ts`, `CommandPalette.tsx` |
 | Shortcut cheat-sheet | `?`, `Ctrl+/`, Help → Shortcuts | `shortcuts.ts`, `ShortcutSheet.tsx` |
 | First-run tour (5 steps) | auto once, Help → Replay tour, palette | `OnboardingTour.tsx` |
 | Contextual tips | one-line strip above tabs | `Tips.tsx` |
@@ -25,7 +24,7 @@ touches `src/ui/AppShell.tsx` or any of the `src/ui/` shell components.
 
 ## Command palette
 
-- 63 commands across Workspace, Transport, Capture, Sample, Slice, Library, FX, Mixer,
+- 65 commands across Workspace, Transport, Capture, Sample, Slice, Library, FX, Mixer,
   Session, Export, View and Help.
 - Fuzzy ranking: exact prefix > substring > scored subsequence over title, category and
   keywords (so "acapella" finds vocal isolation and "xport" finds export).

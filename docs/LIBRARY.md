@@ -18,7 +18,7 @@ time; user imports are stored locally in IndexedDB and never redistributed.
 - MCP tools: `list_sample_packs`, `search_samples`, `get_sample_info`,
   `load_sample`, `get_library_stats`.
 
-![CrateLab Sample Library](../docs/images/sample-library.png)
+![CrateLab Sample Library](../docs/images/library.png)
 
 ---
 

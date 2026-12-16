@@ -1,14 +1,12 @@
 # Arrangement, MIDI & Automation
 
-Workstream C of the CrateLab DAW roadmap. This document is the reference for
-MIDI import/export, piano-roll editing, drawn automation, arrangement structure,
-clip fades and the related MCP tools.
+This document is the reference for MIDI import/export, piano-roll editing,
+drawn automation, arrangement structure, clip fades and the related MCP tools.
 
-All code lives in new modules (`src/midi/`, `src/automation/`,
-`src/arrangement/`, `src/ui/PianoRoll.tsx`, `src/ui/AutomationLanes.tsx`,
-`src/ui/ArrangementExtras.tsx`) plus localized integration edits to
-`AppShell`, `DawSequencer`, `SynthStudio`, `DawTransport`, `AudioEngine`,
-`types.ts`, `persistence.ts`, styles and the MCP server.
+The implementation lives in `src/midi/`, `src/automation/`,
+`src/arrangement/`, `src/ui/PianoRoll.tsx`, `src/ui/AutomationLanes.tsx` and
+`src/ui/ArrangementExtras.tsx`, integrated through the app shell, sequencer,
+synth studio, transport, engine, types, persistence, styles and the MCP server.
 
 ---
 
@@ -149,7 +147,7 @@ Zero-dependency parser/writer, no DOM/Node APIs.
 
 - MIDI playback is single-tempo. Multi-tempo files import with correct beat
   positions and a warning; the tempo map is returned but the project plays at the
-  first tempo (a full tempo-map transport is out of scope for this workstream).
+  first tempo; a full tempo-map transport is planned for a later release.
 - Filter-cutoff automation is sampled at note-on (live and bounce identically);
   it does not sweep a sustained note continuously.
 - Sampler audio does not travel in MIDI; chops export symbolically as notes.

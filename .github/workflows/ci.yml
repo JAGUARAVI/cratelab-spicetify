@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Typecheck, build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      - name: Unit and library tests
+        run: npm test
+
+      - name: Browser render tests
+        run: npm run test:render
+
+      - name: UI and UX tests
+        run: npm run test:ui && npm run test:ux
+
+      - name: MCP parity, build and QA tests
+        run: npm run test:qa
+
+      - name: Audio licence audit
+        run: npm run audit:licenses -- --strict
+
+      - name: Performance budgets
+        run: npm run bench -- --quick --assert

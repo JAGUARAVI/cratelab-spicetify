@@ -1,0 +1,122 @@
+# MCP server and quality assurance
+
+CrateLab includes a stdio MCP server that exposes the studio to local agents.
+The server talks to the loopback CrateLab Hub, which routes each command to a
+single connected UI surface (Spotify Desktop or the standalone popout).
+
+## Tool groups
+
+| Area | Tools |
+|---|---|
+| Capability and project introspection | `get_capabilities`, `get_project_summary`, `get_runtime_stats`, `validate_project`, `get_studio_state` |
+| Spotify | `search_spotify`, `play_spotify_track`, `control_spotify_playback`, `get_spotify_track_sections`, `sync_spotify_track`, `capture_spotify_audio` |
+| Library | `list_sample_packs`, `search_samples`, `get_sample_info`, `load_sample`, `get_library_stats` |
+| Sampling and slices | `load_demo_sample`, `analyze_slices`, `listen_and_analyze`, `auto_slice`, `edit_slice`, `batch_edit_slices`, `trigger_slice`, `play_sequence`, `export_slice_wav` |
+| Arrangement | `add_daw_track`, `update_daw_track`, `remove_daw_track`, `assign_sample_to_track`, `add_sample_clip`, `list_track_samples`, `create_test_sample`, `verify_multisample_engine`, `set_arrangement`, `set_drum_pattern`, `set_synth_pattern`, `set_groove` |
+| MIDI | `import_midi`, `export_midi` |
+| Automation and markers | `set_automation`, `get_automation`, `add_marker`, `list_markers`, `remove_marker`, `set_time_signature`, `set_count_in`, `set_clip_fades` |
+| Mixer and delivery | `set_channel_strip`, `set_master_strip`, `set_send_return`, `get_mix_report`, `export_stems`, `bounce_master`, `bounce_selection`, `create_mix_snapshot`, `recall_mix_snapshot`, `bounce_beat_wav` |
+| Templates | `list_templates`, `apply_template` |
+| FX and modulation | `toggle_live_fx`, `apply_fx_preset`, `add_fx_node`, `update_fx_node`, `remove_fx_node`, `select_fx_bus`, `update_fx_bus`, `add_fx_bus`, `remove_fx_bus`, `add_mod_controller`, `update_mod_controller`, `remove_mod_controller`, `connect_fx_nodes` |
+| UI and playback | `set_tab`, `set_playback_speed`, `stop_audio` |
+
+The live catalogue is available at the `cratelab://tool-catalog` resource. The
+server reports version `2.1.0` and keeps `initialize.instructions`,
+`cratelab://agent-guide` and `.agents/skills/cratelab-producer/SKILL.md` in
+sync with the tools.
+
+## Capabilities
+
+Call `get_capabilities` before planning. The current build reports every
+merged feature as available:
+
+- full sample-library browser and IndexedDB asset store;
+- per-track/per-clip multi-sample playback;
+- MIDI import and export;
+- MOD controllers and drawn automation lanes;
+- markers, meter changes, count-in and templates;
+- channel strips, EQ3, compressor, sidechain, send returns and A/B snapshots;
+- master chain with LUFS/true-peak metering;
+- track, bus and range WAV delivery;
+- project validation and runtime census.
+
+Unavailable features must fail closed with `code: FEATURE_UNAVAILABLE` and
+leave project state untouched. The server validates required fields, types,
+enums and numeric bounds before forwarding a command. Unknown tools return
+`UNKNOWN_TOOL`; wedged hub calls return `TIMEOUT`.
+
+## Setup
+
+```json
+{
+  "mcpServers": {
+    "cratelab": {
+      "command": "node",
+      "args": [
+        "/home/you/.config/spicetify/CustomApps/cratelab/server/cratelab-mcp-server.mjs"
+      ]
+    }
+  }
+}
+```
+
+The hub starts with the Spicetify install and listens on `127.0.0.1:47891`.
+It is local-only; see [`SECURITY.md`](../SECURITY.md).
+
+## Test suite
+
+| File | Covers |
+|---|---|
+| `tests/unit/timing.test.ts` | bar/beat clamps, BPM↔seconds, quantize grids, loop bounds, swing, MOD evaluation, transport parity |
+| `tests/unit/master-and-wav.test.ts` | WAV headers, interleaving, DC/clipping, master chain spec, runtime census |
+| `tests/unit/bounce-smoke.test.ts` | real offline bounce against a minimal Web Audio mock |
+| `src/midi/smf.test.ts`, `src/midi/arrangementMidi.test.ts` | SMF parsing/writing, running status, tempo/meter/markers, arrangement mapping |
+| `tests/unit/catalog-validation.test.ts` | catalogue uniqueness/licences, kit lanes, documentation audio, templates, capabilities, project validation |
+| `tests/unit/slicer.test.ts` | keyboard layouts, equal/BPM slicing, stable ordinals, drum presets |
+| `tests/unit/persistence.test.ts`, `indexeddb-persistence.test.ts` | autosave, named sessions, IndexedDB, quota and corrupt-data paths |
+| `tests/integration/mcp-parity.test.mjs` | protocol, tool schemas, tool↔AppShell parity, validation, routing, timeouts, malformed stdin |
+| `tests/integration/build-smoke.test.mjs` | build artefacts, manifest, bundled server syntax, tool count, zero runtime dependencies |
+| `tests/integration/qa-scripts.test.mjs` | licence audit, benchmark budgets, JSON output |
+| `tests/render-harness.ts` | OfflineAudioContext master/stems/sidechain/limiter/range/normalisation/clip/automation checks |
+| `tests/ux.test.ts`, `tests/overlays.test.tsx`, `tests/render.test.tsx` | command palette, shortcuts, tour, help, templates, toasts, accessibility |
+
+### Parity contract
+
+`tests/integration/mcp-parity.test.mjs` extracts `TOOLS[].name` from
+`src/mcp/cratelab-mcp-server.mjs` and every `case "..."` in the AppShell agent
+handler, then asserts equal sets, no duplicate cases, valid schemas, and that
+every tool has a handler. Add a tool in both places or the suite fails.
+
+## Benchmarks
+
+```bash
+npm run bench -- --quick --json
+npm run bench -- --assert
+```
+
+The benchmark measures pure scheduling, SMF encode/parse, WAV encoding, project
+validation, persistence JSON and library search, plus Node event-loop latency
+and memory. Web Audio CPU, node counts and bounce DSP time are reported as
+unavailable rather than approximated; measure those manually in Spotify:
+
+1. Idle CPU: 60-second DevTools Performance trace, target under 5% average.
+2. Playback CPU: eight-track arrangement, no dropped frames or audio glitches.
+3. Bounce time: 20-bar song under 1.5× song duration.
+4. Node count: WebAudio panel returns to baseline after `stop_audio`.
+5. Memory: no unbounded growth across ten play/stop cycles.
+
+## Release checklist
+
+- [ ] `npx tsc --noEmit`
+- [ ] `npm run build`
+- [ ] `npm test`
+- [ ] `npm run test:render`
+- [ ] `npm run test:ui && npm run test:ux`
+- [ ] `npm run test:qa`
+- [ ] `npm run audit:licenses -- --strict`
+- [ ] `npm run bench -- --assert`
+- [ ] `tools/list` matches the AppShell handlers and `cratelab://tool-catalog`
+- [ ] `get_capabilities` describes the build accurately
+- [ ] MIDI round-trip keeps note count and tempo
+- [ ] markers/automation survive session save/load
+- [ ] live vs bounce spot-check: master chain, mute/solo, swing, loop
