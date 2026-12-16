@@ -3,7 +3,7 @@
 ## Les Fleurs — user-tweaked graduation flip
 
 - **Audio:** `les_fleurs_user_tweaked_demo.mp3` (320 kbps, 54 s)
-- **Master:** `user-tweaked-les-fleurs.wav` (48 kHz, 16-bit; local export, not committed)
+- **Master:** `user-tweaked-les-fleurs.wav` (48 kHz, 16-bit; source export `Les_Fleurs_Beat_96bpm (3).wav`; local, not committed)
 - **Cover:** `demo-cover.png`
 - **Video:** `cratelab-demo.mp4` (28 s, 1080p, H.264/AAC)
 - **Tempo and key:** 96 BPM, B-flat major, 20 bars

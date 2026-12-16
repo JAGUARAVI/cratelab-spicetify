@@ -5,14 +5,14 @@
     {
       "path": "docs/demo/les_fleurs_user_tweaked_demo.mp3",
       "license": "documentation-demo",
-      "source": "CrateLab bounce of a Spotify capture (Minnie Riperton - Les Fleurs)",
+      "source": "320 kbps encode of Les_Fleurs_Beat_96bpm (3).wav, a CrateLab bounce sampling Minnie Riperton - Les Fleurs",
       "author": "CrateLab user session",
       "redistributable": false
     },
     {
       "path": "docs/demo/user-tweaked-les-fleurs.wav",
       "license": "documentation-demo",
-      "source": "CrateLab 48 kHz master of the user-tweaked Les Fleurs session (local export; not committed)",
+      "source": "Les_Fleurs_Beat_96bpm (3).wav, a 48 kHz CrateLab master (local export; not committed)",
       "author": "CrateLab user session",
       "redistributable": false,
       "optional": true
