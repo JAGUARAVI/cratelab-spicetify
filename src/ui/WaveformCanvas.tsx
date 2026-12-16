@@ -193,7 +193,8 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
       const container = containerRef.current;
       if (!canvas || !container) return;
 
-      const dpr = window.devicePixelRatio || 1;
+      // Cap DPR at 2: 3x canvases quadruple fill cost for no visible gain here.
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
       const width = container.clientWidth;
       const height = container.clientHeight;
       if (width < 2 || height < 2) return;
@@ -296,6 +297,9 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
     // Animate at ~30 fps only while audio is actually playing. When idle, poll
     // infrequently instead of running a full redraw at 60 fps forever. The
     // static layer is cached, so a "full redraw" is now a single drawImage.
+    let idlePlaySec: number | null = null;
+    let drewOnce = false;
+    let wasActive = false;
     const tick = (ts: number) => {
       if (disposed) return;
       // Hidden tabs/windows: don't burn CPU; poll slowly for the next
@@ -309,7 +313,23 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
         rafId = requestAnimationFrame(tick);
         return;
       }
+      // Idle: only repaint when the audio playhead actually moved (or right
+      // after the last animated frame, to clear the final playhead position).
+      if (active) {
+        wasActive = true;
+      } else if (drewOnce && !wasActive) {
+        const playSec = audioEngine.getCurrentPlayheadSec();
+        if (playSec === idlePlaySec) {
+          idleTimer = window.setTimeout(() => tick(performance.now()), 250);
+          return;
+        }
+        idlePlaySec = playSec;
+      } else if (!active) {
+        wasActive = false;
+        idlePlaySec = audioEngine.getCurrentPlayheadSec();
+      }
       lastDraw = ts;
+      drewOnce = true;
       drawFrame();
       if (active) {
         rafId = requestAnimationFrame(tick);

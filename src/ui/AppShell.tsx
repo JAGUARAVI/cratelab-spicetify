@@ -137,6 +137,7 @@ import { announce, looksLikeError } from "./a11y";
 import { buildCommands, CommandDef } from "./commands";
 import { CommandPalette } from "./CommandPalette";
 import { DawSequencer } from "./DawSequencer";
+import { playheadStore } from "./playheadStore";
 import { beatsPerBar, normalizeTimeSignature, stepInBar, totalBeats as meterTotalBeats } from "../arrangement/meter";
 import {
   defaultParamValue,
@@ -260,8 +261,6 @@ export const AppShell: React.FC = () => {
   const [quantize, setQuantize] = useState<QuantizeGrid>("1/16");
   const [isDawPlaying, setIsDawPlaying] = useState(false);
   const [isRecordingPattern, setIsRecordingPattern] = useState(false);
-  const [dawBeat, setDawBeat] = useState(0);
-  const [dawStep16, setDawStep16] = useState(0);
   const [dawTracks, setDawTracks] = useState<DawTrack[]>(() => createDefaultDawTracks());
   const [selectedTrackId, setSelectedTrackId] = useState<string>(
     () => new URLSearchParams(window.location.search).get("track") || "trk-sampler-1"
@@ -995,8 +994,9 @@ export const AppShell: React.FC = () => {
         const now = performance.now();
         if (now - lastDawUiRef.current < 33) return;
         lastDawUiRef.current = now;
-        setDawBeat(beat);
-        setDawStep16(step16);
+        // Written to an external store instead of React state: only the small
+        // playhead leaves subscribe, so playback no longer re-renders the shell.
+        playheadStore.set(beat, step16);
       }
     );
     dawTransportRef.current = transport;
@@ -1004,6 +1004,7 @@ export const AppShell: React.FC = () => {
       transport.stop();
       audioEngine.stopLiveFx();
       dawTransportRef.current = null;
+      playheadStore.reset();
     };
   }, []);
 
@@ -1040,8 +1041,7 @@ export const AppShell: React.FC = () => {
       // The 30 fps UI throttle can swallow the transport's final emit, which
       // left the playhead visually ahead of the actual paused position.
       lastDawUiRef.current = 0;
-      setDawBeat(t.getCurrentBeat());
-      setDawStep16(stepInBar(t.getCurrentBeat(), dawRef.current.timeSignature));
+      playheadStore.set(t.getCurrentBeat(), stepInBar(t.getCurrentBeat(), dawRef.current.timeSignature));
       setIsDawPlaying(false);
       setIsRecordingPattern(false);
       audioEngine.stopAllVoices();
@@ -1066,8 +1066,7 @@ export const AppShell: React.FC = () => {
     // Transport rewinds to the loop start and emits once, but the throttled
     // callback may drop that emit — force the UI playhead back explicitly.
     lastDawUiRef.current = 0;
-    setDawBeat(t.getCurrentBeat());
-    setDawStep16(stepInBar(t.getCurrentBeat(), dawRef.current.timeSignature));
+    playheadStore.set(t.getCurrentBeat(), stepInBar(t.getCurrentBeat(), dawRef.current.timeSignature));
     setIsDawPlaying(false);
     setIsRecordingPattern(false);
     audioEngine.stopAllVoices();
@@ -1076,8 +1075,13 @@ export const AppShell: React.FC = () => {
 
   const handleSeekBeat = useCallback((beat: number) => {
     dawTransportRef.current?.seekToBeat(beat);
-    setDawBeat(beat);
-    setDawStep16(stepInBar(beat, dawRef.current.timeSignature));
+    playheadStore.set(beat, stepInBar(beat, dawRef.current.timeSignature));
+  }, []);
+
+  // Stable so memoized mixer channel strips don't re-render on shell updates.
+  const handleMixerUpdateTrack = useCallback((id: string, patch: Partial<DawTrack>) => {
+    setDawTracks((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+    setMix((prev) => (prev.activeSnapshotId ? { ...prev, activeSnapshotId: null } : prev));
   }, []);
 
   const handleTapTempo = useCallback(() => {
@@ -2077,8 +2081,7 @@ export const AppShell: React.FC = () => {
       const perBar = beatsPerBar(template.timeSignature);
       setLoopRegion({ enabled: false, startBeat: 0, endBeat: Math.min(template.bars * perBar, 16) });
       dawTransportRef.current?.seekToBeat(0);
-      setDawBeat(0);
-      setDawStep16(0);
+      playheadStore.set(0, 0);
       flashStatus(`Applied template "${template.name}"`);
     },
     [pushUndoSnapshot, flashStatus, fxGraph]
@@ -4612,8 +4615,7 @@ export const AppShell: React.FC = () => {
               } else if (!args.play && t && t.isRunning()) {
                 t.stop();
                 lastDawUiRef.current = 0;
-                setDawBeat(t.getCurrentBeat());
-                setDawStep16(stepInBar(t.getCurrentBeat(), dawRef.current.timeSignature));
+                playheadStore.set(t.getCurrentBeat(), stepInBar(t.getCurrentBeat(), dawRef.current.timeSignature));
                 setIsDawPlaying(false);
                 setIsRecordingPattern(false);
               }
@@ -6491,10 +6493,7 @@ export const AppShell: React.FC = () => {
             lastReport={lastMixReport}
             statusMessage={statusMsg}
             onSelectTrack={setSelectedTrackId}
-            onUpdateTrack={(id, patch) => {
-              setDawTracks((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
-              setMix((prev) => (prev.activeSnapshotId ? { ...prev, activeSnapshotId: null } : prev));
-            }}
+            onUpdateTrack={handleMixerUpdateTrack}
             onChangeStrip={handleChangeStrip}
             onChangeMaster={handleChangeMaster}
             onChangeReturn={handleChangeReturn}
@@ -6511,8 +6510,6 @@ export const AppShell: React.FC = () => {
           <DawSequencer
             isPlaying={isDawPlaying}
             isRecordingPattern={isRecordingPattern}
-            currentBeat={dawBeat}
-            currentStep16={dawStep16}
             bars={dawBars}
             bpm={projectBpm}
             quantize={quantize}

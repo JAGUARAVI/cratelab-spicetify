@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import type { DawTrack, SampleClip } from "../types";
 import type { ProjectAsset } from "../samples/assetContract";
 import { projectAssets } from "../samples/assetRegistry";
@@ -36,35 +36,70 @@ export interface SampleClipLaneProps {
  *   - drag corner fades
  *   - drop a library asset / audio file anywhere on the lane to add a clip
  */
-export const SampleClipLane: React.FC<SampleClipLaneProps> = ({
-  track,
-  clips,
-  assets,
+interface SampleClipViewProps {
+  clip: SampleClip;
+  asset: ProjectAsset | undefined;
+  trackId: string;
+  trackColor: string;
+  selected: boolean;
+  totalBeats: number;
+  spb: number;
+  playbackSpeed: number;
+  laneRef: React.RefObject<HTMLDivElement | null>;
+  onSelectClip: (clipId: string | null) => void;
+  onUpdateClip: (trackId: string, clipId: string, patch: Partial<SampleClip>) => void;
+  onRemoveClip: (trackId: string, clipId: string) => void;
+}
+
+/**
+ * One clip on a sampler lane. Memoized so selecting a clip, moving the
+ * playhead or editing a sibling clip does not re-run `getPeaks` or rebuild the
+ * waveform polyline for every other clip in the arrangement.
+ */
+const SampleClipView = React.memo(function SampleClipView({
+  clip,
+  asset,
+  trackId,
+  trackColor,
+  selected,
   totalBeats,
-  bpm,
+  spb,
   playbackSpeed,
-  selectedClipId,
+  laneRef,
   onSelectClip,
   onUpdateClip,
   onRemoveClip,
-  onDropSample,
-}) => {
-  const laneRef = useRef<HTMLDivElement | null>(null);
-  const [dragOver, setDragOver] = useState(false);
-  const spb = secondsPerBeat(bpm);
-  const assetMap = new Map(assets.map((a) => [a.assetId, a]));
+}: SampleClipViewProps) {
+  const leftPct = (clip.startBeat / totalBeats) * 100;
+  const widthPct = Math.max(0.6, (clipDurationBeats(clip) / totalBeats) * 100);
+  const color = clip.color || trackColor;
+  const durationSec = Math.max(0.01, clipDurationBeats(clip) * spb);
+  const fadeInPct = Math.min(50, (clip.fadeInSec / durationSec) * 100);
+  const fadeOutPct = Math.min(50, (clip.fadeOutSec / durationSec) * 100);
+  const gainOpacity = 0.45 + 0.5 * Math.min(1, clip.gain);
 
-  const beatAtClientX = (clientX: number): number => {
-    const el = laneRef.current;
-    if (!el) return 0;
-    const rect = el.getBoundingClientRect();
-    const rel = Math.max(0, Math.min(0.999, (clientX - rect.left) / rect.width));
-    return snapBeat(rel * totalBeats, SNAP_BEATS);
-  };
+  // Peaks + polyline are derived only from the clip's asset (and its load
+  // state), never from playhead / selection renders.
+  const wavePoints = useMemo(() => {
+    const peaks = projectAssets.getPeaks(clip.assetId, 72);
+    if (peaks.length === 0) return "";
+    if (peaks.length === 1) {
+      return `0,${10 - peaks[0] * 9} 100,${10 - peaks[0] * 9} 100,${10 + peaks[0] * 9} 0,${10 + peaks[0] * 9}`;
+    }
+    const last = peaks.length - 1;
+    const parts: string[] = new Array(peaks.length * 2);
+    for (let i = 0; i < peaks.length; i++) {
+      parts[i] = `${(i / last) * 100},${10 - peaks[i] * 9}`;
+    }
+    for (let i = 0; i < peaks.length; i++) {
+      const p = peaks[last - i];
+      parts[peaks.length + i] = `${100 - (i / last) * 100},${10 + p * 9}`;
+    }
+    return parts.join(" ");
+  }, [clip.assetId, asset]);
 
   const startDrag = (
     e: React.MouseEvent,
-    clip: SampleClip,
     mode: "move" | "trimStart" | "trimEnd" | "fadeIn" | "fadeOut" | "gain"
   ) => {
     e.stopPropagation();
@@ -76,7 +111,6 @@ export const SampleClipLane: React.FC<SampleClipLaneProps> = ({
     const pxToBeats = totalBeats / laneWidth;
     const pxToSec = pxToBeats * spb;
     const orig = { ...clip };
-    const durSec = Math.max(0.01, clipDurationBeats(clip) * spb);
     let moved = false;
 
     const onMove = (me: MouseEvent) => {
@@ -94,38 +128,30 @@ export const SampleClipLane: React.FC<SampleClipLaneProps> = ({
           0,
           Math.max(0, totalBeats - span)
         );
-        onUpdateClip(track.id, clip.id, {
+        onUpdateClip(trackId, clip.id, {
           startBeat: nextStart,
           endBeat: nextStart + span,
         });
       } else if (mode === "trimStart") {
-        const nextStart = clamp(
-          orig.startBeat + dBeats,
-          0,
-          orig.endBeat - MIN_CLIP_BEATS
-        );
+        const nextStart = clamp(orig.startBeat + dBeats, 0, orig.endBeat - MIN_CLIP_BEATS);
         const deltaSec = (nextStart - orig.startBeat) * spb;
-        onUpdateClip(track.id, clip.id, {
+        onUpdateClip(trackId, clip.id, {
           startBeat: nextStart,
           offsetSec: Math.max(0, orig.offsetSec + deltaSec * rate),
         });
       } else if (mode === "trimEnd") {
-        const nextEnd = clamp(
-          orig.endBeat + dBeats,
-          orig.startBeat + MIN_CLIP_BEATS,
-          totalBeats
-        );
-        onUpdateClip(track.id, clip.id, { endBeat: nextEnd });
+        const nextEnd = clamp(orig.endBeat + dBeats, orig.startBeat + MIN_CLIP_BEATS, totalBeats);
+        onUpdateClip(trackId, clip.id, { endBeat: nextEnd });
       } else if (mode === "gain") {
-        onUpdateClip(track.id, clip.id, {
+        onUpdateClip(trackId, clip.id, {
           gain: clamp(orig.gain - (me.clientY - startY) / 80, 0, 2),
         });
       } else if (mode === "fadeIn") {
-        const nextFade = clamp(orig.fadeInSec + dSec, 0, Math.max(0, durSec - orig.fadeOutSec));
-        onUpdateClip(track.id, clip.id, { fadeInSec: nextFade });
+        const nextFade = clamp(orig.fadeInSec + dSec, 0, Math.max(0, durationSec - orig.fadeOutSec));
+        onUpdateClip(trackId, clip.id, { fadeInSec: nextFade });
       } else {
-        const nextFade = clamp(orig.fadeOutSec - dSec, 0, Math.max(0, durSec - orig.fadeInSec));
-        onUpdateClip(track.id, clip.id, { fadeOutSec: nextFade });
+        const nextFade = clamp(orig.fadeOutSec - dSec, 0, Math.max(0, durationSec - orig.fadeInSec));
+        onUpdateClip(trackId, clip.id, { fadeOutSec: nextFade });
       }
     };
     const onUp = () => {
@@ -134,6 +160,133 @@ export const SampleClipLane: React.FC<SampleClipLaneProps> = ({
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
+  };
+
+  return (
+    <div
+      className={`cl-sample-clip ${selected ? "selected" : ""} ${clip.loop ? "looping" : ""} ${
+        clip.reverse ? "reversed" : ""
+      }`}
+      style={{
+        left: `${leftPct}%`,
+        width: `${widthPct}%`,
+        borderColor: color,
+        background: `linear-gradient(180deg, ${color}2e, ${color}12)`,
+      }}
+      title={`${clip.name || asset?.name || clip.assetId} · ${clipDurationBeats(clip).toFixed(
+        2
+      )} beats · gain ${Math.round(clip.gain * 100)}% · offset ${clip.offsetSec.toFixed(
+        3
+      )}s${clip.loop ? " · loop" : ""}${clip.reverse ? " · reverse" : ""}\nDrag to move · Alt+drag for gain · edges trim · corners fade`}
+      onMouseDown={(e) => startDrag(e, e.altKey ? "gain" : "move")}
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelectClip(clip.id);
+      }}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        onSelectClip(clip.id);
+      }}
+    >
+      {wavePoints && (
+        <svg className="cl-sample-clip-wave" viewBox="0 0 100 20" preserveAspectRatio="none">
+          <polyline points={wavePoints} fill={color} opacity={gainOpacity} stroke="none" />
+        </svg>
+      )}
+
+      <span className="cl-sample-clip-name" style={{ color }}>
+        {clip.name || asset?.name || clip.assetId}
+        {Math.abs(clip.gain - 1) > 0.005 ? ` · ${Math.round(clip.gain * 100)}%` : ""}
+      </span>
+
+      {clip.fadeInSec > 0.001 && (
+        <div
+          className="cl-clip-fade fade-in"
+          style={{ width: `${fadeInPct}%` }}
+          title={`Fade in ${fmtSec(clip.fadeInSec)}`}
+          onMouseDown={(e) => startDrag(e, "fadeIn")}
+        />
+      )}
+      {!clip.fadeInSec && (
+        <div
+          className="cl-clip-fade-grip in"
+          title="Drag right to fade in"
+          onMouseDown={(e) => startDrag(e, "fadeIn")}
+        />
+      )}
+
+      {clip.fadeOutSec > 0.001 && (
+        <div
+          className="cl-clip-fade fade-out"
+          style={{ width: `${fadeOutPct}%` }}
+          title={`Fade out ${fmtSec(clip.fadeOutSec)}`}
+          onMouseDown={(e) => startDrag(e, "fadeOut")}
+        />
+      )}
+      {!clip.fadeOutSec && (
+        <div
+          className="cl-clip-fade-grip out"
+          title="Drag left to fade out"
+          onMouseDown={(e) => startDrag(e, "fadeOut")}
+        />
+      )}
+
+      <div
+        className="cl-clip-edge left"
+        title="Trim clip start (shifts sample offset)"
+        onMouseDown={(e) => startDrag(e, "trimStart")}
+      />
+      <div
+        className="cl-clip-edge right"
+        title="Trim clip end"
+        onMouseDown={(e) => startDrag(e, "trimEnd")}
+      />
+      {clip.pitchSemitones ? (
+        <span className="cl-clip-badge">
+          {clip.pitchSemitones > 0 ? `+${clip.pitchSemitones}` : clip.pitchSemitones}
+        </span>
+      ) : null}
+      {selected && (
+        <button
+          className="cl-clip-delete"
+          title="Delete clip"
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onRemoveClip(trackId, clip.id);
+          }}
+        >
+          ×
+        </button>
+      )}
+    </div>
+  );
+});
+
+const SampleClipLaneInner: React.FC<SampleClipLaneProps> = ({
+  track,
+  clips,
+  assets,
+  totalBeats,
+  bpm,
+  playbackSpeed,
+  selectedClipId,
+  onSelectClip,
+  onUpdateClip,
+  onRemoveClip,
+  onDropSample,
+}) => {
+  const laneRef = useRef<HTMLDivElement | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const spb = secondsPerBeat(bpm);
+  const assetMap = useMemo(() => new Map(assets.map((a) => [a.assetId, a])), [assets]);
+
+  const beatAtClientX = (clientX: number): number => {
+    const el = laneRef.current;
+    if (!el) return 0;
+    const rect = el.getBoundingClientRect();
+    const rel = Math.max(0, Math.min(0.999, (clientX - rect.left) / rect.width));
+    return snapBeat(rel * totalBeats, SNAP_BEATS);
   };
 
   const handleDrop = (e: React.DragEvent) => {
@@ -172,135 +325,28 @@ export const SampleClipLane: React.FC<SampleClipLaneProps> = ({
           Drop a sample from the library · {assetMap.get(track.assetId || "")?.name || "Legacy Main"}
         </span>
       )}
-      {clips.map((clip) => {
-        const leftPct = (clip.startBeat / totalBeats) * 100;
-        const widthPct = Math.max(
-          0.6,
-          (clipDurationBeats(clip) / totalBeats) * 100
-        );
-        const selected = selectedClipId === clip.id;
-        const color = clip.color || track.color;
-        const asset = assetMap.get(clip.assetId);
-        const durationSec = Math.max(0.01, clipDurationBeats(clip) * spb);
-        const fadeInPct = Math.min(50, (clip.fadeInSec / durationSec) * 100);
-        const fadeOutPct = Math.min(50, (clip.fadeOutSec / durationSec) * 100);
-        const peaks = projectAssets.getPeaks(clip.assetId, 72);
-        const gainOpacity = 0.45 + 0.5 * Math.min(1, clip.gain);
-        return (
-          <div
-            key={clip.id}
-            className={`cl-sample-clip ${selected ? "selected" : ""} ${clip.loop ? "looping" : ""} ${
-              clip.reverse ? "reversed" : ""
-            }`}
-            style={{
-              left: `${leftPct}%`,
-              width: `${widthPct}%`,
-              borderColor: color,
-              background: `linear-gradient(180deg, ${color}2e, ${color}12)`,
-            }}
-            title={`${clip.name || asset?.name || clip.assetId} · ${clipDurationBeats(clip).toFixed(
-              2
-            )} beats · gain ${Math.round(clip.gain * 100)}% · offset ${clip.offsetSec.toFixed(
-              3
-            )}s${clip.loop ? " · loop" : ""}${clip.reverse ? " · reverse" : ""}\nDrag to move · Alt+drag for gain · edges trim · corners fade`}
-            onMouseDown={(e) => startDrag(e, clip, e.altKey ? "gain" : "move")}
-            onClick={(e) => {
-              e.stopPropagation();
-              onSelectClip(clip.id);
-            }}
-            onDoubleClick={(e) => {
-              e.stopPropagation();
-              onSelectClip(clip.id);
-            }}
-          >
-            {peaks.length > 0 && (
-              <svg className="cl-sample-clip-wave" viewBox="0 0 100 20" preserveAspectRatio="none">
-                <polyline
-                  points={peaks
-                    .map((p, i) => `${(i / (peaks.length - 1)) * 100},${10 - p * 9}`)
-                    .concat(
-                      peaks
-                        .slice()
-                        .reverse()
-                        .map((p, i) => `${100 - (i / (peaks.length - 1)) * 100},${10 + p * 9}`)
-                    )
-                    .join(" ")}
-                  fill={color}
-                  opacity={gainOpacity}
-                  stroke="none"
-                />
-              </svg>
-            )}
-
-            <span className="cl-sample-clip-name" style={{ color }}>
-              {clip.name || asset?.name || clip.assetId}
-              {Math.abs(clip.gain - 1) > 0.005 ? ` · ${Math.round(clip.gain * 100)}%` : ""}
-            </span>
-
-            {clip.fadeInSec > 0.001 && (
-              <div
-                className="cl-clip-fade fade-in"
-                style={{ width: `${fadeInPct}%` }}
-                title={`Fade in ${fmtSec(clip.fadeInSec)}`}
-                onMouseDown={(e) => startDrag(e, clip, "fadeIn")}
-              />
-            )}
-            {!clip.fadeInSec && (
-              <div
-                className="cl-clip-fade-grip in"
-                title="Drag right to fade in"
-                onMouseDown={(e) => startDrag(e, clip, "fadeIn")}
-              />
-            )}
-
-            {clip.fadeOutSec > 0.001 && (
-              <div
-                className="cl-clip-fade fade-out"
-                style={{ width: `${fadeOutPct}%` }}
-                title={`Fade out ${fmtSec(clip.fadeOutSec)}`}
-                onMouseDown={(e) => startDrag(e, clip, "fadeOut")}
-              />
-            )}
-            {!clip.fadeOutSec && (
-              <div
-                className="cl-clip-fade-grip out"
-                title="Drag left to fade out"
-                onMouseDown={(e) => startDrag(e, clip, "fadeOut")}
-              />
-            )}
-
-            <div
-              className="cl-clip-edge left"
-              title="Trim clip start (shifts sample offset)"
-              onMouseDown={(e) => startDrag(e, clip, "trimStart")}
-            />
-            <div
-              className="cl-clip-edge right"
-              title="Trim clip end"
-              onMouseDown={(e) => startDrag(e, clip, "trimEnd")}
-            />
-            {clip.pitchSemitones ? (
-              <span className="cl-clip-badge">{clip.pitchSemitones > 0 ? `+${clip.pitchSemitones}` : clip.pitchSemitones}</span>
-            ) : null}
-            {selected && (
-              <button
-                className="cl-clip-delete"
-                title="Delete clip"
-                onMouseDown={(e) => e.stopPropagation()}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onRemoveClip(track.id, clip.id);
-                }}
-              >
-                ×
-              </button>
-            )}
-          </div>
-        );
-      })}
+      {clips.map((clip) => (
+        <SampleClipView
+          key={clip.id}
+          clip={clip}
+          asset={assetMap.get(clip.assetId)}
+          trackId={track.id}
+          trackColor={track.color}
+          selected={selectedClipId === clip.id}
+          totalBeats={totalBeats}
+          spb={spb}
+          playbackSpeed={playbackSpeed}
+          laneRef={laneRef}
+          onSelectClip={onSelectClip}
+          onUpdateClip={onUpdateClip}
+          onRemoveClip={onRemoveClip}
+        />
+      ))}
     </div>
   );
 };
+
+export const SampleClipLane = React.memo(SampleClipLaneInner);
 
 export interface SampleClipInspectorProps {
   track: DawTrack;

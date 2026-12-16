@@ -2,8 +2,8 @@
 
 :root {
   --cl-accent: var(--spice-button, #1ed760);
-  --cl-glass: rgba(18, 20, 26, 0.62);
-  --cl-glass-strong: rgba(14, 16, 22, 0.78);
+  --cl-glass: rgba(18, 20, 26, 0.7);
+  --cl-glass-strong: rgba(14, 16, 22, 0.84);
   --cl-surface: rgba(255, 255, 255, 0.045);
   --cl-surface-hover: rgba(255, 255, 255, 0.09);
   --cl-surface-active: rgba(255, 255, 255, 0.14);
@@ -70,10 +70,12 @@
   background-image:
     radial-gradient(ellipse at 20% 15%, rgba(148, 163, 184, 0.16), transparent 50%),
     radial-gradient(ellipse at 85% 80%, rgba(100, 116, 139, 0.14), transparent 55%);
-  filter: blur(64px) saturate(1.35) brightness(0.46);
+  filter: blur(44px) saturate(1.35) brightness(0.46);
   transform: scale(1.14);
   transition: background-image 0.7s var(--cl-ease);
   pointer-events: none;
+  /* Paint/layout isolated: the ambient cover blur never invalidates siblings. */
+  contain: strict;
 }
 
 .cl-lucid-scrim {
@@ -97,8 +99,8 @@
   gap: 12px;
   padding: 8px 12px;
   background: var(--cl-glass);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(10px) saturate(130%);
+  -webkit-backdrop-filter: blur(10px) saturate(130%);
   border: 1px solid var(--cl-border);
   border-radius: var(--cl-radius-lg);
   box-shadow: var(--cl-shadow), var(--cl-specular);
@@ -333,8 +335,8 @@
   gap: 10px;
   padding: 6px 12px;
   background: var(--cl-glass);
-  backdrop-filter: blur(16px) saturate(130%);
-  -webkit-backdrop-filter: blur(16px) saturate(130%);
+  backdrop-filter: blur(9px) saturate(120%);
+  -webkit-backdrop-filter: blur(9px) saturate(120%);
   border: 1px solid var(--cl-border);
   border-radius: var(--cl-radius-md);
   box-shadow: var(--cl-specular);
@@ -362,8 +364,8 @@
 /* Waveform Card */
 .cl-waveform-wrap {
   background: var(--cl-glass);
-  backdrop-filter: blur(16px) saturate(140%);
-  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(9px) saturate(125%);
+  -webkit-backdrop-filter: blur(9px) saturate(125%);
   border: 1px solid var(--cl-border);
   border-radius: var(--cl-radius-lg);
   box-shadow: var(--cl-shadow), var(--cl-specular);
@@ -415,8 +417,8 @@
   justify-content: space-between;
   padding: 4px 8px;
   background: var(--cl-glass);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(9px);
+  -webkit-backdrop-filter: blur(9px);
   border: 1px solid var(--cl-border);
   border-radius: var(--cl-radius-md);
   gap: 12px;
@@ -490,7 +492,7 @@
 
 .cl-split-top {
   background: var(--cl-glass);
-  backdrop-filter: blur(16px);
+  backdrop-filter: blur(9px);
   border: 1px solid var(--cl-border);
   border-radius: var(--cl-radius-lg);
   padding: 10px 12px;
@@ -512,8 +514,8 @@
   flex-direction: column;
   gap: 10px;
   background: var(--cl-glass);
-  backdrop-filter: blur(16px) saturate(140%);
-  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(9px) saturate(125%);
+  -webkit-backdrop-filter: blur(9px) saturate(125%);
   border: 1px solid var(--cl-border);
   border-radius: var(--cl-radius-lg);
   box-shadow: var(--cl-shadow), var(--cl-specular);
@@ -758,8 +760,8 @@
 /* Slice Inspector */
 .cl-inspector {
   background: var(--cl-glass);
-  backdrop-filter: blur(16px) saturate(140%);
-  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(9px) saturate(125%);
+  -webkit-backdrop-filter: blur(9px) saturate(125%);
   border: 1px solid var(--cl-border);
   border-radius: var(--cl-radius-lg);
   box-shadow: var(--cl-shadow), var(--cl-specular);
@@ -945,8 +947,8 @@
   width: 100%;
   min-height: 400px;
   background: rgba(11, 12, 17, 0.58);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 
 .cl-node-palette {
@@ -1107,9 +1109,10 @@
 
 .cl-fx-node {
   position: absolute;
-  background: rgba(20, 22, 30, 0.86);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: rgba(20, 22, 30, 0.9);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  contain: layout style;
   border: 1px solid var(--cl-border-strong);
   border-radius: 10px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
@@ -1325,8 +1328,8 @@
   z-index: 30;
   padding: 8px 12px;
   background: var(--cl-glass);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(9px);
+  -webkit-backdrop-filter: blur(9px);
   border: 1px solid var(--cl-border);
   border-radius: var(--cl-radius-md);
   flex-wrap: wrap;
@@ -1334,8 +1337,8 @@
 
 .cl-daw-section {
   background: var(--cl-glass);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(9px);
+  -webkit-backdrop-filter: blur(9px);
   border: 1px solid var(--cl-border);
   border-radius: var(--cl-radius-lg);
   box-shadow: var(--cl-shadow), var(--cl-specular);
@@ -1554,6 +1557,8 @@
   overflow: hidden;
   cursor: pointer;
   transition: border-color 0.12s ease, background 0.12s ease;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 46px;
 }
 
 .cl-track-row:hover {
@@ -2558,8 +2563,8 @@
   border: 1px solid var(--cl-border);
   border-radius: var(--cl-radius-lg);
   box-shadow: var(--cl-shadow), var(--cl-specular);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(10px) saturate(130%);
+  -webkit-backdrop-filter: blur(10px) saturate(130%);
 }
 
 .cl-lib-side {
@@ -3119,8 +3124,9 @@
   position: sticky;
   top: 0;
   z-index: 2;
-  background: rgba(14, 16, 22, 0.92);
-  backdrop-filter: blur(8px);
+  background: rgba(14, 16, 22, 0.94);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
 }
 
 .cl-lib-row {
@@ -3130,6 +3136,8 @@
   border: 1px solid transparent;
   cursor: pointer;
   transition: background 0.1s var(--cl-ease), border-color 0.1s var(--cl-ease);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 42px;
 }
 
 .cl-lib-row:hover {
@@ -4925,6 +4933,7 @@
 }
 
 .cl-mix-strip {
+  contain: layout paint style;
   --cl-strip-color: #38bdf8;
   display: flex;
   flex-direction: column;
