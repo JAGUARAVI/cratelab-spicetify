@@ -1319,6 +1319,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  /* The Sessions popover escapes this toolbar; keep the whole transport above
+     the arrangement panel so the menu is never painted underneath it. */
+  position: relative;
+  z-index: 30;
   padding: 8px 12px;
   background: var(--cl-glass);
   backdrop-filter: blur(16px);

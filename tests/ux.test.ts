@@ -1,5 +1,5 @@
 /**
- * UX workstream tests — run with `npm run test:ux`.
+ * UX tests — run with `npm run test:ux`.
  *
  * Covers the pure layers that the palette, templates and preference store are
  * built on: command catalogue integrity, fuzzy ranking, highlight offsets,
@@ -8,6 +8,8 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 
 import {
   buildCommands,
@@ -309,4 +311,13 @@ test("recent commands are deduped, newest first, capped", () => {
   assert.equal(recent.length, 6);
   assert.equal(recent[0], "cmd.4");
   assert.equal(new Set(recent).size, recent.length);
+});
+
+test("session popover is raised above the arrangement panel", () => {
+  const css = fs.readFileSync(path.join(process.cwd(), "src/ui/styles.css"), "utf8");
+  const transport = css.match(/\.cl-daw-transport\s*\{([^}]+)\}/)?.[1] || "";
+  assert.match(transport, /position:\s*relative/);
+  assert.match(transport, /z-index:\s*30/);
+  const popover = css.match(/\.cl-session-popover\s*\{([^}]+)\}/)?.[1] || "";
+  assert.match(popover, /z-index:\s*\d+/);
 });
