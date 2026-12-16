@@ -17,10 +17,18 @@ restored.*
 **Les Fleurs — user-tweaked graduation flip**  
 96 BPM · B♭ major · 20 bars · 54 seconds
 
-[![Demo cover](docs/demo/demo-cover.png)](docs/demo/les_fleurs_user_tweaked_demo.mp3)
+<video controls poster="docs/demo/demo-cover.png" width="100%">
+  <source src="docs/demo/cratelab-demo.mp4" type="video/mp4">
+  <a href="docs/demo/cratelab-demo.mp4">Watch the 28-second studio reel</a>
+</video>
+
+<audio controls src="docs/demo/les_fleurs_user_tweaked_demo.mp3">
+  <a href="docs/demo/les_fleurs_user_tweaked_demo.mp3">Listen to the demo MP3</a>
+</audio>
 
 [Listen to the demo MP3](docs/demo/les_fleurs_user_tweaked_demo.mp3) ·
 [Watch the 28-second studio reel](docs/demo/cratelab-demo.mp4) ·
+[Demo cover](docs/demo/demo-cover.png) ·
 [Demo notes and rights](docs/demo/README.md)
 
 > The demo samples **Minnie Riperton — “Les Fleurs”**. It is provided for
