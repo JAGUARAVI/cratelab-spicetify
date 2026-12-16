@@ -45,8 +45,25 @@ const InlineMeterCanvas: React.FC<{ nodeId: string; mode: string; busId?: string
     let freqData: Uint8Array<ArrayBuffer> | null = null;
     let timer = 0;
     let disposed = false;
+    let visible = true;
+    let ctx2d: CanvasRenderingContext2D | null = null;
+    // Offscreen meters (e.g. scrolled out of the node graph / split view) stop
+    // their 30 fps loop entirely instead of sampling an analyser nobody sees.
+    let io: IntersectionObserver | null = null;
+    const canvasEl = ref.current;
+    if (canvasEl && typeof IntersectionObserver !== "undefined") {
+      io = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[entries.length - 1];
+          if (entry) visible = entry.isIntersecting;
+        },
+        { rootMargin: "64px" }
+      );
+      io.observe(canvasEl);
+    }
 
     const isLive = () =>
+      visible &&
       Boolean(audioEngine.getNodeAnalyser(nodeId)) &&
       (audioEngine.isPreviewing() ||
         audioEngine.isLiveFxActive() ||
@@ -72,7 +89,7 @@ const InlineMeterCanvas: React.FC<{ nodeId: string; mode: string; busId?: string
       const analyser =
         audioEngine.getBusNodeAnalyser(busId, nodeId) ?? audioEngine.getNodeAnalyser(nodeId);
       if (canvas) {
-        const ctx = canvas.getContext("2d");
+        const ctx = (ctx2d ??= canvas.getContext("2d"));
         if (ctx) {
           ctx.fillStyle = "#080a0f";
           ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -118,6 +135,7 @@ const InlineMeterCanvas: React.FC<{ nodeId: string; mode: string; busId?: string
       disposed = true;
       cancelAnimationFrame(raf);
       window.clearTimeout(timer);
+      io?.disconnect();
     };
   }, [nodeId, mode, busId]);
 

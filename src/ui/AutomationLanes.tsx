@@ -1,4 +1,6 @@
 import React, { useMemo, useRef, useState } from "react";
+import { PlayheadCursor, PlayheadValue } from "./Playhead";
+import { readPlayheadBeat } from "./playheadStore";
 import {
   AutomationLane,
   AutomationParam,
@@ -30,14 +32,15 @@ interface AutomationLanesProps {
   lanes: AutomationLane[];
   bars: number;
   beatsPerBar: number;
-  currentBeat: number;
+  /** Optional: when omitted the playhead follows the shared playhead store. */
+  currentBeat?: number;
   onChange: (lanes: AutomationLane[]) => void;
   onBeginEdit?: () => void;
 }
 
 const LANE_H = 58;
 
-export const AutomationLanes: React.FC<AutomationLanesProps> = ({
+const AutomationLanesInner: React.FC<AutomationLanesProps> = ({
   tracks,
   lanes,
   bars,
@@ -306,9 +309,13 @@ export const AutomationLanes: React.FC<AutomationLanesProps> = ({
                   >
                     {lane.enabled ? "On" : "Off"}
                   </button>
-                  <span className="cl-auto-readout">
-                    now {formatParamValue(lane.param, evalAutomationLane(lane, currentBeat) ?? baseValue)}
-                  </span>
+                  <PlayheadValue
+                    className="cl-auto-readout"
+                    beat={currentBeat}
+                    format={(b) =>
+                      `now ${formatParamValue(lane.param, evalAutomationLane(lane, b) ?? baseValue)}`
+                    }
+                  />
                   {lane.param !== "pan" && (
                     <>
                       <button className="cl-btn cl-btn-xs" onClick={() => fadePreset(lane, "in")} title="Two-point fade in">
@@ -388,7 +395,7 @@ export const AutomationLanes: React.FC<AutomationLanesProps> = ({
                     );
                   })}
 
-                  <div className="cl-auto-playhead" style={{ left: `${(currentBeat / totalBeats) * 100}%` }} />
+                  <PlayheadCursor className="cl-auto-playhead" totalBeats={totalBeats} beat={currentBeat} />
                 </div>
 
                 {isSelectedLane && selectedPoint && selectedPoint.lane.id === lane.id && (
@@ -444,9 +451,10 @@ export const AutomationLanes: React.FC<AutomationLanesProps> = ({
                       className="cl-btn cl-btn-xs"
                       onClick={() => {
                         const t = trackFor(lane.trackId);
+                        const atBeat = readPlayheadBeat(currentBeat);
                         const params = resolveTrackParams(
                           t || ({} as DawTrack),
-                          currentBeat,
+                          atBeat,
                           undefined,
                           [lane]
                         );
@@ -463,7 +471,7 @@ export const AutomationLanes: React.FC<AutomationLanesProps> = ({
                           lanes,
                           lane.trackId,
                           lane.param,
-                          Math.round(currentBeat * 4) / 4,
+                          Math.round(atBeat * 4) / 4,
                           v,
                           "linear"
                         );
@@ -484,3 +492,5 @@ export const AutomationLanes: React.FC<AutomationLanesProps> = ({
     </div>
   );
 };
+
+export const AutomationLanes = React.memo(AutomationLanesInner);

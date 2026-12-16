@@ -31,12 +31,15 @@ import { SectionStrip, ArrangementSettings } from "./ArrangementExtras";
 import { AutomationLanes } from "./AutomationLanes";
 import { Tip } from "./Tooltip";
 import { announce } from "./a11y";
+import { PlayheadCursor, TransportPosition } from "./Playhead";
+import { playheadStore, readPlayheadBeat, usePlayhead } from "./playheadStore";
 
 interface DawSequencerProps {
   isPlaying: boolean;
   isRecordingPattern: boolean;
-  currentBeat: number;
-  currentStep16: number;
+  /** Optional: when omitted the sequencer reads the shared playhead store. */
+  currentBeat?: number;
+  currentStep16?: number;
   bars: number;
   bpm: number;
   quantize: QuantizeGrid;
@@ -147,7 +150,10 @@ const ModCurveEditor: React.FC<{
   ctrl: ModController;
   onUpdate: (patch: Partial<ModController>) => void;
 }> = ({ ctrl, onUpdate }) => {
-  const pts = ctrl.curve && ctrl.curve.length >= 2 ? ctrl.curve : makeDefaultModCurve(ctrl);
+  const pts = useMemo(
+    () => (ctrl.curve && ctrl.curve.length >= 2 ? ctrl.curve : makeDefaultModCurve(ctrl)),
+    [ctrl]
+  );
   const [drag, setDrag] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const W = 240;
@@ -219,6 +225,97 @@ const ModCurveEditor: React.FC<{
     </div>
   );
 };
+
+/**
+ * Subscribes to the shared playhead and feeds SynthStudio at 16th-note
+ * resolution. Because SynthStudio is memoized, its (large) piano-roll tree
+ * only re-renders when the active step or bar actually changes — not on every
+ * 30 fps playhead tick.
+ */
+const LiveSynthStudio: React.FC<{
+  track: DawTrack;
+  bars: number;
+  stepsPerBar: number;
+  perBar: number;
+  isPlaying: boolean;
+  onUpdateTrack: (patch: Partial<DawTrack>) => void;
+  onBeginEdit: () => void;
+  ghostSteps: SynthStep[];
+  currentBeat?: number;
+  currentStep16?: number;
+}> = (props) => {
+  const { perBar, currentBeat, currentStep16, ...rest } = props;
+  const live = usePlayhead();
+  const controlled = currentBeat !== undefined && currentStep16 !== undefined;
+  const beat = controlled ? currentBeat : live.beat;
+  const step16 = controlled ? currentStep16 : live.step16;
+  const bar = Math.floor(beat / perBar);
+  return (
+    <SynthStudio
+      {...rest}
+      currentBeat={bar * perBar + step16 * 0.25}
+      currentStep16={step16}
+      currentBar={bar}
+    />
+  );
+};
+
+/**
+ * Toggles the `.now` class on the active drum step cells straight through the
+ * DOM on playhead ticks, so the 6 x 16 step matrix never re-renders at 30 fps.
+ */
+function useDrumStepHighlight(
+  containerRef: React.RefObject<HTMLDivElement | null>,
+  enabled: boolean,
+  isPlaying: boolean,
+  beatProp: number | undefined,
+  stepProp: number | undefined,
+  perBar: number,
+  patternBars: number,
+  editBar: number
+): void {
+  useEffect(() => {
+    if (!enabled) return;
+    let prevActive = -1;
+    const apply = (beat: number, step16: number) => {
+      const active =
+        isPlaying && Math.floor(beat / perBar) % patternBars === editBar ? step16 : -1;
+      const root = containerRef.current;
+      if (!root) return;
+      if (active === -1 && prevActive === -1) return;
+      if (prevActive >= 0) {
+        root
+          .querySelectorAll<HTMLElement>(".cl-step-cell.now")
+          .forEach((el) => el.classList.remove("now"));
+      }
+      if (active >= 0) {
+        root
+          .querySelectorAll<HTMLElement>(`.cl-step-cell[data-step="${active}"]`)
+          .forEach((el) => el.classList.add("now"));
+      }
+      prevActive = active;
+    };
+    if (beatProp !== undefined && stepProp !== undefined) {
+      apply(beatProp, stepProp);
+      return;
+    }
+    const initial = playheadStore.getSnapshot();
+    apply(initial.beat, initial.step16);
+    return playheadStore.subscribe(() => {
+      const snap = playheadStore.getSnapshot();
+      apply(snap.beat, snap.step16);
+    });
+  }, [
+    containerRef,
+    enabled,
+    isPlaying,
+    beatProp,
+    stepProp,
+    perBar,
+    patternBars,
+    editBar,
+  ]);
+}
 
 export const DawSequencer: React.FC<DawSequencerProps> = ({
   isPlaying,
@@ -330,7 +427,6 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
     setTimelineView((v) => Math.min(v, Math.max(0, 1 - 1 / timelineZoom)));
   }, [timelineZoom]);
 
-  const playheadPct = totalBeats > 0 ? Math.max(0, Math.min(100, (currentBeat / totalBeats) * 100)) : 0;
   const selectedTrack = tracks.find((t) => t.id === selectedTrackId) || tracks[0] || null;
 
   // Ghost notes for the piano roll: other synth tracks' steps, so the user can
@@ -343,10 +439,6 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
     [tracks, selectedTrackId]
   );
 
-  // Coarse playhead values for the synth piano roll: a bar index (changes once
-  // per bar) plus the 16th step, so the memoized SynthStudio does not re-render
-  // 30x/second just because currentBeat moved.
-  const currentBar = Math.floor(currentBeat / perBar);
   const updateTrackRef = useRef(onUpdateTrack);
   updateTrackRef.current = onUpdateTrack;
   const selectedTrackIdRef = useRef(selectedTrack?.id);
@@ -430,7 +522,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   const pasteClipsAtPlayhead = () => {
     if (!selectedTrack || selectedTrack.type !== "sampler" || clipboardClips.length === 0) return;
     const minBeat = Math.min(...clipboardClips.map((c) => c.beatStart));
-    const pasteOrigin = Math.round(currentBeat / snapStepBeats) * snapStepBeats;
+    const pasteOrigin = Math.round(readPlayheadBeat(currentBeat) / snapStepBeats) * snapStepBeats;
     const pasted: SequencerEvent[] = clipboardClips.map((c, i) => ({
       ...c,
       id: `ev-${Date.now().toString(36)}-${i}-${Math.random().toString(36).slice(2, 4)}`,
@@ -657,8 +749,6 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
 
   const loopLeftPct = (Math.max(0, loopRegion.startBeat) / totalBeats) * 100;
   const loopWidthPct = (Math.max(0.5, Math.min(totalBeats, loopRegion.endBeat) - Math.max(0, loopRegion.startBeat)) / totalBeats) * 100;
-  const curBarDisplay = Math.floor(currentBeat / perBar) + 1;
-  const curBeatInBar = Math.floor(currentBeat % perBar) + 1;
   const customKits = getCustomDrumKitNames();
   const drumPatternLength = selectedTrack?.drumGrid
     ? Math.max(1, ...DRUM_LANES.map((l) => selectedTrack.drumGrid?.[l.id]?.length ?? 0))
@@ -666,6 +756,17 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   const drumPatternBars = Math.max(1, Math.ceil(drumPatternLength / barSteps));
   const safeDrumBar = Math.min(drumEditBar, drumPatternBars - 1);
   const drumStepOffset = safeDrumBar * barSteps;
+  const drumMatrixRef = useRef<HTMLDivElement | null>(null);
+  useDrumStepHighlight(
+    drumMatrixRef,
+    Boolean(selectedTrack && selectedTrack.type === "drums"),
+    isPlaying,
+    currentBeat,
+    currentStep16,
+    perBar,
+    drumPatternBars,
+    safeDrumBar
+  );
 
   useEffect(() => {
     setDrumEditBar((b) => Math.min(b, Math.max(0, drumPatternBars - 1)));
@@ -694,9 +795,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
           >
             ⏮
           </button>
-          <span className="cl-pos-readout" title="Current Bar : Beat">
-            {curBarDisplay}:{curBeatInBar}
-          </span>
+          <TransportPosition perBar={perBar} beat={currentBeat} className="cl-pos-readout" title="Current Bar : Beat" />
           <button
             className={`cl-btn cl-btn-sm ${isRecordingPattern ? "cl-btn-rec-active" : ""}`}
             onClick={onToggleRecordPattern}
@@ -1031,9 +1130,10 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
             </div>
 
             {/* Draggable Playhead Cap */}
-            <div
+            <PlayheadCursor
               className="cl-ruler-playhead"
-              style={{ left: `${playheadPct}%` }}
+              totalBeats={totalBeats}
+              beat={currentBeat}
               title="Drag playhead to scrub"
             />
             </div>
@@ -1371,7 +1471,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                     })()}
 
                   {/* Playhead Line (Always visible so scrubbing is clear) */}
-                  <div className="cl-tl-playhead" style={{ left: `${playheadPct}%` }} />
+                  <PlayheadCursor className="cl-tl-playhead" totalBeats={totalBeats} beat={currentBeat} />
                   </div>
                 </div>
               </div>
@@ -1837,7 +1937,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
               );
             })}
 
-            <div className="cl-tl-playhead" style={{ left: `${playheadPct}%` }} />
+            <PlayheadCursor className="cl-tl-playhead" totalBeats={totalBeats} beat={currentBeat} />
             </div>
           </div>
 
@@ -1941,7 +2041,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
             </div>
           </div>
 
-          <div className="cl-drum-matrix">
+          <div className="cl-drum-matrix" ref={drumMatrixRef}>
             {DRUM_LANES.map((lane) => {
               const muted = (selectedTrack.mutedDrums || []).includes(lane.id);
               const steps = selectedTrack.drumGrid?.[lane.id] || [];
@@ -1982,9 +2082,6 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                     {Array.from({ length: barSteps }, (_, stepIdx) => {
                       const actualStep = drumStepOffset + stepIdx;
                       const on = Boolean(steps[actualStep]);
-                      const isPlayBar =
-                        Math.floor(currentBeat / perBar) % drumPatternBars === safeDrumBar;
-                      const isPlayStep = isPlaying && isPlayBar && currentStep16 === stepIdx;
                       const beatUnit = Math.max(
                         1,
                         Math.round(16 / Math.max(1, timeSignature.denominator || 4))
@@ -1993,7 +2090,8 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                       return (
                         <button
                           key={stepIdx}
-                          className={`cl-step-cell ${on ? "on" : ""} ${isPlayStep ? "now" : ""} ${isBeatHead ? "head" : ""}`}
+                          data-step={stepIdx}
+                          className={`cl-step-cell ${on ? "on" : ""} ${isBeatHead ? "head" : ""}`}
                           aria-label={`${lane.label} step ${stepIdx + 1}${on ? ", active" : ""}`}
                           aria-pressed={on}
                           onClick={() =>
@@ -2013,13 +2111,13 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
       {/* Selected Track Detail Editor: NOVASYNTH STUDIO */}
       {selectedTrack && selectedTrack.type === "synth" && (
         <div className="cl-daw-section">
-          <SynthStudio
+          <LiveSynthStudio
             track={selectedTrack}
             bars={bars}
             stepsPerBar={barSteps}
-            currentBeat={currentBar * perBar + currentStep16 * 0.25}
+            perBar={perBar}
+            currentBeat={currentBeat}
             currentStep16={currentStep16}
-            currentBar={currentBar}
             isPlaying={isPlaying}
             onUpdateTrack={stableSynthUpdate}
             onBeginEdit={onBeginArrangementEdit}

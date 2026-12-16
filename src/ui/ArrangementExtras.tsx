@@ -2,6 +2,7 @@ import React, { useRef, useState } from "react";
 import { Marker, TimeSignature } from "../types";
 import { labelTimeSignature, TIME_SIGNATURE_PRESETS } from "../arrangement/meter";
 import { ARRANGEMENT_TEMPLATES } from "../arrangement/templates";
+import { PlayheadCursor } from "./Playhead";
 
 /**
  * Arrangement structure UI:
@@ -16,7 +17,8 @@ interface SectionStripProps {
   markers: Marker[];
   bars: number;
   beatsPerBar: number;
-  currentBeat: number;
+  /** Optional: when omitted the playhead follows the shared playhead store. */
+  currentBeat?: number;
   onChange: (markers: Marker[]) => void;
   onBeginEdit?: () => void;
   onSeekBeat?: (beat: number) => void;
@@ -250,7 +252,7 @@ export const SectionStrip: React.FC<SectionStripProps> = ({
             </div>
           ))}
 
-        <div className="cl-section-playhead" style={{ left: `${(currentBeat / totalBeats) * 100}%` }} />
+        <PlayheadCursor className="cl-section-playhead" totalBeats={totalBeats} beat={currentBeat} />
       </div>
 
       {markers.length > 0 && (

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   ChannelCompressor,
   ChannelEq,
@@ -77,6 +77,45 @@ function levelPct(db: number): number {
   return clamp(((db + 60) / 60) * 100, 0, 100);
 }
 
+/**
+ * Live meter store. The 20 Hz sampling loop publishes decoded levels here and
+ * only the tiny meter leaves (`ChannelMeter` / `MasterMeterSection`) subscribe.
+ * Previously `setMeters` re-rendered the entire mixer (14+ strips with dozens
+ * of sliders/selects) 20 times a second while the Mixer tab was open.
+ */
+const EMPTY_MASTER = { peakDb: -120, rmsDb: -120, momentaryLufs: -70, integratedLufs: -70 };
+const EMPTY_METERS: LiveMixMeters = { channels: {}, master: EMPTY_MASTER };
+let meterSnapshot: LiveMixMeters = EMPTY_METERS;
+const meterListeners = new Set<() => void>();
+
+function publishMeters(next: LiveMixMeters) {
+  meterSnapshot = next;
+  for (const listener of meterListeners) listener();
+}
+
+function subscribeMeters(listener: () => void) {
+  meterListeners.add(listener);
+  return () => {
+    meterListeners.delete(listener);
+  };
+}
+
+function useChannelLevel(trackId: string) {
+  return useSyncExternalStore(
+    subscribeMeters,
+    () => meterSnapshot.channels[trackId],
+    () => undefined
+  );
+}
+
+function useMasterMeters() {
+  return useSyncExternalStore(
+    subscribeMeters,
+    () => meterSnapshot.master,
+    () => EMPTY_MASTER
+  );
+}
+
 const Slider: React.FC<{
   label: string;
   value: number;
@@ -104,45 +143,112 @@ const Slider: React.FC<{
   </label>
 );
 
-const Meter: React.FC<{ peakDb: number; rmsDb?: number; wide?: boolean }> = ({
-  peakDb,
-  rmsDb,
-  wide,
-}) => {
-  const peak = levelPct(peakDb);
-  const rms = levelPct(rmsDb ?? peakDb - 6);
-  const clipped = peakDb >= -0.1;
-  return (
-    <div className={`cl-mix-meter ${wide ? "master" : ""}`} title={`Peak ${fmt(peakDb, 1, " dBFS")}`}>
-      <div className="cl-mix-meter-scale">
-        {[0, -6, -12, -24, -48].map((db) => (
-          <span key={db} style={{ bottom: `${levelPct(db)}%` }}>
-            {db}
-          </span>
-        ))}
+const MeterView: React.FC<{ peakDb: number; rmsDb: number; wide?: boolean }> = React.memo(
+  ({ peakDb, rmsDb, wide }) => {
+    const peak = levelPct(peakDb);
+    const rms = levelPct(rmsDb);
+    const clipped = peakDb >= -0.1;
+    return (
+      <div className={`cl-mix-meter ${wide ? "master" : ""}`} title={`Peak ${fmt(peakDb, 1, " dBFS")}`}>
+        <div className="cl-mix-meter-scale">
+          {[0, -6, -12, -24, -48].map((db) => (
+            <span key={db} style={{ bottom: `${levelPct(db)}%` }}>
+              {db}
+            </span>
+          ))}
+        </div>
+        <div className="cl-mix-meter-track">
+          <div className="cl-mix-meter-rms" style={{ height: `${rms}%` }} />
+          <div className={`cl-mix-meter-peak ${clipped ? "clip" : ""}`} style={{ height: `${peak}%` }} />
+        </div>
       </div>
-      <div className="cl-mix-meter-track">
-        <div className="cl-mix-meter-rms" style={{ height: `${rms}%` }} />
-        <div className={`cl-mix-meter-peak ${clipped ? "clip" : ""}`} style={{ height: `${peak}%` }} />
+    );
+  }
+);
+
+/** Isolated meter leaf: re-renders at meter rate without touching its strip. */
+const ChannelMeter: React.FC<{ trackId: string }> = React.memo(({ trackId }) => {
+  const level = useChannelLevel(trackId);
+  return <MeterView peakDb={level?.peakDb ?? -120} rmsDb={level?.rmsDb ?? -120} />;
+});
+
+/** Master meter + loudness readout: isolated from the rest of the mixer tree. */
+const MasterMeterSection: React.FC<{
+  lastReport: LoudnessReport | null;
+  master: MasterStrip;
+}> = React.memo(({ lastReport, master }) => {
+  const meters = useMasterMeters();
+  const intLufs = Number.isFinite(lastReport?.integratedLufs ?? NaN)
+    ? (lastReport as LoudnessReport).integratedLufs
+    : meters.integratedLufs;
+  const truePeak = lastReport ? lastReport.truePeakDb : meters.peakDb;
+  const isLiveReadout = !lastReport;
+  const showLufs = Number.isFinite(intLufs) && intLufs > -69.9 ? fmt(intLufs, 1) : "—";
+  const showPeak = Number.isFinite(truePeak) && truePeak > -119 ? fmt(truePeak, 1, " dB") : "—";
+  const showMomentary =
+    Number.isFinite(meters.momentaryLufs) && meters.momentaryLufs > -69.9
+      ? fmt(meters.momentaryLufs, 1)
+      : "—";
+  return (
+    <div className="cl-mix-master-meter">
+      <MeterView wide peakDb={meters.peakDb} rmsDb={meters.rmsDb} />
+      <div className="cl-mix-loudness">
+        <div className="cl-mix-loudness-big">
+          {showLufs}
+          <span>LUFS-I {isLiveReadout ? "(live)" : ""}</span>
+        </div>
+        <div className={`cl-mix-loudness-row ${isLiveReadout ? "live" : ""}`}>
+          <span>{isLiveReadout ? "PK" : "TP"}</span>
+          <b>{showPeak}</b>
+          <span>{isLiveReadout ? "live peak" : "last bounce"}</span>
+        </div>
+        <div className="cl-mix-loudness-row">
+          <span>M</span>
+          <b>{showMomentary}</b>
+          <span>momentary</span>
+        </div>
+        {lastReport && (
+          <>
+            <div className="cl-mix-loudness-row">
+              <span>RMS</span>
+              <b>{fmt(lastReport.rmsDb, 1, " dB")}</b>
+              <span>CREST {fmt(lastReport.crestDb, 1, " dB")}</span>
+            </div>
+            {lastReport.clippedSamples > 0 && (
+              <div className="cl-mix-warn">⚠ {lastReport.clippedSamples} clipped samples</div>
+            )}
+            {lastReport.truePeakDb > master.ceilingDb + 0.2 && (
+              <div className="cl-mix-warn">⚠ true peak above ceiling</div>
+            )}
+          </>
+        )}
       </div>
     </div>
   );
-};
+});
 
-const ChannelStripView: React.FC<{
+const ChannelStripViewInner: React.FC<{
+  trackId: string;
   track: DawTrack;
-  strip: ChannelStrip;
+  strip?: ChannelStrip;
   buses: FxBus[];
   selected: boolean;
-  level: { peakDb: number; rmsDb: number } | undefined;
   tracks: DawTrack[];
-  onSelect: () => void;
-  onUpdateTrack: (patch: Partial<DawTrack>) => void;
-  onPatchStrip: (patch: MixerStripPatch) => void;
-}> = ({ track, strip, buses, selected, level, tracks, onSelect, onUpdateTrack, onPatchStrip }) => {
+  onSelectTrack: (id: string) => void;
+  onUpdateTrack: (id: string, patch: Partial<DawTrack>) => void;
+  onPatchStrip: (trackId: string, patch: MixerStripPatch) => void;
+}> = ({ trackId, track, strip: stripProp, buses, selected, tracks, onSelectTrack, onUpdateTrack, onPatchStrip }) => {
+  const strip = useMemo(() => stripProp ?? defaultChannelStrip(trackId), [stripProp, trackId]);
   const comp = strip.comp;
-  const peakDb = level?.peakDb ?? -120;
-  const rmsDb = level?.rmsDb ?? -120;
+  const onSelect = useCallback(() => onSelectTrack(trackId), [onSelectTrack, trackId]);
+  const patchTrack = useCallback(
+    (patch: Partial<DawTrack>) => onUpdateTrack(trackId, patch),
+    [onUpdateTrack, trackId]
+  );
+  const patchStrip = useCallback(
+    (patch: MixerStripPatch) => onPatchStrip(trackId, patch),
+    [onPatchStrip, trackId]
+  );
   return (
     <div
       className={`cl-mix-strip ${selected ? "selected" : ""} ${track.muted ? "muted" : ""}`}
@@ -167,11 +273,11 @@ const ChannelStripView: React.FC<{
             step={0.01}
             value={track.volume}
             title={`Fader ${fmt(20 * Math.log10(Math.max(1e-4, track.volume)), 1, " dB")}`}
-            onChange={(e) => onUpdateTrack({ volume: Number(e.target.value) })}
+            onChange={(e) => patchTrack({ volume: Number(e.target.value) })}
           />
           <div className="cl-mix-fader-val">{fmt(20 * Math.log10(Math.max(1e-4, track.volume)), 1, " dB")}</div>
         </div>
-        <Meter peakDb={peakDb} rmsDb={rmsDb} />
+        <ChannelMeter trackId={trackId} />
         <div className="cl-mix-strip-mini">
           <Slider
             compact
@@ -181,7 +287,7 @@ const ChannelStripView: React.FC<{
             max={1}
             step={0.01}
             format={(v) => (Math.abs(v) < 0.02 ? "C" : `${v < 0 ? "L" : "R"}${Math.round(Math.abs(v) * 100)}`)}
-            onChange={(v) => onUpdateTrack({ pan: v })}
+            onChange={(v) => patchTrack({ pan: v })}
           />
           <Slider
             compact
@@ -191,19 +297,19 @@ const ChannelStripView: React.FC<{
             max={2}
             step={0.01}
             format={(v) => `${Math.round(v * 100)}%`}
-            onChange={(v) => onUpdateTrack({ stereoWidth: v })}
+            onChange={(v) => patchTrack({ stereoWidth: v })}
           />
           <div className="cl-mix-ms">
             <button
               className={`cl-mix-ms-btn ${track.muted ? "on mute" : ""}`}
-              onClick={() => onUpdateTrack({ muted: !track.muted })}
+              onClick={() => patchTrack({ muted: !track.muted })}
               title="Mute"
             >
               M
             </button>
             <button
               className={`cl-mix-ms-btn ${track.solo ? "on solo" : ""}`}
-              onClick={() => onUpdateTrack({ solo: !track.solo })}
+              onClick={() => patchTrack({ solo: !track.solo })}
               title="Solo"
             >
               S
@@ -217,16 +323,16 @@ const ChannelStripView: React.FC<{
           <span>EQ3</span>
           <button
             className={`cl-mix-toggle ${strip.eq.enabled ? "on" : ""}`}
-            onClick={() => onPatchStrip({ eq: { enabled: !strip.eq.enabled } })}
+            onClick={() => patchStrip({ eq: { enabled: !strip.eq.enabled } })}
             title="Toggle channel EQ"
           >
             {strip.eq.enabled ? "ON" : "OFF"}
           </button>
         </div>
-        <Slider compact label="LF" value={strip.eq.low} min={-18} max={18} step={0.5} format={(v) => fmt(v, 1, " dB")} onChange={(v) => onPatchStrip({ eq: { low: v } })} />
-        <Slider compact label="MID" value={strip.eq.mid} min={-18} max={18} step={0.5} format={(v) => fmt(v, 1, " dB")} onChange={(v) => onPatchStrip({ eq: { mid: v } })} />
-        <Slider compact label="MF" value={strip.eq.midFreq} min={200} max={6000} step={10} format={(v) => `${Math.round(v)} Hz`} onChange={(v) => onPatchStrip({ eq: { midFreq: v } })} />
-        <Slider compact label="HF" value={strip.eq.high} min={-18} max={18} step={0.5} format={(v) => fmt(v, 1, " dB")} onChange={(v) => onPatchStrip({ eq: { high: v } })} />
+        <Slider compact label="LF" value={strip.eq.low} min={-18} max={18} step={0.5} format={(v) => fmt(v, 1, " dB")} onChange={(v) => patchStrip({ eq: { low: v } })} />
+        <Slider compact label="MID" value={strip.eq.mid} min={-18} max={18} step={0.5} format={(v) => fmt(v, 1, " dB")} onChange={(v) => patchStrip({ eq: { mid: v } })} />
+        <Slider compact label="MF" value={strip.eq.midFreq} min={200} max={6000} step={10} format={(v) => `${Math.round(v)} Hz`} onChange={(v) => patchStrip({ eq: { midFreq: v } })} />
+        <Slider compact label="HF" value={strip.eq.high} min={-18} max={18} step={0.5} format={(v) => fmt(v, 1, " dB")} onChange={(v) => patchStrip({ eq: { high: v } })} />
       </div>
 
       <div className="cl-mix-section">
@@ -234,23 +340,23 @@ const ChannelStripView: React.FC<{
           <span title="Threshold / ratio / attack / release / mix (100% = serial, ~40% = parallel)">COMP</span>
           <button
             className={`cl-mix-toggle ${comp.enabled ? "on" : ""}`}
-            onClick={() => onPatchStrip({ comp: { enabled: !comp.enabled } })}
+            onClick={() => patchStrip({ comp: { enabled: !comp.enabled } })}
             title="Toggle channel compressor"
           >
             {comp.enabled ? "ON" : "OFF"}
           </button>
         </div>
-        <Slider compact label="THR" value={comp.threshold} min={-60} max={0} step={0.5} format={(v) => fmt(v, 1, " dB")} onChange={(v) => onPatchStrip({ comp: { threshold: v } })} />
-        <Slider compact label="RAT" value={comp.ratio} min={1} max={20} step={0.1} format={(v) => `${fmt(v, 1)}:1`} onChange={(v) => onPatchStrip({ comp: { ratio: v } })} />
-        <Slider compact label="ATK" value={comp.attack} min={0.001} max={0.2} step={0.001} format={(v) => `${Math.round(v * 1000)} ms`} onChange={(v) => onPatchStrip({ comp: { attack: v } })} />
-        <Slider compact label="REL" value={comp.release} min={0.02} max={1} step={0.01} format={(v) => `${Math.round(v * 1000)} ms`} onChange={(v) => onPatchStrip({ comp: { release: v } })} />
-        <Slider compact label="MIX" value={comp.mix} min={0} max={1} step={0.01} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => onPatchStrip({ comp: { mix: v } })} />
-        <Slider compact label="MAKE" value={comp.makeupDb} min={0} max={18} step={0.5} format={(v) => fmt(v, 1, " dB")} onChange={(v) => onPatchStrip({ comp: { makeupDb: v } })} />
+        <Slider compact label="THR" value={comp.threshold} min={-60} max={0} step={0.5} format={(v) => fmt(v, 1, " dB")} onChange={(v) => patchStrip({ comp: { threshold: v } })} />
+        <Slider compact label="RAT" value={comp.ratio} min={1} max={20} step={0.1} format={(v) => `${fmt(v, 1)}:1`} onChange={(v) => patchStrip({ comp: { ratio: v } })} />
+        <Slider compact label="ATK" value={comp.attack} min={0.001} max={0.2} step={0.001} format={(v) => `${Math.round(v * 1000)} ms`} onChange={(v) => patchStrip({ comp: { attack: v } })} />
+        <Slider compact label="REL" value={comp.release} min={0.02} max={1} step={0.01} format={(v) => `${Math.round(v * 1000)} ms`} onChange={(v) => patchStrip({ comp: { release: v } })} />
+        <Slider compact label="MIX" value={comp.mix} min={0} max={1} step={0.01} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => patchStrip({ comp: { mix: v } })} />
+        <Slider compact label="MAKE" value={comp.makeupDb} min={0} max={18} step={0.5} format={(v) => fmt(v, 1, " dB")} onChange={(v) => patchStrip({ comp: { makeupDb: v } })} />
         <label className="cl-mix-select-row" title="Sidechain key source (e.g. kick -> bass pump)">
           <span>KEY</span>
           <select
             value={comp.sidechainTrackId || ""}
-            onChange={(e) => onPatchStrip({ comp: { sidechainTrackId: e.target.value || null } })}
+            onChange={(e) => patchStrip({ comp: { sidechainTrackId: e.target.value || null } })}
           >
             <option value="">None</option>
             {tracks
@@ -262,28 +368,28 @@ const ChannelStripView: React.FC<{
               ))}
           </select>
         </label>
-        <Slider compact label="DUCK" value={comp.sidechainDepth} min={0} max={0.95} step={0.01} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => onPatchStrip({ comp: { sidechainDepth: v } })} />
-        <Slider compact label="REL" value={comp.sidechainRelease} min={0.03} max={1.2} step={0.01} format={(v) => `${Math.round(v * 1000)} ms`} onChange={(v) => onPatchStrip({ comp: { sidechainRelease: v } })} />
+        <Slider compact label="DUCK" value={comp.sidechainDepth} min={0} max={0.95} step={0.01} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => patchStrip({ comp: { sidechainDepth: v } })} />
+        <Slider compact label="REL" value={comp.sidechainRelease} min={0.03} max={1.2} step={0.01} format={(v) => `${Math.round(v * 1000)} ms`} onChange={(v) => patchStrip({ comp: { sidechainRelease: v } })} />
       </div>
 
       <div className="cl-mix-section">
         <div className="cl-mix-section-head">
           <span>SENDS</span>
         </div>
-        <Slider compact label="VERB" value={strip.sends.reverb} min={0} max={1} step={0.01} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => onPatchStrip({ sends: { reverb: v } })} />
-        <Slider compact label="DLY" value={strip.sends.delay} min={0} max={1} step={0.01} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => onPatchStrip({ sends: { delay: v } })} />
+        <Slider compact label="VERB" value={strip.sends.reverb} min={0} max={1} step={0.01} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => patchStrip({ sends: { reverb: v } })} />
+        <Slider compact label="DLY" value={strip.sends.delay} min={0} max={1} step={0.01} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => patchStrip({ sends: { delay: v } })} />
       </div>
 
       <div className="cl-mix-section cl-mix-trims">
-        <Slider compact label="IN" value={strip.inputTrimDb} min={-24} max={12} step={0.5} format={(v) => fmt(v, 1, " dB")} onChange={(v) => onPatchStrip({ inputTrimDb: v })} />
-        <Slider compact label="OUT" value={strip.outputTrimDb} min={-24} max={12} step={0.5} format={(v) => fmt(v, 1, " dB")} onChange={(v) => onPatchStrip({ outputTrimDb: v })} />
+        <Slider compact label="IN" value={strip.inputTrimDb} min={-24} max={12} step={0.5} format={(v) => fmt(v, 1, " dB")} onChange={(v) => patchStrip({ inputTrimDb: v })} />
+        <Slider compact label="OUT" value={strip.outputTrimDb} min={-24} max={12} step={0.5} format={(v) => fmt(v, 1, " dB")} onChange={(v) => patchStrip({ outputTrimDb: v })} />
         <label className="cl-mix-select-row" title="Output destination">
           <span>BUS</span>
           <select
             value={track.fxBusId || (track.sendToFx ? buses[0]?.id || "dry" : "dry")}
             onChange={(e) => {
               const id = e.target.value;
-              onUpdateTrack({ fxBusId: id, sendToFx: id !== "dry" });
+              patchTrack({ fxBusId: id, sendToFx: id !== "dry" });
             }}
           >
             <option value="dry">Master (dry)</option>
@@ -298,6 +404,8 @@ const ChannelStripView: React.FC<{
     </div>
   );
 };
+
+const ChannelStripView = React.memo(ChannelStripViewInner);
 
 const ReturnStrip: React.FC<{
   ret: MixReturn;
@@ -365,10 +473,6 @@ export const Mixer: React.FC<MixerProps> = ({
   onReport,
   onTogglePlay,
 }) => {
-  const [meters, setMeters] = useState<LiveMixMeters>({
-    channels: {},
-    master: { peakDb: -120, rmsDb: -120, momentaryLufs: -70, integratedLufs: -70 },
-  });
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [format, setFormat] = useState<MixFormat>("wav16");
@@ -399,19 +503,62 @@ export const Mixer: React.FC<MixerProps> = ({
     }
   }, [buses, exportBusId]);
 
-  // Live meter loop (only while the Mixer view is mounted).
+  // Live meter loop (only while the Mixer view is mounted). Samples at 20 Hz
+  // during playback (8 Hz when idle) and publishes to the external meter store
+  // so the mixer tree itself never re-renders at meter rate. Pauses while the
+  // tab/window is hidden and resumes immediately on visibility change.
   useEffect(() => {
     let raf = 0;
+    let timer = 0;
     let last = 0;
+    let disposed = false;
+    let scheduled = false;
+    const interval = isPlaying ? 50 : 125;
     const tick = (t: number) => {
-      raf = requestAnimationFrame(tick);
-      if (t - last < 50) return;
-      last = t;
-      setMeters(mixerEngine.sampleLive(audioEngine.getMasterAnalyser()));
+      scheduled = false;
+      if (disposed) return;
+      if (document.hidden) {
+        schedule();
+        return;
+      }
+      if (t - last >= interval) {
+        last = t;
+        publishMeters(mixerEngine.sampleLive(audioEngine.getMasterAnalyser()));
+      }
+      schedule();
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, []);
+    const schedule = () => {
+      if (disposed || scheduled) return;
+      scheduled = true;
+      if (document.hidden) {
+        timer = window.setTimeout(() => {
+          timer = 0;
+          scheduled = false;
+          schedule();
+        }, 1000);
+      } else {
+        raf = requestAnimationFrame(tick);
+      }
+    };
+    const onVisibility = () => {
+      if (disposed || document.hidden) return;
+      window.clearTimeout(timer);
+      timer = 0;
+      cancelAnimationFrame(raf);
+      scheduled = false;
+      last = 0;
+      schedule();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    schedule();
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+      if (meterSnapshot !== EMPTY_METERS) publishMeters(EMPTY_METERS);
+    };
+  }, [isPlaying]);
 
   const patchStrip = useCallback(
     (trackId: string, patch: MixerStripPatch) => {
@@ -447,18 +594,6 @@ export const Mixer: React.FC<MixerProps> = ({
       setBusy(null);
     }
   };
-
-  const intLufs = Number.isFinite(lastReport?.integratedLufs ?? NaN)
-    ? (lastReport as LoudnessReport).integratedLufs
-    : meters.master.integratedLufs;
-  const truePeak = lastReport ? lastReport.truePeakDb : meters.master.peakDb;
-  const isLiveReadout = !lastReport;
-  const showLufs = Number.isFinite(intLufs) && intLufs > -69.9 ? fmt(intLufs, 1) : "—";
-  const showPeak = Number.isFinite(truePeak) && truePeak > -119 ? fmt(truePeak, 1, " dB") : "—";
-  const showMomentary =
-    Number.isFinite(meters.master.momentaryLufs) && meters.master.momentaryLufs > -69.9
-      ? fmt(meters.master.momentaryLufs, 1)
-      : "—";
 
   return (
     <div className="cl-mixer">
@@ -511,15 +646,15 @@ export const Mixer: React.FC<MixerProps> = ({
           {tracks.map((track) => (
             <ChannelStripView
               key={track.id}
+              trackId={track.id}
               track={track}
-              strip={mix.strips[track.id] ?? defaultChannelStrip(track.id)}
+              strip={mix.strips[track.id]}
               buses={buses}
               tracks={tracks}
               selected={track.id === selectedTrackId}
-              level={meters.channels[track.id]}
-              onSelect={() => onSelectTrack(track.id)}
-              onUpdateTrack={(patch) => onUpdateTrack(track.id, patch)}
-              onPatchStrip={(patch) => patchStrip(track.id, patch)}
+              onSelectTrack={onSelectTrack}
+              onUpdateTrack={onUpdateTrack}
+              onPatchStrip={patchStrip}
             />
           ))}
 
@@ -530,40 +665,7 @@ export const Mixer: React.FC<MixerProps> = ({
                 {mix.master.mono ? "MONO" : "STEREO"} {mix.master.dim ? `· DIM ${Math.round(mix.master.dimDb)}` : ""}
               </span>
             </div>
-            <div className="cl-mix-master-meter">
-              <Meter wide peakDb={meters.master.peakDb} rmsDb={meters.master.rmsDb} />
-              <div className="cl-mix-loudness">
-                <div className="cl-mix-loudness-big">
-                  {showLufs}
-                  <span>LUFS-I {isLiveReadout ? "(live)" : ""}</span>
-                </div>
-                <div className={`cl-mix-loudness-row ${isLiveReadout ? "live" : ""}`}>
-                  <span>{isLiveReadout ? "PK" : "TP"}</span>
-                  <b>{showPeak}</b>
-                  <span>{isLiveReadout ? "live peak" : "last bounce"}</span>
-                </div>
-                <div className="cl-mix-loudness-row">
-                  <span>M</span>
-                  <b>{showMomentary}</b>
-                  <span>momentary</span>
-                </div>
-                {lastReport && (
-                  <>
-                    <div className="cl-mix-loudness-row">
-                      <span>RMS</span>
-                      <b>{fmt(lastReport.rmsDb, 1, " dB")}</b>
-                      <span>CREST {fmt(lastReport.crestDb, 1, " dB")}</span>
-                    </div>
-                    {lastReport.clippedSamples > 0 && (
-                      <div className="cl-mix-warn">⚠ {lastReport.clippedSamples} clipped samples</div>
-                    )}
-                    {lastReport.truePeakDb > mix.master.ceilingDb + 0.2 && (
-                      <div className="cl-mix-warn">⚠ true peak above ceiling</div>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
+            <MasterMeterSection lastReport={lastReport} master={mix.master} />
 
             <div className="cl-mix-section">
               <div className="cl-mix-section-head">
