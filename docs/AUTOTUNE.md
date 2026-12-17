@@ -78,6 +78,8 @@ Worktree `autotune-target`, branch `feature/autotune-target`.
 - Tests for target selection, note relationships, and undoable transforms.
 - Use the shared types; do not edit `types.ts`, `pitch.ts`, NodeDefinitions or
   the live node.
+- Implementation: `src/autotune/midi.ts`, `src/autotune/midiFollow.ts`,
+  `src/ui/AutotuneMidiPanel.tsx`; see `docs/AUTOTUNE-MIDI.md`.
 
 ### A4 — tuner/pitch graph, presets and integration UI
 Worktree `autotune-ui`, branch `feature/autotune-ui`.
