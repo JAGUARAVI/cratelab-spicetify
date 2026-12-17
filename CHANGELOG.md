@@ -30,10 +30,30 @@ All notable changes to CrateLab are documented here. The project follows
 
 - Dense DAW shell: the transport and timeline ruler stay pinned while the
   workspace scrolls, the sampler controls/waveform and arrangement setup strip
-  fold away, automation lanes fold individually (plus fold/expand all), and
-  secondary capture/session tools live in compact overflow menus. The layout
+  fold away, the automation section collapses as a whole, and secondary
+  capture/session tools live in compact overflow menus. The layout
   also responds to the custom-app panel width with container queries, not just
   the desktop viewport.
+- Sticky DAW transport redesigned: one compact playback row with a large
+  play/pause button, stop, time display, always-visible segmented cache progress
+  (ready count, percentage and animated fill while caching), loop, metronome and
+  tap controls; bars/snap/swing and a labelled MIDI-record button sit on the
+  right. The duplicate Play Beat/Rec Keys controls and the session/tool row were
+  removed from the floating bar. When the ruler reaches the transport they merge
+  into one panel.
+- Session identity now lives under the CrateLab brand (name, version and
+  saved/modified state); saved-session picker, undo/redo, save, bounce and
+  track/MIDI/project tools moved to the topbar and its More menu. The session
+  picker is a proper raised popover and is no longer clipped or hidden behind
+  the tabs/transport.
+- Slider-driven parameters across the mixer, track headers, slice inspector,
+  synth, node editor, piano roll, automation, clip inspector, waveform and
+  control strip now expose an editable numeric value next to the slider, so
+  exact values can be typed as well as dragged.
+- Tooltips render in a fixed body portal with edge flipping, so they are no
+  longer clipped by the workspace or panel edges. The app shell now fits the
+  host view instead of overflowing it, removing the extra page scrollbar and
+  horizontal overflow.
 - The render-cache panel now opens as an anchored popover from the sticky
   `Cache x/y` trigger instead of scrolling away with the timeline (close button,
   Escape and outside click); the sampler controls fold automatically on

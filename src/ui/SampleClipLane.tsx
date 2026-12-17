@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from "react";
+import { EditableNumber } from "./EditableNumber";
 import type { DawTrack, SampleClip } from "../types";
 import type { ProjectAsset } from "../samples/assetContract";
 import { projectAssets } from "../samples/assetRegistry";
@@ -438,7 +439,18 @@ export const SampleClipInspector: React.FC<SampleClipInspectorProps> = ({
 
       <div className="cl-sample-inspector-grid">
         <label className="cl-sample-field">
-          <span>Gain {Math.round(clip.gain * 100)}%</span>
+          <span>
+            Gain{" "}
+            <EditableNumber
+              value={clip.gain}
+              min={0}
+              max={2}
+              step={0.01}
+              format={(v) => `${Math.round(v * 100)}%`}
+              ariaLabel="Clip gain percentage"
+              onChange={(v) => onChange({ gain: v })}
+            />
+          </span>
           <input
             type="range"
             className="cl-vol-slider"
@@ -450,7 +462,18 @@ export const SampleClipInspector: React.FC<SampleClipInspectorProps> = ({
           />
         </label>
         <label className="cl-sample-field">
-          <span>Fade in {fmtSec(clip.fadeInSec)}</span>
+          <span>
+            Fade in{" "}
+            <EditableNumber
+              value={clip.fadeInSec}
+              min={0}
+              max={Math.max(0.01, durBeats * spb - clip.fadeOutSec)}
+              step={0.005}
+              format={fmtSec}
+              ariaLabel="Clip fade-in"
+              onChange={(v) => onChange({ fadeInSec: v })}
+            />
+          </span>
           <input
             type="range"
             className="cl-vol-slider"
@@ -462,7 +485,18 @@ export const SampleClipInspector: React.FC<SampleClipInspectorProps> = ({
           />
         </label>
         <label className="cl-sample-field">
-          <span>Fade out {fmtSec(clip.fadeOutSec)}</span>
+          <span>
+            Fade out{" "}
+            <EditableNumber
+              value={clip.fadeOutSec}
+              min={0}
+              max={Math.max(0.01, durBeats * spb - clip.fadeInSec)}
+              step={0.005}
+              format={fmtSec}
+              ariaLabel="Clip fade-out"
+              onChange={(v) => onChange({ fadeOutSec: v })}
+            />
+          </span>
           <input
             type="range"
             className="cl-vol-slider"
@@ -475,7 +509,17 @@ export const SampleClipInspector: React.FC<SampleClipInspectorProps> = ({
         </label>
         <label className="cl-sample-field">
           <span>
-            Offset {clip.offsetSec.toFixed(3)}s / {assetDuration.toFixed(2)}s
+            Offset{" "}
+            <EditableNumber
+              value={Math.min(clip.offsetSec, Math.max(0.01, assetDuration - 0.01))}
+              min={0}
+              max={Math.max(0.01, assetDuration - 0.01)}
+              step={0.001}
+              format={(v) => `${v.toFixed(3)} s`}
+              ariaLabel="Clip start offset in seconds"
+              onChange={(v) => onChange({ offsetSec: v })}
+            />{" "}
+            / {assetDuration.toFixed(2)}s
           </span>
           <input
             type="range"
@@ -488,7 +532,18 @@ export const SampleClipInspector: React.FC<SampleClipInspectorProps> = ({
           />
         </label>
         <label className="cl-sample-field">
-          <span>Transpose {clip.pitchSemitones || 0} st</span>
+          <span>
+            Transpose{" "}
+            <EditableNumber
+              value={clip.pitchSemitones || 0}
+              min={-24}
+              max={24}
+              step={1}
+              format={(v) => `${Math.round(v)} st`}
+              ariaLabel="Clip transpose in semitones"
+              onChange={(v) => onChange({ pitchSemitones: Math.round(v) })}
+            />
+          </span>
           <input
             type="range"
             className="cl-vol-slider"

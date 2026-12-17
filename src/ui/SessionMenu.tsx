@@ -23,6 +23,8 @@ export interface SessionMenuProps {
   onLoad: (id: string) => void;
   onDelete: (id: string) => void;
   onDeleteGroup?: (key: string) => void;
+  /** Short summary label for dense toolbars (still lists every version). */
+  compact?: boolean;
 }
 
 interface GroupedVersion {
@@ -116,6 +118,7 @@ export const SessionMenu: React.FC<SessionMenuProps> = ({
   onLoad,
   onDelete,
   onDeleteGroup,
+  compact = false,
 }) => {
   const safeSessions = Array.isArray(sessions) ? sessions : [];
   const groups = groupSessions(safeSessions);
@@ -165,11 +168,14 @@ export const SessionMenu: React.FC<SessionMenuProps> = ({
   };
 
   return (
-    <details className="cl-session-menu cl-session-menu--grouped">
+    <details className="cl-session-menu cl-session-menu--popover">
       <summary className="cl-session-summary">
-        {`Sessions (${totalVersions} versions · ${nameCount} names)`}
+        {compact
+          ? `Sessions (${totalVersions})`
+          : `Sessions (${totalVersions} versions · ${nameCount} names)`}
       </summary>
 
+      <div className="cl-session-popover">
       {groups.length === 0 ? (
         <p className="cl-session-empty">No saved sessions yet.</p>
       ) : (
@@ -331,6 +337,7 @@ export const SessionMenu: React.FC<SessionMenuProps> = ({
           </button>
         </div>
       ) : null}
+      </div>
     </details>
   );
 };

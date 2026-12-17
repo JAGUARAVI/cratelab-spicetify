@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from "react";
+import { EditableNumber } from "./EditableNumber";
 import { DawTrack, SynthLfoTarget, SynthOscWave, SynthPatch, SynthStep, SynthVoiceType } from "../types";
 import {
   getDefaultSynthPatch,
@@ -388,9 +389,15 @@ const SliderRow: React.FC<{
       value={value}
       onChange={(e) => onChange(Number(e.target.value))}
     />
-    <span className="cl-param-val">
-      {step >= 1 ? Math.round(value) : value.toFixed(2)}
-      {suffix}
-    </span>
+    <EditableNumber
+      className="cl-param-val"
+      value={value}
+      min={min}
+      max={max}
+      step={step}
+      format={(v) => `${step >= 1 ? Math.round(v) : v.toFixed(2)}${suffix}`}
+      ariaLabel={`${label} value`}
+      onChange={onChange}
+    />
   </div>
 );

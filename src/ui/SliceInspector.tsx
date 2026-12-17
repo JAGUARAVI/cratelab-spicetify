@@ -1,4 +1,5 @@
 import React from "react";
+import { EditableNumber } from "./EditableNumber";
 import { Slice, TriggerMode } from "../types";
 import { IconDownload, IconPlay, IconReverse, IconTrash } from "./Icons";
 
@@ -243,7 +244,16 @@ export const SliceInspector: React.FC<SliceInspectorProps> = ({
           <div className="cl-param-row">
             <label>
               <span>Pitch</span>
-              <span className="cl-val">{slice.pitchSemitones > 0 ? `+${slice.pitchSemitones}` : slice.pitchSemitones} st</span>
+              <EditableNumber
+                className="cl-val"
+                value={slice.pitchSemitones}
+                min={-24}
+                max={24}
+                step={1}
+                format={(v) => `${v > 0 ? "+" : ""}${Math.round(v)} st`}
+                ariaLabel="Slice pitch in semitones"
+                onChange={(v) => onUpdate({ pitchSemitones: Math.round(v) })}
+              />
             </label>
             <input
               type="range"
@@ -269,7 +279,16 @@ export const SliceInspector: React.FC<SliceInspectorProps> = ({
           <div className="cl-param-row">
             <label>
               <span>Detune</span>
-              <span className="cl-val">{slice.detuneCents} ct</span>
+              <EditableNumber
+                className="cl-val"
+                value={slice.detuneCents}
+                min={-100}
+                max={100}
+                step={1}
+                format={(v) => `${Math.round(v)} ct`}
+                ariaLabel="Slice detune in cents"
+                onChange={(v) => onUpdate({ detuneCents: Math.round(v) })}
+              />
             </label>
             <input
               type="range"
@@ -288,7 +307,16 @@ export const SliceInspector: React.FC<SliceInspectorProps> = ({
           <div className="cl-param-row">
             <label>
               <span>Gain</span>
-              <span className="cl-val">{(slice.gain * 100).toFixed(0)}%</span>
+              <EditableNumber
+                className="cl-val"
+                value={slice.gain}
+                min={0}
+                max={2}
+                step={0.02}
+                format={(v) => `${Math.round(v * 100)}%`}
+                ariaLabel="Slice gain percentage"
+                onChange={(v) => onUpdate({ gain: v })}
+              />
             </label>
             <input
               type="range"
@@ -303,13 +331,18 @@ export const SliceInspector: React.FC<SliceInspectorProps> = ({
           <div className="cl-param-row">
             <label>
               <span>Pan</span>
-              <span className="cl-val">
-                {slice.pan === 0
-                  ? "Center"
-                  : slice.pan < 0
-                  ? `L${Math.abs(Math.round(slice.pan * 100))}`
-                  : `R${Math.round(slice.pan * 100)}`}
-              </span>
+              <EditableNumber
+                className="cl-val"
+                value={slice.pan}
+                min={-1}
+                max={1}
+                step={0.05}
+                scale={100}
+                suffix=""
+                format={() => ""}
+                ariaLabel="Slice pan (-100 left, 100 right)"
+                onChange={(v) => onUpdate({ pan: v })}
+              />
             </label>
             <input
               type="range"
@@ -360,7 +393,16 @@ export const SliceInspector: React.FC<SliceInspectorProps> = ({
             <div className="cl-param-row">
               <label>
                 <span>Attack</span>
-                <span className="cl-val">{(slice.attack * 1000).toFixed(0)}ms</span>
+                <EditableNumber
+                  className="cl-val"
+                  value={slice.attack}
+                  min={0.002}
+                  max={0.5}
+                  step={0.002}
+                  format={(v) => `${Math.round(v * 1000)} ms`}
+                  ariaLabel="Envelope attack in milliseconds"
+                  onChange={(v) => onUpdate({ attack: v })}
+                />
               </label>
               <input
                 type="range"
@@ -375,7 +417,16 @@ export const SliceInspector: React.FC<SliceInspectorProps> = ({
             <div className="cl-param-row">
               <label>
                 <span>Decay</span>
-                <span className="cl-val">{(slice.decay * 1000).toFixed(0)}ms</span>
+                <EditableNumber
+                  className="cl-val"
+                  value={slice.decay}
+                  min={0.01}
+                  max={1.5}
+                  step={0.01}
+                  format={(v) => `${Math.round(v * 1000)} ms`}
+                  ariaLabel="Envelope decay in milliseconds"
+                  onChange={(v) => onUpdate({ decay: v })}
+                />
               </label>
               <input
                 type="range"
@@ -390,7 +441,16 @@ export const SliceInspector: React.FC<SliceInspectorProps> = ({
             <div className="cl-param-row">
               <label>
                 <span>Sustain</span>
-                <span className="cl-val">{(slice.sustain * 100).toFixed(0)}%</span>
+                <EditableNumber
+                  className="cl-val"
+                  value={slice.sustain}
+                  min={0.05}
+                  max={1}
+                  step={0.02}
+                  format={(v) => `${Math.round(v * 100)}%`}
+                  ariaLabel="Envelope sustain percentage"
+                  onChange={(v) => onUpdate({ sustain: v })}
+                />
               </label>
               <input
                 type="range"
@@ -405,7 +465,16 @@ export const SliceInspector: React.FC<SliceInspectorProps> = ({
             <div className="cl-param-row">
               <label>
                 <span>Release</span>
-                <span className="cl-val">{(slice.release * 1000).toFixed(0)}ms</span>
+                <EditableNumber
+                  className="cl-val"
+                  value={slice.release}
+                  min={0.005}
+                  max={2}
+                  step={0.01}
+                  format={(v) => `${Math.round(v * 1000)} ms`}
+                  ariaLabel="Envelope release in milliseconds"
+                  onChange={(v) => onUpdate({ release: v })}
+                />
               </label>
               <input
                 type="range"

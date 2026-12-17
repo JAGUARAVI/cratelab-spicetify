@@ -43,6 +43,43 @@ export const IconPlay: React.FC<IconProps> = ({ size = 13 }) => (
   </svg>
 );
 
+export const IconPause: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <rect x="7" y="5" width="3.5" height="14" rx="1.2" fill="currentColor" stroke="none" />
+    <rect x="13.5" y="5" width="3.5" height="14" rx="1.2" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+export const IconLoop: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <polyline points="17 2 21 6 17 10" />
+    <path d="M3 11V9a3 3 0 0 1 3-3h15" />
+    <polyline points="7 22 3 18 7 14" />
+    <path d="M21 13v2a3 3 0 0 1-3 3H3" />
+  </svg>
+);
+
+export const IconMetronome: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <path d="M9.5 3h5L19 21H5L9.5 3z" />
+    <line x1="12" y1="17" x2="15.5" y2="8" />
+  </svg>
+);
+
+export const IconUndo: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <polyline points="9 14 4 9 9 4" />
+    <path d="M4 9h10a6 6 0 0 1 0 12h-1" />
+  </svg>
+);
+
+export const IconRedo: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <polyline points="15 14 20 9 15 4" />
+    <path d="M20 9H10a6 6 0 0 0 0 12h1" />
+  </svg>
+);
+
 export const IconUpload: React.FC<IconProps> = ({ size = 13 }) => (
   <svg {...base(size)}>
     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />

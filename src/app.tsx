@@ -56,7 +56,7 @@ function ensureMounted(): HTMLDivElement | null {
 
   const container = document.createElement("div");
   container.id = "cratelab-persistent-root";
-  container.style.cssText = "width:100%;height:100%;min-height:calc(100vh - 90px);display:flex;flex-direction:column;";
+  container.style.cssText = "width:100%;height:100%;min-height:0;display:flex;flex-direction:column;";
   ensureParkingLot().appendChild(container);
   mountedContainer = container;
 
@@ -115,7 +115,7 @@ const PersistentSlot: React.FC = () => {
       style={{
         width: "100%",
         height: "100%",
-        minHeight: "calc(100vh - 90px)",
+        minHeight: 0,
         display: "flex",
         flexDirection: "column",
       }}

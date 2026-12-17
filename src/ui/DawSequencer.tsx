@@ -24,12 +24,23 @@ import type { ProjectAsset } from "../samples/assetContract";
 import { SampleClip } from "../samples/clipModel";
 import { LEGACY_ASSET_ID } from "../samples/clipModel";
 import { hasSampleDrag, readSampleDrop, SampleDropPayload } from "../samples/clipDrag";
-import { IconChevron, IconDownload, IconPlay, IconRecord, IconStop, IconTrash } from "./Icons";
+import {
+  IconChevron,
+  IconDownload,
+  IconLoop,
+  IconMetronome,
+  IconPause,
+  IconPlay,
+  IconRecord,
+  IconStop,
+  IconTrash,
+} from "./Icons";
 import { SampleClipInspector, SampleClipLane } from "./SampleClipLane";
 import { SynthStudio } from "./SynthStudio";
 import { beatsPerBar, stepsPerBar } from "../arrangement/meter";
 import { SectionStrip, ArrangementSettings } from "./ArrangementExtras";
 import { AutomationLanes } from "./AutomationLanes";
+import { EditableNumber } from "./EditableNumber";
 import { Tip } from "./Tooltip";
 import { announce } from "./a11y";
 import { PlayheadCursor, TransportPosition } from "./Playhead";
@@ -480,6 +491,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   const cachePanelRef = useRef<HTMLDivElement | null>(null);
   const [cachePanelPos, setCachePanelPos] = useState({ top: 0, left: 0, width: 0 });
   const [transportHeight, setTransportHeight] = useState(0);
+  const [rulerStuck, setRulerStuck] = useState(false);
   const cachePanelOpen = Boolean(renderStatus && !cachePanelCollapsed);
   const maxTimelineView = Math.max(0, 1 - 1 / timelineZoom);
   const viewStart = Math.min(timelineView, maxTimelineView);
@@ -631,6 +643,28 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
       window.removeEventListener("keydown", onKeyDown, true);
     };
   }, [cachePanelOpen]);
+
+  useEffect(() => {
+    const workspace = transportRef.current?.closest(".cl-workspace") as HTMLElement | null;
+    const update = () => {
+      const transport = transportRef.current;
+      const ruler = rulerRef.current;
+      if (!transport || !ruler) {
+        setRulerStuck(false);
+        return;
+      }
+      const t = transport.getBoundingClientRect();
+      const r = ruler.getBoundingClientRect();
+      setRulerStuck(r.top <= t.bottom + 1);
+    };
+    update();
+    workspace?.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    return () => {
+      workspace?.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
+  }, [arrangementCollapsed, transportHeight]);
 
   useEffect(() => {
     setDrumEditBar(0);
@@ -1007,247 +1041,174 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   const cacheButtonLabel = renderStatus
     ? `Cache ${renderReadyCount}/${renderChunkCount}`
     : "Cache";
+  const cacheRatio = renderChunkCount > 0 ? renderReadyCount / renderChunkCount : 0;
+  const cacheRenderProgress = renderStatus ? Math.max(0, Math.min(1, renderStatus.progress)) : 0;
+  const cacheFillPercent = Math.round(
+    (renderStatus?.rendering ? Math.max(cacheRatio, cacheRenderProgress) : cacheRatio) * 100
+  );
+  const cachePercentLabel = renderStatus?.rendering
+    ? `${Math.round(cacheRenderProgress * 100)}%`
+    : `${Math.round(cacheRatio * 100)}%`;
 
   return (
     <div
-      className="cl-daw-wrap"
+      className={`cl-daw-wrap ${rulerStuck ? "is-ruler-stuck" : ""}`}
       style={{ "--cl-daw-transport-h": `${transportHeight}px` } as React.CSSProperties}
     >
-      {/* Master DAW Transport & Pro Workflow Toolbar */}
+      {/* Master DAW transport. Session and project actions live in the topbar
+          so the sticky bar stays focused on playback and the timeline. */}
       <div className="cl-daw-transport" ref={transportRef}>
-        <div className="cl-strip-group">
-          <button
-            className={`cl-btn cl-btn-sm ${isPlaying ? "cl-btn-active" : "cl-btn-primary"}`}
-            onClick={onTogglePlay}
-            aria-pressed={isPlaying}
-            aria-label={isPlaying ? "Pause playback" : "Play from playhead"}
-            title="Play / Pause from Playhead (Space)"
-          >
-            {isPlaying ? <IconStop size={11} /> : <IconPlay size={11} />}
-            {isPlaying ? "Pause" : "Play"}
-          </button>
-          <button
-            className="cl-btn cl-btn-sm"
-            onClick={onStopRewind}
-            aria-label="Stop and return to loop start"
-            title="Stop & return to Loop Start (Shift+Space)"
-          >
-            ⏮
-          </button>
-          <TransportPosition perBar={perBar} beat={currentBeat} className="cl-pos-readout" title="Current Bar : Beat" />
-          {renderStatus ? (
+        <div className="cl-transport-row">
+          <div className="cl-transport-primary">
             <button
-              ref={cacheTriggerRef}
-              type="button"
-              className={`cl-btn cl-btn-sm cl-cache-trigger ${renderStatus.rendering ? "is-rendering" : ""} ${
-                !cachePanelCollapsed ? "cl-btn-active" : ""
-              }`}
-              aria-expanded={!cachePanelCollapsed}
-              aria-haspopup="dialog"
-              aria-controls="cl-cache-panel"
-              onClick={() => setCollapsed("sequencer.cachePanel", !cachePanelCollapsed)}
-              title="Open render-cache controls, quality, chunk size and cached-section map"
+              className="cl-transport-btn"
+              onClick={onStopRewind}
+              aria-label="Stop and return to loop start"
+              title="Stop & return to Loop Start (Shift+Space)"
             >
-              {cacheButtonLabel}
+              <IconStop size={11} />
             </button>
-          ) : null}
-          <button
-            className={`cl-btn cl-btn-sm ${isRecordingPattern ? "cl-btn-rec-active" : ""}`}
-            onClick={onToggleRecordPattern}
-            aria-pressed={isRecordingPattern}
-            aria-label="Arm keystroke recording onto the active sampler track"
-            title="Arm keystroke recording onto the active Sampler track"
-          >
-            <IconRecord size={11} /> {isRecordingPattern ? "Rec..." : "Rec"}
-          </button>
-
-          <button
-            className={`cl-btn cl-btn-sm ${loopRegion.enabled ? "cl-btn-active" : ""}`}
-            onClick={() => onLoopRegionChange({ ...loopRegion, enabled: !loopRegion.enabled })}
-            aria-pressed={loopRegion.enabled}
-            title="Toggle Loop Region (L)"
-          >
-            Loop
-          </button>
-          <button
-            className={`cl-btn cl-btn-sm ${metronome ? "cl-btn-active" : ""}`}
-            onClick={onToggleMetronome}
-            aria-pressed={metronome}
-            title="Toggle Metronome Click (M)"
-          >
-            Click
-          </button>
-          <button className="cl-btn cl-btn-sm" onClick={onTapTempo} title="Tap repeatedly to set BPM">
-            Tap
-          </button>
-
-          <span className="cl-strip-label" style={{ marginLeft: 4 }}>Swing</span>
-          <Tip label={`MPC swing ${Math.round(swing * 100)}% — delays every second 16th`}>
-            <input
-              type="range"
-              className="cl-mini-slider"
-              min={0}
-              max={0.65}
-              step={0.05}
-              value={swing}
-              aria-label="MPC swing amount"
-              onChange={(e) => onSwingChange(Number(e.target.value))}
+            <button
+              className={`cl-transport-btn cl-transport-play ${isPlaying ? "is-playing" : ""}`}
+              onClick={onTogglePlay}
+              aria-pressed={isPlaying}
+              aria-label={isPlaying ? "Pause playback" : "Play from playhead"}
+              title="Play / Pause from Playhead (Space)"
+            >
+              {isPlaying ? <IconPause size={13} /> : <IconPlay size={13} />}
+              <span className="cl-sr-only">{isPlaying ? "Pause" : "Play"}</span>
+            </button>
+            <TransportPosition
+              perBar={perBar}
+              beat={currentBeat}
+              className="cl-pos-readout cl-transport-time"
+              title="Current Bar : Beat"
             />
-          </Tip>
 
-          <span className="cl-strip-label" style={{ marginLeft: 4 }}>Bars</span>
-          <select
-            className="cl-select"
-            aria-label="Arrangement length in bars"
-            value={bars}
-            onChange={(e) => onBarsChange(Number(e.target.value))}
-          >
-            {![1, 2, 4, 8, 12, 16, 20, 24, 32, 48, 56, 64, 96, 128].includes(bars) && (
-              <option value={bars}>{bars}</option>
-            )}
-            {[1, 2, 4, 8, 12, 16, 20, 24, 32, 48, 56, 64, 96, 128].map((n) => (
-              <option key={n} value={n}>{n}</option>
-            ))}
-          </select>
-
-          <span className="cl-strip-label" style={{ marginLeft: 4 }}>Snap</span>
-          <select
-            className="cl-select"
-            aria-label="Recording quantize grid"
-            value={quantize}
-            onChange={(e) => onQuantizeChange(e.target.value as QuantizeGrid)}
-          >
-            <option value="off">Off</option>
-            <option value="1/16">1/16</option>
-            <option value="1/8">1/8</option>
-            <option value="1/4">1/4</option>
-          </select>
-        </div>
-
-        <div className="cl-strip-group">
-          <button
-            className="cl-btn cl-btn-sm"
-            onClick={onUndo}
-            disabled={!canUndo}
-            title="Undo (Ctrl+Z)"
-          >
-            Undo
-          </button>
-          <button
-            className="cl-btn cl-btn-sm"
-            onClick={onRedo}
-            disabled={!canRedo}
-            title="Redo (Ctrl+Y)"
-          >
-            Redo
-          </button>
-          <div
-            className={`cl-session-current ${sessionDirty ? "is-dirty" : ""}`}
-            data-testid="session-current"
-            data-dirty={sessionDirty ? "true" : "false"}
-            aria-label={
-              activeSessionName
-                ? `Loaded session ${activeSessionName}${
-                    activeSessionVersion && activeSessionVersion > 1 ? ` version ${activeSessionVersion}` : ""
-                  }${sessionDirty ? ", modified since last save" : ", saved"}`
-                : "Unsaved session"
-            }
-            title={
-              activeSessionName
-                ? `${activeSessionName}${
-                    activeSessionVersion && activeSessionVersion > 1 ? ` v${activeSessionVersion}` : ""
-                  } — ${sessionDirty ? "modified since last save" : "saved"}`
-                : "No named session loaded — save to name this project"
-            }
-          >
-            <span className="cl-session-current-dot" aria-hidden="true" />
-            <span className="cl-session-current-name">
-              {activeSessionName || "Unsaved session"}
-            </span>
-            {activeSessionName && activeSessionVersion ? (
-              <span className="cl-session-current-version">v{activeSessionVersion}</span>
+            {renderStatus ? (
+              <button
+                ref={cacheTriggerRef}
+                type="button"
+                className={`cl-cache-trigger ${renderStatus.rendering ? "is-rendering" : ""} ${
+                  !cachePanelCollapsed ? "is-open" : ""
+                } ${renderChunkCount > 0 && renderReadyCount >= renderChunkCount ? "is-complete" : ""}`}
+                aria-expanded={!cachePanelCollapsed}
+                aria-haspopup="dialog"
+                aria-controls="cl-cache-panel"
+                aria-label={`${cacheButtonLabel}. ${cachePercentLabel} ready. Open render-cache controls.`}
+                onClick={() => setCollapsed("sequencer.cachePanel", !cachePanelCollapsed)}
+                title={`Render cache — ${renderReadyCount}/${renderChunkCount} sections ready${
+                  renderStatus.rendering ? `, caching ${Math.round(cacheRenderProgress * 100)}%` : ""
+                }. Click to open render-cache controls.`}
+              >
+                <span className="cl-cache-top">
+                  <span className="cl-cache-dot" aria-hidden="true" />
+                  <span className="cl-cache-label">{cacheButtonLabel}</span>
+                  <span className="cl-cache-pct">{cachePercentLabel}</span>
+                </span>
+                <span className="cl-cache-bar" aria-hidden="true">
+                  <span className="cl-cache-fill" style={{ width: `${cacheFillPercent}%` }} />
+                </span>
+              </button>
             ) : null}
-            <span className="cl-session-current-state">
-              {activeSessionName ? (sessionDirty ? "Modified" : "Saved") : "Not saved"}
-            </span>
-          </div>
-          <button
-            className="cl-btn cl-btn-sm"
-            onClick={onSaveNamedSession}
-            title={
-              activeSessionName
-                ? `Save a new version of "${activeSessionName}" or save under a different name`
-                : "Save full session (including audio recording) to CrateLab Studio"
-            }
-          >
-            Save Session
-          </button>
-          {savedSessions.length > 0 && (
-            <SessionMenu
-              sessions={savedSessions}
-              onLoad={onLoadNamedSession}
-              onDelete={onDeleteNamedSession}
-              onDeleteGroup={onDeleteNamedSessionGroup}
-            />
-          )}
-          <details className="cl-tools-menu">
-            <summary className="cl-btn cl-btn-sm" title="More session and track tools">Tools</summary>
-            <div className="cl-tools-pop" role="menu" aria-label="Session and track tools">
-              <button className="cl-btn cl-btn-sm" onClick={() => onAddTrack("sampler")}>+ Sampler</button>
-              <button className="cl-btn cl-btn-sm" onClick={() => onAddTrack("drums")}>+ Drums</button>
-              <button className="cl-btn cl-btn-sm" onClick={() => onAddTrack("synth")}>+ Synth</button>
-              <button className="cl-btn cl-btn-sm" onClick={onSaveProject} title="Export project JSON file (Ctrl+S)">
-                Export JSON
-              </button>
-              <label className="cl-btn cl-btn-sm" style={{ cursor: "pointer" }} title="Import saved .cratelab.json project">
-                Import JSON
-                <input
-                  type="file"
-                  accept=".json,application/json"
-                  style={{ display: "none" }}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) onLoadProject(f);
-                    e.target.value = "";
-                  }}
-                />
-              </label>
+
+            <div className="cl-transport-toggles">
               <button
-                className="cl-btn cl-btn-sm"
-                onClick={onVerifyMultisample}
-                title="Render two generated samples on two sampler tracks and verify independent playback in the bounce"
+                className={`cl-transport-btn ${loopRegion.enabled ? "is-active" : ""}`}
+                onClick={() => onLoopRegionChange({ ...loopRegion, enabled: !loopRegion.enabled })}
+                aria-pressed={loopRegion.enabled}
+                aria-label="Toggle loop region"
+                title="Toggle Loop Region (L)"
               >
-                Test samples
+                <IconLoop size={13} />
               </button>
-              <label
-                className="cl-btn cl-btn-sm"
-                style={{ cursor: "pointer" }}
-                title="Import a Standard MIDI File (.mid/.midi) into NovaSynth and drum tracks"
-              >
-                Import MIDI
-                <input
-                  type="file"
-                  accept=".mid,.midi,audio/midi,audio/x-midi"
-                  style={{ display: "none" }}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) onImportMidi(f);
-                    e.target.value = "";
-                  }}
-                />
-              </label>
               <button
-                className="cl-btn cl-btn-sm"
-                onClick={onExportMidi}
-                title="Export the arrangement as a Standard MIDI File (tempo, meter, markers, notes)"
+                className={`cl-transport-btn ${metronome ? "is-active" : ""}`}
+                onClick={onToggleMetronome}
+                aria-pressed={metronome}
+                aria-label="Toggle metronome"
+                title="Toggle Metronome Click (M)"
               >
-                Export MIDI
+                <IconMetronome size={13} />
+              </button>
+              <button
+                className="cl-transport-btn cl-transport-tap"
+                onClick={onTapTempo}
+                title="Tap repeatedly to set BPM"
+              >
+                TAP
               </button>
             </div>
-          </details>
-          <button className="cl-btn cl-btn-sm cl-btn-primary" onClick={onBounceWav} style={{ marginLeft: 4 }}>
-            <IconDownload size={12} /> Bounce WAV
-          </button>
+          </div>
+
+          <div className="cl-transport-settings">
+            <label className="cl-transport-field">
+              <span>Bars</span>
+              <select
+                className="cl-select cl-select-xs"
+                aria-label="Arrangement length in bars"
+                value={bars}
+                onChange={(e) => onBarsChange(Number(e.target.value))}
+              >
+                {![1, 2, 4, 8, 12, 16, 20, 24, 32, 48, 56, 64, 96, 128].includes(bars) && (
+                  <option value={bars}>{bars}</option>
+                )}
+                {[1, 2, 4, 8, 12, 16, 20, 24, 32, 48, 56, 64, 96, 128].map((n) => (
+                  <option key={n} value={n}>{n}</option>
+                ))}
+              </select>
+            </label>
+            <label className="cl-transport-field">
+              <span>Snap</span>
+              <select
+                className="cl-select cl-select-xs"
+                aria-label="Recording quantize grid"
+                value={quantize}
+                onChange={(e) => onQuantizeChange(e.target.value as QuantizeGrid)}
+              >
+                <option value="off">Off</option>
+                <option value="1/16">1/16</option>
+                <option value="1/8">1/8</option>
+                <option value="1/4">1/4</option>
+              </select>
+            </label>
+            <label className="cl-transport-field cl-transport-swing">
+              <span>Swing</span>
+              <Tip label={`MPC swing ${Math.round(swing * 100)}% — delays every second 16th`}>
+                <input
+                  type="range"
+                  className="cl-mini-slider"
+                  min={0}
+                  max={0.65}
+                  step={0.05}
+                  value={swing}
+                  aria-label="MPC swing amount"
+                  onChange={(e) => onSwingChange(Number(e.target.value))}
+                />
+              </Tip>
+              <EditableNumber
+                className="cl-transport-value"
+                value={swing}
+                min={0}
+                max={0.65}
+                step={0.05}
+                scale={100}
+                suffix="%"
+                ariaLabel="MPC swing percentage"
+                onChange={onSwingChange}
+              />
+            </label>
+            <button
+              className={`cl-transport-record ${isRecordingPattern ? "is-armed" : ""}`}
+              onClick={onToggleRecordPattern}
+              aria-pressed={isRecordingPattern}
+              aria-label="Arm MIDI recording onto the active sampler track"
+              title="Arm MIDI recording — capture keyboard hits into the Sequencer"
+            >
+              <IconRecord size={9} />
+              <span>{isRecordingPattern ? "Recording" : "MIDI Rec"}</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1646,6 +1607,16 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                       title={`Volume: ${Math.round(trk.volume * 100)}%`}
                       onChange={(e) => onUpdateTrack(trk.id, { volume: Number(e.target.value) })}
                     />
+                    <EditableNumber
+                      value={trk.volume}
+                      min={0}
+                      max={1.4}
+                      step={0.05}
+                      scale={100}
+                      suffix="%"
+                      ariaLabel={`${trk.name} volume percentage`}
+                      onChange={(v) => onUpdateTrack(trk.id, { volume: v })}
+                    />
                     <input
                       type="range"
                       className="cl-pan-slider"
@@ -1952,6 +1923,16 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                   title={`Bus Volume: ${Math.round(bus.volume * 100)}%`}
                   onChange={(e) => onUpdateFxBus(bus.id, { volume: Number(e.target.value) })}
                 />
+                <EditableNumber
+                  value={bus.volume}
+                  min={0}
+                  max={1.4}
+                  step={0.05}
+                  scale={100}
+                  suffix="%"
+                  ariaLabel={`${bus.name} volume percentage`}
+                  onChange={(v) => onUpdateFxBus(bus.id, { volume: v })}
+                />
                 <button
                   className={`cl-mute-btn ${bus.muted ? "active" : ""}`}
                   aria-pressed={bus.muted}
@@ -2084,6 +2065,16 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                     title={`Depth: ${Math.round(ctrl.depth * 100)}%`}
                     onChange={(e) => onUpdateController(ctrl.id, { depth: Number(e.target.value) })}
                   />
+                  <EditableNumber
+                    value={ctrl.depth}
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    scale={100}
+                    suffix="%"
+                    ariaLabel="Modulation depth percentage"
+                    onChange={(v) => onUpdateController(ctrl.id, { depth: v })}
+                  />
                   <button
                     className="cl-btn cl-btn-xs"
                     onClick={() => {
@@ -2209,7 +2200,18 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                 onChange={(e) => patchSelectedClips({ gain: Number(e.target.value) }, false)}
                 title={`Clip gain: ${Math.round((selectedClip.gain ?? 1) * 100)}%`}
               />
-              <span className="cl-pr-badge">{Math.round((selectedClip.gain ?? 1) * 100)}%</span>
+              <EditableNumber
+                className="cl-pr-badge"
+                value={selectedClip.gain ?? 1}
+                min={0}
+                max={2}
+                step={0.05}
+                scale={100}
+                suffix="%"
+                ariaLabel="Clip gain percentage"
+                onBeginEdit={onBeginArrangementEdit}
+                onChange={(v) => patchSelectedClips({ gain: v }, false)}
+              />
               <span className="cl-strip-label">Fade In</span>
               <input
                 type="number"

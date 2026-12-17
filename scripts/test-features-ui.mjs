@@ -216,12 +216,12 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body,
           (q(".cl-render-cache strong")?.textContent || "") === "0 B",
         4000
       );
-      const playBeat = q('button[aria-label="Play beat"]');
+      const playBeat = q('.cl-daw-transport .cl-transport-play');
       check("transport play control is available", !!playBeat);
       playBeat.click();
-      await waitFor(() => q('button[aria-label="Stop beat"]'), 4000);
+      await waitFor(() => q('.cl-daw-transport [aria-label="Pause playback"]'), 4000);
       await wait(150);
-      const stopBeat = q('button[aria-label="Stop beat"]');
+      const stopBeat = q('.cl-daw-transport [aria-label="Pause playback"]');
       if (stopBeat) stopBeat.click();
       await waitFor(
         () =>
@@ -296,7 +296,7 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body,
       Object.defineProperty(window, "confirm", { configurable: true, value: () => true });
       clickText("button", /^Save Session$/);
       await waitFor(
-        () => (q(".cl-session-summary")?.textContent || "").includes("Sessions (1 versions · 1 names)"),
+        () => (q(".cl-session-summary")?.textContent || "").includes("Sessions (1)"),
         15000
       );
       const loadedChip = q('[data-testid="session-current"]');
@@ -321,7 +321,7 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body,
 
       clickText("button", /^Save Session$/);
       await waitFor(
-        () => (q(".cl-session-summary")?.textContent || "").includes("Sessions (2 versions · 1 names)"),
+        () => (q(".cl-session-summary")?.textContent || "").includes("Sessions (2)"),
         15000
       );
       const savedChip = q('[data-testid="session-current"]');

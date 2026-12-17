@@ -174,8 +174,8 @@ describe("arrangement UI rendering", () => {
     assert.match(html, /Arrangement/);
     assert.match(html, /SECTIONS \/ MARKERS/);
     assert.match(html, /Automation Lanes/);
-    assert.match(html, /Import MIDI/);
-    assert.match(html, /Export MIDI/);
+    assert.match(html, /cl-transport-play/);
+    assert.match(html, /Arrangement length in bars/);
     assert.match(html, /NOVASYNTH/);
     // Meter/length setup folds away by default to keep the timeline compact.
     assert.match(html, /Setup/);

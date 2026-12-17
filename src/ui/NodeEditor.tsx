@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { EditableNumber } from "./EditableNumber";
 import { audioEngine } from "../audio/AudioEngine";
 import {
   createDefaultParams,
@@ -880,7 +881,18 @@ export const NodeEditor: React.FC<NodeEditorProps> = ({
               return (
                 <div key={spec.key} className="cl-param-row">
                   <label>
-                    {spec.label}: <strong>{Number(val).toFixed(spec.step && spec.step < 0.01 ? 4 : spec.step && spec.step < 1 ? 2 : 0)}{spec.unit || ""}</strong>
+                    {spec.label}:{" "}
+                    <EditableNumber
+                      value={Number(val)}
+                      min={spec.min ?? 0}
+                      max={spec.max ?? 1}
+                      step={spec.step || 1}
+                      format={(v) =>
+                        `${v.toFixed(spec.step && spec.step < 0.01 ? 4 : spec.step && spec.step < 1 ? 2 : 0)}${spec.unit || ""}`
+                      }
+                      ariaLabel={`${spec.label} value`}
+                      onChange={(v) => handleParamEdit(spec.key, v)}
+                    />
                   </label>
                   <input
                     type="range"

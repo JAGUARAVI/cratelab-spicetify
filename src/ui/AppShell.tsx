@@ -194,6 +194,7 @@ import { HelpPanel } from "./HelpPanel";
 import {
   IconChevron,
   IconCommand,
+  IconDownload,
   IconGrid,
   IconLibrary,
   IconHelp,
@@ -207,10 +208,13 @@ import {
   IconSequencer,
   IconSplit,
   IconStop,
+  IconUndo,
+  IconRedo,
   IconUnlock,
   IconUpload,
   IconWave,
 } from "./Icons";
+import { EditableNumber } from "./EditableNumber";
 import { Mixer, MixerExportOptions } from "./Mixer";
 import { resetPanelLayout, ResizeHandle } from "./layout";
 import { NodeEditor } from "./NodeEditor";
@@ -2906,6 +2910,17 @@ export const AppShell: React.FC = () => {
       throw err;
     }
   }, [flashStatus, refreshAssetList]);
+
+  const handleAddDawTrack = useCallback(
+    (type: DawTrackType) => {
+      pushUndoSnapshot();
+      const nt = createNewDawTrack(type, dawTracks.length);
+      setDawTracks((prev) => [...prev, nt]);
+      setSelectedTrackId(nt.id);
+      flashStatus(`Added track: ${nt.name}`);
+    },
+    [dawTracks.length, flashStatus, pushUndoSnapshot]
+  );
 
   const handleBounceBeatWav = useCallback(async () => {
     flashStatus("Bouncing full multi-track arrangement to WAV...");
@@ -8283,7 +8298,30 @@ export const AppShell: React.FC = () => {
                 />
               )}
             </div>
-            <div className="cl-brand-sub">Sampler</div>
+            <div
+              className="cl-brand-sub cl-brand-session"
+              data-testid="session-current"
+              data-dirty={sessionDirty ? "true" : "false"}
+              title={
+                activeSession
+                  ? `${activeSession.name} v${activeSession.version} — ${sessionDirty ? "modified since last save" : "saved"}`
+                  : "No named session loaded — open More to save"
+              }
+            >
+              <span
+                className={`cl-brand-session-dot ${sessionDirty ? "is-dirty" : ""}`}
+                aria-hidden="true"
+              />
+              <span className="cl-brand-session-name">
+                {activeSession?.name || "Unsaved session"}
+              </span>
+              {activeSession?.version ? (
+                <span className="cl-brand-session-version">v{activeSession.version}</span>
+              ) : null}
+              <span className="cl-brand-session-state">
+                {activeSession ? (sessionDirty ? "Modified" : "Saved") : "Not saved"}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -8312,6 +8350,24 @@ export const AppShell: React.FC = () => {
         </div>
 
         <div className="cl-capture-actions" data-tour="capture">
+          <button
+            className="cl-btn cl-topbar-icon"
+            onClick={handleUndo}
+            disabled={undoStack.length === 0}
+            aria-label="Undo"
+            title="Undo (Ctrl+Z)"
+          >
+            <IconUndo size={14} />
+          </button>
+          <button
+            className="cl-btn cl-topbar-icon"
+            onClick={handleRedo}
+            disabled={redoStack.length === 0}
+            aria-label="Redo"
+            title="Redo (Ctrl+Y)"
+          >
+            <IconRedo size={14} />
+          </button>
           <button
             className={`cl-btn ${isCapturingSpotify ? "cl-btn-rec-active" : "cl-btn-primary"}`}
             onClick={handleToggleSpotifyCapture}
@@ -8355,14 +8411,37 @@ export const AppShell: React.FC = () => {
               }}
             />
           )}
-
-          <button className="cl-btn" onClick={handleLoadDemo}>
-            Demo Loop
-          </button>
+          {isLiveFx && (
+            <EditableNumber
+              value={liveFxGain}
+              min={0}
+              max={1.4}
+              step={0.05}
+              scale={100}
+              suffix="%"
+              ariaLabel="Live FX wet input level percentage"
+              onChange={(v) => {
+                setLiveFxGain(v);
+                audioEngine.setLiveFxGain(v);
+              }}
+            />
+          )}
 
           <details className="cl-capture-more">
             <summary className="cl-btn" title="More capture tools">More</summary>
-            <div className="cl-capture-more-pop" role="menu" aria-label="More capture tools">
+            <div className="cl-capture-more-pop" role="menu" aria-label="Project and capture tools">
+              <span className="cl-more-label">Project</span>
+              <button className="cl-btn" onClick={() => void handleSaveNamedSession()} title="Save the full session including audio as a new version">
+                Save Session
+              </button>
+              <button className="cl-btn" onClick={() => void handleBounceBeatWav()} title="Bounce the arrangement to a WAV file">
+                <IconDownload size={12} /> Bounce WAV
+              </button>
+              <button className="cl-btn" onClick={handleLoadDemo}>
+                Demo Loop
+              </button>
+              <span className="cl-more-sep" />
+              <span className="cl-more-label">Capture</span>
               {isSpicetifyAvailable() ? (
                 <button className="cl-btn" onClick={handleSyncSpotifyTrack} title="Sync current Spotify track BPM & Key">
                   <IconRefresh size={12} /> Sync
@@ -8398,9 +8477,48 @@ export const AppShell: React.FC = () => {
                   if (f) handleLoadFile(f);
                 }}
               />
+              <span className="cl-more-sep" />
+              <span className="cl-more-label">Tracks</span>
+              <button className="cl-btn" onClick={() => handleAddDawTrack("sampler")}>+ Sampler</button>
+              <button className="cl-btn" onClick={() => handleAddDawTrack("drums")}>+ Drums</button>
+              <button className="cl-btn" onClick={() => handleAddDawTrack("synth")}>+ Synth</button>
+              <span className="cl-more-sep" />
+              <span className="cl-more-label">Files</span>
+              <button className="cl-btn" onClick={() => void handleSaveProjectJson()} title="Export project JSON (Ctrl+S)">
+                Export JSON
+              </button>
+              <button className="cl-btn" onClick={() => projectInputRef.current?.click()} title="Import a saved .cratelab.json project">
+                Import JSON
+              </button>
+              <button className="cl-btn" onClick={() => { void handleVerifyMultisample().catch(() => {}); }} title="Render two generated samples on two sampler tracks and verify playback">
+                Test samples
+              </button>
+              <label className="cl-btn" style={{ cursor: "pointer" }} title="Import a Standard MIDI File into NovaSynth and drum tracks">
+                Import MIDI
+                <input
+                  type="file"
+                  accept=".mid,.midi,audio/midi,audio/x-midi"
+                  style={{ display: "none" }}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleImportMidiFile(f);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+              <button className="cl-btn" onClick={() => void handleExportMidi()} title="Export the arrangement as a Standard MIDI File">
+                Export MIDI
+              </button>
             </div>
           </details>
           <span className="cl-capture-sep" aria-hidden="true" />
+          <SessionMenu
+            compact
+            sessions={savedSessions}
+            onLoad={handleLoadNamedSession}
+            onDelete={handleDeleteNamedSession}
+            onDeleteGroup={handleDeleteNamedSessionGroup}
+          />
           <button
             className="cl-btn"
             onClick={() => setPaletteOpen(true)}
@@ -8481,6 +8599,16 @@ export const AppShell: React.FC = () => {
               onChange={(e) => setSensitivity(Number(e.target.value))}
             />
           </Tip>
+          <EditableNumber
+            value={sensitivity}
+            min={0.15}
+            max={0.95}
+            step={0.05}
+            scale={100}
+            suffix="%"
+            ariaLabel="Transient sensitivity percentage"
+            onChange={setSensitivity}
+          />
           <button
             className="cl-btn cl-btn-sm"
             disabled={!activeBuffer}
@@ -8537,7 +8665,7 @@ export const AppShell: React.FC = () => {
           <button className="cl-btn cl-btn-sm" onClick={() => handleBatchPitch(2)} title="Shift all slices +2 semitones">
             +2st
           </button>
-          <span className="cl-strip-label" style={{ marginLeft: 4 }}>Speed {playbackSpeed.toFixed(2)}x</span>
+          <span className="cl-strip-label" style={{ marginLeft: 4 }}>Speed</span>
           <Tip label="Global sample speed — pitch follows unless a slice is pitch-locked">
             <input
               type="range"
@@ -8555,6 +8683,21 @@ export const AppShell: React.FC = () => {
               }}
             />
           </Tip>
+          <EditableNumber
+            value={playbackSpeed}
+            min={0.5}
+            max={1.5}
+            step={0.05}
+            format={(v) => `${v.toFixed(2)}x`}
+            scale={1}
+            suffix="x"
+            ariaLabel="Global sample playback speed multiplier"
+            onChange={(v) => {
+              const speed = clampPlaybackSpeed(v);
+              setPlaybackSpeed(speed);
+              audioEngine.setPlaybackSpeed(speed);
+            }}
+          />
           <button
             className={`cl-btn cl-btn-sm ${isPreviewing ? "cl-btn-active" : ""}`}
             disabled={!activeBuffer}
@@ -8640,6 +8783,19 @@ export const AppShell: React.FC = () => {
             title="Drum backing volume"
             onChange={(e) => {
               const v = Number(e.target.value);
+              setDrumVol(v);
+              audioEngine.setDrumVolume(v);
+            }}
+          />
+          <EditableNumber
+            value={drumVol}
+            min={0}
+            max={1}
+            step={0.05}
+            scale={100}
+            suffix="%"
+            ariaLabel="Drum backing volume percentage"
+            onChange={(v) => {
               setDrumVol(v);
               audioEngine.setDrumVolume(v);
             }}
@@ -8789,24 +8945,6 @@ export const AppShell: React.FC = () => {
         </div>
 
         <div className="cl-strip-group">
-          <button
-            className={`cl-btn cl-btn-sm ${isDawPlaying ? "cl-btn-active" : ""}`}
-            onClick={handleToggleDawPlay}
-            aria-pressed={isDawPlaying}
-            aria-label={isDawPlaying ? "Stop beat" : "Play beat"}
-          >
-            {isDawPlaying ? <IconStop size={11} /> : <IconPlay size={11} />}
-            {isDawPlaying ? "Stop Beat" : "Play Beat"}
-          </button>
-          <button
-            className={`cl-btn cl-btn-sm ${isRecordingPattern ? "cl-btn-rec-active" : ""}`}
-            onClick={handleToggleRecordPattern}
-            aria-pressed={isRecordingPattern}
-            aria-label="Arm keystroke recording to capture slice hits into the sequencer"
-            title="Arm keystroke recording to capture your slice hits into the Sequencer"
-          >
-            <IconRecord size={11} /> {isRecordingPattern ? "Rec Keys..." : "Rec Keys"}
-          </button>
           <button
             className={`cl-btn cl-btn-sm ${controlsCollapsed ? "" : "cl-btn-active"}`}
             onClick={() => setCollapsed("controls", !controlsCollapsed)}
@@ -8981,13 +9119,7 @@ export const AppShell: React.FC = () => {
             tracks={dawTracks}
             selectedTrackId={selectedTrackId}
             onSelectTrack={setSelectedTrackId}
-            onAddTrack={(type) => {
-              pushUndoSnapshot();
-              const nt = createNewDawTrack(type, dawTracks.length);
-              setDawTracks((prev) => [...prev, nt]);
-              setSelectedTrackId(nt.id);
-              flashStatus(`Added track: ${nt.name}`);
-            }}
+            onAddTrack={handleAddDawTrack}
             onDuplicateTrack={(id) => {
               const orig = dawTracks.find((t) => t.id === id);
               if (!orig) return;

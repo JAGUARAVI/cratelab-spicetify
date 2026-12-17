@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from "react";
+import { EditableNumber } from "./EditableNumber";
 import { PlayheadCursor, PlayheadValue } from "./Playhead";
 import { readPlayheadBeat } from "./playheadStore";
 import {
@@ -56,7 +57,6 @@ const AutomationLanesInner: React.FC<AutomationLanesProps> = ({
   const [newParam, setNewParam] = useState<AutomationParam>("volume");
   const [selected, setSelected] = useState<{ laneId: string; pointId: string } | null>(null);
   const [openEditor, setOpenEditor] = useState(true);
-  const [foldedLanes, setFoldedLanes] = useState<Set<string>>(() => new Set());
   const dragRef = useRef<(() => void) | null>(null);
 
   const lanesForTracks = useMemo(
@@ -228,19 +228,6 @@ const AutomationLanesInner: React.FC<AutomationLanesProps> = ({
     setSelected(null);
   };
 
-  const toggleLane = (laneId: string) => {
-    setFoldedLanes((prev) => {
-      const next = new Set(prev);
-      if (next.has(laneId)) next.delete(laneId);
-      else next.add(laneId);
-      return next;
-    });
-  };
-
-  const setAllFolded = (folded: boolean) => {
-    setFoldedLanes(folded ? new Set(lanesForTracks.map((l) => l.id)) : new Set());
-  };
-
   const selectedPoint = useMemo(() => {
     if (!selected) return null;
     const lane = lanes.find((l) => l.id === selected.laneId);
@@ -296,15 +283,6 @@ const AutomationLanesInner: React.FC<AutomationLanesProps> = ({
           <button className="cl-btn cl-btn-xs cl-btn-primary" onClick={addLane}>
             + Lane
           </button>
-          {lanesForTracks.length > 0 && (
-            <button
-              className="cl-btn cl-btn-xs"
-              onClick={() => setAllFolded(foldedLanes.size < lanesForTracks.length)}
-              title={foldedLanes.size < lanesForTracks.length ? "Fold every lane to just its header" : "Expand every lane"}
-            >
-              {foldedLanes.size < lanesForTracks.length ? "Fold all" : "Expand all"}
-            </button>
-          )}
           <button className="cl-btn cl-btn-xs" onClick={() => setOpenEditor(false)}>
             Collapse
           </button>
@@ -333,19 +311,9 @@ const AutomationLanesInner: React.FC<AutomationLanesProps> = ({
               points.push(`${x.toFixed(3)},${y.toFixed(3)}`);
             }
             const isSelectedLane = selected?.laneId === lane.id;
-            const isFolded = foldedLanes.has(lane.id);
             return (
-              <div key={lane.id} className={`cl-auto-row ${isSelectedLane ? "selected" : ""} ${isFolded ? "folded" : ""} ${lane.enabled ? "" : "disabled"}`}>
+              <div key={lane.id} className={`cl-auto-row ${isSelectedLane ? "selected" : ""} ${lane.enabled ? "" : "disabled"}`}>
                 <div className="cl-auto-head">
-                  <button
-                    type="button"
-                    className="cl-btn cl-btn-xs cl-auto-collapse"
-                    aria-expanded={!isFolded}
-                    onClick={() => toggleLane(lane.id)}
-                    title={isFolded ? "Expand this automation lane" : "Fold this automation lane"}
-                  >
-                    {isFolded ? "▸" : "▾"}
-                  </button>
                   <span
                     className="cl-track-color"
                     style={{ background: track?.color || "#38bdf8", width: 7, height: 7, borderRadius: 2 }}
@@ -398,7 +366,6 @@ const AutomationLanesInner: React.FC<AutomationLanesProps> = ({
                   </button>
                 </div>
 
-                {!isFolded && (
                 <div
                   className="cl-auto-lane"
                   style={{ height: LANE_H }}
@@ -470,9 +437,8 @@ const AutomationLanesInner: React.FC<AutomationLanesProps> = ({
                     />
                   ) : null}
                 </div>
-                )}
 
-                {!isFolded && isSelectedLane && selectedPoint && selectedPoint.lane.id === lane.id && (
+                {isSelectedLane && selectedPoint && selectedPoint.lane.id === lane.id && (
                   <div className="cl-auto-point-editor">
                     <span className="cl-mini-label">Point</span>
                     <span className="cl-auto-readout">
@@ -495,7 +461,26 @@ const AutomationLanesInner: React.FC<AutomationLanesProps> = ({
                       title="Point value"
                     />
                     <span className="cl-auto-readout">
-                      {formatParamValue(lane.param, selectedPoint.point.value)}
+                      <EditableNumber
+                        value={selectedPoint.point.value}
+                        min={AUTOMATION_PARAMS[lane.param].min}
+                        max={AUTOMATION_PARAMS[lane.param].max}
+                        step={lane.param === "filterCutoff" ? 1 : 0.01}
+                        format={(v) => formatParamValue(lane.param, v)}
+                        scale={lane.param === "filterCutoff" ? 1 : 100}
+                        suffix={
+                          lane.param === "filterCutoff"
+                            ? "Hz"
+                            : lane.param === "pan"
+                              ? ""
+                              : "%"
+                        }
+                        ariaLabel={`${AUTOMATION_PARAMS[lane.param].label} point value`}
+                        onBeginEdit={() => onBeginEdit?.()}
+                        onChange={(v) =>
+                          resizeFromPoint(lane, selectedPoint.point, v)
+                        }
+                      />
                     </span>
                     {(["linear", "ease", "hold"] as const).map((curve) => (
                       <button

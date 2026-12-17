@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { EditableNumber } from "./EditableNumber";
 import { announce } from "./a11y";
 import { audioEngine } from "../audio/AudioEngine";
 import { Slice } from "../types";
@@ -525,6 +526,17 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
             value={zoom}
             onChange={(e) => setZoom(Number(e.target.value))}
           />
+          <EditableNumber
+            value={zoom}
+            min={1}
+            max={16}
+            step={0.2}
+            format={(v) => `${v.toFixed(1)}x`}
+            scale={1}
+            suffix="x"
+            ariaLabel="Waveform zoom"
+            onChange={setZoom}
+          />
           {zoom > 1.05 && (
             <>
               <label>Pan</label>
@@ -535,6 +547,16 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
                 step={0.005}
                 value={scrollOffset}
                 onChange={(e) => setScrollOffset(Number(e.target.value))}
+              />
+              <EditableNumber
+                value={scrollOffset}
+                min={0}
+                max={Math.max(0, 1 - 1 / zoom)}
+                step={0.005}
+                scale={100}
+                suffix="%"
+                ariaLabel="Waveform pan percentage"
+                onChange={setScrollOffset}
               />
             </>
           )}

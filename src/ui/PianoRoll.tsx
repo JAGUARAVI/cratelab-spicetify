@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { EditableNumber } from "./EditableNumber";
 import { DawTrack, SynthStep } from "../types";
 import { sanitizeSynthStep } from "../arrangement/sanitize";
 import {
@@ -895,7 +896,22 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
                 );
               }}
             />
-            <span className="cl-pr-badge">{Math.round(selectedVelocity * 100)}</span>
+            <EditableNumber
+              className="cl-pr-badge"
+              value={selectedVelocity}
+              min={0.05}
+              max={1}
+              step={0.05}
+              format={(v) => `${Math.round(v * 100)}%`}
+              ariaLabel="Selected note velocity percentage"
+              onChange={(v) => {
+                const keys = new Set(selectedNotes.map(keyOf));
+                commit(
+                  steps.map((n) => (keys.has(keyOf(n)) ? { ...n, velocity: v } : n)),
+                  selected
+                );
+              }}
+            />
           </div>
         )}
       </div>

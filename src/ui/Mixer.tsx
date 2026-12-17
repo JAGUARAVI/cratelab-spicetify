@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { EditableNumber } from "./EditableNumber";
 import {
   ChannelCompressor,
   ChannelEq,
@@ -127,7 +128,9 @@ const Slider: React.FC<{
   accent?: string;
   title?: string;
   compact?: boolean;
-}> = ({ label, value, min, max, step = 1, format, onChange, accent, title, compact }) => (
+  editScale?: number;
+  editSuffix?: string;
+}> = ({ label, value, min, max, step = 1, format, onChange, accent, title, compact, editScale, editSuffix }) => (
   <label className={`cl-mix-slider ${compact ? "compact" : ""}`} title={title || label}>
     <span className="cl-mix-slider-label">{label}</span>
     <input
@@ -139,7 +142,19 @@ const Slider: React.FC<{
       onChange={(e) => onChange(Number(e.target.value))}
       style={accent ? ({ "--cl-mix-accent": accent } as React.CSSProperties) : undefined}
     />
-    <span className="cl-mix-slider-value">{format ? format(value) : fmt(value)}</span>
+    <EditableNumber
+      className="cl-mix-slider-value"
+      value={value}
+      min={min}
+      max={max}
+      step={step}
+      onChange={onChange}
+      format={format ? format : (v) => fmt(v)}
+      scale={editScale}
+      suffix={editSuffix}
+      ariaLabel={`${label} value`}
+      title={format ? format(value) : title || label}
+    />
   </label>
 );
 
@@ -275,7 +290,19 @@ const ChannelStripViewInner: React.FC<{
             title={`Fader ${fmt(20 * Math.log10(Math.max(1e-4, track.volume)), 1, " dB")}`}
             onChange={(e) => patchTrack({ volume: Number(e.target.value) })}
           />
-          <div className="cl-mix-fader-val">{fmt(20 * Math.log10(Math.max(1e-4, track.volume)), 1, " dB")}</div>
+          <EditableNumber
+            className="cl-mix-fader-val"
+            value={20 * Math.log10(Math.max(1e-4, track.volume))}
+            min={-80}
+            max={3.5}
+            step={0.1}
+            format={(v) => `${fmt(v, 1)} dB`}
+            scale={1}
+            suffix="dB"
+            ariaLabel="Fader level in decibels"
+            title="Fader level"
+            onChange={(db) => patchTrack({ volume: Math.min(1.5, Math.max(0, 10 ** (db / 20))) })}
+          />
         </div>
         <ChannelMeter trackId={trackId} />
         <div className="cl-mix-strip-mini">
@@ -287,6 +314,8 @@ const ChannelStripViewInner: React.FC<{
             max={1}
             step={0.01}
             format={(v) => (Math.abs(v) < 0.02 ? "C" : `${v < 0 ? "L" : "R"}${Math.round(Math.abs(v) * 100)}`)}
+            editScale={100}
+            editSuffix=""
             onChange={(v) => patchTrack({ pan: v })}
           />
           <Slider
@@ -691,7 +720,7 @@ export const Mixer: React.FC<MixerProps> = ({
                   Reset
                 </button>
               </div>
-              <Slider compact label="DIM" value={mix.master.dimDb} min={0} max={24} step={1} format={(v) => `-${Math.round(v)} dB`} onChange={(v) => onChangeMaster({ dimDb: v })} />
+              <Slider compact label="DIM" value={mix.master.dimDb} min={0} max={24} step={1} format={(v) => `-${Math.round(v)} dB`} editScale={-1} editSuffix="dB" onChange={(v) => onChangeMaster({ dimDb: v })} />
             </div>
 
             <div className="cl-mix-section">

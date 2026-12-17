@@ -29,7 +29,7 @@
   gap: 8px;
   padding: 12px 14px;
   height: 100%;
-  min-height: calc(100vh - 90px);
+  min-height: 0;
   background: #0a0b0f;
   color: var(--cl-text);
   font-family: "Inter", "Segoe UI Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -98,6 +98,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  position: relative;
+  z-index: 60;
   gap: 12px;
   padding: 8px 12px;
   background: var(--cl-glass);
@@ -1353,22 +1355,15 @@
 }
 
 .cl-daw-transport {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  /* The Sessions popover escapes this toolbar; keep the whole transport above
-     the arrangement panel so the menu is never painted underneath it. */
   position: sticky;
   top: 0;
   z-index: 30;
-  padding: 8px 12px;
-  background: var(--cl-glass);
-  backdrop-filter: blur(9px);
-  -webkit-backdrop-filter: blur(9px);
+  padding: 6px 8px;
+  background: rgba(11, 13, 18, 0.92);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--cl-border);
   border-radius: var(--cl-radius-md);
-  flex-wrap: wrap;
 }
 
 .cl-daw-section {
@@ -1799,7 +1794,7 @@
 /* --- Interactive Timeline Ruler, Scrubbing Playhead & Loop Region Handles --- */
 .cl-ruler-row {
   position: sticky;
-  top: calc(var(--cl-daw-transport-h, 0px) + 2px);
+  top: var(--cl-daw-transport-h, 0px);
   z-index: 24;
   display: grid;
   grid-template-columns: var(--cl-track-gutter, 395px) minmax(0, 1fr);
@@ -1808,7 +1803,9 @@
   margin-bottom: 4px;
   border-radius: 7px;
   border: 1px solid var(--cl-border);
-  background: rgba(10, 11, 16, 0.96);
+  background: rgba(11, 13, 18, 0.92);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   overflow: hidden;
   user-select: none;
 }
@@ -5741,33 +5738,28 @@
   display: inline-flex;
   align-items: center;
 }
-.cl-tip::after {
-  content: attr(data-tip);
-  position: absolute;
-  left: 50%;
-  bottom: calc(100% + 8px);
-  transform: translateX(-50%) translateY(2px);
-  background: rgba(8, 9, 13, 0.97);
-  color: var(--cl-text);
+.cl-tip-bubble {
+  position: fixed;
+  z-index: 10070;
+  max-width: min(280px, calc(100vw - 16px));
+  padding: 5px 8px;
   border: 1px solid var(--cl-border-strong);
   border-radius: 7px;
-  padding: 5px 8px;
+  background: rgba(8, 9, 13, 0.97);
+  color: var(--cl-text);
+  font-family: "Inter", "Segoe UI Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-size: 10.5px;
   line-height: 1.35;
-  white-space: normal;
-  width: max-content;
-  max-width: 230px;
   text-align: center;
+  white-space: normal;
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
-  opacity: 0;
   pointer-events: none;
-  transition: opacity 0.12s var(--cl-ease), transform 0.12s var(--cl-ease);
-  z-index: 90;
+  animation: cl-tip-in 0.12s var(--cl-ease);
 }
-.cl-tip:hover::after,
-.cl-tip:focus-within::after {
-  opacity: 1;
-  transform: translateX(-50%) translateY(0);
+
+@keyframes cl-tip-in {
+  from { opacity: 0; transform: translateY(2px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 /* ---------- Resize handles ---------- */
@@ -7157,10 +7149,33 @@
 }
 
 /* ---------- Grouped session menu ---------- */
-.cl-session-menu--grouped {
+.cl-session-menu--grouped,
+.cl-session-menu--popover {
   display: inline-block;
   width: auto;
   flex: 0 0 auto;
+}
+
+.cl-session-menu--popover {
+  position: relative;
+}
+
+.cl-session-menu--popover > .cl-session-popover {
+  right: 0;
+  left: auto;
+  width: 360px;
+  max-width: min(360px, calc(100vw - 24px));
+  max-height: min(64vh, 520px);
+  overflow-y: auto;
+  padding: 8px;
+  background: rgba(16, 18, 24, 0.98);
+  border: 1px solid var(--cl-border-strong);
+  border-radius: 9px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+}
+
+.cl-session-menu--popover .cl-session-groups {
+  margin-top: 0;
 }
 
 .cl-session-summary {
@@ -7722,25 +7737,107 @@
 }
 
 .cl-cache-trigger {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  width: 108px;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--cl-border);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--cl-text);
+  cursor: pointer;
+  text-align: left;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
-.cl-cache-trigger::after {
-  content: "▾";
-  margin-left: 5px;
-  font-size: 9px;
-  color: var(--cl-text-dim);
-  transition: transform 0.14s var(--cl-ease);
-}
-
-.cl-cache-trigger[aria-expanded="true"]::after {
-  transform: rotate(180deg);
+.cl-cache-trigger:hover,
+.cl-cache-trigger.is-open {
+  background: var(--cl-surface-hover);
+  border-color: var(--cl-border-strong);
 }
 
 .cl-cache-trigger.is-rendering {
-  border-color: rgba(56, 189, 248, 0.55);
-  color: #bae6fd;
+  border-color: rgba(56, 189, 248, 0.5);
+}
+
+.cl-cache-trigger.is-complete {
+  border-color: rgba(30, 215, 96, 0.35);
+}
+
+.cl-cache-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.cl-cache-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--cl-text-dim);
+}
+
+.cl-cache-trigger.is-rendering .cl-cache-dot {
+  background: #38bdf8;
+  box-shadow: 0 0 6px rgba(56, 189, 248, 0.8);
+  animation: cl-cache-pulse 1.1s var(--cl-ease) infinite;
+}
+
+.cl-cache-trigger.is-complete .cl-cache-dot {
+  background: var(--cl-accent);
+  box-shadow: 0 0 5px rgba(30, 215, 96, 0.5);
+}
+
+.cl-cache-label {
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cl-cache-pct {
+  margin-left: auto;
+  font-size: 9px;
+  color: var(--cl-text-dim);
+  white-space: nowrap;
+}
+
+.cl-cache-bar {
+  display: block;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.cl-cache-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #1ed760, #38bdf8);
+  transition: width 0.3s var(--cl-ease);
+}
+
+.cl-cache-trigger.is-rendering .cl-cache-fill {
+  background-image: linear-gradient(90deg, #38bdf8, #1ed760, #38bdf8);
+  background-size: 200% 100%;
+  animation: cl-cache-flow 1.2s linear infinite;
+}
+
+@keyframes cl-cache-flow {
+  from { background-position: 0% 0; }
+  to { background-position: -200% 0; }
+}
+
+@keyframes cl-cache-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
 }
 
 .cl-cache-panel {
@@ -7826,25 +7923,10 @@
     gap: 10px;
     scrollbar-width: thin;
   }
-  .cl-control-strip > .cl-strip-group,
-  .cl-daw-transport > .cl-strip-group {
+  .cl-control-strip > .cl-strip-group {
     flex: 0 0 auto;
     flex-wrap: nowrap;
     min-width: max-content;
-  }
-  .cl-daw-transport {
-    flex-wrap: nowrap;
-    align-items: center;
-    overflow-x: auto;
-    overflow-y: hidden;
-    gap: 12px;
-    padding: 5px 7px;
-    scrollbar-width: thin;
-  }
-  .cl-daw-transport .cl-btn,
-  .cl-daw-transport .cl-select,
-  .cl-daw-transport .cl-pos-readout {
-    flex: 0 0 auto;
   }
   .cl-tabs-bar {
     flex-wrap: wrap;
@@ -7926,25 +8008,10 @@
     gap: 10px;
     scrollbar-width: thin;
   }
-  .cl-control-strip > .cl-strip-group,
-  .cl-daw-transport > .cl-strip-group {
+  .cl-control-strip > .cl-strip-group {
     flex: 0 0 auto;
     flex-wrap: nowrap;
     min-width: max-content;
-  }
-  .cl-daw-transport {
-    flex-wrap: nowrap;
-    align-items: center;
-    overflow-x: auto;
-    overflow-y: hidden;
-    gap: 12px;
-    padding: 5px 7px;
-    scrollbar-width: thin;
-  }
-  .cl-daw-transport .cl-btn,
-  .cl-daw-transport .cl-select,
-  .cl-daw-transport .cl-pos-readout {
-    flex: 0 0 auto;
   }
   .cl-tabs-bar {
     flex-wrap: wrap;
@@ -8118,47 +8185,10 @@
   flex: 0 0 auto;
 }
 
-.cl-auto-collapse {
-  flex: 0 0 auto;
-}
-
-.cl-auto-row.folded .cl-auto-head {
-  border-bottom: none;
-}
-
-.cl-auto-row.folded {
-  background: rgba(255, 255, 255, 0.015);
-}
-
-.cl-auto-collapse {
-  padding: 1px 5px;
-  min-width: 20px;
-  line-height: 1.2;
-}
-
 /* Keep the sticky transport to one scrollable row in a narrow custom-app
    panel. Wrapping it into three rows would make the sticky header taller than
    the timeline it is supposed to leave visible. */
 @container cratelab (max-width: 720px) {
-  .cl-daw-transport {
-    flex-wrap: nowrap;
-    align-items: center;
-    overflow-x: auto;
-    overflow-y: hidden;
-    gap: 12px;
-    padding: 5px 7px;
-    scrollbar-width: thin;
-  }
-  .cl-daw-transport > .cl-strip-group {
-    flex: 0 0 auto;
-    flex-wrap: nowrap;
-    min-width: max-content;
-  }
-  .cl-daw-transport .cl-btn,
-  .cl-daw-transport .cl-select,
-  .cl-daw-transport .cl-pos-readout {
-    flex: 0 0 auto;
-  }
 }
 
 
@@ -8194,11 +8224,6 @@
   }
   .cl-status-text {
     display: none;
-  }
-  .cl-daw-transport {
-    padding-right: 18px;
-    mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent);
-    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent);
   }
   .cl-tipbar > .cl-btn {
     display: none;
@@ -8315,11 +8340,6 @@
     mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent);
     -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent);
   }
-  .cl-daw-transport {
-    padding-right: 18px;
-    mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent);
-    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent);
-  }
 }
 
 /* Author display rules (flex/grid) must not override the HTML hidden state. */
@@ -8329,4 +8349,351 @@
 
 .cl-lane-playhead-hit::after {
   background: #ffffff;
+}
+
+
+/* Transport internals: one playback row, one compact settings cluster. */
+.cl-transport-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.cl-transport-primary,
+.cl-transport-toggles,
+.cl-transport-settings {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.cl-transport-toggles {
+  margin-left: 2px;
+  padding-left: 6px;
+  border-left: 1px solid var(--cl-border);
+}
+
+.cl-transport-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--cl-text-muted);
+  cursor: pointer;
+  transition: background 0.14s var(--cl-ease), color 0.14s var(--cl-ease),
+    border-color 0.14s var(--cl-ease);
+}
+
+.cl-transport-btn:hover {
+  background: var(--cl-surface-hover);
+  color: var(--cl-text);
+}
+
+.cl-transport-btn.is-active {
+  background: color-mix(in srgb, var(--cl-accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--cl-accent) 34%, transparent);
+  color: var(--cl-accent);
+}
+
+.cl-transport-play {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--cl-accent);
+  color: #07120a;
+  box-shadow: 0 2px 12px color-mix(in srgb, var(--cl-accent) 34%, transparent);
+}
+
+.cl-transport-play:hover {
+  background: var(--cl-accent);
+  color: #07120a;
+  filter: brightness(1.06);
+}
+
+.cl-transport-play.is-playing {
+  background: #fbbf24;
+  box-shadow: 0 2px 12px rgba(251, 191, 36, 0.32);
+}
+
+.cl-transport-rec.is-armed {
+  color: #f87171;
+  background: rgba(248, 113, 113, 0.12);
+  border-color: rgba(248, 113, 113, 0.32);
+}
+
+.cl-transport-tap {
+  width: auto;
+  padding: 0 7px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.cl-transport-time {
+  min-width: 54px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  background: rgba(0, 0, 0, 0.32);
+  border-color: var(--cl-border-strong);
+}
+
+.cl-transport-settings {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cl-transport-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.cl-transport-field > span {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--cl-text-dim);
+}
+
+.cl-transport-field .cl-select {
+  height: 24px;
+  padding: 1px 5px;
+  font-size: 10px;
+}
+
+.cl-transport-swing .cl-mini-slider {
+  width: 64px;
+}
+
+.cl-transport-value {
+  min-width: 26px;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--cl-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* When the ruler reaches the sticky transport, the two surfaces read as one
+   panel instead of two floating strips. */
+.cl-daw-wrap.is-ruler-stuck .cl-daw-transport {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  border-bottom-color: transparent;
+}
+
+.cl-daw-wrap.is-ruler-stuck .cl-ruler-row {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  border-top-color: transparent;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+}
+
+@container cratelab (max-width: 1000px) {
+  .cl-transport-row {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-bottom: 1px;
+    scrollbar-width: thin;
+  }
+  .cl-transport-primary,
+  .cl-transport-settings {
+    flex: 0 0 auto;
+  }
+}
+
+
+@container cratelab (max-width: 1000px) {
+  .cl-transport-row {
+    padding-right: 18px;
+    mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent);
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent);
+  }
+}
+
+/* Session identity lives under the brand; the sticky transport stays focused
+   on playback. */
+.cl-brand-session {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 260px;
+}
+
+.cl-brand-session-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #34d399;
+}
+
+.cl-brand-session-dot.is-dirty {
+  background: #fbbf24;
+}
+
+.cl-brand-session-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--cl-text-muted);
+}
+
+.cl-brand-session-version {
+  flex: none;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--cl-text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 8px;
+}
+
+.cl-brand-session-state {
+  flex: none;
+  color: #86efac;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.cl-brand-session[data-dirty="true"] .cl-brand-session-state {
+  color: #fbbf24;
+}
+
+.cl-topbar-icon {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+
+.cl-capture-actions .cl-session-menu {
+  position: relative;
+}
+
+.cl-capture-actions .cl-session-summary {
+  height: 28px;
+  padding: 0 8px;
+}
+
+/* Project/capture overflow menu keeps every action but no longer steals the
+   sticky transport. */
+.cl-capture-more-pop {
+  width: 246px;
+  max-height: min(70vh, 580px);
+  overflow-y: auto;
+}
+
+.cl-more-label {
+  padding: 3px 2px 0;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--cl-text-dim);
+}
+
+.cl-more-sep {
+  height: 1px;
+  margin: 2px 0;
+  background: var(--cl-border);
+}
+
+.cl-transport-record {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--cl-border);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--cl-text-muted);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.cl-transport-record:hover {
+  background: var(--cl-surface-hover);
+  color: var(--cl-text);
+}
+
+.cl-transport-record.is-armed {
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.4);
+  background: rgba(248, 113, 113, 0.12);
+}
+
+/* Editable numeric readout used beside slider-driven parameters. */
+.cl-num-edit {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cl-num-input {
+  width: 46px;
+  min-width: 22px;
+  max-width: 100%;
+  padding: 0 1px;
+  border: 0;
+  border-bottom: 1px dotted transparent;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  outline: none;
+}
+
+.cl-num-input:hover {
+  border-bottom-color: var(--cl-border-strong);
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.cl-num-input:focus {
+  border-bottom-color: var(--cl-accent);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--cl-text);
+}
+
+.cl-num-suffix {
+  flex: none;
+  font-size: 0.85em;
+  color: var(--cl-text-dim);
+}
+
+.cl-mix-slider-value.cl-num-edit,
+.cl-mix-fader-val.cl-num-edit {
+  width: 100%;
+  justify-content: flex-end;
+}
+
+.cl-mix-slider-value .cl-num-input,
+.cl-mix-fader-val .cl-num-input {
+  width: 100%;
+  max-width: none;
 }

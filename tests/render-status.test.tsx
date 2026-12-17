@@ -113,7 +113,7 @@ test("SessionMenu groups versions and hides older ones behind history", () => {
     />
   );
 
-  assert.match(html, /class="cl-session-menu cl-session-menu--grouped"/);
+  assert.match(html, /class="cl-session-menu cl-session-menu--popover"/);
   assert.match(html, /Sessions \(3 versions · 2 names\)/);
   assert.equal(countMatches(html, /class="cl-session-group"/g), 2);
 
