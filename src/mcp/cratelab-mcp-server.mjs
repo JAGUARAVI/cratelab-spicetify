@@ -96,6 +96,21 @@ const FX_CATALOG = {
     tremolo: { params: { rate: "0.2..16", depth: "0..1", stereo: "boolean (true=AutoPan)" } },
     compressor: { params: { threshold: "-50..0", ratio: "1..20", attack: "0.001..0.1", release: "0.02..0.6", makeup: "0.5..2.5" } },
     sidechain: { params: { division: "1/4|1/2|1/8", depth: "0..0.95" } },
+    autotune: {
+      params: {
+        mode: "scale|chromatic",
+        key: "0..11 (C=0)",
+        scale: "chromatic|major|minor|dorian|phrygian|lydian|mixolydian|harmonicMinor|pentatonic|minorPent|blues",
+        retuneMs: "0..250 (time to 50% of target)",
+        transitionMs: "0..250 (note glide)",
+        humanize: "0..1",
+        vibrato: "0..1 (preserve)",
+        rangeSemitones: "1..12 (correction range)",
+        transposeSemitones: "-12..12",
+        tracking: "0..1 (detector sensitivity)",
+        mix: "0..1",
+      },
+    },
     gain: { params: { gain: "0..2", pan: "-1..1" } },
     mixer: { params: { balance: "0..1 (A vs B)", gain: "0..1.5" }, inputs: 2 },
     meter: { params: { mode: "wave|fft" } },
@@ -864,7 +879,7 @@ const TOOLS = [
 {
     name: "add_fx_node",
     description:
-      "Add any Fusion FX node (reverb, delay, chorus, flanger, phaser, filter, autofilter, eq3, midside, saturation, lofi, ringmod, tremolo, compressor, sidechain, gain, mixer, meter). Auto-positions and splices inline before Master Out by default.",
+      "Add any Fusion FX node (autotune, reverb, delay, chorus, flanger, phaser, filter, autofilter, eq3, midside, saturation, lofi, ringmod, tremolo, compressor, sidechain, gain, mixer, meter). Auto-positions and splices inline before Master Out by default.",
     inputSchema: {
       type: "object",
       required: ["type"],

@@ -1,3 +1,4 @@
+import { AutotuneProcessor, createAutotuneAudioNode } from "../autotune/live";
 import { FxGraphState, FxNodeData } from "../types";
 import {
   generateReverbIR,
@@ -14,6 +15,8 @@ export interface DspNodeInstance {
   inputs: AudioNode[];
   output: AudioNode;
   analyser?: AnalyserNode;
+  /** Live Auto-Tune state hook for the tuner/UI (absent on other nodes). */
+  autotune?: AutotuneProcessor;
   updateParams: (params: Record<string, number | string | boolean>, bpm: number) => void;
   dispose: () => void;
 }
@@ -859,6 +862,19 @@ export function createDspNode(
       };
     }
 
+    case "autotune": {
+      const handle = createAutotuneAudioNode(ctx, p);
+      return {
+        id: data.id,
+        type: data.type,
+        inputs: [handle.input],
+        output: handle.output,
+        autotune: handle.processor,
+        updateParams: (params) => handle.updateParams(params),
+        dispose: () => handle.dispose(),
+      };
+    }
+
     case "sidechain": {
       const input = ctx.createGain();
       const duckGain = ctx.createGain();
@@ -971,6 +987,11 @@ export class NodeGraphEngine {
 
   getAnalyser(nodeId: string): AnalyserNode | undefined {
     return this.instances.get(nodeId)?.analyser;
+  }
+
+  /** Auto-Tune processor for a node id, when that node is a live Auto-Tune. */
+  getAutotuneProcessor(nodeId: string): AutotuneProcessor | undefined {
+    return this.instances.get(nodeId)?.autotune;
   }
 
   setBpm(bpm: number, graph: FxGraphState) {
