@@ -28,6 +28,13 @@ All notable changes to CrateLab are documented here. The project follows
 
 ### Changed
 
+- Offline rendering is now genuinely parallel: performance-cache fills and long
+  master bounces split into beat-aligned chunks rendered on a bounded pool of
+  `OfflineAudioContext` instances (one core reserved, cap 4, 2 while playing),
+  stitched deterministically with exact frame offsets and additive FX tails.
+  The whole-song master strip is applied once after stitching; cancellation,
+  progress, sequential fallback and the existing render cache/render-ahead/freeze
+  flows are preserved. See `docs/PERFORMANCE.md`.
 - CrateLab stays mounted (audio and state alive) while navigating between
   Spotify tabs instead of unmounting and stopping playback.
 - UI render and audio engine performance workstreams merged: isolated playhead

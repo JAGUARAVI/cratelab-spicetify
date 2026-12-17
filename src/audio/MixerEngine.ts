@@ -28,7 +28,18 @@ import { projectAssets } from "../samples/assetRegistry";
 import { resolveClipPlay } from "../samples/clipScheduler";
 import { triggerClipVoice } from "./ClipVoice";
 import { getReversedBuffer, getSliceBuffer } from "./bufferUtils";
+import {
+  DEFAULT_PARALLEL_MAX_SECONDS,
+  DEFAULT_PARALLEL_SECTION_SECONDS,
+  RenderCancelledError,
+  SectionStitcher,
+  isParallelRenderSupported,
+  planRenderRangeChunks,
+  renderSectionsStreaming,
+  resolveRenderConcurrency,
+} from "./ParallelRender";
 import type { ArrangementState } from "./DawTransport";
+import type { RenderRange } from "./RenderCache";
 
 // ---------------------------------------------------------------------------
 // Small numeric helpers
@@ -1041,6 +1052,31 @@ export interface RenderArrangementOptions {
   targetLufs?: number;
   fadeInSec?: number;
   fadeOutSec?: number;
+  /**
+   * Split a long full-mix render into independently rendered chunks and stitch
+   * them with parallel OfflineAudioContexts. Only applies to full-mix master
+   * renders (`applyMaster` true, no stem/bus selection); stems and cache chunks
+   * are already parallelised by their callers.
+   */
+  parallel?: boolean;
+  /** Render concurrency override; defaults to the hardware-aware bounded value. */
+  concurrency?: number;
+  /** Cap concurrency to 2 while Spotify is playing live audio. */
+  playbackActive?: boolean;
+  /** Cancels a parallel render between chunks. */
+  signal?: AbortSignal;
+  /** Minimum range length before `parallel` engages (default 45 s). */
+  parallelMinSeconds?: number;
+  /** Maximum range length rendered in parallel (default 360 s, memory guard). */
+  parallelMaxSeconds?: number;
+  /** Chunk target length for the parallel full-mix split (default 45 s). */
+  parallelChunkSeconds?: number;
+  /** Progress for parallel full-mix chunk renders. */
+  onChunkProgress?: (completed: number, total: number, section: RenderRange) => void;
+  /** Called once if a parallel pass falls back to sequential chunk rendering. */
+  onParallelFallback?: (reason: string) => void;
+  /** @internal Raw chunk render: skip sanitize/fades/normalize/loudness. */
+  rawChunk?: boolean;
 }
 
 export interface RenderedMix {
@@ -1095,12 +1131,33 @@ function resolveTrackBusId(track: DawTrack, state: ArrangementState): string {
 const EMPTY_LANES: AutomationLane[] = [];
 const EMPTY_CONTROLLERS: ModController[] = [];
 
-export async function renderArrangementAudio(
+interface ResolvedRenderPlan {
+  sr: number;
+  bpm: number;
+  secPerBeat: number;
+  bars: number;
+  totalBeats: number;
+  startBeat: number;
+  endBeat: number;
+  preRollBeats: number;
+  renderStartBeat: number;
+  rangeBeats: number;
+  durationSec: number;
+  mix: MixState;
+  tailSec: number;
+  totalSeconds: number;
+  swing: number;
+  resolveAsset: (assetId: string) => AudioBuffer | null;
+  applyMaster: boolean;
+  includeReturns: boolean;
+  ignoreMuteSolo: boolean;
+}
+
+function resolveRenderPlan(
   sourceBuffer: AudioBuffer | null,
-  fxGraph: FxGraphState,
   state: ArrangementState,
-  opts: RenderArrangementOptions = {}
-): Promise<RenderedMix> {
+  opts: RenderArrangementOptions
+): ResolvedRenderPlan {
   const requestedSampleRate =
     typeof opts.sampleRate === "number" && Number.isFinite(opts.sampleRate)
       ? Math.max(8000, Math.min(192000, opts.sampleRate))
@@ -1133,11 +1190,84 @@ export async function renderArrangementAudio(
       `Render is too long (${(totalSeconds / 60).toFixed(1)} min). Bounce a shorter beat range or reduce bars.`
     );
   }
-  const swing = Math.max(0, Math.min(0.65, state.swing || 0));
-  const resolveAsset = opts.resolveAssetBuffer ?? ((id: string) => projectAssets.getBuffer(id));
-  const applyMaster = opts.applyMaster !== false;
-  const includeReturns = opts.includeReturns !== false;
-  const ignoreMuteSolo = opts.ignoreMuteSolo ?? Boolean(opts.trackIds || opts.busId);
+  return {
+    sr,
+    bpm,
+    secPerBeat,
+    bars,
+    totalBeats,
+    startBeat,
+    endBeat,
+    preRollBeats,
+    renderStartBeat,
+    rangeBeats,
+    durationSec,
+    mix,
+    tailSec,
+    totalSeconds,
+    swing: Math.max(0, Math.min(0.65, state.swing || 0)),
+    resolveAsset: opts.resolveAssetBuffer ?? ((id: string) => projectAssets.getBuffer(id)),
+    applyMaster: opts.applyMaster !== false,
+    includeReturns: opts.includeReturns !== false,
+    ignoreMuteSolo: opts.ignoreMuteSolo ?? Boolean(opts.trackIds || opts.busId),
+  };
+}
+
+function shouldRenderInParallel(
+  plan: ResolvedRenderPlan,
+  opts: RenderArrangementOptions
+): boolean {
+  if (opts.parallel !== true || !plan.applyMaster || opts.preRouting) return false;
+  if ((opts.trackIds && opts.trackIds.length > 0) || opts.busId) return false;
+  if (!isParallelRenderSupported()) return false;
+  const minSeconds =
+    Number.isFinite(opts.parallelMinSeconds) && (opts.parallelMinSeconds as number) >= 0
+      ? (opts.parallelMinSeconds as number)
+      : DEFAULT_PARALLEL_SECTION_SECONDS;
+  const maxSeconds =
+    Number.isFinite(opts.parallelMaxSeconds) && (opts.parallelMaxSeconds as number) > 0
+      ? (opts.parallelMaxSeconds as number)
+      : DEFAULT_PARALLEL_MAX_SECONDS;
+  return plan.totalSeconds >= minSeconds && plan.totalSeconds <= maxSeconds;
+}
+
+export async function renderArrangementAudio(
+  sourceBuffer: AudioBuffer | null,
+  fxGraph: FxGraphState,
+  state: ArrangementState,
+  opts: RenderArrangementOptions = {}
+): Promise<RenderedMix> {
+  const plan = resolveRenderPlan(sourceBuffer, state, opts);
+  if (shouldRenderInParallel(plan, opts)) {
+    return renderArrangementAudioParallel(sourceBuffer, fxGraph, state, opts, plan);
+  }
+  return renderArrangementAudioSingle(sourceBuffer, fxGraph, state, opts, plan);
+}
+
+async function renderArrangementAudioSingle(
+  sourceBuffer: AudioBuffer | null,
+  fxGraph: FxGraphState,
+  state: ArrangementState,
+  opts: RenderArrangementOptions,
+  plan: ResolvedRenderPlan
+): Promise<RenderedMix> {
+  const {
+    sr,
+    bpm,
+    secPerBeat,
+    totalBeats,
+    startBeat,
+    endBeat,
+    renderStartBeat,
+    durationSec,
+    mix,
+    tailSec,
+    swing,
+    resolveAsset,
+    applyMaster,
+    includeReturns,
+    ignoreMuteSolo,
+  } = plan;
 
   const offline = new OfflineAudioContext(
     2,
@@ -1608,6 +1738,45 @@ export async function renderArrangementAudio(
     outputBuffer = cropped;
   }
 
+  if (opts.rawChunk) {
+    // Internal parallel-chunk pass: the parent render applies sanitize, fades,
+    // normalization and loudness once after stitching/mastering.
+    const frames = outputBuffer.length;
+    return {
+      buffer: outputBuffer,
+      report: {
+        integratedLufs: -Infinity,
+        shortTermLufs: -Infinity,
+        truePeakDb: -Infinity,
+        samplePeakDb: -Infinity,
+        rmsDb: -Infinity,
+        crestDb: 0,
+        clippedSamples: 0,
+        durationSec: frames / outputBuffer.sampleRate,
+        channelCount: outputBuffer.numberOfChannels,
+      },
+      normalizeGainDb: 0,
+      tracksRendered: renderTracks.length,
+      startBeat,
+      endBeat,
+    };
+  }
+
+  return finalizeRenderedMix(outputBuffer, mix, opts, renderTracks.length, startBeat, endBeat);
+}
+
+/**
+ * Shared final pass for sequential and parallel renders: NaN/outlier cleanup,
+ * fades, optional normalization and the loudness report.
+ */
+function finalizeRenderedMix(
+  outputBuffer: AudioBuffer,
+  mix: MixState,
+  opts: RenderArrangementOptions,
+  tracksRendered: number,
+  startBeat: number,
+  endBeat: number
+): RenderedMix {
   sanitizeBuffer(outputBuffer);
   if ((opts.fadeInSec || 0) > 0 || (opts.fadeOutSec || 0) > 0) {
     applyFades(outputBuffer, opts.fadeInSec || 0, opts.fadeOutSec || 0);
@@ -1628,10 +1797,167 @@ export async function renderArrangementAudio(
     buffer: outputBuffer,
     report,
     normalizeGainDb,
-    tracksRendered: renderTracks.length,
+    tracksRendered,
     startBeat,
     endBeat,
   };
+}
+
+/**
+ * Parallel master bounce for long arrangements.
+ *
+ * Each chunk is rendered through the normal mixer path *without* the master
+ * chain, so chunk graphs stay independent. Chunks are stitched on the beat grid
+ * (main bodies copied, overlapping FX tails added in beat order) and the master
+ * strip/limiter is applied exactly once over the whole timeline. That keeps
+ * limiter behaviour continuous while parallelising the expensive synthesis.
+ */
+async function renderArrangementAudioParallel(
+  sourceBuffer: AudioBuffer | null,
+  fxGraph: FxGraphState,
+  state: ArrangementState,
+  opts: RenderArrangementOptions,
+  plan: ResolvedRenderPlan
+): Promise<RenderedMix> {
+  const requestedChunkSeconds =
+    Number.isFinite(opts.parallelChunkSeconds) && (opts.parallelChunkSeconds as number) > 0
+      ? (opts.parallelChunkSeconds as number)
+      : Math.max(
+          DEFAULT_PARALLEL_SECTION_SECONDS,
+          Math.min(60, plan.tailSec * 2)
+        );
+  // Multi-sample clips are re-triggered at a chunk start when they cross a
+  // boundary. Keep boundaries out of clips so a clip is rendered by exactly one
+  // chunk and its tail is not duplicated during stitching.
+  const activeTracks = plan.ignoreMuteSolo ? state.tracks : getActiveTracks(state.tracks);
+  const clipRanges: RenderRange[] = [];
+  for (const track of activeTracks) {
+    for (const clip of track.clips || []) {
+      if (clip.endBeat > plan.startBeat + 1e-6 && clip.startBeat < plan.endBeat - 1e-6) {
+        clipRanges.push({ startBeat: clip.startBeat, endBeat: clip.endBeat });
+      }
+    }
+  }
+  const sections = planRenderRangeChunks(
+    { startBeat: plan.startBeat, endBeat: plan.endBeat },
+    {
+      bpm: plan.bpm,
+      beatsPerBar: 4,
+      chunkBars: 8,
+      maxSeconds: requestedChunkSeconds,
+      avoidCrossing: clipRanges,
+    }
+  );
+  const concurrency = resolveRenderConcurrency({
+    requested: opts.concurrency,
+    playbackActive: opts.playbackActive,
+  });
+  const secondsPerBeat = 60 / plan.bpm;
+  const oversizedChunk = sections.find(
+    (section) =>
+      (section.endBeat - section.startBeat) * secondsPerBeat >
+      Math.max(120, requestedChunkSeconds * 2)
+  );
+  if (sections.length < 2 || concurrency < 2 || oversizedChunk) {
+    return renderArrangementAudioSingle(
+      sourceBuffer,
+      fxGraph,
+      state,
+      { ...opts, parallel: false },
+      plan
+    );
+  }
+
+  // A 1-frame context only exists to allocate the stitched AudioBuffer; its
+  // buffer is valid across OfflineAudioContexts at the same sample rate.
+  const scratch = new OfflineAudioContext(2, 1, plan.sr);
+  const stitcher = new SectionStitcher({
+    totalBeats: plan.endBeat,
+    bpm: plan.bpm,
+    sampleRate: plan.sr,
+    tailSeconds: plan.tailSec,
+    originBeat: plan.startBeat,
+    channels: 2,
+    createBuffer: (channels, length, sampleRate) =>
+      scratch.createBuffer(channels, length, sampleRate),
+  });
+
+  await renderSectionsStreaming(
+    sections,
+    async (section, context) => {
+      if (opts.signal?.aborted) throw new RenderCancelledError();
+      const childOpts: RenderArrangementOptions = {
+        ...opts,
+        startBeat: section.startBeat,
+        endBeat: section.endBeat,
+        preRollBeats: context.index === 0 ? plan.preRollBeats : 0,
+        tailSeconds: plan.tailSec,
+        applyMaster: false,
+        bypassOutputHighpass: true,
+        includeReturns: true,
+        normalize: "off",
+        targetLufs: undefined,
+        fadeInSec: 0,
+        fadeOutSec: 0,
+        parallel: false,
+        rawChunk: true,
+        signal: undefined,
+        onChunkProgress: undefined,
+      };
+      const childPlan = resolveRenderPlan(sourceBuffer, state, childOpts);
+      const rendered = await renderArrangementAudioSingle(
+        sourceBuffer,
+        fxGraph,
+        state,
+        childOpts,
+        childPlan
+      );
+      return rendered.buffer;
+    },
+    (buffer, section) => {
+      stitcher.add({ startBeat: section.startBeat, endBeat: section.endBeat }, buffer);
+    },
+    {
+      concurrency,
+      signal: opts.signal,
+      onProgress: opts.onChunkProgress,
+      onFallback: opts.onParallelFallback,
+    }
+  );
+
+  const stitched = stitcher.finish();
+  const mastered = await renderMasterChainBuffer(stitched, plan.mix.master);
+  return finalizeRenderedMix(
+    mastered,
+    plan.mix,
+    opts,
+    activeTracks.length,
+    plan.startBeat,
+    plan.endBeat
+  );
+}
+
+/** Runs an already-rendered buffer through the master strip in one offline pass. */
+async function renderMasterChainBuffer(
+  buffer: AudioBuffer,
+  strip: MasterStrip
+): Promise<AudioBuffer> {
+  const offline = new OfflineAudioContext(
+    Math.max(1, buffer.numberOfChannels),
+    Math.max(1, buffer.length),
+    buffer.sampleRate
+  );
+  const chain = createMasterChain(offline, strip);
+  const source = offline.createBufferSource();
+  source.buffer = buffer;
+  source.connect(chain.input);
+  chain.output.connect(offline.destination);
+  source.start(0);
+  try {
+    return await offline.startRendering();
+  } finally {
+    chain.dispose();
+  }
 }
 
 export function encodeRenderedMix(rendered: RenderedMix, format: MixFormat = "wav16"): Blob {
@@ -1666,11 +1992,25 @@ function renderOptionsFromExport(
 }
 
 /** Bounces the full mix (or a selected beat range) through the master strip. */
+/** Optional parallel-bounce controls shared by the public mix render entry points. */
+export type ParallelRenderRequest = Pick<
+  RenderArrangementOptions,
+  | "parallel"
+  | "concurrency"
+  | "playbackActive"
+  | "signal"
+  | "parallelMinSeconds"
+  | "parallelMaxSeconds"
+  | "parallelChunkSeconds"
+  | "onChunkProgress"
+  | "onParallelFallback"
+>;
+
 export async function renderMasterMix(
   sourceBuffer: AudioBuffer | null,
   fxGraph: FxGraphState,
   state: ArrangementState,
-  opts: MixExportOptions & { startBeat?: number; endBeat?: number } = {}
+  opts: MixExportOptions & { startBeat?: number; endBeat?: number } & ParallelRenderRequest = {}
 ): Promise<MixRenderResult> {
   const format = formatFromOptions(opts);
   const rendered = await renderArrangementAudio(
@@ -1685,6 +2025,17 @@ export async function renderMasterMix(
       preRollBeats: opts.startBeat && opts.startBeat > 0 ? 8 : 0,
       applyMaster: true,
       includeReturns: true,
+      // Long master bounces are chunked across bounded offline contexts unless
+      // the caller explicitly opts out (tests/debugging).
+      parallel: opts.parallel !== false,
+      concurrency: opts.concurrency,
+      playbackActive: opts.playbackActive,
+      signal: opts.signal,
+      parallelMinSeconds: opts.parallelMinSeconds,
+      parallelMaxSeconds: opts.parallelMaxSeconds,
+      parallelChunkSeconds: opts.parallelChunkSeconds,
+      onChunkProgress: opts.onChunkProgress,
+      onParallelFallback: opts.onParallelFallback,
     })
   );
   return {

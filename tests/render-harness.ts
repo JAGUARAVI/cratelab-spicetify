@@ -272,6 +272,8 @@ async function main() {
   await testWavAndMeters(source);
   await testEightTrackSession(source);
   await testClipsAndAutomation();
+  await testParallelRender(source);
+  await testParallelClipBoundary(source);
 
   await fetch("/result", {
     method: "POST",
@@ -855,6 +857,149 @@ async function testWavAndMeters(source: AudioBuffer) {
       "renderSliceToWav exactDuration matches sample length without trailing tail",
       ok,
       `exact=${decodedExact.duration.toFixed(3)} tailed=${decodedTailed.duration.toFixed(3)} src=${source.duration.toFixed(3)}`
+    );
+  });
+}
+
+async function testParallelRender(source: AudioBuffer) {
+  await run("parallel chunk render matches sequential duration and loudness", async () => {
+    const tracks = [
+      baseTrack({ id: "drums", type: "drums", drumGrid: kickGrid(), volume: 0.55 }),
+      baseTrack({
+        id: "bass",
+        type: "synth",
+        synthVoice: "moog808",
+        volume: 0.5,
+        synthSteps: [
+          { step: 0, midi: 41, velocity: 0.8, lengthSteps: 8 },
+          { step: 8, midi: 44, velocity: 0.7, lengthSteps: 8 },
+          { step: 20, midi: 48, velocity: 0.7, lengthSteps: 8 },
+        ],
+      }),
+      baseTrack({
+        id: "pad",
+        type: "synth",
+        synthVoice: "junoPad",
+        volume: 0.3,
+        pan: 0.2,
+        synthSteps: [{ step: 0, midi: 53, velocity: 0.6, lengthSteps: 8 }],
+      }),
+    ];
+    const mix = ensureMixState(undefined, tracks);
+    const st = arrangement(tracks, mix, 4);
+    const graph = { nodes: [], connections: [] } as any;
+    const sequentialStart = performance.now();
+    const sequential = await renderArrangementAudio(source, graph, st, {
+      applyMaster: true,
+      tailSeconds: 1,
+    });
+    const sequentialMs = performance.now() - sequentialStart;
+    const parallelStart = performance.now();
+    const parallel = await renderArrangementAudio(source, graph, st, {
+      applyMaster: true,
+      tailSeconds: 1,
+      parallel: true,
+      concurrency: 2,
+      parallelMinSeconds: 0,
+      parallelMaxSeconds: 60,
+      parallelChunkSeconds: 4,
+    });
+    const parallelMs = performance.now() - parallelStart;
+    let finite = true;
+    for (let ch = 0; ch < parallel.buffer.numberOfChannels; ch++) {
+      const data = parallel.buffer.getChannelData(ch);
+      for (let i = 0; i < data.length; i++) {
+        if (!Number.isFinite(data[i])) {
+          finite = false;
+          break;
+        }
+      }
+    }
+    const lufsDelta = Math.abs(
+      sequential.report.integratedLufs - parallel.report.integratedLufs
+    );
+    const ok =
+      finite &&
+      sequential.buffer.length === parallel.buffer.length &&
+      sequential.buffer.sampleRate === parallel.buffer.sampleRate &&
+      lufsDelta < 1 &&
+      parallel.report.truePeakDb <= 0 &&
+      rmsOf(parallel.buffer, 0.1, 0.9) > 0.001;
+    record(
+      "parallel chunk render matches sequential duration and loudness",
+      ok,
+      `len=${sequential.buffer.length}/${parallel.buffer.length} lufs=${sequential.report.integratedLufs}/${parallel.report.integratedLufs} delta=${lufsDelta.toFixed(3)} tp=${parallel.report.truePeakDb} seq=${sequentialMs.toFixed(0)}ms par=${parallelMs.toFixed(0)}ms`
+    );
+  });
+}
+
+async function testParallelClipBoundary(source: AudioBuffer) {
+  await run("parallel render keeps a boundary-crossing clip in one chunk", async () => {
+    const ctx = new OfflineAudioContext(2, Math.ceil(2 * SR), SR);
+    const asset = ctx.createBuffer(1, Math.ceil(2 * SR), SR);
+    const data = asset.getChannelData(0);
+    for (let i = 0; i < data.length; i++) {
+      data[i] = 0.6 * Math.sin((2 * Math.PI * 330 * i) / SR);
+    }
+    const tracks = [
+      baseTrack({
+        id: "clip-track",
+        type: "sampler",
+        assetId: "clip-asset",
+        clips: [
+          {
+            id: "clip-long",
+            trackId: "clip-track",
+            assetId: "clip-asset",
+            startBeat: 2,
+            endBeat: 12,
+            offsetSec: 0,
+            gain: 0.8,
+            fadeInSec: 0,
+            fadeOutSec: 0,
+            loop: true,
+          },
+        ],
+      }),
+    ];
+    const mix = ensureMixState(undefined, tracks);
+    const st = arrangement(tracks, mix, 4);
+    const graph = { nodes: [], connections: [] } as any;
+    const resolveAssetBuffer = (id: string) => (id === "clip-asset" ? asset : null);
+    const sequential = await renderArrangementAudio(null, graph, st, {
+      applyMaster: true,
+      tailSeconds: 1,
+      resolveAssetBuffer,
+    });
+    const parallel = await renderArrangementAudio(null, graph, st, {
+      applyMaster: true,
+      tailSeconds: 1,
+      resolveAssetBuffer,
+      parallel: true,
+      concurrency: 2,
+      parallelMinSeconds: 0,
+      parallelMaxSeconds: 60,
+      parallelChunkSeconds: 2,
+    });
+    const lufsDelta = Math.abs(
+      sequential.report.integratedLufs - parallel.report.integratedLufs
+    );
+    // Compare the region around the old grid boundary (beat 8 = 4 s) where a
+    // naive split would have re-triggered the clip and doubled it.
+    const sequentialBoundary = rmsOf(sequential.buffer, 4, 4.8);
+    const parallelBoundary = rmsOf(parallel.buffer, 4, 4.8);
+    const rmsDelta = Math.abs(sequentialBoundary - parallelBoundary);
+    const ok =
+      sequential.buffer.length === parallel.buffer.length &&
+      lufsDelta < 0.5 &&
+      rmsDelta < 0.03 &&
+      sequentialBoundary > 0.01;
+    record(
+      "parallel render keeps a boundary-crossing clip in one chunk",
+      ok,
+      `len=${sequential.buffer.length}/${parallel.buffer.length} lufsΔ=${lufsDelta.toFixed(
+        3
+      )} rmsΔ=${rmsDelta.toFixed(4)} (${sequentialBoundary.toFixed(3)}/${parallelBoundary.toFixed(3)})`
     );
   });
 }
