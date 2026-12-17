@@ -60,17 +60,21 @@ Decision: **do not ship a native audio sidecar.** The Rust branch remains in
 git history if a future batched/offline renderer needs it; the build,
 installer, hub and app are pure JS/Web Audio.
 
-## Render cache, track freeze and playback modes
+## Render cache, track freeze and hybrid playback
 
 To keep large sessions responsive during playback, CrateLab layers an
 in-memory render cache (`src/audio/RenderCache.ts`) over the live scheduler:
 
-- **Performance mix (pre-master).** `renderArrangementAudio(..., { applyMaster:
-  false, bypassOutputHighpass: true, includeReturns: true })` renders chunks
-  into the cache. `DawTransport.setPerformancePlayback()` schedules those chunk
-  buffers instead of synthesizing tracks live, and the live master strip
-  (limiter, mono/dim, trims) still applies to playback. Fingerprints are
-  pre-master so mastering changes do not invalidate the mix.
+- **Hybrid performance mix (pre-master).** `renderArrangementAudio(...,
+  { applyMaster: false, bypassOutputHighpass: true, includeReturns: true })`
+  renders chunks into the cache. Playback is automatically hybrid: cached
+  segments are scheduled from their rendered buffers, while any range without a
+  valid cached segment keeps synthesizing live. There is no manual
+  Live/Performance switch; the transport rebuilds the descriptor as cache
+  sections become ready. The live master strip (limiter, mono/dim, trims) still
+  applies to both sources, and fingerprints are pre-master so mastering changes
+  do not invalidate the mix. `set_playback_mode` remains as a compatibility MCP
+  control only.
 - **Render-ahead sections and ready map.** Projects are planned in configurable
   bar chunks (1/2/4/8/16 bars, default 8). The status bar and `ReadyMap` show
   ready, rendering, stale and empty sections per chunk, loop bounds, cache
@@ -93,8 +97,16 @@ in-memory render cache (`src/audio/RenderCache.ts`) over the live scheduler:
   bar; Cancel and Clear cache suppress auto-render for the current revision
   until the next edit.
 - **Quality options.** Draft renders at 32 kHz for iteration; Studio renders at
-  48 kHz for delivery. Any project, strip, tempo or render-setting change
-  invalidates the performance cache and switches playback back to Live.
+  48 kHz for delivery. Quality or chunk-layout changes alter the render geometry
+  and clear the performance cache; ordinary project edits do not.
+- **Section-scoped invalidation.** Each cached range stores a fingerprint of the
+  events, automation, controllers and FX that can be heard inside it, plus a
+  32-beat look-behind so reverb/delay tails from edits just before the range
+  invalidate it too. Editing bar 30 only drops the ranges covering bar 30 (and
+  the following range when a tail can reach it); earlier and later sections stay
+  warm and hybrid playback keeps using them. Tempo, meter, project length, FX
+  graph, routing and render settings remain conservative and invalidate all
+  performance ranges. Stale track-freeze buffers are handled separately.
 - **Track freeze.** `renderTrackFreezeAudio()` renders one sampler, drum or
   synth track's source plus channel strip pre-routing. Frozen playback uses a
   neutralized live channel chain so faders, pan, width, mute/solo, sends and
@@ -107,10 +119,11 @@ in-memory render cache (`src/audio/RenderCache.ts`) over the live scheduler:
   OfflineAudioContexts (bounded by hardware concurrency and playback state),
   stitch deterministically, and fall back to the sequential path on failure.
 - **LRU/pinning.** The cache is byte-budgeted (256 MB default), pins active
-  frozen-track buffers, and is invalidated wholesale on project/settings
-  changes. MCP exposes `get_render_status`, `render_performance_mix`,
-  `set_playback_mode`, `clear_render_cache`, `freeze_track` and
-  `unfreeze_track`.
+  frozen-track buffers, and drops only the performance ranges whose section
+  fingerprint no longer matches (or, conservatively, all ranges on
+  quality/geometry changes). MCP exposes `get_render_status`,
+  `render_performance_mix`, `set_playback_mode`, `clear_render_cache`,
+  `freeze_track` and `unfreeze_track`.
 
 ## Parallel offline rendering
 

@@ -36,10 +36,13 @@ single connected UI surface (Spotify Desktop or the standalone popout).
 - Heavy renders are serialized and yield between stems to keep the Spotify
   renderer stable during long exports.
 - Render cache: `render_performance_mix` renders the arrangement or its section
-  plan into the render cache, and `set_playback_mode({ mode: "performance" })`
-  plays from it. Performance mode requires a completed cache for the current
-  project revision. Cached playback is pre-master, so the live master strip
-  (limiter, mono/dim, trims) still applies. In the UI, Auto (default on)
+  plan into the render cache. Playback is automatically hybrid — cached sections
+  play from their rendered buffers while uncached ranges keep synthesizing live;
+  `set_playback_mode` remains as a compatibility control but no mode switch is
+  required. Cached playback is pre-master, so the live master strip
+  (limiter, mono/dim, trims) still applies. Cache invalidation is section-scoped
+  with a look-behind for FX tails; tempo/meter/routing/quality changes remain
+  conservative. In the UI, Auto (default on)
   uses TCP-style adaptive render-ahead around the playhead: it starts with 1
   chunk ahead, doubles to 2/4/8 while chunks render faster than their playback
   duration, and backs off toward 1 when rendering falls behind, so a slow

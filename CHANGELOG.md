@@ -28,6 +28,17 @@ All notable changes to CrateLab are documented here. The project follows
 
 ### Changed
 
+- Dense DAW shell: the transport and timeline ruler stay pinned while the
+  workspace scrolls, the sampler controls/waveform and arrangement setup strip
+  fold away, automation lanes fold individually (plus fold/expand all), and
+  secondary capture/session tools live in compact overflow menus. The layout
+  also responds to the custom-app panel width with container queries, not just
+  the desktop viewport.
+- Playback is automatically hybrid: rendered performance-cache sections play
+  from cache while uncached ranges keep synthesizing live, so the separate
+  Live/Performance mode choice is gone. Cache invalidation is now
+  section-scoped with a 32-beat look-behind for reverb/delay tails; tempo,
+  meter, FX/routing and render-geometry changes still invalidate conservatively.
 - Offline rendering is now genuinely parallel: performance-cache fills and long
   master bounces split into beat-aligned chunks rendered on a bounded pool of
   `OfflineAudioContext` instances (one core reserved, cap 4, 2 while playing),
