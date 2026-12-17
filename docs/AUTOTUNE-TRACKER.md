@@ -22,9 +22,16 @@ Started: 2026-12-18
 
 A1–A4 integrated into `main`; full suite and headless Auto-Tune tests pass. Install/reload is deferred until the user is not actively producing.
 
+## Neural phase
+
+Neural research complete on `feature/autotune-neural`, merged feature-flagged:
+SwiftF0 F0 (MIT), context-aware note targets, Chiaki Apache-2.0 offline vocoder
+harness, PC-NSF research-only (non-commercial), measurements in
+`docs/AUTOTUNE-NEURAL-RESULTS.md`. Not shipping; production bundle unchanged.
+
 ## Next phase
 
-Neural/research Auto-Tune after A1–A4 integrate:
+Neural Shipping/Production after A1–A4 and research evaluate:
 - evaluate ONNX/WebGPU pitch-conditioned source-filter or diffusion/flow correction,
 - offline first, no native audio backend,
 - compare against the DSP baseline with measured pitch accuracy, formant shift,

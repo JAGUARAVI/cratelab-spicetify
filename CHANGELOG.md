@@ -17,6 +17,10 @@ All notable changes to CrateLab are documented here. The project follows
     bus for the live node;
   - real-time tuner, cents gauge, scrolling pitch graph, scale keyboard and six
     presets in the Node FX inspector.
+- Neural Auto-Tune research (feature-flagged, not shipping): SwiftF0 ONNX F0 with
+  YIN fallback, context-aware note targeting, Chiaki/PC-NSF offline vocoder
+  harness, measurements and licence audit. See
+  `docs/AUTOTUNE-NEURAL-RESULTS.md`; production bundle remains unchanged.
 - Persistent render cache and theme-safe sticky transport from the previous
   release remain in place.
 - Per-sampler-track chop banks: each Sampler track owns its own decoded sample
