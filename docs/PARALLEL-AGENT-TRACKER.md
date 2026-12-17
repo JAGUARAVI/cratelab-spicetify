@@ -22,7 +22,7 @@ Branches: `feature/production-<workstream>`
 | W9 | composition | feature/production-composition | ses_d7b5990f9ffeFPYzuQAmF4BkDd |
 | W10 | dynamics | feature/production-dynamics | ses_d7b5990f9ffd8EidXZ2DWJxN2G |
 | W11 | creative-fx | feature/production-creative-fx | ses_d7b594e96ffdZym0BXB3dBu1ZQ |
-| W12 | sampler | feature/production-sampler | ses_d7b594e96ffchr7sXRqJIjFj4A |
+| W12 | sampler | feature/production-sampler | ses_d7b594e96ffchr7sXRqJIjFj4A | ✅ f5e6ddf |
 | W13 | instruments | feature/production-instruments | ses_d7b594e95ffeDiZbTVxwyha7nk |
 | W14 | audio-ui | feature/production-audio-ui | ses_d7b594e94ffewLzNo227bDlz7S |
 | W15 | pro-extras | feature/production-pro-extras | ses_d7b594e94ffdGfmWIrb2yNXsQz |
