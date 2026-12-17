@@ -18,11 +18,23 @@ import { triggerClipVoice } from "./ClipVoice";
 import { DRUM_LANES, getDrumPresetGrid, triggerDrumVoice, triggerSynthVoice } from "./DrumSynth";
 import {
   ChannelChain,
+  TrackRoutingGraph,
+  buildLaneRoutingGraph,
+  buildTrackRoutingGraph,
   defaultChannelStrip,
+  ensureMixState,
   mixerEngine,
   renderArrangementAudio,
   scheduleDuck,
+  updateRoutingConnectionTaps,
+  updateTrackRoutingGraph,
 } from "./MixerEngine";
+import {
+  ResolvedRoutingConnection,
+  RoutingPlan,
+  computeRoutingPlan,
+  routingTopologySignature,
+} from "./routing";
 import { extractSidechainHits } from "./mixUtils";
 import { pitchModFromStep, resetSynthGlideState } from "./ProSynthEngine";
 import { NodeGraphEngine } from "./NodeGraphEngine";
@@ -65,6 +77,9 @@ function frozenPlaybackStrip(strip: ChannelStrip): ChannelStrip {
       sidechainDepth: 0,
     },
     sends: { ...strip.sends },
+    // The freeze render already contains the insert delay; keep the PDC plan's
+    // declared latency but do not delay the playback chain a second time.
+    latencySamples: 0,
   };
   frozenPlaybackStrips.set(strip, neutral);
   return neutral;
@@ -414,22 +429,12 @@ function stepInBarFast(beat: number, perBar: number, perBarSteps: number): numbe
   return step < 0 ? 0 : step > perBarSteps - 1 ? perBarSteps - 1 : step;
 }
 
-interface RoutedTrackOutput {
-  node: GainNode;
-  panner: StereoPannerNode;
-  dryGain: GainNode | null;
-  wetGain: GainNode | null;
-  extras: AudioNode[];
-}
-
 /**
- * Build a track output chain: gain -> pan -> optional mid/side width -> FX split.
- * When `bus` is provided the signal is split into a dry path (1 - send) to the
- * master and a wet path (send) to the FX bus, which is what makes `send`
- * automation and the static `fxSendLevel` work. Without a bus the signal goes
- * straight to the master (unchanged legacy behavior).
+ * Legacy bounce graph used by `bounceArrangementToWav`/the self-test. Project
+ * mixes and agent bounces use the routing-aware MixerEngine path; this helper is
+ * kept because it only needs the classic gain/pan/width/FX-split node set.
  */
-function routeTrackOutput(
+function routeTrackOutputLegacy(
   ctx: BaseAudioContext,
   master: AudioNode,
   bus: AudioNode | null,
@@ -437,20 +442,23 @@ function routeTrackOutput(
   pan: number,
   stereoWidth = 1.0,
   send = 1
-): RoutedTrackOutput {
+): {
+  node: GainNode;
+  panner: StereoPannerNode;
+  dryGain: GainNode | null;
+  wetGain: GainNode | null;
+  extras: AudioNode[];
+} {
   const g = ctx.createGain();
   g.gain.value = Math.max(0, Math.min(1.5, volume));
   const p = ctx.createStereoPanner();
   p.pan.value = Math.max(-1, Math.min(1, pan));
-
   let terminal: AudioNode = p;
   const extras: AudioNode[] = [];
   const w = Math.max(0, Math.min(2, stereoWidth));
-  // True Mid-Side Stereo Width control (0 = Mono, 1 = Natural, 2 = Ultra-Wide)
   if (Math.abs(w - 1) >= 0.03) {
     const splitter = ctx.createChannelSplitter(2);
     const merger = ctx.createChannelMerger(2);
-    // L_out = ((1+w)/2)*L + ((1-w)/2)*R,  R_out = ((1-w)/2)*L + ((1+w)/2)*R
     const sameGain = (1 + w) * 0.5;
     const crossGain = (1 - w) * 0.5;
     const lToL = ctx.createGain();
@@ -469,13 +477,11 @@ function routeTrackOutput(
     terminal = merger;
     extras.push(splitter, merger, lToL, rToL, lToR, rToR);
   }
-
   g.connect(p);
   if (!bus) {
     terminal.connect(master);
     return { node: g, panner: p, dryGain: null, wetGain: null, extras };
   }
-
   const dryGain = ctx.createGain();
   dryGain.gain.value = Math.max(0, Math.min(1, 1 - send));
   const wetGain = ctx.createGain();
@@ -486,17 +492,27 @@ function routeTrackOutput(
   return { node: g, panner: p, dryGain, wetGain, extras };
 }
 
-export interface LiveTrackBus extends RoutedTrackOutput {
+export interface LiveTrackBus {
   /** Destination node new voices should connect to. */
   input: GainNode;
+  /** Channel fader (post-strip). */
+  node: GainNode;
+  panner: StereoPannerNode;
+  dryGain: GainNode | null;
+  wetGain: GainNode | null;
   width: number;
   master: AudioNode;
   bus: AudioNode | null;
   extras: AudioNode[];
-  /** Mixer channel chain wrapping this track, when a persisted strip exists. */
-  channel?: ChannelChain;
-  channelKey?: string;
-  stripRef?: ChannelStrip;
+  routingGraph: TrackRoutingGraph;
+  /** Mixer channel chain wrapping this track. */
+  channel: ChannelChain;
+  channelKey: string;
+  stripRef: ChannelStrip;
+  routingConnections: ResolvedRoutingConnection[];
+  routingDelays: Map<string, number>;
+  trackId: string;
+  appliedVcaGain: number;
   /** Last scheduled fader/pan/send values, used to skip identical automation. */
   lastParams?: { volume: number; pan: number; send: number };
   lastParamWhen?: number;
@@ -504,10 +520,9 @@ export interface LiveTrackBus extends RoutedTrackOutput {
 
 /**
  * Persistent per-track live bus: channel strip (trim/EQ3/comp/parallel/sends)
- * -> fader -> pan -> true mid-side width -> FX bus or master. Reusing one bus
- * per track (instead of building a fresh chain for every drum/synth hit) keeps
- * the Web Audio graph small during long sessions, which prevents the CPU creep
- * and dropouts that happen when tens of thousands of orphaned nodes pile up.
+ * -> fader -> pan -> true mid-side width -> one gain/PDC-delay tap per routing
+ * matrix connection, plus the FX send split. The same routing graph builder is
+ * used by the offline mixer, so a live play and a bounce cannot drift.
  */
 export function createLiveTrackBus(
   ctx: AudioContext,
@@ -516,39 +531,48 @@ export function createLiveTrackBus(
   volume: number,
   pan: number,
   width: number,
-  send = 1,
-  strip?: ChannelStrip,
-  trackId?: string,
-  channelKey?: string
+  send: number,
+  strip: ChannelStrip,
+  trackId: string,
+  channelKey: string,
+  connections: ResolvedRoutingConnection[],
+  delays: Map<string, number>,
+  resolveTarget: (targetId: string) => AudioNode,
+  vcaGain = 1
 ): LiveTrackBus {
-  const routed = routeTrackOutput(ctx, master, bus, volume, pan, width, send);
-  let input: GainNode = routed.node;
-  let channel: ChannelChain | undefined;
-  let resolvedChannelKey: string | undefined;
-  if (strip && trackId) {
-    const key = channelKey || `${trackId}:bus`;
-    // One shared channel chain per live track bus: feeds the fader/pan/split
-    // network rather than creating a second parallel graph.
-    channel = mixerEngine.getLiveChannel(ctx, trackId, strip, volume, key);
-    try {
-      channel.output.connect(routed.node);
-    } catch {}
-    input = channel.input;
-    resolvedChannelKey = key;
-  }
+  const channel = mixerEngine.getLiveChannel(ctx, trackId, strip, volume, channelKey);
+  const routingGraph = buildTrackRoutingGraph(ctx, channel, {
+    volume,
+    pan,
+    stereoWidth: width,
+    send,
+    fxBus: bus,
+    connections,
+    delays,
+    resolveTarget,
+  });
   return {
-    ...routed,
-    input,
+    input: channel.input,
+    node: routingGraph.fader,
+    panner: routingGraph.panner,
+    dryGain: routingGraph.dryGain,
+    wetGain: routingGraph.wetGain,
     width: Math.max(0, Math.min(2, width)),
     master,
     bus,
+    extras: routingGraph.nodes,
+    routingGraph,
     channel,
-    channelKey: resolvedChannelKey,
+    channelKey,
     stripRef: strip,
+    routingConnections: connections,
+    routingDelays: delays,
+    trackId,
+    appliedVcaGain: vcaGain,
   };
 }
 
-/** Push volume/pan/send onto a live bus at (or ahead of) `when`. */
+/** Push volume/pan/send and matrix gains onto a live bus at `when`. */
 function applyLiveBusParams(
   bus: LiveTrackBus,
   params: TrackParamValues,
@@ -561,7 +585,16 @@ function applyLiveBusParams(
   const send = Math.max(0, Math.min(1, params.send));
   const last = bus.lastParams;
   const ordered = last !== undefined && (bus.lastParamWhen ?? Infinity) <= at + 1e-9;
-  if (ordered && last!.volume === volume && last!.pan === pan && last!.send === send) return;
+  if (ordered && last!.volume === volume && last!.pan === pan && last!.send === send) {
+    updateRoutingConnectionTaps(
+      bus.routingGraph,
+      bus.routingConnections,
+      bus.routingDelays,
+      at,
+      timeConstant
+    );
+    return;
+  }
   const fader = bus.node.gain;
   if (!ordered || last!.volume !== volume) {
     fader.setTargetAtTime(volume, at, timeConstant);
@@ -590,11 +623,23 @@ function applyLiveBusParams(
     bus.lastParams = { volume, pan, send };
   }
   bus.lastParamWhen = at;
+  updateTrackRoutingGraph(
+    bus.routingGraph,
+    {
+      volume,
+      pan,
+      send,
+      connections: bus.routingConnections,
+      delays: bus.routingDelays,
+    },
+    at,
+    timeConstant
+  );
 }
 
 export function disposeLiveTrackBus(bus: LiveTrackBus) {
   try {
-    if (bus.channelKey) mixerEngine.releaseChannel(bus.channelKey);
+    mixerEngine.releaseChannel(bus.channelKey);
   } catch {}
   try {
     bus.input.disconnect();
@@ -656,6 +701,16 @@ export class DawTransport {
   private getState: () => ArrangementState;
   private onBeatUpdate?: (beat: number, step16: number) => void;
   private liveBuses = new Map<string, LiveTrackBus>();
+  private liveLaneBuses = new Map<string, { trackId: string; lane: DrumLaneId; input: GainNode; nodes: AudioNode[] }>();
+  private routingCache: {
+    tracksRef: DawTrack[];
+    mixRef: MixState | undefined;
+    effectiveMix: MixState;
+    plan: RoutingPlan;
+  } | null = null;
+  private syncedMixRef: MixState | undefined = undefined;
+  private syncedTracksRef: DawTrack[] | undefined = undefined;
+  private syncedGroupSignature = "";
   private routeCache = new WeakMap<
     DawTrack,
     {
@@ -688,6 +743,7 @@ export class DawTransport {
     refs: DawTrack[];
     solo: boolean[];
     muted: boolean[];
+    plan: RoutingPlan;
     active: DawTrack[];
     samplers: DawTrack[];
     drums: DawTrack[];
@@ -829,26 +885,16 @@ export class DawTransport {
     return this.getControllerIndex(controllers).byTrack.get(trackId) || EMPTY_CONTROLLERS;
   }
 
-  private getActiveTracksCached(tracks: DawTrack[]) {
+  private getActiveTracksCached(tracks: DawTrack[], plan: RoutingPlan) {
     const cached = this.activeCache;
-    if (cached && cached.tracks === tracks && cached.refs.length === tracks.length) {
-      let same = true;
-      for (let i = 0; i < tracks.length; i++) {
-        const t = tracks[i];
-        if (t !== cached.refs[i] || t.solo !== cached.solo[i] || t.muted !== cached.muted[i]) {
-          same = false;
-          break;
-        }
-      }
-      if (same) return cached;
-    }
-    const hasSolo = tracks.some((t) => t.solo);
-    const active = tracks.filter((t) => (hasSolo ? t.solo : !t.muted));
+    if (cached && cached.tracks === tracks && cached.plan === plan) return cached;
+    const active = tracks.filter((t) => plan.audibleTracks.has(t.id));
     const entry = {
       tracks,
       refs: tracks.slice(),
       solo: tracks.map((t) => t.solo),
       muted: tracks.map((t) => t.muted),
+      plan,
       active,
       samplers: active.filter((t) => t.type === "sampler"),
       drums: active.filter((t) => t.type === "drums"),
@@ -918,6 +964,63 @@ export class DawTransport {
 
   private resolveClipBuffer(assetId: string): AudioBuffer | null {
     return projectAssets.getBuffer(assetId);
+  }
+
+  /** Cached routing/PDC plan for the current state references. */
+  private getRoutingPlan(st: ArrangementState): RoutingPlan {
+    const cached = this.routingCache;
+    if (cached && cached.tracksRef === st.tracks && cached.mixRef === st.mix) {
+      return cached.plan;
+    }
+    const effectiveMix = ensureMixState(st.mix, st.tracks);
+    const plan = computeRoutingPlan(st.tracks, effectiveMix);
+    this.routingCache = { tracksRef: st.tracks, mixRef: st.mix, effectiveMix, plan };
+    return plan;
+  }
+
+  /** Creates/updates the live group bus graph once per state edit. */
+  private syncLiveGroupsFor(st: ArrangementState, plan: RoutingPlan): void {
+    const ctx = audioEngine.getContext();
+    const master = audioEngine.getMasterOutput();
+    if (!ctx || !master) return;
+    const signature = routingTopologySignature(plan.routing);
+    if (
+      this.syncedMixRef === st.mix &&
+      this.syncedTracksRef === st.tracks &&
+      this.syncedGroupSignature === signature
+    ) {
+      return;
+    }
+    const strips = this.routingCache?.effectiveMix.strips ?? st.mix?.strips ?? {};
+    const rebuilt = mixerEngine.syncLiveGroups(ctx, master, plan.routing, strips, plan);
+    if (rebuilt) this.disposeLiveBuses();
+    this.applyVcaGainsToLiveBuses(ctx, plan);
+    this.syncedMixRef = st.mix;
+    this.syncedTracksRef = st.tracks;
+    this.syncedGroupSignature = signature;
+  }
+
+  /** VCA moves apply to already-sounding voices, not just the next scheduled hit. */
+  private applyVcaGainsToLiveBuses(ctx: AudioContext, plan: RoutingPlan): void {
+    const at = ctx.currentTime;
+    for (const bus of this.liveBuses.values()) {
+      const next = plan.vcaGain.get(bus.trackId) ?? 1;
+      if (next === bus.appliedVcaGain) continue;
+      const previous = Math.max(1e-9, bus.appliedVcaGain);
+      const base = bus.lastParams
+        ? bus.lastParams.volume / previous
+        : bus.node.gain.value / previous;
+      const volume = Math.max(0, Math.min(1.5, base * next));
+      bus.node.gain.setTargetAtTime(volume, at, 0.012);
+      if (bus.lastParams) bus.lastParams.volume = volume;
+      bus.appliedVcaGain = next;
+      mixerEngine.getLiveChannel(ctx, bus.trackId, bus.stripRef, volume, bus.channelKey);
+    }
+  }
+
+  private resolveLiveTarget(targetId: string, master: AudioNode): AudioNode {
+    if (targetId === "master") return master;
+    return mixerEngine.getLiveGroupInput(targetId) ?? master;
   }
 
   /**
@@ -1067,7 +1170,9 @@ export class DawTransport {
     const masterDest = audioEngine.getMasterOutput();
     if (!ctx || !masterDest) return;
     const st = this.getState();
-    const activeTracks = this.getActiveTracksCached(st.tracks).active;
+    const plan = this.getRoutingPlan(st);
+    this.syncLiveGroupsFor(st, plan);
+    const activeTracks = this.getActiveTracksCached(st.tracks, plan).active;
     const when = Math.max(ctx.currentTime + 0.02, this.startCtxTime + 0.01);
     for (const track of activeTracks) {
       if (track.type !== "sampler" || !track.clips || track.clips.length === 0) continue;
@@ -1088,50 +1193,124 @@ export class DawTransport {
     routing: { bus: AudioNode | null; master: AudioNode; key: string },
     params: TrackParamValues,
     when?: number,
-    strip?: ChannelStrip
+    strip?: ChannelStrip,
+    plan?: RoutingPlan
   ): AudioNode {
+    const resolvedPlan = plan ?? this.getRoutingPlan(this.getState());
     const width = Math.max(0, Math.min(2, track.stereoWidth ?? 1));
-    // One bus per track + routing. Continuous automation and note scheduling must
-    // share the same gain/panner network, otherwise a drawn fade would only be
-    // applied to a second, silent bus.
-    const key = `${track.id}:${routing.key}`;
+    const connections = resolvedPlan.connectionsBySource.get(track.id) ?? [];
+    const delays = resolvedPlan.delaysByConnectionId;
+    const connectionKey = connections
+      .map((c) => `${c.id}>${c.targetId}>${c.tap}>${delays.get(c.id) ?? 0}`)
+      .join("|");
+    // One bus per track + output topology. Fader/pan/VCA edits update in place;
+    // matrix topology or PDC-delay changes rebuild the graph.
+    const key = `${track.id}:${routing.key}:${connectionKey}`;
+    const vcaGain = resolvedPlan.vcaGain.get(track.id) ?? 1;
+    const effective: TrackParamValues = {
+      ...params,
+      volume: Math.max(0, Math.min(1.5, params.volume * vcaGain)),
+    };
+    const resolvedStrip = strip ?? defaultChannelStrip(track.id);
     let bus = this.liveBuses.get(key);
     if (
       !bus ||
       bus.bus !== routing.bus ||
       bus.master !== routing.master ||
-      Math.abs(bus.width - width) > 0.03 ||
-      Boolean(bus.channelKey) !== Boolean(strip)
+      Math.abs(bus.width - width) > 0.03
     ) {
+      // Routing changed: drop every other bus for this track so the old output
+      // path cannot keep sounding alongside the new matrix.
+      for (const [otherKey, other] of Array.from(this.liveBuses.entries())) {
+        if (otherKey === key) continue;
+        if (!otherKey.startsWith(`${track.id}:`)) continue;
+        disposeLiveTrackBus(other);
+        this.liveBuses.delete(otherKey);
+      }
       if (bus) disposeLiveTrackBus(bus);
       bus = createLiveTrackBus(
         ctx,
         routing.master,
         routing.bus,
-        params.volume,
-        params.pan,
+        effective.volume,
+        effective.pan,
         width,
-        params.send,
-        strip,
+        effective.send,
+        resolvedStrip,
         track.id,
-        key
+        key,
+        connections,
+        delays,
+        (targetId) => this.resolveLiveTarget(targetId, routing.master),
+        vcaGain
       );
       this.liveBuses.set(key, bus);
-    } else if (strip && bus.channelKey && bus.stripRef !== strip) {
-      // Strip edits are pushed through the existing chain in place; the bus
-      // topology is never rebuilt for parameter-only changes.
-      mixerEngine.getLiveChannel(ctx, track.id, strip, params.volume, bus.channelKey);
-      bus.stripRef = strip;
+    } else {
+      bus.routingConnections = connections;
+      bus.routingDelays = delays;
+      bus.stripRef = resolvedStrip;
+      bus.appliedVcaGain = vcaGain;
+      // Strip edits and VCA changes are pushed through the existing chain.
+      mixerEngine.getLiveChannel(ctx, track.id, resolvedStrip, effective.volume, bus.channelKey);
     }
     // Schedule the level/pan at the hit time so lookahead-scheduled steps are
     // modulated where they actually sound (offline bounce automates the same way).
-    applyLiveBusParams(bus, params, when ?? ctx.currentTime);
+    applyLiveBusParams(bus, effective, when ?? ctx.currentTime);
+    return bus.input;
+  }
+
+  /** Live multi-out lane tap (null when the lane uses the instrument bus). */
+  private getLiveLaneBus(
+    ctx: AudioContext,
+    track: ArrangementState["tracks"][number],
+    lane: DrumLaneId,
+    plan: RoutingPlan,
+    master: AudioNode
+  ): GainNode | null {
+    const connections = plan.laneConnectionsByTrack.get(track.id)?.get(lane);
+    if (!connections || connections.length === 0) return null;
+    const signature = connections
+      .map(
+        (c) =>
+          `${c.id}>${c.targetId}>${c.gain}>${plan.delaysByLaneConnectionId.get(c.id) ?? 0}`
+      )
+      .join("|");
+    const key = `${track.id}:${lane}:${signature}`;
+    let bus = this.liveLaneBuses.get(key);
+    if (!bus) {
+      for (const [otherKey, other] of Array.from(this.liveLaneBuses.entries())) {
+        if (otherKey === key) continue;
+        if (other.trackId !== track.id || other.lane !== lane) continue;
+        for (const node of other.nodes) {
+          try {
+            node.disconnect();
+          } catch {}
+        }
+        this.liveLaneBuses.delete(otherKey);
+      }
+      const graph = buildLaneRoutingGraph(
+        ctx,
+        connections,
+        plan.delaysByLaneConnectionId,
+        (targetId) => this.resolveLiveTarget(targetId, master)
+      );
+      bus = { trackId: track.id, lane, input: graph.input, nodes: graph.nodes };
+      this.liveLaneBuses.set(key, bus);
+    }
     return bus.input;
   }
 
   private disposeLiveBuses() {
     for (const b of this.liveBuses.values()) disposeLiveTrackBus(b);
     this.liveBuses.clear();
+    for (const lane of this.liveLaneBuses.values()) {
+      for (const node of lane.nodes) {
+        try {
+          node.disconnect();
+        } catch {}
+      }
+    }
+    this.liveLaneBuses.clear();
   }
 
   constructor(
@@ -1371,7 +1550,9 @@ export class DawTransport {
     const loopActive = Boolean(st.loopRegion?.enabled && loopEnd > loopStart + 0.25);
     const endBeat = Math.min(loopActive ? loopEnd : totalBeats, untilBeat ?? (loopActive ? loopEnd : totalBeats));
     if (fromBeat >= endBeat - 0.001) return;
-    const active = this.getActiveTracksCached(st.tracks).active;
+    const plan = this.getRoutingPlan(st);
+    this.syncLiveGroupsFor(st, plan);
+    const active = this.getActiveTracksCached(st.tracks, plan).active;
     const lanes = st.automation;
     const laneIndex = this.getLaneIndex(lanes);
     for (const track of active) {
@@ -1477,6 +1658,8 @@ export class DawTransport {
   start(fromBeat?: number) {
     const ctx = audioEngine.ensureContext();
     const st = this.getState();
+    const routingPlan = this.getRoutingPlan(st);
+    this.syncLiveGroupsFor(st, routingPlan);
     const sig = st.timeSignature;
     const { loopStart, loopEnd: startLoopEnd } = this.getLoopBounds(st);
     const candidate =
@@ -1559,6 +1742,10 @@ export class DawTransport {
     audioEngine.stopVoicesByPrefix("cache:", 0.008);
     audioEngine.stopVoicesByPrefix("freeze:", 0.008);
     this.disposeLiveBuses();
+    mixerEngine.disposeLiveGroups();
+    this.syncedMixRef = undefined;
+    this.syncedTracksRef = undefined;
+    this.syncedGroupSignature = "";
     mixerEngine.resetMeters();
   }
 
@@ -1577,6 +1764,8 @@ export class DawTransport {
     if (!ctx) return;
 
     const st = this.getState();
+    const routingPlan = this.getRoutingPlan(st);
+    this.syncLiveGroupsFor(st, routingPlan);
     const sig = st.timeSignature;
     const perBar = beatsPerBar(sig);
     const perBarSteps = stepsPerBar(sig);
@@ -1647,7 +1836,7 @@ export class DawTransport {
     const fxDest = audioEngine.getFxInput();
     if (!masterDest) return;
 
-    const active = this.getActiveTracksCached(st.tracks);
+    const active = this.getActiveTracksCached(st.tracks, routingPlan);
     const activeTracks = active.active;
     const swing = Math.max(0, Math.min(0.65, st.swing || 0));
 
@@ -1925,18 +2114,28 @@ export class DawTransport {
         const hits = prep.pattern.hits[patternStep];
         if (!hits || hits.length === 0) continue;
         const paramsAtStep = resolveParamsCached(track, songBeat, prep.ctrls, prep.lanes);
-        if (paramsAtStep.volume <= 0.005) continue;
+        const laneMap = routingPlan.laneConnectionsByTrack.get(track.id);
+        const needsTrackBus = hits.some((lane) => !(laneMap?.get(lane)?.length));
+        // A multi-out lane bypasses the instrument fader, so a zeroed track
+        // fader only silences the lanes that still use the main output.
         const routing = this.resolveBus(track, st, masterDest, fxDest);
-        const trackBus = this.getLiveTrackBus(
-          ctx,
-          track,
-          routing,
-          paramsAtStep,
-          stepTime,
-          prep.strip
-        );
+        const trackBus = needsTrackBus
+          ? this.getLiveTrackBus(
+              ctx,
+              track,
+              routing,
+              paramsAtStep,
+              stepTime,
+              prep.strip,
+              routingPlan
+            )
+          : null;
         for (const lane of hits) {
-          triggerDrumVoice(ctx, trackBus, lane, stepTime, 0.9);
+          const laneBus = this.getLiveLaneBus(ctx, track, lane, routingPlan, masterDest);
+          if (!laneBus && paramsAtStep.volume <= 0.005) continue;
+          const dest = laneBus ?? trackBus;
+          if (!dest) continue;
+          triggerDrumVoice(ctx, dest, lane, stepTime, 0.9);
         }
       }
 
@@ -2093,7 +2292,7 @@ export async function bounceArrangementToWav(
         ? fxEngine.input
         : null;
     const send = selectedBusEngine || track.sendToFx ? track.fxSendLevel ?? 1 : 0;
-    const routed = routeTrackOutput(
+    const routed = routeTrackOutputLegacy(
       offline,
       masterHighpass,
       busNode,

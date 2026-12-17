@@ -380,6 +380,13 @@ export interface ChannelStrip {
   eq: ChannelEq;
   comp: ChannelCompressor;
   sends: ChannelSends;
+  /**
+   * Declared insert/process latency in samples (external hardware, look-ahead
+   * processors, native plugins). The strip delays its input by this amount and
+   * the routing engine delay-compensates every shorter parallel path so the mix
+   * stays phase-aligned.
+   */
+  latencySamples?: number;
 }
 
 export interface MixReturn {
@@ -394,6 +401,60 @@ export interface MixReturn {
   tone: number;
   /** Delay feedback 0..0.85 (ignored by reverb). */
   feedback: number;
+}
+
+/** A nested summing bus. Audio arrives at `input`, runs the group strip, fader,
+ * pan and width, then follows the routing matrix to its parent(s). */
+export interface MixGroup {
+  id: string;
+  name: string;
+  color: string;
+  volume: number; // 0..1.5
+  pan: number; // -1..1
+  stereoWidth?: number; // 0..2
+  muted: boolean;
+  solo: boolean;
+}
+
+/** VCA control group: scales member faders without carrying audio. */
+export interface MixVca {
+  id: string;
+  name: string;
+  color: string;
+  gainDb: number; // -60..+12
+  muted: boolean;
+  solo: boolean;
+  /** Track and group ids controlled by this VCA. */
+  memberIds: string[];
+}
+
+export type RoutingTargetId = "master" | string;
+export type RoutingTap = "preFader" | "postFader";
+
+/** One source -> destination edge in the routing matrix. */
+export interface RoutingConnection {
+  id: string;
+  sourceId: string; // track id or group id
+  targetId: RoutingTargetId; // "master" or group id
+  gain: number; // 0..1.5 linear
+  /** Track sources only: tap before or after the channel fader/pan. */
+  tap: RoutingTap;
+}
+
+/** Per-lane multi-out for drum instruments (kick/snare/... to separate buses). */
+export interface LaneRoutingConnection {
+  id: string;
+  trackId: string;
+  lane: DrumLaneId;
+  targetId: RoutingTargetId;
+  gain: number; // 0..1.5 linear
+}
+
+export interface MixRouting {
+  groups: MixGroup[];
+  vcas: MixVca[];
+  connections: RoutingConnection[];
+  laneConnections: LaneRoutingConnection[];
 }
 
 export interface MasterStrip {
@@ -426,6 +487,8 @@ export interface MixSnapshot {
   strips: Record<string, ChannelStrip>;
   master: MasterStrip;
   returns?: MixReturn[];
+  /** Group/VCA topology, matrix and faders captured with the snapshot. */
+  routing?: MixRouting;
 }
 
 export interface MixState {
@@ -435,6 +498,8 @@ export interface MixState {
   /** A/B mix snapshots (typically two, but any number is allowed). */
   snapshots: MixSnapshot[];
   activeSnapshotId: string | null;
+  /** Nested group buses, VCAs and the routing matrix (absent on legacy mixes). */
+  routing?: MixRouting;
 }
 
 export type MixFormat = "wav16" | "wav24";
