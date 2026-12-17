@@ -7,6 +7,12 @@ import { createMasterChain, defaultMasterStrip, MasterChain } from "./MixerEngin
 import { graphStructureSignature, NodeGraphEngine } from "./NodeGraphEngine";
 import { encodeWav } from "./WavExporter";
 import { buildMasterChain } from "./masterSpec";
+import {
+  ensureCreativeWorklets,
+  graphNeedsCreativeWorklets,
+  isCreativeWorkletReady,
+} from "./creative/worklets";
+import type { PitchReport } from "./creative/types";
 
 interface ActiveVoice {
   id: string;
@@ -85,6 +91,10 @@ export class AudioEngine {
       this.liveFxGainNode = this.ctx.createGain();
       this.liveFxGainNode.gain.value = 0.85;
       this.liveFxGainNode.connect(this.graph.input);
+      // Creative time/pitch effects are AudioWorklet processors. Register them
+      // as soon as the context exists; graphs that need them are deferred (not
+      // bypassed) until the module reports ready.
+      void ensureCreativeWorklets(this.ctx).catch(() => {});
     }
     if (this.ctx.state === "suspended") {
       this.ctx.resume().catch(() => {});
@@ -121,6 +131,12 @@ export class AudioEngine {
   syncFxBuses(buses: FxBus[], bpm: number) {
     const ctx = this.ensureContext();
     if (!this.masterOut) return;
+    if (buses.some((b) => graphNeedsCreativeWorklets(b.graph)) && !isCreativeWorkletReady(ctx)) {
+      void ensureCreativeWorklets(ctx)
+        .then(() => this.syncFxBuses(buses, bpm))
+        .catch((err: Error) => this.reportCreativeError(err));
+      return;
+    }
     const seen = new Set<string>();
     for (const b of buses) {
       seen.add(b.id);
@@ -275,8 +291,39 @@ export class AudioEngine {
   }
 
   compileGraph(fxGraph: FxGraphState, bpm: number) {
-    this.ensureContext();
+    const ctx = this.ensureContext();
+    if (graphNeedsCreativeWorklets(fxGraph) && !isCreativeWorkletReady(ctx)) {
+      // Keep the previous chain audible until the real processors exist; never
+      // swap in a passthrough that pretends the creative node ran.
+      void ensureCreativeWorklets(ctx)
+        .then(() => this.compileGraph(fxGraph, bpm))
+        .catch((err: Error) => this.reportCreativeError(err));
+      return;
+    }
     this.graph?.compile(fxGraph, bpm);
+  }
+
+  /** Registers the creative worklet module early (safe to call repeatedly). */
+  preloadCreativeWorklets(): Promise<void> {
+    const ctx = this.ensureContext();
+    return ensureCreativeWorklets(ctx).catch((err: Error) => {
+      this.reportCreativeError(err);
+      throw err;
+    });
+  }
+
+  /** Reports a typed creative-FX failure to the UI layer (no silent fallback). */
+  onCreativeFxError?: (error: Error) => void;
+
+  private reportCreativeError(error: Error) {
+    this.onCreativeFxError?.(error);
+  }
+
+  /** Latest pitch report for a bus node (falls back to the legacy main graph). */
+  getPitchReport(nodeId: string, busId?: string | null): PitchReport | null {
+    const bus = busId && busId !== "dry" ? this.busState.get(busId) : undefined;
+    if (bus) return bus.engine.getPitchReport(nodeId);
+    return this.graph?.getPitchReport(nodeId) ?? null;
   }
 
   updateNodeParams(nodeId: string, params: Record<string, number | string | boolean>) {

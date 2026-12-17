@@ -15,6 +15,7 @@ import {
 import { DRUM_LANES, triggerDrumVoice, triggerSynthVoice } from "./DrumSynth";
 import { generateReverbIR } from "./ImpulseGen";
 import { NodeGraphEngine } from "./NodeGraphEngine";
+import { ensureCreativeWorklets, graphNeedsCreativeWorklets } from "./creative/worklets";
 import { pitchModFromStep, resetSynthGlideState } from "./ProSynthEngine";
 import { encodeWavForFormat } from "./WavExporter";
 import {
@@ -1274,6 +1275,16 @@ async function renderArrangementAudioSingle(
     Math.max(1, Math.ceil((durationSec + tailSec) * sr)),
     sr
   );
+
+  // Creative time/pitch nodes are AudioWorklet processors; load them before
+  // compiling any graph so an offline bounce uses exactly the live DSP. A
+  // missing worklet surfaces a typed error instead of a silent dry render.
+  if (
+    graphNeedsCreativeWorklets(fxGraph) ||
+    (state.fxBuses || []).some((bus) => graphNeedsCreativeWorklets(bus.graph))
+  ) {
+    await ensureCreativeWorklets(offline);
+  }
 
   // Portamento state is module-level (shared with live playback). Reset it so a
   // render is deterministic instead of gliding the first note from the previous.

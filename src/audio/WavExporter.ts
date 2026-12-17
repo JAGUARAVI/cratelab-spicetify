@@ -1,5 +1,6 @@
 import { FxGraphState, MixFormat, Slice } from "../types";
 import { NodeGraphEngine } from "./NodeGraphEngine";
+import { ensureCreativeWorklets, graphNeedsCreativeWorklets } from "./creative/worklets";
 import { getSliceBuffer } from "./bufferUtils";
 
 /**
@@ -146,6 +147,10 @@ export async function renderSliceToWav(
       : undefined;
   const totalSec = exactDuration ?? playDuration + Math.max(slice.release, tailSeconds);
   const offline = new OfflineAudioContext(2, Math.max(1, Math.ceil(totalSec * sr)), sr);
+
+  if (graphNeedsCreativeWorklets(fxGraph)) {
+    await ensureCreativeWorklets(offline);
+  }
 
   const graphEngine = new NodeGraphEngine(offline);
   graphEngine.compile(fxGraph, bpm);

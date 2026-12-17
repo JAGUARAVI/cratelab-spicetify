@@ -26,6 +26,7 @@ import {
 import { extractSidechainHits } from "./mixUtils";
 import { pitchModFromStep, resetSynthGlideState } from "./ProSynthEngine";
 import { NodeGraphEngine } from "./NodeGraphEngine";
+import { ensureCreativeWorklets, graphNeedsCreativeWorklets } from "./creative/worklets";
 import { encodeWav } from "./WavExporter";
 import { buildMasterChain } from "./masterSpec";
 import { projectAssets } from "../samples/assetRegistry";
@@ -2037,6 +2038,13 @@ export async function bounceArrangementToWav(
   const swing = Math.max(0, Math.min(0.65, state.swing || 0));
 
   const offline = new OfflineAudioContext(2, Math.ceil((loopDuration + tailSec) * sr), sr);
+
+  if (
+    graphNeedsCreativeWorklets(fxGraph) ||
+    (state.fxBuses || []).some((bus) => graphNeedsCreativeWorklets(bus.graph))
+  ) {
+    await ensureCreativeWorklets(offline);
+  }
 
   // Portamento state is module-level (shared with live playback). Reset it so a
   // bounce is deterministic instead of gliding the first note from the previous
