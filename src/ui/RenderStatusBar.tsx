@@ -30,7 +30,7 @@ export interface RenderStatusBarProps {
   disabled?: boolean;
 }
 
-const CHUNK_BAR_OPTIONS = [1, 2, 4, 8] as const;
+const CHUNK_BAR_OPTIONS = [1, 2, 4, 8, 16] as const;
 
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
