@@ -7,6 +7,7 @@ import {
   LoopRegion,
   Marker,
   MixState,
+  LauncherState,
   ModController,
   ProjectMarker,
   SamplerProject,
@@ -28,10 +29,12 @@ export interface SavedFxChain {
 
 /**
  * v4 adds the project asset registry + multi-sample clips, drawn automation,
- * arrangement markers, meter, count-in and the mix console. v3 and older
- * sessions load unchanged through `migrateProjectSession`.
+ * arrangement markers, meter, count-in and the mix console. v5 adds per-track
+ * pattern libraries, pattern clips and the scene launcher. v3 and older
+ * sessions load unchanged through `migrateProjectSession` /
+ * `migratePatternSession`.
  */
-export const SESSION_SCHEMA_VERSION = 4;
+export const SESSION_SCHEMA_VERSION = 5;
 
 export interface FullDawSession {
   /** Schema version of the serialized session (4 adds assets/clips/automation/meter). */
@@ -83,6 +86,8 @@ export interface FullDawSession {
   countInBars?: number;
   /** Mix console state (channel strips, master strip, returns, A/B snapshots). */
   mix?: MixState;
+  /** Scene launcher scenes, quantum and performance mode (schema 5). */
+  launcher?: LauncherState;
   audioWav?: ArrayBuffer | null; // Full captured / AI-isolated WAV recording!
 }
 

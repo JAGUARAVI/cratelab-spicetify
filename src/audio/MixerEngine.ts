@@ -40,6 +40,14 @@ import {
 } from "./ParallelRender";
 import type { ArrangementState } from "./DawTransport";
 import type { RenderRange } from "./RenderCache";
+import {
+  buildEffectiveAutomation,
+  PatternPlaySource,
+  patternSourcesForTrack,
+  simulateLauncherSources,
+} from "../patterns/schedule";
+import { schedulePatternSourcesOffline } from "./patternRender";
+import { beatsPerBar } from "../arrangement/meter";
 
 // ---------------------------------------------------------------------------
 // Small numeric helpers
@@ -1363,10 +1371,29 @@ async function renderArrangementAudioSingle(
 
   const songTotalBeats = totalBeats;
 
+  // Pattern sources for this render range plus the pattern-automation merge.
+  const performanceMode = Boolean(state.launcher?.performanceMode && state.launcherPerformance);
+  const launcherSources = state.launcherPerformance
+    ? simulateLauncherSources(state.launcherPerformance, state.tracks, songTotalBeats)
+    : new Map<string, PatternPlaySource[]>();
+  const patternSourcesByTrack = new Map<string, PatternPlaySource[]>();
+  for (const track of state.tracks) {
+    const sources = performanceMode
+      ? launcherSources.get(track.id) || []
+      : patternSourcesForTrack(track, { totalBeats: songTotalBeats });
+    if (sources.length > 0) patternSourcesByTrack.set(track.id, sources);
+  }
+  const effectiveLanes = buildEffectiveAutomation(
+    state.automation,
+    state.tracks,
+    patternSourcesByTrack,
+    songTotalBeats
+  );
+
   // Index automation/controllers/sidechain key hits once instead of filtering
   // the project arrays for every track.
   const lanesByTrack = new Map<string, AutomationLane[]>();
-  for (const lane of state.automation || []) {
+  for (const lane of effectiveLanes) {
     if (!lane.enabled || lane.points.length === 0) continue;
     const list = lanesByTrack.get(lane.trackId);
     if (list) list.push(lane);
@@ -1548,7 +1575,34 @@ async function renderArrangementAudioSingle(
       }
     }
 
-    if (track.type === "sampler") {
+    const patternSources = patternSourcesByTrack.get(track.id) || [];
+    if (patternSources.length > 0) {
+      const patternBuffer =
+        track.type === "sampler"
+          ? track.noSample
+            ? null
+            : track.assetId
+              ? resolveAsset(track.assetId)
+              : sourceBuffer
+          : null;
+      schedulePatternSourcesOffline(offline, track, patternSources, renderStartBeat, endBeat, {
+        secPerBeat,
+        playbackSpeed: state.playbackSpeed || 1,
+        swing,
+        timeSignature: state.timeSignature || { numerator: 4, denominator: 4 },
+        slices: state.slices,
+        trackBuffer: patternBuffer,
+        resolveAsset,
+        paramsAtBeat: (beat) =>
+          staticTrackParams ?? resolveTrackParams(track, beat, trackCtrls, trackLanes),
+        mutedBars,
+        perBar: beatsPerBar(state.timeSignature),
+        destination: chain.input,
+        voicePrefix: "render-pattern",
+      });
+    } else if (performanceMode) {
+      // Performance mode with no active slot: silent.
+    } else if (track.type === "sampler") {
       const trackBuffer = track.noSample
         ? null
         : track.assetId

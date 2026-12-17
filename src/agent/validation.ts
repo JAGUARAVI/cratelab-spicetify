@@ -2,6 +2,7 @@ import {
   AutomationLane,
   DawTrack,
   FxBus,
+  LauncherState,
   LoopRegion,
   ModController,
   ProjectMarker,
@@ -22,6 +23,7 @@ export interface ProjectValidationInput {
   loopRegion?: LoopRegion;
   quantize?: QuantizeGrid;
   hasAudio?: boolean;
+  launcher?: LauncherState;
 }
 
 export interface ProjectValidationIssue {
@@ -48,6 +50,9 @@ export interface ProjectValidationResult {
     fxBuses: number;
     bars: number;
     bpm: number;
+    patterns: number;
+    patternClips: number;
+    scenes: number;
   };
 }
 
@@ -81,6 +86,8 @@ export function validateProjectState(input: ProjectValidationInput): ProjectVali
   const busIds = new Set(fxBuses.map((b) => b.id));
   let events = 0;
   let synthNotes = 0;
+  let patternCount = 0;
+  let patternClipCount = 0;
 
   tracks.forEach((track, i) => {
     if (!track.id) {
@@ -159,6 +166,43 @@ export function validateProjectState(input: ProjectValidationInput): ProjectVali
             message: `Drum track '${track.name}' pattern is ${maxLen} steps but the song is ${songSteps}`,
             trackId: track.id,
           });
+        }
+      }
+    }
+
+    // Named pattern libraries and their arrangement clips.
+    const patterns = Array.isArray(track.patterns) ? track.patterns : [];
+    if (patterns.length > 0) {
+      const patternIds = new Set<string>();
+      for (const pattern of patterns) {
+        patternCount++;
+        if (!pattern.id) {
+          errors.push({ code: "PATTERN_ID_MISSING", message: `Track '${track.name}' has a pattern without an id`, trackId: track.id });
+        } else if (patternIds.has(pattern.id)) {
+          errors.push({ code: "PATTERN_ID_DUPLICATE", message: `Track '${track.name}' has duplicate pattern id '${pattern.id}'`, trackId: track.id });
+        } else {
+          patternIds.add(pattern.id);
+        }
+        if (!(pattern.lengthBeats > 0)) {
+          errors.push({ code: "PATTERN_LENGTH_INVALID", message: `Pattern '${pattern.name}' on '${track.name}' has length ${pattern.lengthBeats}`, trackId: track.id });
+        }
+        for (const lane of pattern.automation || []) {
+          if (!["volume", "pan", "filterCutoff", "send"].includes(lane.param)) {
+            errors.push({ code: "PATTERN_AUTOMATION_PARAM_INVALID", message: `Pattern '${pattern.name}' has lane param '${lane.param}'`, trackId: track.id });
+          }
+        }
+      }
+      const clips = Array.isArray(track.patternClips) ? track.patternClips : [];
+      for (const clip of clips) {
+        patternClipCount++;
+        if (!patternIds.has(clip.patternId)) {
+          errors.push({ code: "PATTERN_CLIP_PATTERN_MISSING", message: `Clip '${clip.id}' on '${track.name}' references missing pattern '${clip.patternId}'`, trackId: track.id });
+        }
+        if (!(clip.endBeat > clip.startBeat)) {
+          errors.push({ code: "PATTERN_CLIP_RANGE_INVALID", message: `Clip '${clip.id}' on '${track.name}' has invalid range ${clip.startBeat}..${clip.endBeat}`, trackId: track.id });
+        }
+        if (clip.startBeat < 0 || clip.endBeat > totalBeats + 0.001) {
+          warnings.push({ code: "PATTERN_CLIP_OUTSIDE_SONG", message: `Clip '${clip.id}' on '${track.name}' is outside 0..${totalBeats}`, trackId: track.id });
         }
       }
     }
@@ -243,6 +287,50 @@ export function validateProjectState(input: ProjectValidationInput): ProjectVali
     });
   }
 
+  const scenes = Array.isArray(input.launcher?.scenes) ? input.launcher!.scenes : [];
+  const sceneIds = new Set<string>();
+  for (const scene of scenes) {
+    if (!scene.id || sceneIds.has(scene.id)) {
+      errors.push({ code: "SCENE_ID_INVALID", message: `Scene '${scene.name}' has a missing/duplicate id` });
+    } else {
+      sceneIds.add(scene.id);
+    }
+    for (const [trackId, slot] of Object.entries(scene.slots || {})) {
+      if (!ids.has(trackId)) {
+        warnings.push({ code: "SCENE_SLOT_TRACK_MISSING", message: `Scene '${scene.name}' references missing track '${trackId}'` });
+        continue;
+      }
+      if (!slot?.patternId) continue;
+      const track = tracks.find((entry) => entry.id === trackId);
+      if (!track || !(track.patterns || []).some((pattern) => pattern.id === slot.patternId)) {
+        errors.push({
+          code: "SCENE_SLOT_PATTERN_MISSING",
+          message: `Scene '${scene.name}' references missing pattern '${slot.patternId}' on track '${trackId}'`,
+        });
+      }
+      if (
+        slot.follow &&
+        !["none", "next", "previous", "random", "stop", "sceneNext", "scenePrevious"].includes(
+          slot.follow.action
+        )
+      ) {
+        errors.push({
+          code: "SCENE_FOLLOW_INVALID",
+          message: `Scene '${scene.name}' has follow action '${slot.follow.action}'`,
+        });
+      }
+    }
+  }
+  if (
+    input.launcher?.quantizeBeats !== undefined &&
+    (!(input.launcher.quantizeBeats > 0) || input.launcher.quantizeBeats > 32)
+  ) {
+    errors.push({
+      code: "LAUNCH_QUANTIZE_INVALID",
+      message: `Launcher quantum ${input.launcher.quantizeBeats} is outside 0.25..32 beats`,
+    });
+  }
+
   return {
     ok: errors.length === 0,
     errors,
@@ -260,6 +348,9 @@ export function validateProjectState(input: ProjectValidationInput): ProjectVali
       fxBuses: fxBuses.length,
       bars: Number.isFinite(bars) ? bars : 0,
       bpm: Number.isFinite(bpm) ? bpm : 0,
+      patterns: patternCount,
+      patternClips: patternClipCount,
+      scenes: scenes.length,
     },
   };
 }

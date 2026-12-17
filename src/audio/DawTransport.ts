@@ -6,6 +6,8 @@ import {
   DrumLaneId,
   FxBus,
   FxGraphState,
+  LauncherPerformance,
+  LauncherState,
   LoopRegion,
   MixState,
   ModController,
@@ -33,6 +35,28 @@ import { clipsInFlightAt, clipsStartingInWindow, eventDeltaBeats, resolveClipPla
 import { renderCache, type RenderCacheEntry } from "./RenderCache";
 import { LEGACY_ASSET_ID, SampleClip } from "../samples/clipModel";
 import { evalModController, resolveTrackParams, TrackParamValues } from "../automation/automation";
+import {
+  buildEffectiveAutomation,
+  hitGain,
+  hitTranspose,
+  hitVelocity,
+  liveSourcesForTrack,
+  PatternPlaySource,
+  patternHitsInWindow,
+  patternSourcesForTrack,
+  simulateLauncherSources,
+  trackHasPatternArrangement,
+} from "../patterns/schedule";
+import { schedulePatternSourcesOffline } from "./patternRender";
+import {
+  launcherConfig,
+  LaunchPlan,
+  LauncherRuntimeSlot,
+  LauncherRuntimeSnapshot,
+  planLaunchBoundary,
+  SceneLauncherRuntime,
+} from "../patterns/launcher";
+import { beatsPerBar as meterBeatsPerBar } from "../arrangement/meter";
 import {
   beatsPerBar,
   isSwungStep,
@@ -209,6 +233,13 @@ export interface ArrangementState {
   countInBars?: number;
   /** Channel strips, master strip, send returns and A/B mix snapshots. */
   mix?: MixState;
+  /** Scene launcher configuration (scenes, quantum, performance mode). */
+  launcher?: LauncherState;
+  /**
+   * Recorded launcher pass. Offline renders replay this timeline when
+   * performance mode is active.
+   */
+  launcherPerformance?: LauncherPerformance;
 }
 
 function getActiveTracks(tracks: DawTrack[]): DawTrack[] {
@@ -670,6 +701,31 @@ export class DawTransport {
   private pendingClipResumeAt: number | null = null;
   private pendingClipResumeBeat = 0;
   private performancePlayback: CachedPlaybackDescriptor | null = null;
+  /** Scene launcher runtime (quantized launch/stop + follow actions). */
+  private launcher = new SceneLauncherRuntime();
+  private launcherStateRef: LauncherState | undefined;
+  private launcherRevision = 0;
+  private launcherActiveCache: {
+    revision: number;
+    byTrack: Map<string, LauncherRuntimeSlot>;
+  } | null = null;
+  private launcherSnapshot: LauncherRuntimeSnapshot | null = null;
+  private onLauncherChange?: (snapshot: LauncherRuntimeSnapshot) => void;
+  /** Effective lanes = project automation + pattern automation for the active sources. */
+  private effectiveAutomationCache: {
+    tracksRef: DawTrack[];
+    baseRef: AutomationLane[] | undefined;
+    revision: number;
+    lanes: AutomationLane[];
+  } | null = null;
+  private patternScheduleCache: {
+    tracksRef: DawTrack[];
+    baseRef: AutomationLane[] | undefined;
+    launcherRev: number;
+    totalBeats: number;
+    sourcesByTrack: Map<string, PatternPlaySource[]>;
+    lanes: AutomationLane[];
+  } | null = null;
   /** True when the current playhead is inside a cached performance segment. */
   private lastPlayheadCached = false;
 
@@ -1049,8 +1105,12 @@ export class DawTransport {
     audioEngine.stopVoicesByPrefix("freeze:", 0.006);
     this.scheduleFrozenTracks(loopStart, when);
     const atBeat = loopStart + 0.0001;
+    const totalBeats = Math.max(1, meterTotalBeats(st.bars, st.timeSignature));
+    const patternSchedule = this.getPatternSchedule(st, totalBeats);
+    const performanceMode = this.launcher.isPerformanceMode();
     for (const track of activeTracks) {
       if (track.type !== "sampler" || !track.clips || track.clips.length === 0) continue;
+      if (performanceMode || (patternSchedule.sourcesByTrack.get(track.id)?.length || 0) > 0) continue;
       if (this.getFrozenEntry(track)) continue;
       if (track.volume <= 0.005) continue;
       const mutedBars = getTrackDerived(track).mutedBars;
@@ -1069,8 +1129,12 @@ export class DawTransport {
     const st = this.getState();
     const activeTracks = this.getActiveTracksCached(st.tracks).active;
     const when = Math.max(ctx.currentTime + 0.02, this.startCtxTime + 0.01);
+    const totalBeats = Math.max(1, meterTotalBeats(st.bars, st.timeSignature));
+    const patternSchedule = this.getPatternSchedule(st, totalBeats);
+    const performanceMode = this.launcher.isPerformanceMode();
     for (const track of activeTracks) {
       if (track.type !== "sampler" || !track.clips || track.clips.length === 0) continue;
+      if (performanceMode || (patternSchedule.sourcesByTrack.get(track.id)?.length || 0) > 0) continue;
       if (this.getFrozenEntry(track)) continue;
       if (track.volume <= 0.005) continue;
       const mutedBars = getTrackDerived(track).mutedBars;
@@ -1157,6 +1221,238 @@ export class DawTransport {
     return this.playheadBeat;
   }
 
+  // -------------------------------------------------------------------------
+  // Scene launcher
+  // -------------------------------------------------------------------------
+
+  setLauncherChangeHandler(handler?: (snapshot: LauncherRuntimeSnapshot) => void): void {
+    this.onLauncherChange = handler;
+  }
+
+  getLauncherSnapshot(): LauncherRuntimeSnapshot {
+    return this.launcherSnapshot || this.launcher.getSnapshot();
+  }
+
+  /** Recorded launch pass for offline renders. */
+  getLauncherPerformance(): LauncherPerformance {
+    return this.launcher.getPerformance();
+  }
+
+  /** Clears active/pending slots and the recorded pass (new project/session). */
+  resetLauncher(keepPerformanceMode = true): void {
+    this.launcher.reset(keepPerformanceMode);
+    this.launcherRevision++;
+    this.launcherActiveCache = null;
+    this.effectiveAutomationCache = null;
+    this.patternScheduleCache = null;
+    this.notifyLauncher();
+  }
+
+  /** Installs/refreshes scenes from project state without dropping active slots. */
+  private syncLauncherState(st: ArrangementState): void {
+    const prev = this.launcherStateRef;
+    const next = st.launcher;
+    const changed =
+      !prev ||
+      prev.scenes !== next?.scenes ||
+      prev.quantizeBeats !== next?.quantizeBeats ||
+      prev.performanceMode !== next?.performanceMode;
+    if (!changed) return;
+    this.launcherStateRef = next;
+    this.launcher.setConfig(launcherConfig(next, meterBeatsPerBar(st.timeSignature)));
+    this.launcherRevision++;
+    this.launcherActiveCache = null;
+    this.effectiveAutomationCache = null;
+    this.patternScheduleCache = null;
+    this.notifyLauncher();
+  }
+
+  private notifyLauncher(): void {
+    this.launcherSnapshot = this.launcher.getSnapshot();
+    this.onLauncherChange?.(this.launcherSnapshot);
+  }
+
+  private getLauncherActiveMap(): Map<string, LauncherRuntimeSlot> {
+    if (this.launcherActiveCache?.revision === this.launcherRevision) {
+      return this.launcherActiveCache.byTrack;
+    }
+    const byTrack = new Map<string, LauncherRuntimeSlot>();
+    for (const slot of this.launcher.getActive()) byTrack.set(slot.trackId, slot);
+    this.launcherActiveCache = { revision: this.launcherRevision, byTrack };
+    return byTrack;
+  }
+
+  private boundaryPlan(st: ArrangementState, secPerBeat: number): LaunchPlan {
+    const ctx = audioEngine.getContext();
+    const { loopStart, loopEnd } = this.getLoopBounds(st);
+    const elapsed = ctx ? Math.max(0, (ctx.currentTime - this.startCtxTime) / secPerBeat) : 0;
+    return planLaunchBoundary({
+      currentElapsed: elapsed,
+      currentBeat: this.playheadBeat,
+      quantumBeats: this.launcher.getConfig().quantizeBeats,
+      loopStart,
+      loopEnd,
+    });
+  }
+
+  private immediateSceneActivation(sceneId: string): void {
+    const scene = this.launcher.getConfig().scenes.find((entry) => entry.id === sceneId);
+    if (!scene) return;
+    for (const [trackId, slot] of Object.entries(scene.slots || {})) {
+      if (!slot?.patternId) continue;
+      this.launcher.activateNow(trackId, sceneId, this.playheadBeat, 0);
+    }
+    this.launcherRevision++;
+    this.launcherActiveCache = null;
+    this.effectiveAutomationCache = null;
+    this.patternScheduleCache = null;
+    this.notifyLauncher();
+  }
+
+  launchScene(sceneId: string): void {
+    const st = this.getState();
+    this.syncLauncherState(st);
+    if (!this.launcher.getConfig().scenes.some((scene) => scene.id === sceneId)) {
+      throw new Error(`Unknown scene: ${sceneId}`);
+    }
+    if (!this.running) {
+      this.start();
+      this.immediateSceneActivation(sceneId);
+      return;
+    }
+    const bpm = Math.max(40, Math.min(240, st.bpm || 94));
+    this.launcher.launchScene(sceneId, this.boundaryPlan(st, 60 / bpm));
+    this.notifyLauncher();
+  }
+
+  launchSlot(trackId: string, sceneId: string): void {
+    const st = this.getState();
+    this.syncLauncherState(st);
+    if (!this.running) {
+      const scene = this.launcher.getConfig().scenes.find((entry) => entry.id === sceneId);
+      if (!scene?.slots?.[trackId]?.patternId) return;
+      this.start();
+      this.launcher.activateNow(trackId, sceneId, this.playheadBeat, 0);
+      this.launcherRevision++;
+      this.launcherActiveCache = null;
+      this.effectiveAutomationCache = null;
+      this.patternScheduleCache = null;
+      this.notifyLauncher();
+      return;
+    }
+    const bpm = Math.max(40, Math.min(240, st.bpm || 94));
+    this.launcher.launchSlot(trackId, sceneId, this.boundaryPlan(st, 60 / bpm));
+    this.notifyLauncher();
+  }
+
+  stopTrack(trackId: string): void {
+    const st = this.getState();
+    this.syncLauncherState(st);
+    if (!this.running) return;
+    const bpm = Math.max(40, Math.min(240, st.bpm || 94));
+    this.launcher.stopTrack(trackId, this.boundaryPlan(st, 60 / bpm));
+    this.notifyLauncher();
+  }
+
+  stopAllClips(): void {
+    const st = this.getState();
+    this.syncLauncherState(st);
+    if (!this.running) {
+      this.launcher.reset();
+      this.launcherRevision++;
+      this.launcherActiveCache = null;
+      this.effectiveAutomationCache = null;
+      this.patternScheduleCache = null;
+      this.notifyLauncher();
+      return;
+    }
+    const bpm = Math.max(40, Math.min(240, st.bpm || 94));
+    this.launcher.stopAll(this.boundaryPlan(st, 60 / bpm));
+    this.notifyLauncher();
+  }
+
+  setPerformanceMode(enabled: boolean): void {
+    const next = Boolean(enabled);
+    if (this.launcher.isPerformanceMode() === next) return;
+    this.launcher.setConfig({ performanceMode: next });
+    this.launcherRevision++;
+    this.launcherActiveCache = null;
+    this.effectiveAutomationCache = null;
+    this.patternScheduleCache = null;
+    const ctx = audioEngine.getContext();
+    if (next) {
+      // Leaving arrangement playback: cut its voices immediately so they do
+      // not bleed over the launched scene.
+      audioEngine.stopVoicesByPrefix("clip:", 0.008);
+      audioEngine.stopVoicesByPrefix("cache:", 0.008);
+      audioEngine.stopVoicesByPrefix("freeze:", 0.008);
+      audioEngine.stopVoicesByPrefix("seq:", 0.008);
+      this.disposeLiveBuses();
+    } else if (ctx && this.running) {
+      // Returning to the arrangement: re-arm clips/frozen sources at the
+      // current playhead and let the regular lookahead resume the rest.
+      const st = this.getState();
+      const totalBeats = Math.max(1, meterTotalBeats(st.bars, st.timeSignature));
+      const { loopEnd } = this.getLoopBounds(st);
+      const liveEnd = st.loopRegion?.enabled ? loopEnd : totalBeats;
+      this.scheduleFrozenTracks(
+        this.playheadBeat,
+        ctx.currentTime + 0.02,
+        this.nextCachedStartAfter(this.playheadBeat, liveEnd)
+      );
+      this.scheduleClipResumes(this.playheadBeat);
+    }
+    this.notifyLauncher();
+  }
+
+  private getPatternSchedule(st: ArrangementState, totalBeats: number): {
+    sourcesByTrack: Map<string, PatternPlaySource[]>;
+    lanes: AutomationLane[];
+  } {
+    const cached = this.patternScheduleCache;
+    if (
+      cached &&
+      cached.tracksRef === st.tracks &&
+      cached.baseRef === st.automation &&
+      cached.launcherRev === this.launcherRevision &&
+      Math.abs(cached.totalBeats - totalBeats) < 1e-9
+    ) {
+      return cached;
+    }
+    const activeByTrack = this.getLauncherActiveMap();
+    const performanceMode = this.launcher.isPerformanceMode();
+    const sourcesByTrack = new Map<string, PatternPlaySource[]>();
+    for (const track of st.tracks) {
+      const sources = liveSourcesForTrack(track, {
+        performanceMode,
+        activeSlot: activeByTrack.get(track.id) || null,
+        totalBeats,
+      });
+      if (sources.length > 0) sourcesByTrack.set(track.id, sources);
+    }
+    const lanes = buildEffectiveAutomation(
+      st.automation,
+      st.tracks,
+      sourcesByTrack,
+      totalBeats
+    );
+    this.patternScheduleCache = {
+      tracksRef: st.tracks,
+      baseRef: st.automation,
+      launcherRev: this.launcherRevision,
+      totalBeats,
+      sourcesByTrack,
+      lanes,
+    };
+    this.effectiveAutomationCache = {
+      tracksRef: st.tracks,
+      baseRef: st.automation,
+      revision: this.launcherRevision,
+      lanes,
+    };
+    return { sourcesByTrack, lanes };
+  }
+
   private getLoopBounds(st: ArrangementState): { loopStart: number; loopEnd: number; loopLen: number } {
     const totalBeats = Math.max(1, meterTotalBeats(st.bars, st.timeSignature));
     const lr = st.loopRegion;
@@ -1187,6 +1483,10 @@ export class DawTransport {
   setPerformancePlayback(descriptor: CachedPlaybackDescriptor | null) {
     const previous = this.performancePlayback;
     this.performancePlayback = descriptor;
+    if (this.launcher.isPerformanceMode()) {
+      this.lastPlayheadCached = false;
+      return;
+    }
     const ctx = audioEngine.getContext();
     if (!ctx) return;
 
@@ -1335,12 +1635,19 @@ export class DawTransport {
   }
 
   private schedulePerformancePlayback(fromBeat: number, when: number, untilBeat?: number): void {
+    if (this.launcher.isPerformanceMode()) return;
     const desc = this.performancePlayback;
     if (!desc || desc.segments.length === 0) return;
     this.scheduleCachedSegments(desc.segments, fromBeat, when, untilBeat);
   }
 
+  /** Performance mode always plays live launcher sources, never cached arrangement. */
+  private shouldUseCachedAt(beat: number): boolean {
+    return !this.launcher.isPerformanceMode() && Boolean(this.performancePlayback) && this.cachedAtBeat(beat);
+  }
+
   private getFrozenEntry(track: ArrangementState["tracks"][number]): RenderCacheEntry | null {
+    if (this.launcher.isPerformanceMode()) return null;
     const freeze = track.freeze;
     if (!freeze) return null;
     const entry = renderCache.get(freeze.cacheId);
@@ -1359,6 +1666,7 @@ export class DawTransport {
   }
 
   private scheduleFrozenTracks(fromBeat: number, when: number, untilBeat?: number): void {
+    if (this.launcher.isPerformanceMode()) return;
     const ctx = audioEngine.getContext();
     const masterDest = audioEngine.getMasterOutput();
     const fxDest = audioEngine.getFxInput();
@@ -1372,7 +1680,8 @@ export class DawTransport {
     const endBeat = Math.min(loopActive ? loopEnd : totalBeats, untilBeat ?? (loopActive ? loopEnd : totalBeats));
     if (fromBeat >= endBeat - 0.001) return;
     const active = this.getActiveTracksCached(st.tracks).active;
-    const lanes = st.automation;
+    const patternSchedule = this.getPatternSchedule(st, totalBeats);
+    const lanes = patternSchedule.lanes;
     const laneIndex = this.getLaneIndex(lanes);
     for (const track of active) {
       const entry = this.getFrozenEntry(track);
@@ -1440,6 +1749,7 @@ export class DawTransport {
 
   seekToBeat(beat: number) {
     const st = this.getState();
+    this.syncLauncherState(st);
     const totalBeats = Math.max(1, meterTotalBeats(st.bars, st.timeSignature));
     // Snap scrubbing to the 16th grid so lane indexing and playback stay aligned.
     const snapped = Math.round(beat * 4) / 4;
@@ -1477,6 +1787,7 @@ export class DawTransport {
   start(fromBeat?: number) {
     const ctx = audioEngine.ensureContext();
     const st = this.getState();
+    this.syncLauncherState(st);
     const sig = st.timeSignature;
     const { loopStart, loopEnd: startLoopEnd } = this.getLoopBounds(st);
     const candidate =
@@ -1577,6 +1888,8 @@ export class DawTransport {
     if (!ctx) return;
 
     const st = this.getState();
+    this.syncLauncherState(st);
+    const performanceMode = this.launcher.isPerformanceMode();
     const sig = st.timeSignature;
     const perBar = beatsPerBar(sig);
     const perBarSteps = stepsPerBar(sig);
@@ -1622,11 +1935,29 @@ export class DawTransport {
     this.playheadBeat = curSongBeat;
     this.onBeatUpdate?.(curSongBeat, stepInBarFast(curSongBeat, perBar, perBarSteps));
 
+    // Promote quantized launcher actions whose boundary has been reached. The
+    // clock here is monotonic elapsed beats, so a launch landing on the loop
+    // brace fires at the wrap instant rather than a tick later.
+    const launcherTick = this.launcher.tick({
+      nowElapsed: nowElapsedBeats,
+      currentBeat: curSongBeat,
+      loopStart,
+      loopEnd,
+      totalBeats,
+    });
+    if (launcherTick.changed) {
+      this.launcherRevision++;
+      this.launcherActiveCache = null;
+      this.effectiveAutomationCache = null;
+      this.patternScheduleCache = null;
+      this.notifyLauncher();
+    }
+
     // Hybrid playback: cache segments and live synthesis coexist. When the
     // playhead enters a cached chunk, cut live clip/freeze voices (the cached
     // mix already contains them). When it leaves into an uncached chunk, resume
     // clips/frozen tracks from the new position.
-    const cachedNow = this.cachedAtBeat(curSongBeat);
+    const cachedNow = performanceMode ? false : this.cachedAtBeat(curSongBeat);
     if (cachedNow !== this.lastPlayheadCached) {
       if (cachedNow) {
         audioEngine.stopVoicesByPrefix("clip:", 0.01);
@@ -1659,7 +1990,12 @@ export class DawTransport {
       this.pendingClipResumeAt = null;
       if (!this.cachedAtBeat(resumeBeat)) this.scheduleClipResumes(resumeBeat);
     }
-    const lanes = st.automation;
+    // Effective automation = project lanes + pattern lanes for whatever is
+    // currently playing (arrangement clips or launcher slots). The rendered
+    // bounce uses the same merge, so pattern automation matches offline.
+    const patternSchedule = this.getPatternSchedule(st, totalBeats);
+    const patternSourcesByTrack = patternSchedule.sourcesByTrack;
+    const lanes = patternSchedule.lanes;
     const laneIndex = this.getLaneIndex(lanes);
 
     // 0. Continuous drawn automation: update each automated track's live bus at
@@ -1777,7 +2113,7 @@ export class DawTransport {
             const delta = hits[k] - segStartBeat;
             if (delta > winLenBeats) break;
             if (!(delta >= 0)) continue;
-            if (this.performancePlayback && this.cachedAtBeat(hits[k])) continue;
+            if (this.shouldUseCachedAt(hits[k])) continue;
             const when = this.startCtxTime + (winStart + delta) * secPerBeat;
             mixerEngine.scheduleDuck(
               entry.targetId,
@@ -1797,7 +2133,7 @@ export class DawTransport {
             // Include delta === 0 so the kick on beat 1 ducks the bass at transport
             // start; the lookahead window never overlaps a hit twice.
             if (!(delta >= 0 && delta <= winLenBeats)) continue;
-            if (this.performancePlayback && this.cachedAtBeat(h)) continue;
+            if (this.shouldUseCachedAt(h)) continue;
             const when = this.startCtxTime + (winStart + delta) * secPerBeat;
             mixerEngine.scheduleDuck(entry.targetId, when, entry.depth, entry.release);
           }
@@ -1811,7 +2147,10 @@ export class DawTransport {
       const events = track.events;
       const hasEvents = Boolean(events && events.length > 0);
       const hasClips = Boolean(track.clips && track.clips.length > 0);
-      if (!hasEvents && !hasClips) continue;
+      const patternSources = patternSourcesByTrack.get(track.id) || [];
+      const hasPatterns = patternSources.length > 0;
+      const suppressLegacy = hasPatterns || performanceMode;
+      if (!hasEvents && !hasClips && !hasPatterns) continue;
 
       const samplerRouting = this.resolveBus(track, st, masterDest, fxDest);
       const derived = getTrackDerived(track);
@@ -1822,12 +2161,12 @@ export class DawTransport {
       const trackLanes = laneIndex.byTrack.get(track.id) || EMPTY_LANES;
       const trackCtrls = this.getTrackControllers(st.controllers, track.id);
 
-      if (hasEvents) {
+      if (hasEvents && !suppressLegacy) {
         for (const ev of derived.sortedEvents) {
           const b = ev.beatStart;
           const barIdx = Math.floor(b / perBar);
           if (mutedBars.has(barIdx)) continue;
-          if (this.performancePlayback && this.cachedAtBeat(b)) continue;
+          if (this.shouldUseCachedAt(b)) continue;
           const delta = eventDeltaBeats(b, segStartBeat, segEndBeat, winLenBeats, loopStart, loopEnd);
           if (delta === null) continue;
           const slice = trackSlices[ev.sliceIndex];
@@ -1861,7 +2200,7 @@ export class DawTransport {
         }
       }
 
-      if (hasClips) {
+      if (hasClips && !suppressLegacy) {
         for (const { clip, deltaBeats } of clipsStartingInWindow(
           track.clips || [],
           segStartBeat,
@@ -1871,10 +2210,139 @@ export class DawTransport {
           loopEnd
         )) {
           if (clip.endBeat <= clip.startBeat + 0.0001) continue;
-          if (this.performancePlayback && this.cachedAtBeat(clip.startBeat)) continue;
+          if (this.shouldUseCachedAt(clip.startBeat)) continue;
           if (mutedBars.has(Math.floor(clip.startBeat / perBar))) continue;
           const when = this.startCtxTime + (winStart + deltaBeats) * secPerBeat;
           this.triggerClip(track, clip, when, st, masterDest, samplerRouting);
+        }
+      }
+
+      if (hasPatterns) {
+        for (const source of patternSources) {
+          for (const { hit, atBeat, deltaBeats } of patternHitsInWindow(
+            source,
+            segStartBeat,
+            segEndBeat,
+            winLenBeats,
+            loopStart,
+            loopEnd
+          )) {
+            if (hit.kind !== "slice") continue;
+            const barIdx = Math.floor(atBeat / perBar);
+            if (mutedBars.has(barIdx)) continue;
+            if (this.shouldUseCachedAt(atBeat)) continue;
+            const slice = trackSlices[hit.event.sliceIndex];
+            const gain = hitGain(source, hit.event.gain);
+            const velocity = hitVelocity(source, hit.event.velocity);
+            if (!slice || gain <= 0.001 || velocity <= 0.001) continue;
+            const when = this.startCtxTime + (winStart + deltaBeats) * secPerBeat;
+            const params = resolveParamsCached(track, atBeat, trackCtrls, trackLanes);
+            if (params.volume <= 0.005) continue;
+            const trackBus = this.getLiveTrackBus(
+              ctx,
+              track,
+              samplerRouting,
+              params,
+              when,
+              strip
+            );
+            const normalizedSlice =
+              slice.pan >= -1 && slice.pan <= 1
+                ? slice
+                : { ...slice, pan: Math.max(-1, Math.min(1, slice.pan)) };
+            audioEngine.triggerSlice(normalizedSlice, {
+              chromaticOffset: hit.event.chromaticOffset + hitTranspose(source),
+              velocity,
+              gain,
+              voiceKey: `pat:${track.id}:${source.pattern.id}:${
+                source.clipId || source.sceneId || "launcher"
+              }:${atBeat.toFixed(4)}:${hit.event.id}`,
+              dest: trackBus,
+              when,
+              buffer: trackBuffer,
+              gateSec: hit.event.durationBeats > 0 ? hit.event.durationBeats * secPerBeat : undefined,
+              fadeInSec: hit.event.fadeInBeats ? hit.event.fadeInBeats * secPerBeat : undefined,
+              fadeOutSec: hit.event.fadeOutBeats ? hit.event.fadeOutBeats * secPerBeat : undefined,
+            });
+          }
+        }
+      }
+    }
+
+    // 1b. Pattern hits for drum/synth tracks (arrangement pattern clips or
+    // active launcher slots). Hits are derived by the shared pure scheduler, so
+    // the same window math powers live playback and every offline render.
+    for (const track of [...active.drums, ...active.synths]) {
+      const patternSources = patternSourcesByTrack.get(track.id) || [];
+      if (patternSources.length === 0) continue;
+      if (this.getFrozenEntry(track)) continue;
+      if (track.volume <= 0.005) continue;
+      const derived = getTrackDerived(track);
+      const mutedBars = derived.mutedBars;
+      const routing = this.resolveBus(track, st, masterDest, fxDest);
+      const strip = st.mix?.strips?.[track.id];
+      const trackLanes = laneIndex.byTrack.get(track.id) || EMPTY_LANES;
+      const trackCtrls = this.getTrackControllers(st.controllers, track.id);
+      for (const source of patternSources) {
+        for (const { hit, atBeat, deltaBeats } of patternHitsInWindow(
+          source,
+          segStartBeat,
+          segEndBeat,
+          winLenBeats,
+          loopStart,
+          loopEnd
+        )) {
+          const barIdx = Math.floor(atBeat / perBar);
+          if (mutedBars.has(barIdx)) continue;
+          if (this.shouldUseCachedAt(atBeat)) continue;
+          const params = resolveParamsCached(track, atBeat, trackCtrls, trackLanes);
+          if (params.volume <= 0.005) continue;
+          const swingOffsetSec = isSwungStep(atBeat, sig) ? swing * 0.125 * secPerBeat : 0;
+          const when =
+            this.startCtxTime + (winStart + deltaBeats) * secPerBeat + swingOffsetSec;
+          const trackBus = this.getLiveTrackBus(
+            ctx,
+            track,
+            routing,
+            params,
+            when,
+            strip
+          );
+          if (hit.kind === "drums" && track.type === "drums") {
+            const velocity = Math.max(
+              0,
+              Math.min(2, 0.9 * source.gain * source.velocityScale)
+            );
+            for (const lane of hit.lanes) {
+              triggerDrumVoice(ctx, trackBus, lane, when, velocity);
+            }
+          } else if (hit.kind === "synth" && track.type === "synth") {
+            const voice = source.pattern.content.synthVoice || track.synthVoice || "moog808";
+            const patch = source.pattern.content.synthPatch || track.synthPatch;
+            const baseCutoff = patch?.filterCutoff ?? 1200;
+            const cutoff =
+              params.filterCutoffHz ??
+              Math.max(60, Math.min(18000, baseCutoff * params.filterCutoffMult));
+            const modPatch =
+              patch && Math.abs(cutoff - baseCutoff) > 0.5
+                ? { ...patch, filterCutoff: cutoff }
+                : patch;
+            for (const note of hit.notes) {
+              const durSec = Math.max(0.08, (note.lengthSteps || 2.5) * 0.25 * secPerBeat);
+              triggerSynthVoice(
+                ctx,
+                trackBus,
+                Math.max(0, Math.min(127, Math.round(note.midi + hitTranspose(source)))),
+                voice,
+                durSec,
+                when,
+                hitVelocity(source, note.velocity),
+                modPatch,
+                track.id,
+                pitchModFromStep(note)
+              );
+            }
+          }
         }
       }
     }
@@ -1913,11 +2381,12 @@ export class DawTransport {
       if (st.metronome && stepInBarNow % beatUnitSteps === 0) {
         triggerMetronomeClick(ctx, masterDest, stepTime, stepInBarNow === 0);
       }
-      if (this.performancePlayback && this.cachedAtBeat(songBeat)) continue;
+      if (this.shouldUseCachedAt(songBeat)) continue;
 
       for (const prep of drumPrep) {
         const track = prep.track;
         if (this.getFrozenEntry(track)) continue;
+        if (performanceMode || (patternSourcesByTrack.get(track.id)?.length || 0) > 0) continue;
         if (prep.derived.mutedBars.has(barIdx)) continue;
         if (!track.drumGrid) continue;
         const patternStep =
@@ -1943,6 +2412,7 @@ export class DawTransport {
       for (const prep of synthPrep) {
         const track = prep.track;
         if (this.getFrozenEntry(track)) continue;
+        if (performanceMode || (patternSourcesByTrack.get(track.id)?.length || 0) > 0) continue;
         if (prep.derived.mutedBars.has(barIdx)) continue;
         const steps = track.synthSteps;
         if (!steps || steps.length === 0) continue;
@@ -2067,8 +2537,29 @@ export async function bounceArrangementToWav(
   const activeTracks = getActiveTracks(state.tracks);
   const defaultFxBusId = state.fxBuses?.[0]?.id || "fx-1";
 
+  // Pattern sources: performance mode replays the recorded launcher pass;
+  // otherwise each track's arrangement pattern clips play. Pattern automation
+  // is merged into the same lane list the rest of the bounce uses.
+  const performanceMode = Boolean(state.launcher?.performanceMode && state.launcherPerformance);
+  const launcherSources = state.launcherPerformance
+    ? simulateLauncherSources(state.launcherPerformance, state.tracks, totalBeats)
+    : new Map<string, PatternPlaySource[]>();
+  const patternSourcesByTrack = new Map<string, PatternPlaySource[]>();
+  for (const track of state.tracks) {
+    const sources = performanceMode
+      ? launcherSources.get(track.id) || []
+      : patternSourcesForTrack(track, { totalBeats });
+    if (sources.length > 0) patternSourcesByTrack.set(track.id, sources);
+  }
+  const effectiveLanes = buildEffectiveAutomation(
+    state.automation,
+    state.tracks,
+    patternSourcesByTrack,
+    totalBeats
+  );
+
   for (const track of activeTracks) {
-    const hasVolumeLane = (state.automation || []).some(
+    const hasVolumeLane = effectiveLanes.some(
       (l) => l.enabled && l.trackId === track.id && l.param === "volume" && l.points.length > 0
     );
     if (track.volume <= 0.005 && !hasVolumeLane) continue;
@@ -2106,7 +2597,7 @@ export async function bounceArrangementToWav(
     const trackCtrls = (state.controllers || []).filter(
       (c) => c.enabled && c.targetTrackId === track.id
     );
-    const trackLanes = (state.automation || []).filter(
+    const trackLanes = effectiveLanes.filter(
       (l) => l.enabled && l.trackId === track.id && l.points.length > 0
     );
 
@@ -2174,7 +2665,34 @@ export async function bounceArrangementToWav(
       }
     }
 
-    if (track.type === "sampler") {
+    const patternSources = patternSourcesByTrack.get(track.id) || [];
+    if (patternSources.length > 0) {
+      const patternBuffer =
+        track.type === "sampler"
+          ? track.noSample
+            ? null
+            : track.assetId
+              ? resolveAsset(track.assetId)
+              : sourceBuffer
+          : null;
+      schedulePatternSourcesOffline(offline, track, patternSources, 0, totalBeats, {
+        secPerBeat,
+        playbackSpeed: state.playbackSpeed || 1,
+        swing,
+        timeSignature: sig || { numerator: 4, denominator: 4 },
+        slices: state.slices,
+        trackBuffer: patternBuffer,
+        resolveAsset,
+        paramsAtBeat: (beat) =>
+          resolveParamsCached(track, beat, trackCtrls, trackLanes),
+        mutedBars,
+        perBar,
+        destination: trackGain,
+        voicePrefix: "bounce-pattern",
+      });
+    } else if (performanceMode) {
+      // Performance mode with no active slot for this track: silence.
+    } else if (track.type === "sampler") {
       // Per-track default asset replaces the legacy global buffer for chop
       // events; each clip below resolves its own asset independently.
       const trackBuffer = track.noSample
