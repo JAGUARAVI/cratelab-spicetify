@@ -740,6 +740,13 @@ test("MCP schemas advertise handler aliases, node labels and multi-bar limits", 
   assert.ok("label" in props("update_fx_node"));
   assert.ok(props("update_daw_track").synthSteps.items.properties.step.maximum >= 511);
   assert.ok(props("set_synth_pattern").steps.items.properties.step.maximum >= 511);
+  for (const field of ["slideToMidi", "slideCurve", "pitchCurve"]) {
+    assert.ok(field in props("update_daw_track").synthSteps.items.properties, `update_daw_track.synthSteps.${field}`);
+    assert.ok(field in props("set_synth_pattern").steps.items.properties, `set_synth_pattern.steps.${field}`);
+  }
+  assert.deepEqual(props("set_synth_pattern").steps.items.properties.slideCurve.enum, ["linear", "exp", "ease", "late"]);
+  assert.equal(props("set_synth_pattern").steps.items.properties.pitchCurve.minItems, 2);
+  assert.equal(props("set_synth_pattern").steps.items.properties.pitchCurve.maxItems, 32);
   assert.ok(props("set_drum_pattern").grid.additionalProperties.maxItems >= 512);
 
   const src = fs.readFileSync(appShellPath, "utf8");

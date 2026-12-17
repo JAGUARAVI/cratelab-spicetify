@@ -15,7 +15,7 @@ import {
 import { DRUM_LANES, triggerDrumVoice, triggerSynthVoice } from "./DrumSynth";
 import { generateReverbIR } from "./ImpulseGen";
 import { NodeGraphEngine } from "./NodeGraphEngine";
-import { resetSynthGlideState } from "./ProSynthEngine";
+import { pitchModFromStep, resetSynthGlideState } from "./ProSynthEngine";
 import { encodeWavForFormat } from "./WavExporter";
 import {
   extractSidechainHits,
@@ -1571,7 +1571,8 @@ export async function renderArrangementAudio(
               t,
               note.velocity,
               modPatch,
-              `render:${track.id}`
+              `render:${track.id}`,
+              pitchModFromStep(note)
             );
           }
         }

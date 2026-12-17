@@ -24,7 +24,7 @@ import {
   scheduleDuck,
 } from "./MixerEngine";
 import { extractSidechainHits } from "./mixUtils";
-import { resetSynthGlideState } from "./ProSynthEngine";
+import { pitchModFromStep, resetSynthGlideState } from "./ProSynthEngine";
 import { NodeGraphEngine } from "./NodeGraphEngine";
 import { encodeWav } from "./WavExporter";
 import { buildMasterChain } from "./masterSpec";
@@ -1859,7 +1859,8 @@ export class DawTransport {
             stepTime,
             note.velocity,
             modPatch,
-            track.id
+            track.id,
+            pitchModFromStep(note)
           );
         }
       }
@@ -2217,7 +2218,8 @@ export async function bounceArrangementToWav(
               t,
               note.velocity,
               modPatch,
-              `bounce:${track.id}`
+              `bounce:${track.id}`,
+              pitchModFromStep(note)
             );
           }
         }

@@ -183,11 +183,19 @@ export interface SynthPatch {
   shimmerMix: number; // 0 .. 1
 }
 
+export type SynthSlideCurve = "linear" | "exp" | "ease" | "late";
+
 export interface SynthStep {
   step: number; // 0 .. (bars*16 - 1)
   midi: number; // e.g. 42 = F#2
   velocity: number;
   lengthSteps?: number; // duration in 16th-note steps (default 2)
+  /** Optional target MIDI note (12..108) to bend/glide toward during the note. */
+  slideToMidi?: number;
+  /** Glide shape when `slideToMidi` is set (default "exp"; "late" holds flat for ~55% then bends). */
+  slideCurve?: SynthSlideCurve;
+  /** Optional array of 2..32 semitone offsets from `midi` interpolated across the note's duration. */
+  pitchCurve?: number[];
 }
 
 export interface LoopRegion {

@@ -495,7 +495,8 @@ const TOOLS = [
         },
         synthSteps: {
           type: "array",
-          description: "Synth 16th-note steps across multiple bars (step 0..2047, midi 12..108, velocity, lengthSteps)",
+          description:
+            "Synth 16th-note steps across multiple bars (step 0..2047, midi 12..108, velocity, lengthSteps, optional slideToMidi/slideCurve/pitchCurve)",
           items: {
             type: "object",
             required: ["step", "midi"],
@@ -504,6 +505,26 @@ const TOOLS = [
               midi: { type: "integer", minimum: 12, maximum: 108 },
               velocity: { type: "number", minimum: 0.1, maximum: 1 },
               lengthSteps: { type: "integer", minimum: 1, maximum: 2048 },
+              slideToMidi: {
+                type: "number",
+                minimum: 12,
+                maximum: 108,
+                description: "Optional target MIDI note (12..108) to bend/glide toward during the note",
+              },
+              slideCurve: {
+                type: "string",
+                enum: ["linear", "exp", "ease", "late"],
+                description:
+                  "Glide shape when slideToMidi is set (default 'exp'; 'late' holds flat for ~55% of the note then bends smoothly)",
+              },
+              pitchCurve: {
+                type: "array",
+                minItems: 2,
+                maxItems: 32,
+                items: { type: "number", minimum: -48, maximum: 48 },
+                description:
+                  "Optional array of 2..32 semitone offsets from midi interpolated smoothly across the note duration (e.g. [0, 0, 2, 7])",
+              },
             },
           },
         },
@@ -723,6 +744,26 @@ const TOOLS = [
               midi: { type: "integer", minimum: 12, maximum: 108 },
               velocity: { type: "number", minimum: 0.1, maximum: 1 },
               lengthSteps: { type: "integer", minimum: 1, maximum: 2048 },
+              slideToMidi: {
+                type: "number",
+                minimum: 12,
+                maximum: 108,
+                description: "Optional target MIDI note (12..108) to bend/glide toward during the note",
+              },
+              slideCurve: {
+                type: "string",
+                enum: ["linear", "exp", "ease", "late"],
+                description:
+                  "Glide shape when slideToMidi is set (default 'exp'; 'late' holds flat for ~55% of the note then bends smoothly)",
+              },
+              pitchCurve: {
+                type: "array",
+                minItems: 2,
+                maxItems: 32,
+                items: { type: "number", minimum: -48, maximum: 48 },
+                description:
+                  "Optional array of 2..32 semitone offsets from midi interpolated smoothly across the note duration (e.g. [0, 0, 2, 7])",
+              },
             },
           },
         },
@@ -1420,12 +1461,12 @@ const TOOLS = [
   },
 {
     name: "list_saved_sessions",
-    description: "List named CrateLab sessions stored in IndexedDB with version metadata (id, name, version, versionGroup, previousVersionId, savedAt, bars, bpm, hasAudio) plus grouped version stacks. Legacy same-name records are normalized into versions automatically.",
+    description: "List named CrateLab persistent filesystem sessions (saved outside Spotify/IndexedDB) with version metadata (id, name, version, versionGroup, previousVersionId, savedAt, bars, bpm, hasAudio) plus grouped version stacks. Legacy same-name records are normalized into versions automatically.",
     inputSchema: { type: "object", properties: {} },
   },
 {
     name: "save_named_session",
-    description: "Save the full current studio session (audio recording, tracks, clips, FX, mixer, automation, markers) under a name in IndexedDB. Saving an existing name creates the next version in that name's group and returns id, version, versionGroup and previousVersionId.",
+    description: "Save the full current studio session (audio recording, tracks, clips, FX, mixer, automation, markers) under a name in the persistent filesystem session store. Saving an existing name creates the next version in that name's group and returns id, version, versionGroup and previousVersionId.",
     inputSchema: {
       type: "object",
       properties: { name: { type: "string", description: "Session name (defaults to '<track> (<bpm> BPM)'); reusing a name creates a new version" } },
@@ -1789,7 +1830,7 @@ async function handleRequest(req) {
         "14. Sidechain pump: `set_channel_strip({trackId: bassId, comp:{enabled:true, sidechainTrackId: kickTrackId, sidechainDepth:0.6, sidechainRelease:0.18, mix:1}})`. Parallel compression: `comp.mix` around 0.4 with makeup.",
         "15. Delivery: `export_stems(scope:'both')` for track + bus stems, `bounce_master` for the limited master, `bounce_selection` for a range. WAV 16/24-bit only (no bundled MP3 encoder). Hub-online renders land in the CrateLab renders folder.",
         "16. Capabilities & QA: call `get_capabilities` before planning. Features that are absent return `code: FEATURE_UNAVAILABLE` and never mutate state; do not retry them. Use `get_runtime_stats` after `stop_audio` to verify voices and graph nodes return to baseline, and `validate_project` before a bounce or hand-off. `get_project_summary`, `get_automation`, `list_markers` and `list_templates` are read-only.",
-        "17. Sessions and project files: `list_saved_sessions` returns flat sessions plus version groups. `save_named_session({name})` saves a new version automatically when the name already exists (v1, v2, ...); `load_named_session({id})` or `{name, version?}` (latest by default) restores audio, tracks, clips, FX, mixer, automation and markers; `delete_named_session({id})` or `{name, version?|allVersions?}` deletes individual versions or a whole group. Legacy same-name sessions are normalized into versions and migrated in IndexedDB on boot without touching their audio. `export_project_json({outputPath?, includeAudio?, includeData?})` writes/returns a `.cratelab.json` document; `load_project_json({filePath|json})` restores one.",
+        "17. Sessions and project files: `list_saved_sessions` returns flat sessions plus version groups. `save_named_session({name})` saves a new version automatically when the name already exists (v1, v2, ...); `load_named_session({id})` or `{name, version?}` (latest by default) restores audio, tracks, clips, FX, mixer, automation and markers; `delete_named_session({id})` or `{name, version?|allVersions?}` deletes individual versions or a whole group. Saved sessions live on disk in the CrateLab session folder (default ~/CrateLabSessions) and survive Spotify updates/IndexedDB wipes; legacy same-name sessions are normalized into versions and legacy IndexedDB records are imported read-only on boot without touching their audio. `export_project_json({outputPath?, includeAudio?, includeData?})` writes/returns a `.cratelab.json` document; `load_project_json({filePath|json})` restores one.",
         "18. Performance & render cache: on a heavy arrangement run `render_performance_mix({mode:'full'|'sections', quality:'draft'|'studio', chunkBars, wait})` before `set_playback_mode({mode:'performance'})`; cached playback is pre-master and the live master strip still applies. `get_render_status` shows live-vs-performance playback, render progress, per-beat-chunk cache readiness, quality, cache bytes, errors and frozen tracks. `freeze_track({trackId})` caches that track's source + channel strip pre-routing, so faders, pans and bus FX stay live; `unfreeze_track({trackId})` returns it to live synthesis. `clear_render_cache` stops cached playback and reclaims bytes. Any edit invalidates the affected cache.",
       ].join("\n");
       return reply(id, {

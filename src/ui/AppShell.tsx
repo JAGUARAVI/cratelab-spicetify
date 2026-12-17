@@ -179,6 +179,7 @@ import {
   clampPlaybackSpeed,
   clampProjectBpm,
   sanitizeLoadedArrangement,
+  sanitizeSynthStep,
 } from "../arrangement/sanitize";
 import { EmptyState, LoadingOverlay } from "./EmptyState";
 import { HelpPanel } from "./HelpPanel";
@@ -1991,7 +1992,7 @@ export const AppShell: React.FC = () => {
     ]
   );
 
-  // --- Full Session Auto-Save & Named Session Persistence (IndexedDB with Audio Recording) ---
+  // --- Full Session Auto-Save & Named Session Persistence (filesystem store via local hub) ---
   const buildFullSession = useCallback(
     async (id: string, name: string): Promise<FullDawSession> => {
       const d = dawRef.current;
@@ -2243,7 +2244,7 @@ export const AppShell: React.FC = () => {
       applyFullSession(mirror, `Restored last arrangement (${mirror.track?.name || "Untitled"})`).catch(() => {});
     }
 
-    // 2. Full IndexedDB restore (adds the captured/isolated audio recording).
+    // 2. Full persistent-store restore (adds the captured/isolated audio recording).
     //    Only apply its state if it is NEWER than the mirror; otherwise a stale
     //    record would overwrite the latest mixer/FX edits.
     migrateSessionVersionMetadata()
@@ -2263,7 +2264,7 @@ export const AppShell: React.FC = () => {
       setPersistenceReady(true);
     };
     const readyTimer = window.setTimeout(markReady, 2500);
-    // Safety valve: if IndexedDB never settles, unblock IDB autosave eventually.
+    // Safety valve: if the storage hub never settles, unblock autosave eventually.
     const audioPendingTimer = window.setTimeout(() => {
       audioRestorePendingRef.current = false;
     }, 15000);
@@ -2271,7 +2272,7 @@ export const AppShell: React.FC = () => {
       .then(async (saved) => {
         if (cancelled || !saved) return;
         if (!mirror || mirror.tracks.length === 0) {
-          // No synchronous mirror: fall back to the full IndexedDB session.
+          // No synchronous mirror: fall back to the full persistent-store session.
           if (saved.tracks && saved.tracks.length > 0) {
             await applyFullSession(
               saved,
@@ -2372,7 +2373,7 @@ export const AppShell: React.FC = () => {
       const mirrorOk = saveSessionMirror(snap);
       if (!mirrorOk && !mirrorQuotaWarnedRef.current) {
         mirrorQuotaWarnedRef.current = true;
-        flashStatus("⚠ Local autosave mirror is full — auto-save is falling back to IndexedDB.");
+        flashStatus("⚠ Local autosave mirror is full — auto-save is relying on persistent session storage.");
       }
       // While the boot audio restore is still in flight, writing a null-audio
       // record would permanently drop the only copy of the captured take. The
@@ -2405,7 +2406,7 @@ export const AppShell: React.FC = () => {
       });
     } else {
       flashStatus(
-        `⚠ Could not save "${name.trim()}" — IndexedDB is unavailable or full (audio recording may be too large).`,
+        `⚠ Could not save "${name.trim()}" — persistent session storage is unavailable or unwritable (check the CrateLab Hub / storage folder).`,
         { label: "Retry", run: () => void handleSaveNamedSession() }
       );
     }
@@ -2416,7 +2417,7 @@ export const AppShell: React.FC = () => {
       if (!id) return;
       const sess = await loadSessionRecord(id);
       if (!sess) {
-        flashStatus("⚠ Could not read that session from IndexedDB", {
+        flashStatus("⚠ Could not read that session from persistent storage", {
           label: "Retry",
           run: () => void handleLoadNamedSession(id),
         });
@@ -5845,12 +5846,7 @@ export const AppShell: React.FC = () => {
               }));
             }
             if (Array.isArray(args.synthSteps) && target.type === "synth") {
-              patch.synthSteps = args.synthSteps.map((s: any) => ({
-                step: Math.max(0, Math.floor(Number(s.step))),
-                midi: Number(s.midi),
-                velocity: Number(s.velocity ?? 0.85),
-                lengthSteps: typeof s.lengthSteps === "number" ? s.lengthSteps : undefined,
-              }));
+              patch.synthSteps = args.synthSteps.map((s: any) => sanitizeSynthStep(s));
             }
             setDawTracks((prev) => prev.map((t) => (t.id === tid ? { ...t, ...patch } : t)));
             flashStatus(`MCP: updated track ${target.name}`);
@@ -5943,12 +5939,7 @@ export const AppShell: React.FC = () => {
                   synthVoice: args.voice ? (args.voice as SynthVoiceType) : t.synthVoice,
                   synthPatch: args.synthPatch ? ({ ...(t.synthPatch || {}), ...args.synthPatch } as SynthPatch) : t.synthPatch,
                   synthSteps: Array.isArray(args.steps)
-                    ? args.steps.map((s: any) => ({
-                        step: Math.max(0, Math.floor(Number(s.step))),
-                        midi: Number(s.midi),
-                        velocity: Number(s.velocity ?? 0.85),
-                        lengthSteps: typeof s.lengthSteps === "number" ? s.lengthSteps : undefined,
-                      }))
+                    ? args.steps.map((s: any) => sanitizeSynthStep(s))
                     : t.synthSteps,
                   muted: typeof args.muted === "boolean" ? args.muted : t.muted,
                   mutedBars: Array.isArray(args.mutedBars) ? args.mutedBars.map(Number) : t.mutedBars,
@@ -7323,7 +7314,7 @@ export const AppShell: React.FC = () => {
             const saved = await saveSessionRecord(snap);
             if (!saved) {
               throw new Error(
-                "Could not save session — IndexedDB is unavailable or full (audio recording may be too large)."
+                "Could not save session — persistent session storage is unavailable or unwritable."
               );
             }
             setSavedSessions(await listSavedSessions());
@@ -7368,7 +7359,7 @@ export const AppShell: React.FC = () => {
               );
             }
             const sess = await loadSessionRecord(match.id);
-            if (!sess) throw new Error(`Could not read session '${match.id}' from IndexedDB.`);
+            if (!sess) throw new Error(`Could not read session '${match.id}' from persistent storage.`);
             pushUndoSnapshot();
             await applyFullSessionRef.current(sess, `Loaded session "${sess.name}"${match.version > 1 ? ` v${match.version}` : ""}`);
             setSavedSessions(await listSavedSessions());

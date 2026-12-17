@@ -1,5 +1,5 @@
 import { DrumLaneId, DrumStepGrid, SynthPatch, SynthVoiceType } from "../types";
-import { triggerProSynthVoice } from "./ProSynthEngine";
+import { SynthPitchMod, triggerProSynthVoice } from "./ProSynthEngine";
 
 export const DRUM_LANES: Array<{ id: DrumLaneId; label: string }> = [
   { id: "kick", label: "Kick" },
@@ -365,7 +365,8 @@ export function triggerSynthVoice(
   t: number,
   velocity = 0.7,
   customPatch?: Partial<SynthPatch>,
-  trackKey = "default"
+  trackKey = "default",
+  pitchMod?: SynthPitchMod
 ) {
-  triggerProSynthVoice(ctx, dest, midi, voice, durationSec, t, velocity, customPatch, trackKey);
+  triggerProSynthVoice(ctx, dest, midi, voice, durationSec, t, velocity, customPatch, trackKey, pitchMod);
 }

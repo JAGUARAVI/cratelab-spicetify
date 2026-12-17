@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DawTrack, SynthStep } from "../types";
+import { sanitizeSynthStep } from "../arrangement/sanitize";
 import {
   SCALES,
   SCALE_LABELS,
@@ -50,7 +51,9 @@ function normalizeSteps(steps: SynthStep[], totalSteps: number): SynthStep[] {
     if (!Number.isFinite(n.step) || !Number.isFinite(n.midi)) continue;
     if (n.step < 0 || n.step >= totalSteps) continue;
     if (n.midi < 12 || n.midi > 108) continue;
+    const sanitized = sanitizeSynthStep(n);
     map.set(keyOf(n), {
+      ...sanitized,
       step: Math.round(n.step),
       midi: Math.round(n.midi),
       velocity: clamp(n.velocity, 0.05, 1),
@@ -273,6 +276,9 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           ...n,
           step: n.step + clampedStep,
           midi: n.midi + clampedMidi,
+          ...(typeof n.slideToMidi === "number"
+            ? { slideToMidi: clamp(n.slideToMidi + clampedMidi, 12, 108) }
+            : {}),
         }));
         const movedKeys = new Set(moved.map(keyOf));
         // Dropping any unselected note the selection lands on, then appending the

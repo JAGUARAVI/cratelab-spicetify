@@ -174,6 +174,18 @@ export function validateProjectState(input: ProjectValidationInput): ProjectVali
           errors.push({ code: "MIDI_NOTE_OUT_OF_RANGE", message: `Synth track '${track.name}' has MIDI note ${note.midi}`, trackId: track.id });
           break;
         }
+        if (note.slideToMidi !== undefined && (!Number.isFinite(note.slideToMidi) || note.slideToMidi < 12 || note.slideToMidi > 108)) {
+          errors.push({ code: "SLIDE_MIDI_OUT_OF_RANGE", message: `Synth track '${track.name}' has slideToMidi ${note.slideToMidi} outside 12..108`, trackId: track.id });
+          break;
+        }
+        if (note.slideCurve !== undefined && !["linear", "exp", "ease", "late"].includes(note.slideCurve)) {
+          warnings.push({ code: "SLIDE_CURVE_INVALID", message: `Synth track '${track.name}' has unknown slideCurve '${note.slideCurve}'`, trackId: track.id });
+          break;
+        }
+        if (note.pitchCurve !== undefined && (!Array.isArray(note.pitchCurve) || note.pitchCurve.length < 2 || note.pitchCurve.length > 32 || note.pitchCurve.some((v) => !Number.isFinite(v)))) {
+          warnings.push({ code: "PITCH_CURVE_INVALID", message: `Synth track '${track.name}' has invalid pitchCurve (expected 2..32 finite semitone offsets)`, trackId: track.id });
+          break;
+        }
         if (note.step < 0 || note.step >= totalBeats * 4) {
           warnings.push({
             code: "SYNTH_STEP_OUTSIDE_ARRANGEMENT",

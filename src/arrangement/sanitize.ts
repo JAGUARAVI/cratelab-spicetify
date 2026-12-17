@@ -1,4 +1,14 @@
-import { AutomationCurve, AutomationLane, DawTrack, LoopRegion, Marker, ModController, TimeSignature } from "../types";
+import {
+  AutomationCurve,
+  AutomationLane,
+  DawTrack,
+  LoopRegion,
+  Marker,
+  ModController,
+  SynthSlideCurve,
+  SynthStep,
+  TimeSignature,
+} from "../types";
 import { MAX_BARS, MIN_BARS } from "../audio/timing";
 import { beatsPerBar, normalizeTimeSignature } from "./meter";
 
@@ -19,6 +29,40 @@ export function clampPlaybackSpeed(value: unknown, fallback = 1): number {
   const n = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(MIN_PLAYBACK_SPEED, Math.min(MAX_PLAYBACK_SPEED, n));
+}
+
+const VALID_SLIDE_CURVES = new Set<SynthSlideCurve>(["linear", "exp", "ease", "late"]);
+
+/**
+ * Normalizes a SynthStep (clamping pitch/bend fields while staying 100%
+ * backwards-compatible when optional pitch-bend fields are omitted).
+ */
+export function sanitizeSynthStep(raw: any): SynthStep {
+  const step: SynthStep = {
+    step: Math.max(0, Math.floor(Number(raw?.step ?? 0))),
+    midi: Number(raw?.midi ?? 60),
+    velocity: Number(raw?.velocity ?? 0.85),
+  };
+  if (typeof raw?.lengthSteps === "number" && Number.isFinite(raw.lengthSteps)) {
+    step.lengthSteps = raw.lengthSteps;
+  }
+  if (typeof raw?.slideToMidi === "number" && Number.isFinite(raw.slideToMidi)) {
+    step.slideToMidi = Math.max(12, Math.min(108, raw.slideToMidi));
+  }
+  if (typeof raw?.slideCurve === "string" && VALID_SLIDE_CURVES.has(raw.slideCurve as SynthSlideCurve)) {
+    step.slideCurve = raw.slideCurve as SynthSlideCurve;
+  }
+  if (Array.isArray(raw?.pitchCurve)) {
+    const clean = raw.pitchCurve
+      .map((n: unknown) => Number(n))
+      .filter((n: number) => Number.isFinite(n))
+      .slice(0, 32)
+      .map((n: number) => Math.max(-48, Math.min(48, n)));
+    if (clean.length >= 2) {
+      step.pitchCurve = clean;
+    }
+  }
+  return step;
 }
 
 export function clampBars(value: unknown, fallback = 4): number {
@@ -71,13 +115,20 @@ export function sanitizeLoadedArrangement(input: LoadedArrangementInput): Saniti
   const fallbackBus = buses[0]?.id || "fx-1";
 
   const sanitizedTracks = tracks.map((track) => {
+    let next = track;
     if (track.fxBusId && track.fxBusId !== "dry" && !busIds.has(track.fxBusId)) {
-      return {
-        ...track,
+      next = {
+        ...next,
         fxBusId: track.sendToFx ? fallbackBus : "dry",
       };
     }
-    return track;
+    if (next.type === "synth" && Array.isArray(next.synthSteps)) {
+      next = {
+        ...next,
+        synthSteps: next.synthSteps.map((s) => sanitizeSynthStep(s)),
+      };
+    }
+    return next;
   });
 
   const automation = (Array.isArray(input.automation) ? input.automation : [])

@@ -1,4 +1,4 @@
-import { SynthPatch, SynthVoiceType } from "../types";
+import { SynthPatch, SynthSlideCurve, SynthStep, SynthVoiceType } from "../types";
 
 export interface SynthPresetMeta {
   id: SynthVoiceType;
@@ -493,9 +493,108 @@ function mapOscType(wave: SynthPatch["oscAWave"]): OscillatorType {
   return wave;
 }
 
+export interface SynthPitchMod {
+  slideToMidi?: number;
+  slideCurve?: SynthSlideCurve;
+  pitchCurve?: number[];
+}
+
+/** Extracts optional per-note pitch-bend/curve fields from a SynthStep. */
+export function pitchModFromStep(note: SynthStep): SynthPitchMod | undefined {
+  if (note.slideToMidi === undefined && !note.pitchCurve) return undefined;
+  return {
+    slideToMidi: note.slideToMidi,
+    slideCurve: note.slideCurve,
+    pitchCurve: note.pitchCurve,
+  };
+}
+
+export interface DetunePoint {
+  timeOffset: number;
+  cents: number;
+}
+
+const SLIDE_CURVE_SEGMENTS = 20;
+const LATE_HOLD_FRAC = 0.55;
+const LATE_CURVE_SEGMENTS = 12;
+
+/**
+ * Builds relative detune automation points (in cents) over `hold` seconds for
+ * per-note `pitchCurve` or `slideToMidi` / `slideCurve`, or null if flat.
+ */
+export function buildDetuneCurve(
+  midi: number,
+  hold: number,
+  pitchMod?: SynthPitchMod
+): DetunePoint[] | null {
+  if (!pitchMod || hold <= 0) return null;
+
+  if (Array.isArray(pitchMod.pitchCurve) && pitchMod.pitchCurve.length >= 2) {
+    const clean = pitchMod.pitchCurve
+      .map((n) => Number(n))
+      .filter((n) => Number.isFinite(n))
+      .slice(0, 32)
+      .map((n) => Math.max(-48, Math.min(48, n)));
+    if (clean.length >= 2 && clean.some((s) => Math.abs(s) > 1e-4)) {
+      const denom = clean.length - 1;
+      return clean.map((semi, i) => ({
+        timeOffset: (i / denom) * hold,
+        cents: semi * 100,
+      }));
+    }
+  }
+
+  if (typeof pitchMod.slideToMidi === "number" && Number.isFinite(pitchMod.slideToMidi)) {
+    const targetMidi = Math.max(12, Math.min(108, pitchMod.slideToMidi));
+    const deltaCents = (targetMidi - midi) * 100;
+    if (Math.abs(deltaCents) < 0.01) return null;
+
+    const curve = pitchMod.slideCurve || "exp";
+    if (curve === "linear") {
+      return [
+        { timeOffset: 0, cents: 0 },
+        { timeOffset: hold, cents: deltaCents },
+      ];
+    }
+    if (curve === "late") {
+      const pts: DetunePoint[] = [
+        { timeOffset: 0, cents: 0 },
+        { timeOffset: hold * LATE_HOLD_FRAC, cents: 0 },
+      ];
+      const rem = 1 - LATE_HOLD_FRAC;
+      for (let i = 1; i <= LATE_CURVE_SEGMENTS; i++) {
+        const v = i / LATE_CURVE_SEGMENTS;
+        const eased = v * v * (3 - 2 * v);
+        pts.push({
+          timeOffset: (LATE_HOLD_FRAC + rem * v) * hold,
+          cents: deltaCents * eased,
+        });
+      }
+      return pts;
+    }
+
+    const expDenom = Math.exp(3) - 1;
+    const pts: DetunePoint[] = [];
+    for (let i = 0; i <= SLIDE_CURVE_SEGMENTS; i++) {
+      const u = i / SLIDE_CURVE_SEGMENTS;
+      const shape =
+        curve === "ease"
+          ? u * u * (3 - 2 * u)
+          : (Math.exp(3 * u) - 1) / expDenom;
+      pts.push({
+        timeOffset: u * hold,
+        cents: deltaCents * shape,
+      });
+    }
+    return pts;
+  }
+
+  return null;
+}
+
 /**
  * NovaSynth — Dual-Osc + 7-Voice Stereo Unison + 2-op FM + Sub + Noise + Analog Drive Filter
- * + Dual ADSR + Multi-Dest LFO + Portamento Glide + Stereo Chorus/Shimmer.
+ * + Dual ADSR + Multi-Dest LFO + Portamento Glide + Per-Note Pitch Bend + Stereo Chorus/Shimmer.
  * Works seamlessly in both realtime AudioContext and OfflineAudioContext bounces.
  */
 export function triggerProSynthVoice(
@@ -507,7 +606,8 @@ export function triggerProSynthVoice(
   t: number,
   velocity = 0.75,
   customPatch?: Partial<SynthPatch>,
-  trackKey = "default"
+  trackKey = "default",
+  pitchMod?: SynthPitchMod
 ) {
   const p: SynthPatch = { ...getDefaultSynthPatch(voice), ...(customPatch || {}) };
   const baseFreq = midiToFreq(midi);
@@ -515,11 +615,14 @@ export function triggerProSynthVoice(
   const hold = Math.max(0.06, durationSec);
   const rel = Math.max(0.02, Math.min(3.5, p.ampRelease));
   const totalEnd = t + hold + rel + 0.08;
+  const detuneCurve = buildDetuneCurve(midi, hold, pitchMod);
+  const finalSemis = detuneCurve ? detuneCurve[detuneCurve.length - 1].cents / 100 : 0;
+  const endFreq = finalSemis !== 0 ? midiToFreq(Math.max(12, Math.min(108, midi + finalSemis))) : baseFreq;
 
   // Portamento glide from previous note
   const prevFreq = lastFreqByTrack.get(trackKey);
   const glideSec = p.glideMs > 1 && prevFreq && Math.abs(prevFreq - baseFreq) > 0.5 ? p.glideMs / 1000 : 0;
-  lastFreqByTrack.set(trackKey, baseFreq);
+  lastFreqByTrack.set(trackKey, endFreq);
 
   const isOffline = typeof OfflineAudioContext !== "undefined" && ctx instanceof OfflineAudioContext;
 
@@ -634,6 +737,22 @@ export function triggerProSynthVoice(
     }
   };
 
+  // Apply base detune + per-note pitch-bend/curve via osc.detune (cents) so
+  // unison voices, Osc B, FM modulator, sub (-12st) and shimmer (+12st) stay in tune.
+  const applyOscDetune = (osc: OscillatorNode, baseDetune = 0) => {
+    if (!detuneCurve) {
+      if (baseDetune !== 0) osc.detune.setValueAtTime(baseDetune, t);
+      return;
+    }
+    osc.detune.setValueAtTime(baseDetune + detuneCurve[0].cents, t);
+    for (let k = 1; k < detuneCurve.length; k++) {
+      osc.detune.linearRampToValueAtTime(
+        baseDetune + detuneCurve[k].cents,
+        t + detuneCurve[k].timeOffset
+      );
+    }
+  };
+
   // --- OSCILLATOR A (+ Stereo Unison) ---
   const oscAMult = Math.pow(2, p.oscAOctave + p.oscASemi / 12);
   const rawVoices = Math.max(1, Math.min(7, Math.round(p.unisonVoices || 1)));
@@ -649,6 +768,7 @@ export function triggerProSynthVoice(
     modOsc.type = "sine";
     const modMult = Math.pow(2, p.oscBOctave + p.oscBSemi / 12);
     setFreqWithGlide(modOsc, modMult);
+    applyOscDetune(modOsc, 0);
     fmNode = ctx.createGain();
     fmNode.gain.setValueAtTime(p.fmAmount * v, t);
     fmNode.gain.exponentialRampToValueAtTime(Math.max(0.5, p.fmAmount * 0.18), t + Math.max(0.05, p.filterDecay));
@@ -663,7 +783,7 @@ export function triggerProSynthVoice(
       const osc = ctx.createOscillator();
       osc.type = mapOscType(p.oscAWave);
       setFreqWithGlide(osc, oscAMult);
-      osc.detune.setValueAtTime(p.oscADetune + norm * p.unisonDetune, t);
+      applyOscDetune(osc, p.oscADetune + norm * p.unisonDetune);
       if (lfoPitchGain) lfoPitchGain.connect(osc.detune);
       if (fmNode) fmNode.connect(osc.frequency);
 
@@ -689,7 +809,7 @@ export function triggerProSynthVoice(
     oscB.type = mapOscType(p.oscBWave);
     const oscBMult = Math.pow(2, p.oscBOctave + p.oscBSemi / 12);
     setFreqWithGlide(oscB, oscBMult);
-    oscB.detune.setValueAtTime(p.oscBDetune, t);
+    applyOscDetune(oscB, p.oscBDetune);
     if (lfoPitchGain) lfoPitchGain.connect(oscB.detune);
     const bg = ctx.createGain();
     bg.gain.value = p.oscBLevel * 0.7;
@@ -704,6 +824,7 @@ export function triggerProSynthVoice(
     const sub = ctx.createOscillator();
     sub.type = "sine";
     setFreqWithGlide(sub, 0.5);
+    applyOscDetune(sub, 0);
     const sg = ctx.createGain();
     sg.gain.value = p.subLevel * 0.72;
     sub.connect(sg).connect(oscMix);
@@ -717,6 +838,7 @@ export function triggerProSynthVoice(
     const shim = ctx.createOscillator();
     shim.type = "sine";
     setFreqWithGlide(shim, 2.0); // +1 octave crystalline shimmer
+    applyOscDetune(shim, 0);
     const shg = ctx.createGain();
     shg.gain.setValueAtTime(0.0001, t);
     shg.gain.linearRampToValueAtTime(p.shimmerMix * 0.22 * v, t + Math.max(0.06, p.ampAttack * 1.4));
