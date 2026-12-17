@@ -8712,3 +8712,420 @@
 .cl-mixer-sliders .cl-num-suffix {
   display: none;
 }
+
+/* ---------------------------------------------------------------------------
+   Auto-Tune tuner + panel (Node FX inspector and track FX surface).
+   The panel is its own inline-size container so it adapts to the narrow
+   Spotify panel instead of relying on the whole-window media queries.
+--------------------------------------------------------------------------- */
+.cl-autotune-panel {
+  container-type: inline-size;
+  container-name: autotune;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  min-width: 0;
+  color: var(--cl-text, #e8eaf0);
+  font-size: 11px;
+}
+
+.cl-autotune-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cl-autotune-eyebrow {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: var(--cl-text-dim, rgba(255, 255, 255, 0.36));
+}
+
+.cl-autotune-title {
+  margin: 1px 0 0;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+.cl-autotune-state {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--cl-border, rgba(255, 255, 255, 0.08));
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--cl-text-dim, rgba(255, 255, 255, 0.36));
+}
+
+.cl-autotune-state.is-live {
+  color: #86efac;
+  border-color: rgba(34, 197, 94, 0.45);
+  background: rgba(34, 197, 94, 0.12);
+}
+
+.cl-autotune-tuner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cl-autotune-readouts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.cl-autotune-readout {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--cl-border, rgba(255, 255, 255, 0.08));
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.cl-autotune-readout-main {
+  border-color: rgba(56, 189, 248, 0.28);
+}
+
+.cl-autotune-readout-status {
+  grid-column: 1 / -1;
+}
+
+.cl-autotune-readout-label {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--cl-text-dim, rgba(255, 255, 255, 0.36));
+}
+
+.cl-autotune-note {
+  font-size: 22px;
+  font-weight: 750;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+  color: var(--cl-text, #e8eaf0);
+}
+
+.cl-autotune-note[data-voiced="true"] {
+  color: #7dd3fc;
+}
+
+.cl-autotune-note[data-in-tune="true"] {
+  color: #4ade80;
+}
+
+.cl-autotune-cents,
+.cl-autotune-shift {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--cl-text-muted, rgba(255, 255, 255, 0.56));
+}
+
+.cl-autotune-target {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: #bef264;
+  font-variant-numeric: tabular-nums;
+}
+
+.cl-autotune-status {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--cl-text, #e8eaf0);
+}
+
+.cl-autotune-meta {
+  font-size: 9.5px;
+  color: var(--cl-text-dim, rgba(255, 255, 255, 0.36));
+  font-variant-numeric: tabular-nums;
+}
+
+.cl-autotune-canvas-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.cl-autotune-gauge,
+.cl-autotune-graph {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--cl-border, rgba(255, 255, 255, 0.08));
+  border-radius: 9px;
+  background: #080a0f;
+}
+
+.cl-autotune-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.cl-autotune-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cl-autotune-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 9px;
+  font-weight: 750;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--cl-text-dim, rgba(255, 255, 255, 0.36));
+}
+
+.cl-autotune-section-meta {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--cl-text-muted, rgba(255, 255, 255, 0.56));
+  text-align: right;
+}
+
+.cl-autotune-presets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.cl-autotune-preset {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: 5px 7px;
+  text-align: left;
+  border: 1px solid var(--cl-border, rgba(255, 255, 255, 0.08));
+  border-radius: 7px;
+  background: var(--cl-surface, rgba(255, 255, 255, 0.045));
+  color: var(--cl-text-muted, rgba(255, 255, 255, 0.56));
+  cursor: pointer;
+  font: inherit;
+}
+
+.cl-autotune-preset strong {
+  color: var(--cl-text, #e8eaf0);
+  font-size: 10.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cl-autotune-preset span {
+  font-size: 8.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--cl-text-dim, rgba(255, 255, 255, 0.36));
+}
+
+.cl-autotune-preset:hover {
+  background: var(--cl-surface-hover, rgba(255, 255, 255, 0.09));
+  border-color: var(--cl-border-strong, rgba(255, 255, 255, 0.16));
+}
+
+.cl-autotune-preset.is-active {
+  border-color: rgba(34, 197, 94, 0.55);
+  background: rgba(34, 197, 94, 0.14);
+}
+
+.cl-autotune-preset.is-active strong {
+  color: #86efac;
+}
+
+.cl-autotune-target-grid {
+  display: grid;
+  grid-template-columns: 1fr 0.75fr;
+  gap: 5px 7px;
+}
+
+.cl-autotune-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.cl-autotune-field-wide {
+  grid-column: 1 / -1;
+}
+
+.cl-autotune-field label {
+  font-size: 9.5px;
+  color: var(--cl-text-muted, rgba(255, 255, 255, 0.56));
+}
+
+.cl-autotune-field .cl-select {
+  width: 100%;
+  min-width: 0;
+}
+
+.cl-autotune-keys {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--cl-border, rgba(255, 255, 255, 0.08));
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.cl-autotune-key {
+  min-width: 0;
+  padding: 6px 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--cl-text-dim, rgba(255, 255, 255, 0.36));
+  font: 600 9px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  cursor: pointer;
+}
+
+.cl-autotune-key[data-black="true"] {
+  background: rgba(0, 0, 0, 0.55);
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.cl-autotune-key[data-active="true"] {
+  background: rgba(34, 197, 94, 0.24);
+  border-color: rgba(34, 197, 94, 0.32);
+  color: #dcfce7;
+}
+
+.cl-autotune-key[data-root="true"] {
+  box-shadow: inset 0 0 0 1.5px #4ade80;
+  color: #ffffff;
+}
+
+.cl-autotune-keys.is-chromatic .cl-autotune-key {
+  background: rgba(56, 189, 248, 0.12);
+  color: #e0f2fe;
+}
+
+.cl-autotune-key:hover {
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.cl-autotune-key:focus-visible,
+.cl-autotune-preset:focus-visible {
+  outline: 2px solid var(--cl-accent, #1ed760);
+  outline-offset: 1px;
+}
+
+.cl-autotune-explainer {
+  margin: 0;
+  font-size: 9.5px;
+  line-height: 1.4;
+  color: var(--cl-text-muted, rgba(255, 255, 255, 0.56));
+}
+
+.cl-autotune-param-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
+}
+
+.cl-autotune-param {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cl-autotune-param-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 5px;
+  min-width: 0;
+  font-size: 10px;
+  color: var(--cl-text-muted, rgba(255, 255, 255, 0.56));
+}
+
+.cl-autotune-param-head label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cl-autotune-param input[type="range"] {
+  width: 100%;
+  margin: 1px 0 0;
+  accent-color: var(--cl-accent, #1ed760);
+}
+
+.cl-autotune-hint {
+  font-size: 8.5px;
+  line-height: 1.3;
+  color: var(--cl-text-dim, rgba(255, 255, 255, 0.36));
+}
+
+.cl-autotune-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 7px;
+  border-top: 1px solid var(--cl-border, rgba(255, 255, 255, 0.08));
+  font-size: 9.5px;
+  line-height: 1.42;
+  color: var(--cl-text-muted, rgba(255, 255, 255, 0.56));
+}
+
+.cl-autotune-notes p {
+  margin: 0;
+}
+
+.cl-autotune-notes strong {
+  color: var(--cl-text, #e8eaf0);
+  font-weight: 650;
+}
+
+.cl-autotune-limit {
+  padding-left: 7px;
+  border-left: 2px solid rgba(245, 158, 11, 0.55);
+}
+
+@container autotune (max-width: 280px) {
+  .cl-autotune-readouts,
+  .cl-autotune-param-grid,
+  .cl-autotune-presets {
+    grid-template-columns: 1fr;
+  }
+  .cl-autotune-readout-status {
+    grid-column: auto;
+  }
+  .cl-autotune-target-grid {
+    grid-template-columns: 1fr;
+  }
+  .cl-autotune-keys {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .cl-autotune-note {
+    font-size: 20px;
+  }
+}

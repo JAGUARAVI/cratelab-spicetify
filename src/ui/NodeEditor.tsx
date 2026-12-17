@@ -15,6 +15,13 @@ import {
   saveUserFxChain,
 } from "../store/persistence";
 import { FxConnection, FxGraphState, FxNodeData, NodeCategory, NodeType } from "../types";
+import { AutotuneNodePanel } from "./AutotuneNodePanel";
+import {
+  autotuneNodeParamPatch,
+  autotuneParamsFromNode,
+  isAutotuneNode,
+} from "../autotune/nodeBridge";
+import type { AutotuneParams } from "../autotune/types";
 
 interface NodeEditorProps {
   graph: FxGraphState;
@@ -358,6 +365,18 @@ export const NodeEditor: React.FC<NodeEditorProps> = ({
   const handleParamEdit = (key: string, value: number | string | boolean) => {
     if (!selectedNode) return;
     const nextParams = { ...selectedNode.params, [key]: value };
+    const nextNodes = graph.nodes.map((n) =>
+      n.id === selectedNode.id ? { ...n, params: nextParams } : n
+    );
+    onGraphChange({ nodes: nextNodes, connections: graph.connections }, false);
+    onParamChange(selectedNode.id, nextParams);
+  };
+
+  const handleAutotuneParams = (next: AutotuneParams) => {
+    if (!selectedNode) return;
+    const patch = autotuneNodeParamPatch(selectedNode, next);
+    if (Object.keys(patch).length === 0) return;
+    const nextParams = { ...selectedNode.params, ...patch };
     const nextNodes = graph.nodes.map((n) =>
       n.id === selectedNode.id ? { ...n, params: nextParams } : n
     );
@@ -844,68 +863,77 @@ export const NodeEditor: React.FC<NodeEditorProps> = ({
               </div>
             )}
 
-            {NODE_DEFINITIONS[selectedNode.type].params.map((spec) => {
-              const val = selectedNode.params[spec.key] ?? spec.defaultValue;
-              if (spec.type === "select") {
+            {isAutotuneNode(selectedNode) ? (
+              <AutotuneNodePanel
+                nodeId={selectedNode.id}
+                busId={activeBusId}
+                params={autotuneParamsFromNode(selectedNode)}
+                onChange={handleAutotuneParams}
+              />
+            ) : (
+              NODE_DEFINITIONS[selectedNode.type].params.map((spec) => {
+                const val = selectedNode.params[spec.key] ?? spec.defaultValue;
+                if (spec.type === "select") {
+                  return (
+                    <div key={spec.key} className="cl-param-row">
+                      <label>{spec.label}</label>
+                      <select
+                        className="cl-select"
+                        aria-label={spec.label}
+                        value={String(val)}
+                        onChange={(e) => handleParamEdit(spec.key, e.target.value)}
+                      >
+                        {spec.options?.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                }
+                if (spec.type === "toggle") {
+                  return (
+                    <div key={spec.key} className="cl-param-toggle">
+                      <label>{spec.label}</label>
+                      <input
+                        type="checkbox"
+                        aria-label={spec.label}
+                        checked={Boolean(val)}
+                        onChange={(e) => handleParamEdit(spec.key, e.target.checked)}
+                      />
+                    </div>
+                  );
+                }
                 return (
                   <div key={spec.key} className="cl-param-row">
-                    <label>{spec.label}</label>
-                    <select
-                      className="cl-select"
-                      aria-label={spec.label}
-                      value={String(val)}
-                      onChange={(e) => handleParamEdit(spec.key, e.target.value)}
-                    >
-                      {spec.options?.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                );
-              }
-              if (spec.type === "toggle") {
-                return (
-                  <div key={spec.key} className="cl-param-toggle">
-                    <label>{spec.label}</label>
+                    <label>
+                      {spec.label}:{" "}
+                      <EditableNumber
+                        value={Number(val)}
+                        min={spec.min ?? 0}
+                        max={spec.max ?? 1}
+                        step={spec.step || 1}
+                        format={(v) =>
+                          `${v.toFixed(spec.step && spec.step < 0.01 ? 4 : spec.step && spec.step < 1 ? 2 : 0)}${spec.unit || ""}`
+                        }
+                        ariaLabel={`${spec.label} value`}
+                        onChange={(v) => handleParamEdit(spec.key, v)}
+                      />
+                    </label>
                     <input
-                      type="checkbox"
+                      type="range"
                       aria-label={spec.label}
-                      checked={Boolean(val)}
-                      onChange={(e) => handleParamEdit(spec.key, e.target.checked)}
+                      min={spec.min}
+                      max={spec.max}
+                      step={spec.step}
+                      value={Number(val)}
+                      onChange={(e) => handleParamEdit(spec.key, Number(e.target.value))}
                     />
                   </div>
                 );
-              }
-              return (
-                <div key={spec.key} className="cl-param-row">
-                  <label>
-                    {spec.label}:{" "}
-                    <EditableNumber
-                      value={Number(val)}
-                      min={spec.min ?? 0}
-                      max={spec.max ?? 1}
-                      step={spec.step || 1}
-                      format={(v) =>
-                        `${v.toFixed(spec.step && spec.step < 0.01 ? 4 : spec.step && spec.step < 1 ? 2 : 0)}${spec.unit || ""}`
-                      }
-                      ariaLabel={`${spec.label} value`}
-                      onChange={(v) => handleParamEdit(spec.key, v)}
-                    />
-                  </label>
-                  <input
-                    type="range"
-                    aria-label={spec.label}
-                    min={spec.min}
-                    max={spec.max}
-                    step={spec.step}
-                    value={Number(val)}
-                    onChange={(e) => handleParamEdit(spec.key, Number(e.target.value))}
-                  />
-                </div>
-              );
-            })}
+              })
+            )}
           </div>
         )}
       </div>
