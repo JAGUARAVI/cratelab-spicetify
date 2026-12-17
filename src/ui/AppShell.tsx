@@ -22,6 +22,15 @@ import {
 } from "../audio/DrumSynth";
 import { createDefaultParams, FX_PRESETS, NODE_DEFINITIONS } from "../audio/NodeDefinitions";
 import { applySlicePatch } from "../audio/sliceEdits";
+import { applyCorrectedAssetToTrack, autotuneAssetLabel } from "../autotune/apply";
+import type { PsolaRegion } from "../autotune/psola";
+import { renderStudioAutotunedBuffer, StudioAutotuneBufferResult } from "../autotune/studio";
+import {
+  AUTOTUNE_DEFAULT_PARAMS,
+  AutotuneParams,
+  sanitizeAutotuneParams,
+} from "../autotune/types";
+import { AutotuneStudioPanel } from "./AutotuneStudioPanel";
 import {
   adaptRenderAheadWindow,
   coalesceMissingRenderRanges,
@@ -341,6 +350,9 @@ export const AppShell: React.FC = () => {
   const [selectedSliceId, setSelectedSliceId] = useState<string | null>(null);
   const [activeSliceIds, setActiveSliceIds] = useState<Set<string>>(new Set());
   const [activeChromatic, setActiveChromatic] = useState<Set<number>>(new Set());
+  const [autotuneParams, setAutotuneParams] = useState<AutotuneParams>(() => ({
+    ...AUTOTUNE_DEFAULT_PARAMS,
+  }));
 
   const [fxGraph, setFxGraph] = useState<FxGraphState>(() =>
     JSON.parse(JSON.stringify(FX_PRESETS[0].graph))
@@ -5136,6 +5148,75 @@ export const AppShell: React.FC = () => {
     pushToast({ kind: "success", message: `Exported ${slice.name}.wav` });
   };
 
+  const handleAutotuneParamsChange = useCallback(
+    (patch: Partial<AutotuneParams>) => {
+      setAutotuneParams((prev) => sanitizeAutotuneParams({ ...prev, ...patch }));
+    },
+    []
+  );
+
+  const handleRenderAutotune = useCallback(
+    async (
+      params: AutotuneParams,
+      region: PsolaRegion | undefined,
+      onProgress?: (fraction: number) => void
+    ): Promise<StudioAutotuneBufferResult> => {
+      const source = activeBufferRef.current;
+      if (!source) throw new Error("Load a sample or select a slice first.");
+      const ctx = audioEngine.ensureContext();
+      onProgress?.(0.05);
+      return renderStudioAutotunedBuffer(ctx, source, params, { region, onProgress });
+    },
+    []
+  );
+
+  const handlePreviewAutotune = useCallback((corrected: AudioBuffer, startSec: number) => {
+    audioEngine.stopPreview();
+    const playing = audioEngine.togglePreview(startSec, corrected);
+    setIsPreviewing(playing);
+  }, []);
+
+  const handleStopAutotunePreview = useCallback(() => {
+    audioEngine.stopPreview();
+    setIsPreviewing(false);
+  }, []);
+
+  const handleApplyAutotune = useCallback(
+    (result: StudioAutotuneBufferResult, scope: "slice" | "sample") => {
+      const sampler = activeSamplerTrackRef.current;
+      if (!sampler) {
+        pushToast({ kind: "error", message: "Select a sampler track before applying Auto-Tune." });
+        return;
+      }
+      pushUndoSnapshot();
+      audioEngine.stopPreview();
+      setIsPreviewing(false);
+      const baseName =
+        projectAssets.get(sampler.assetId || LEGACY_ASSET_ID)?.name || sampler.name || "Sample";
+      const label = autotuneAssetLabel(
+        baseName,
+        scope,
+        scope === "slice" ? selectedSlice?.name : undefined
+      );
+      const assetId = registerLoadedAsset(result.buffer, label, "generated");
+      setDawTracks((prev) => applyCorrectedAssetToTrack(prev, sampler.id, assetId));
+      flashStatus(
+        `${scope === "slice" ? "Slice" : "Sample"} Auto-Tuned — new asset “${label}” (Ctrl/Cmd+Z to undo)`
+      );
+      pushToast({
+        kind: "success",
+        message: `${label} added · ${result.analysis.targetNote} target · undo restores the original`,
+      });
+    },
+    [
+      flashStatus,
+      pushToast,
+      pushUndoSnapshot,
+      registerLoadedAsset,
+      selectedSlice?.name,
+    ]
+  );
+
   const handleToggleJamRecord = async () => {
     if (!isRecordingJam) {
       const ok = audioEngine.startRecording();
@@ -9540,18 +9621,30 @@ export const AppShell: React.FC = () => {
             )}
 
             {activeTab === "sampler" && (activeBuffer || slices.length > 0) && (
-              <SliceInspector
-                slice={selectedSlice}
-                maxTime={activeBuffer?.duration}
-                slices={slices}
-                onSelectSlice={setSelectedSliceId}
-                onUpdate={(patch) => {
-                  if (selectedSlice) handleUpdateSlice(selectedSlice.id, patch);
-                }}
-                onDelete={handleDeleteSlice}
-                onExportSlice={handleExportSlice}
-                onTrigger={(s) => triggerSlice(s)}
-              />
+              <>
+                <SliceInspector
+                  slice={selectedSlice}
+                  maxTime={activeBuffer?.duration}
+                  slices={slices}
+                  onSelectSlice={setSelectedSliceId}
+                  onUpdate={(patch) => {
+                    if (selectedSlice) handleUpdateSlice(selectedSlice.id, patch);
+                  }}
+                  onDelete={handleDeleteSlice}
+                  onExportSlice={handleExportSlice}
+                  onTrigger={(s) => triggerSlice(s)}
+                />
+                <AutotuneStudioPanel
+                  buffer={activeBuffer}
+                  slice={selectedSlice}
+                  params={autotuneParams}
+                  onParamsChange={handleAutotuneParamsChange}
+                  onRender={handleRenderAutotune}
+                  onPreview={handlePreviewAutotune}
+                  onStopPreview={handleStopAutotunePreview}
+                  onApply={handleApplyAutotune}
+                />
+              </>
             )}
           </div>
         )}
