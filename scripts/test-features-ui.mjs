@@ -269,6 +269,24 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body,
         q(".cl-render-status")?.textContent?.slice(0, 80) || ""
       );
 
+      // The rendered sections must also land in the persistent filesystem cache
+      // with their section fingerprints, so a reload can validate and reuse them.
+      await wait(800);
+      let diskCache = null;
+      try {
+        const res = await fetch(window.__CRATELAB_SESSION_API__ + "/render-cache", { cache: "no-store" });
+        diskCache = await res.json();
+      } catch {}
+      const diskEntries = Array.isArray(diskCache?.entries) ? diskCache.entries : [];
+      check(
+        "rendered sections persist to disk with fingerprints",
+        diskEntries.length >= 1 &&
+          diskEntries.some(
+            (e) => e && e.kind === "performance" && typeof e.fingerprint === "string" && e.fingerprint.length > 0
+          ),
+        "entries=" + diskEntries.length + " " + (diskEntries[0]?.id || "")
+      );
+
       // Freeze a track through the track row control, then unfreeze it.
       const freezeBtn =
         qa(".cl-track-freeze").find((b) => /Moog 808 Bass/.test(b.getAttribute("aria-label") || "")) ||

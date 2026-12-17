@@ -28,6 +28,15 @@ All notable changes to CrateLab are documented here. The project follows
 
 ### Changed
 
+- The render cache is now persistent across Spotify reloads and sessions. Rendered
+  sections and frozen tracks are written as lossless float32 WAV + metadata under
+  `<CrateLabSessions>/render-cache/`, keyed by the same section/track fingerprint
+  used for invalidation. On boot/session load only entries whose current
+  fingerprint matches are hydrated; stale entries are deleted on edit, quality
+  change, unfreeze or Clear cache. Disk storage is LRU-bounded (1 GiB default).
+- The shell now measures its real scroll viewport instead of trusting `100%`
+  height, and keeps the studio above a floating now-playing bar. Sticky transport
+  and ruler therefore work again under Spicetify themes such as Lucid.
 - Dense DAW shell: the transport and timeline ruler stay pinned while the
   workspace scrolls, the sampler controls/waveform and arrangement setup strip
   fold away, the automation section collapses as a whole, and secondary

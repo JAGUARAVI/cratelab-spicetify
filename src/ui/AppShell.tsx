@@ -32,6 +32,14 @@ import {
   type RenderRange,
 } from "../audio/RenderCache";
 import {
+  clearPersistedRenderCache,
+  deletePersistedRenderCacheEntry,
+  fetchPersistedRenderCacheEntry,
+  listPersistedRenderCacheEntries,
+  persistRenderCacheEntry,
+  type PersistedRenderCacheMeta,
+} from "../audio/renderCachePersistence";
+import {
   performanceRenderFingerprint,
   performanceSectionFingerprint,
   staleTrackFreezeIds,
@@ -431,6 +439,29 @@ export const AppShell: React.FC = () => {
   const [renderingRange, setRenderingRange] = useState<RenderRange | null>(null);
   const [freezingTrackIds, setFreezingTrackIds] = useState<Set<string>>(() => new Set());
   const [renderCacheRevision, setRenderCacheRevision] = useState(0);
+  const [renderCacheHydrated, setRenderCacheHydrated] = useState(false);
+  const hydratedDiskCacheIdsRef = useRef<Set<string>>(new Set());
+  const removeRenderCacheEntries = useCallback(
+    (predicate: (entry: RenderCacheEntry) => boolean) => {
+      const victims = renderCache.list().filter(predicate);
+      if (victims.length === 0) return 0;
+      const removed = renderCache.invalidate(predicate);
+      for (const victim of victims) {
+        hydratedDiskCacheIdsRef.current.delete(victim.id);
+        void deletePersistedRenderCacheEntry(victim.id);
+      }
+      return removed;
+    },
+    []
+  );
+  const putRenderCacheEntry = useCallback(
+    (input: Parameters<typeof renderCache.put>[0]) => {
+      const entry = renderCache.put(input);
+      void persistRenderCacheEntry(entry);
+      return entry;
+    },
+    []
+  );
   const renderJobRef = useRef(0);
   const renderAbortRef = useRef<AbortController | null>(null);
   const renderBusyRef = useRef(false);
@@ -3612,7 +3643,7 @@ export const AppShell: React.FC = () => {
     setRenderBusy(false);
     setRenderProgress(0);
     setRenderingRange(null);
-    renderCache.invalidate((entry) => entry.kind === "performance");
+    removeRenderCacheEntries((entry) => entry.kind === "performance");
     hybridDescriptorSignatureRef.current = "";
     setRenderCacheRevision((v) => v + 1);
     if (cancelledRender) {
@@ -3623,7 +3654,7 @@ export const AppShell: React.FC = () => {
       flashStatus("Render quality changed — live synthesis restored");
     }
     renderSettingsAppliedRef.current = renderSettingsKey;
-  }, [renderSettingsKey, renderPlaybackMode, flashStatus]);
+  }, [renderSettingsKey, renderPlaybackMode, flashStatus, removeRenderCacheEntries]);
 
   // Project edits only invalidate the cached ranges whose audible content
   // changed. The section fingerprint includes a look-behind window so reverb
@@ -3631,7 +3662,7 @@ export const AppShell: React.FC = () => {
   // too, without touching unrelated song sections.
   useEffect(() => {
     const before = renderCache.list("performance").length;
-    const removed = renderCache.invalidate((entry) => {
+    const removed = removeRenderCacheEntries((entry) => {
       if (entry.kind !== "performance") return false;
       if (entry.sampleRate !== renderSampleRate) return true;
       return (
@@ -3663,6 +3694,83 @@ export const AppShell: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [performanceFingerprint, renderSampleRate]);
 
+  // Restore valid rendered sections and frozen tracks from disk after boot or
+  // session load. Validity is decided by the same section/track fingerprints
+  // used by live invalidation; stale disk entries are never loaded.
+  useEffect(() => {
+    if (!persistenceReady) return;
+    let cancelled = false;
+    const hydrate = async () => {
+      const metas = await listPersistedRenderCacheEntries();
+      if (cancelled || metas.length === 0) {
+        if (!cancelled) setRenderCacheHydrated(true);
+        return;
+      }
+      const state = renderFingerprintStateRef.current;
+      const rate = renderSampleRate;
+      const tracks = dawRef.current.tracks || [];
+      const valid: PersistedRenderCacheMeta[] = [];
+      for (const meta of metas) {
+        if (meta.kind === "performance") {
+          if (meta.sampleRate !== rate) continue;
+          const expected = performanceSectionFingerprint(state, {
+            startBeat: meta.startBeat,
+            endBeat: meta.endBeat,
+          });
+          if (meta.fingerprint !== expected) continue;
+          valid.push(meta);
+        } else if (meta.kind === "track") {
+          const track = tracks.find((candidate) => candidate.id === meta.trackId);
+          const freeze = track?.freeze;
+          if (!freeze) continue;
+          if (freeze.cacheId !== meta.id || freeze.fingerprint !== meta.fingerprint) continue;
+          if (meta.sampleRate !== freeze.sampleRate) continue;
+          valid.push(meta);
+        }
+      }
+      valid.sort(
+        (a, b) =>
+          (a.kind === "track" ? 0 : 1) - (b.kind === "track" ? 0 : 1) ||
+          (b.createdAt || 0) - (a.createdAt || 0)
+      );
+      let loaded = 0;
+      for (const meta of valid) {
+        if (cancelled) return;
+        if (renderCache.has(meta.id) || hydratedDiskCacheIdsRef.current.has(meta.id)) continue;
+        if (
+          meta.kind === "performance" &&
+          renderCache.memoryBytes + Math.max(0, meta.bytes) > renderCache.maxBytes
+        ) {
+          continue;
+        }
+        const entry = await fetchPersistedRenderCacheEntry(meta);
+        if (cancelled) return;
+        hydratedDiskCacheIdsRef.current.add(meta.id);
+        if (!entry) continue;
+        renderCache.put(entry);
+        loaded++;
+      }
+      if (cancelled) return;
+      if (loaded > 0) {
+        setRenderCacheRevision((v) => v + 1);
+        dawTransportRef.current?.refreshFrozenTracks();
+        flashStatus(
+          `Restored ${loaded} cached section${loaded === 1 ? "" : "s"} from disk`
+        );
+      }
+      setRenderCacheHydrated(true);
+    };
+    hydrate().catch(() => {
+      if (!cancelled) setRenderCacheHydrated(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // activeSession?.id covers loading a different saved session; the refs
+    // read the freshly restored project state for this run.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [persistenceReady, renderSampleRate, activeSession?.id]);
+
   // Keep track-freeze buffers pinned against LRU eviction.
   useEffect(() => {
     renderCache.setPinned(
@@ -3679,7 +3787,7 @@ export const AppShell: React.FC = () => {
   );
   const staleFreezeKey = staleFreezeIds.join("|");
   useEffect(() => {
-    if (!staleFreezeKey) return;
+    if (!renderCacheHydrated || !staleFreezeKey) return;
     const stale = new Set(staleFreezeIds);
     setDawTracks((prev) =>
       prev.map((track) => {
@@ -3688,7 +3796,7 @@ export const AppShell: React.FC = () => {
         return rest;
       })
     );
-    renderCache.invalidate(
+    removeRenderCacheEntries(
       (entry) => entry.kind === "track" && !!entry.trackId && stale.has(entry.trackId)
     );
     setRenderCacheRevision((v) => v + 1);
@@ -3696,7 +3804,7 @@ export const AppShell: React.FC = () => {
     flashStatus("Frozen track source changed — returned to live synthesis");
     // staleFreezeKey intentionally represents the identities; the array is fresh.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [staleFreezeKey]);
+  }, [staleFreezeKey, renderCacheHydrated]);
 
   const handleRenderPerformance = useCallback(
     async (
@@ -3839,7 +3947,7 @@ export const AppShell: React.FC = () => {
               if (jobId !== renderJobRef.current || context.signal.aborted) {
                 throw new RenderCancelledError();
               }
-              renderCache.put({
+              putRenderCacheEntry({
                 kind: "performance",
                 fingerprint: fingerprintForRange(section.startBeat, section.endBeat),
                 startBeat: section.startBeat,
@@ -3911,7 +4019,7 @@ export const AppShell: React.FC = () => {
         }
       }
     },
-    [buffer, fxGraph, flashStatus, queueHeavyRender]
+    [buffer, fxGraph, flashStatus, queueHeavyRender, putRenderCacheEntry, removeRenderCacheEntries]
   );
 
   const handleCancelRender = useCallback(() => {
@@ -3937,6 +4045,8 @@ export const AppShell: React.FC = () => {
     renderAheadWindowRef.current = 1;
     setAutoPerformancePending(false);
     renderCache.clear();
+    hydratedDiskCacheIdsRef.current.clear();
+    void clearPersistedRenderCache();
     setRenderBusy(false);
     setRenderProgress(0);
     setRenderingRange(null);
@@ -4065,7 +4175,7 @@ export const AppShell: React.FC = () => {
             flashStatus("Track changed while freezing — try again");
             return false;
           }
-          entry = renderCache.put({
+          entry = putRenderCacheEntry({
             kind: "track",
             fingerprint: fp,
             startBeat: 0,
@@ -4113,7 +4223,7 @@ export const AppShell: React.FC = () => {
         });
       }
     },
-    [buffer, fxGraph, flashStatus, queueHeavyRender]
+    [buffer, fxGraph, flashStatus, queueHeavyRender, putRenderCacheEntry, removeRenderCacheEntries]
   );
 
   const handleUnfreezeTrack = useCallback(
@@ -4127,14 +4237,14 @@ export const AppShell: React.FC = () => {
           return rest;
         })
       );
-      renderCache.invalidate(
+      removeRenderCacheEntries(
         (entry) => entry.kind === "track" && entry.trackId === trackId
       );
       setRenderCacheRevision((v) => v + 1);
       dawTransportRef.current?.refreshFrozenTracks();
       flashStatus(`Unfroze "${track.name}" — live synthesis restored`);
     },
-    [flashStatus]
+    [flashStatus, removeRenderCacheEntries]
   );
 
   // Stable handle for the MCP render command, which is created in a long-lived
@@ -4286,7 +4396,7 @@ export const AppShell: React.FC = () => {
         })
       );
       if (jobId !== renderJobRef.current) return;
-      renderCache.put({
+      putRenderCacheEntry({
         kind: "performance",
         fingerprint: performanceSectionFingerprint(fpState, {
           startBeat: section.startBeat,
@@ -4337,7 +4447,7 @@ export const AppShell: React.FC = () => {
   };
 
   useEffect(() => {
-    if (!renderAutoEnabled || !persistenceReady) return;
+    if (!renderAutoEnabled || !persistenceReady || !renderCacheHydrated) return;
     const interval = window.setInterval(() => {
       void renderAheadStepRef.current();
     }, 120);
@@ -4348,7 +4458,7 @@ export const AppShell: React.FC = () => {
       window.clearInterval(interval);
       window.clearTimeout(initial);
     };
-  }, [renderAutoEnabled, persistenceReady]);
+  }, [renderAutoEnabled, persistenceReady, renderCacheHydrated]);
 
   // Hybrid playback: as soon as any section is cached, hand the transport the
   // available segments. Cached chunks play from the pre-master mix while any

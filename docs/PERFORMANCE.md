@@ -119,6 +119,13 @@ in-memory render cache (`src/audio/RenderCache.ts`) over the live scheduler:
   renders and master bounces over 45 s split into chunks that render on multiple
   OfflineAudioContexts (bounded by hardware concurrency and playback state),
   stitch deterministically, and fall back to the sequential path on failure.
+- **Persistent cache.** Rendered buffers and frozen tracks are persisted to
+  `<CrateLabSessions>/render-cache/` as lossless IEEE-float 32-bit WAV plus JSON
+  metadata. The entry id includes the section/track fingerprint, so hydration
+  only loads ranges whose current fingerprint (with the 32-beat tail look-behind)
+  still matches; stale entries are deleted on edit, quality change, unfreeze or
+  Clear cache. Disk storage is LRU-bounded (1 GiB default) and survives Spotify
+  reloads without re-rendering.
 - **LRU/pinning.** The cache is byte-budgeted (256 MB default), pins active
   frozen-track buffers, and drops only the performance ranges whose section
   fingerprint no longer matches (or, conservatively, all ranges on

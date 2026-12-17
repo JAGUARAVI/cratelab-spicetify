@@ -100,6 +100,10 @@ async function run() {
     path.join(distServerDir, "session-store.mjs")
   );
   fs.copyFileSync(
+    path.join(rootDir, "src", "bridge", "render-cache-store.mjs"),
+    path.join(distServerDir, "render-cache-store.mjs")
+  );
+  fs.copyFileSync(
     path.join(rootDir, "src", "mcp", "cratelab-mcp-server.mjs"),
     path.join(distServerDir, "cratelab-mcp-server.mjs")
   );

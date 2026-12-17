@@ -17,9 +17,11 @@ import os from "node:os";
 import { spawn, execSync } from "node:child_process";
 import crypto from "node:crypto";
 import { createSessionStore } from "./session-store.mjs";
+import { createRenderCacheStore } from "./render-cache-store.mjs";
 
 const PORT = Number(process.env.CRATELAB_PORT || 47891);
 const sessionStore = createSessionStore();
+const renderCacheStore = createRenderCacheStore({ getDir: () => sessionStore.dir });
 const ALLOW_ANY_LOCAL_ORIGIN = process.env.CRATELAB_ALLOW_LOCAL_ORIGINS === "1";
 
 const SAMPLE_RATE = 48000;
@@ -416,7 +418,7 @@ const server = http.createServer(async (req, res) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
   }
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Cratelab-Cache-Meta");
 
   if (req.method === "OPTIONS") {
     res.writeHead(204);
@@ -847,7 +849,9 @@ const server = http.createServer(async (req, res) => {
   const isSessionStorageRoute =
     url.pathname === "/sessions" ||
     url.pathname.startsWith("/sessions/") ||
-    url.pathname.startsWith("/blobs/");
+    url.pathname.startsWith("/blobs/") ||
+    url.pathname === "/render-cache" ||
+    url.pathname.startsWith("/render-cache/");
   if (isSessionStorageRoute && req.method !== "GET" && !sessionMutationOriginAllowed(requestOrigin)) {
     res.writeHead(403, { "Content-Type": "application/json" });
     res.end(
@@ -861,7 +865,7 @@ const server = http.createServer(async (req, res) => {
 
   if (url.pathname === "/sessions/info" && req.method === "GET") {
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(sessionStore.getInfo()));
+    res.end(JSON.stringify({ ...sessionStore.getInfo(), renderCache: renderCacheStore.getInfo() }));
     return;
   }
 
@@ -893,7 +897,7 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === "/sessions" && req.method === "GET") {
     try {
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-      res.end(JSON.stringify({ ok: true, ...sessionStore.getInfo(), sessions: sessionStore.listSessions() }));
+      res.end(JSON.stringify({ ok: true, ...sessionStore.getInfo(), sessions: sessionStore.listSessions(), renderCache: renderCacheStore.getInfo() }));
     } catch (err) {
       res.writeHead(500, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ ok: false, error: String(err?.message || err) }));
@@ -955,6 +959,105 @@ const server = http.createServer(async (req, res) => {
         res.end(JSON.stringify(result));
       } catch (err) {
         res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: String(err?.message || err) }));
+      }
+      return;
+    }
+  }
+
+  if (url.pathname === "/render-cache" || url.pathname.startsWith("/render-cache/")) {
+    if (url.pathname === "/render-cache" && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.end(JSON.stringify({ ...renderCacheStore.getInfo(), entries: renderCacheStore.listEntries() }));
+      return;
+    }
+    if (url.pathname === "/render-cache" && req.method === "DELETE") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(renderCacheStore.clear()));
+      return;
+    }
+    if (url.pathname === "/render-cache/prune" && req.method === "POST") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(renderCacheStore.prune()));
+      return;
+    }
+    const rest = url.pathname.slice("/render-cache/".length);
+    const isAudio = rest.endsWith("/audio");
+    const rawId = isAudio ? rest.slice(0, -"/audio".length) : rest;
+    let id = "";
+    try {
+      id = decodeURIComponent(rawId);
+    } catch {}
+    if (!id || id.includes("/")) {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: false, error: "Invalid render-cache entry id." }));
+      return;
+    }
+    if (req.method === "GET" && isAudio) {
+      try {
+        const found = renderCacheStore.getAudio(id);
+        if (!found) {
+          res.writeHead(404, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: "Render-cache entry not found." }));
+          return;
+        }
+        res.writeHead(200, {
+          "Content-Type": "audio/wav",
+          "Content-Length": found.audio.length,
+          "Cache-Control": "no-store",
+        });
+        res.end(found.audio);
+      } catch (err) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: String(err?.message || err) }));
+      }
+      return;
+    }
+    if (req.method === "GET") {
+      try {
+        const entry = renderCacheStore.getEntry(id);
+        if (!entry) {
+          res.writeHead(404, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: "Render-cache entry not found." }));
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+        res.end(JSON.stringify({ ok: true, entry }));
+      } catch (err) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: String(err?.message || err) }));
+      }
+      return;
+    }
+    if (req.method === "PUT") {
+      try {
+        const rawMeta = req.headers["x-cratelab-cache-meta"];
+        if (!rawMeta || typeof rawMeta !== "string") {
+          throw new Error("Missing X-Cratelab-Cache-Meta header.");
+        }
+        let meta;
+        try {
+          meta = JSON.parse(decodeURIComponent(rawMeta));
+        } catch {
+          throw new Error("Invalid X-Cratelab-Cache-Meta header.");
+        }
+        const wav = await readBodyWithLimit(req, 512 * 1024 * 1024);
+        const result = renderCacheStore.putEntry(id, meta, wav);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(result));
+      } catch (err) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: String(err?.message || err) }));
+      }
+      return;
+    }
+    if (req.method === "DELETE") {
+      try {
+        const result = renderCacheStore.deleteEntry(id);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(result));
+      } catch (err) {
+        res.writeHead(400, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ ok: false, error: String(err?.message || err) }));
       }
       return;
