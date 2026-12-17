@@ -79,10 +79,11 @@ in-memory render cache (`src/audio/RenderCache.ts`) over the live scheduler:
   bar chunks (1/2/4/8/16 bars, default 8). The status bar and `ReadyMap` show
   ready, rendering, stale and empty sections per chunk, loop bounds, cache
   bytes, render progress and quality. Missing contiguous chunks are coalesced
-  into larger offline passes (up to the 120 s section span) so an empty cache
-  does not recompile the full graph and pay a tail for every chunk; full
-  renders longer than 300 seconds fall back to section rendering automatically;
-  unfinished sections remain cached when a render is cancelled.
+  into larger offline passes (up to 32 s when parallel contexts are available,
+  otherwise up to 120 s) so an empty cache does not recompile the full graph and
+  pay a tail for every chunk; full renders longer than 300 seconds fall back to
+  section rendering automatically; unfinished sections remain cached when a
+  render is cancelled.
 - **Adaptive background caching (Auto).** With Auto enabled (default), the
   cache is filled like a TCP slow-start stream instead of rendering the whole
   song upfront. A scheduler keeps the current chunk plus an adaptive lookahead
