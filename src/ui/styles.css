@@ -8079,3 +8079,28 @@
   min-width: 20px;
   line-height: 1.2;
 }
+
+/* Keep the sticky transport to one scrollable row in a narrow custom-app
+   panel. Wrapping it into three rows would make the sticky header taller than
+   the timeline it is supposed to leave visible. */
+@container cratelab (max-width: 720px) {
+  .cl-daw-transport {
+    flex-wrap: nowrap;
+    align-items: center;
+    overflow-x: auto;
+    overflow-y: hidden;
+    gap: 12px;
+    padding: 5px 7px;
+    scrollbar-width: thin;
+  }
+  .cl-daw-transport > .cl-strip-group {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    min-width: max-content;
+  }
+  .cl-daw-transport .cl-btn,
+  .cl-daw-transport .cl-select,
+  .cl-daw-transport .cl-pos-readout {
+    flex: 0 0 auto;
+  }
+}
