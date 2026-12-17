@@ -20,6 +20,8 @@ export { parseSmf, DEFAULT_PPQ, summarizeSmf, writeSmf as encodeSmf, writeSmf } 
 export { bytesToBase64, base64ToBytes } from "../src/midi/midiBridge";
 export { validateProjectState } from "../src/agent/validation";
 export { createDefaultDawTracks } from "../src/audio/DawTransport";
+export { createDynamicsDsp } from "../src/audio/dynamics/kernels";
+export { analyzeStereoBuffer } from "../src/audio/dynamics/metering";
 export { libraryClient } from "../src/library/libraryClient";
 
 import { libraryClient } from "../src/library/libraryClient";

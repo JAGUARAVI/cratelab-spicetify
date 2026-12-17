@@ -78,6 +78,9 @@ const FX_CATALOG = {
     "ghost_drill",
     "neon_tokyo",
     "acid_swirl",
+    "mastering_suite",
+    "drum_bus_punch",
+    "vocal_ride",
     "dry",
   ],
   nodes: {
@@ -96,6 +99,13 @@ const FX_CATALOG = {
     tremolo: { params: { rate: "0.2..16", depth: "0..1", stereo: "boolean (true=AutoPan)" } },
     compressor: { params: { threshold: "-50..0", ratio: "1..20", attack: "0.001..0.1", release: "0.02..0.6", makeup: "0.5..2.5" } },
     sidechain: { params: { division: "1/4|1/2|1/8", depth: "0..0.95" } },
+    dyneq: { params: { lowFreq: "20..800", lowThresh: "-60..0", lowRatio: "1..12", lowRange: "0..18", lowQ: "0.3..6", lowOn: "boolean", midFreq: "200..6000", midThresh: "-60..0", midRatio: "1..12", midRange: "0..18", midQ: "0.3..6", midOn: "boolean", highFreq: "2000..16000", highThresh: "-60..0", highRatio: "1..12", highRange: "0..18", highQ: "0.3..6", highOn: "boolean", attack: "0.0002..0.2", release: "0.005..1" } },
+    multiband: { params: { split1: "30..800", split2: "600..8000", lowThresh: "-60..0", lowRatio: "1..20", lowAttack: "0.0002..0.2", lowRelease: "0.01..1.5", lowMakeup: "-12..12", midThresh: "-60..0", midRatio: "1..20", midAttack: "0.0002..0.2", midRelease: "0.01..1.5", midMakeup: "-12..12", highThresh: "-60..0", highRatio: "1..20", highAttack: "0.0002..0.2", highRelease: "0.01..1.5", highMakeup: "-12..12", mix: "0..1" } },
+    transient: { params: { attackGain: "-1..2", sustainGain: "-1..2", sensitivity: "0..1", fastMs: "0.2..30", slowMs: "10..300", outputGain: "-12..12" } },
+    deesser: { params: { freq: "2000..16000", q: "0.3..6", threshold: "-60..0", ratio: "1..12", attack: "0.0002..0.05", release: "0.005..0.5", range: "0..24", mode: "split|full" } },
+    gate: { params: { threshold: "-90..0", range: "0..90", attack: "0.0001..0.1", hold: "0..0.5", release: "0.005..2", hysteresis: "0..18", ratio: "1..20", hpf: "20..500", mode: "gate|expander" } },
+    limiter: { params: { ceiling: "-24..0 dBTP", release: "0.005..2", lookahead: "0.5..20 ms", inputGain: "-24..24 dB", stereoLink: "boolean" } },
+    mastering: { params: { inputGain: "-24..24", lowShelf: "-12..12", highShelf: "-12..12", glueThreshold: "-60..0", glueRatio: "1..20", glueAttack: "0.0002..0.2", glueRelease: "0.01..1.5", makeup: "-12..18", width: "0..2", ceiling: "-12..0 dBTP", limiterRelease: "0.005..2", lookahead: "0.5..20 ms" } },
     gain: { params: { gain: "0..2", pan: "-1..1" } },
     mixer: { params: { balance: "0..1 (A vs B)", gain: "0..1.5" }, inputs: 2 },
     meter: { params: { mode: "wave|fft" } },
@@ -849,7 +859,7 @@ const TOOLS = [
 {
     name: "apply_fx_preset",
     description:
-      "Load a 1-click Fusion Node FX preset: stadium_soul (Graduation), midnight_haze (Mike Dean / Don Toliver), ethereal_halo (vocal shimmer), sp404_crate (dusty crate), ghost_drill (UK drill), neon_tokyo (city pop), acid_swirl, or dry.",
+      "Load a 1-click Fusion Node FX preset: stadium_soul (Graduation), midnight_haze (Mike Dean / Don Toliver), ethereal_halo (vocal shimmer), sp404_crate (dusty crate), ghost_drill (UK drill), neon_tokyo (city pop), acid_swirl, mastering_suite (dynamic EQ + 3-band glue + limiter), drum_bus_punch (gate + transient + glue), vocal_ride (dynamic EQ + de-esser), or dry.",
     inputSchema: {
       type: "object",
       required: ["presetId"],
@@ -864,7 +874,7 @@ const TOOLS = [
 {
     name: "add_fx_node",
     description:
-      "Add any Fusion FX node (reverb, delay, chorus, flanger, phaser, filter, autofilter, eq3, midside, saturation, lofi, ringmod, tremolo, compressor, sidechain, gain, mixer, meter). Auto-positions and splices inline before Master Out by default.",
+      "Add any Fusion FX node (reverb, delay, chorus, flanger, phaser, filter, autofilter, eq3, midside, saturation, lofi, ringmod, tremolo, compressor, sidechain, dyneq, multiband, transient, deesser, gate, limiter, mastering, gain, mixer, meter). Auto-positions and splices inline before Master Out by default. Dynamics nodes run real AudioWorklet DSP and report gain reduction in get_dynamics_report.",
     inputSchema: {
       type: "object",
       required: ["type"],
@@ -1090,6 +1100,8 @@ const TOOLS = [
         dim: { type: "boolean" },
         dimDb: { type: "number", minimum: 0, maximum: 24 },
         targetLufs: { type: "number", minimum: -24, maximum: -6 },
+        truePeakLimiter: { type: "boolean", description: "Use the real lookahead true-peak limiter (AudioWorklet) instead of the stock limiter" },
+        limiterLookaheadMs: { type: "number", minimum: 0.5, maximum: 10 },
         master: { type: "object", description: "Optional object with any of the above fields" },
       },
     },
@@ -1120,6 +1132,19 @@ const TOOLS = [
       properties: {
         render: { type: "boolean", description: "Render the mix to measure LUFS-I / true peak (default true; slower)" },
         includeStems: { type: "boolean", description: "Also render and measure every track stem" },
+      },
+    },
+  },
+{
+    name: "get_dynamics_report",
+    description:
+      "Measure the master after dynamics/mastering: 4x true peak (dBTP), phase correlation, mid/side levels, crest/PLR, 10 s dynamic range, seven octave-band levels, and per-node gain reduction for every dynamics node in the active FX graph plus the master true-peak limiter.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        render: { type: "boolean", description: "Render the mix through the master for analysis (default true)" },
+        nodeId: { type: "string", description: "Limit per-node meters to one node id" },
+        includeSpectrum: { type: "boolean", description: "Include the full 2048-bin spectrum arrays (large)" },
       },
     },
   },
@@ -1828,6 +1853,8 @@ async function handleRequest(req) {
         "12. Structure: `add_marker` (`kind: 'section'` for colored bands), `set_time_signature`, `set_count_in`, `set_clip_fades` (gain + fadeInBeats/fadeOutBeats per clip), and `apply_template` for complete starter arrangements.",
         "13. Mix console: set faders via `update_daw_track`, tone/dynamics via `set_channel_strip` (EQ3, compressor, parallel `comp.mix`, sends), and master via `set_master_strip`. Use `get_mix_report(render:true)` to check LUFS-I / true peak before delivery.",
         "14. Sidechain pump: `set_channel_strip({trackId: bassId, comp:{enabled:true, sidechainTrackId: kickTrackId, sidechainDepth:0.6, sidechainRelease:0.18, mix:1}})`. Parallel compression: `comp.mix` around 0.4 with makeup.",
+        "15. Dynamics/mastering: add `dyneq`, `multiband`, `transient`, `deesser`, `gate`, `limiter` or `mastering` with `add_fx_node`, or use `apply_fx_preset` (`mastering_suite`, `drum_bus_punch`, `vocal_ride`). Enable the master TP limiter with `set_master_strip({truePeakLimiter:true, ceilingDb:-1, limiterLookaheadMs:4})`, then call `get_dynamics_report({render:true})` for true peak, phase, M/S, dynamic range, bands and per-node gain reduction.",
+        "16. No silent bypass: without AudioWorklet support, dynamics nodes and the TP limiter fail with `DYNAMICS_WORKLET_UNAVAILABLE` and a real error message.",
         "15. Delivery: `export_stems(scope:'both')` for track + bus stems, `bounce_master` for the limited master, `bounce_selection` for a range. WAV 16/24-bit only (no bundled MP3 encoder). Hub-online renders land in the CrateLab renders folder.",
         "16. Capabilities & QA: call `get_capabilities` before planning. Features that are absent return `code: FEATURE_UNAVAILABLE` and never mutate state; do not retry them. Use `get_runtime_stats` after `stop_audio` to verify voices and graph nodes return to baseline, and `validate_project` before a bounce or hand-off. `get_project_summary`, `get_automation`, `list_markers` and `list_templates` are read-only.",
         "17. Sessions and project files: `list_saved_sessions` returns flat sessions plus version groups. `save_named_session({name})` saves a new version automatically when the name already exists (v1, v2, ...); `load_named_session({id})` or `{name, version?}` (latest by default) restores audio, tracks, clips, FX, mixer, automation and markers; `delete_named_session({id})` or `{name, version?|allVersions?}` deletes individual versions or a whole group. Saved sessions live on disk in the CrateLab session folder (default ~/CrateLabSessions) and survive Spotify updates/IndexedDB wipes; legacy same-name sessions are normalized into versions and legacy IndexedDB records are imported read-only on boot without touching their audio. `export_project_json({outputPath?, includeAudio?, includeData?})` writes/returns a `.cratelab.json` document; `load_project_json({filePath|json})` restores one.",

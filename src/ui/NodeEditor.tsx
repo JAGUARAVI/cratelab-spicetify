@@ -15,6 +15,8 @@ import {
   saveUserFxChain,
 } from "../store/persistence";
 import { FxConnection, FxGraphState, FxNodeData, NodeCategory, NodeType } from "../types";
+import { NodeDynamicsMeter } from "./DynamicsMeters";
+import { isDynamicsNodeType } from "../audio/NodeGraphEngine";
 
 interface NodeEditorProps {
   graph: FxGraphState;
@@ -826,6 +828,10 @@ export const NodeEditor: React.FC<NodeEditorProps> = ({
               </span>
               <strong>{selectedNode.label}</strong>
             </div>
+
+            {isDynamicsNodeType(selectedNode.type) && (
+              <NodeDynamicsMeter nodeId={selectedNode.id} busId={activeBusId} />
+            )}
 
             {NODE_DEFINITIONS[selectedNode.type].deletable && (
               <div className="cl-node-insp-actions">

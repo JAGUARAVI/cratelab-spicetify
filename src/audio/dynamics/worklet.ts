@@ -1,0 +1,219 @@
+/**
+ * AudioWorklet bridge for the dynamics kernels.
+ *
+ * The processor source is generated from the *same* self-contained factory the
+ * unit tests use (`createDynamicsDsp.toString()`), so live playback, offline
+ * bounce and tests cannot drift. The module is installed once per
+ * BaseAudioContext and node construction is synchronous after that.
+ */
+
+import { createDynamicsDsp, type DynamicsKind, type DynamicsParams } from "./kernels";
+
+export const DYNAMICS_PROCESSOR_NAME = "cratelab-dynamics";
+
+export class DynamicsWorkletUnavailableError extends Error {
+  readonly code = "DYNAMICS_WORKLET_UNAVAILABLE";
+  constructor(message: string) {
+    super(message);
+    this.name = "DynamicsWorkletUnavailableError";
+  }
+}
+
+let moduleUrl: string | null = null;
+const readyContexts = new WeakSet<BaseAudioContext>();
+const pending = new WeakMap<BaseAudioContext, Promise<void>>();
+
+/** Builds the complete AudioWorklet module source. */
+export function buildDynamicsWorkletSource(): string {
+  const factorySource = createDynamicsDsp.toString();
+  return `
+"use strict";
+const __createDynamicsDsp = (${factorySource});
+const __factory = __createDynamicsDsp();
+class CrateLabDynamicsProcessor extends AudioWorkletProcessor {
+  constructor(options) {
+    super();
+    const opts = (options && options.processorOptions) || {};
+    this.kind = opts.kind || "limiter";
+    this.dsp = __factory.create(this.kind, sampleRate, opts.params || {});
+    this.frameCount = 0;
+    this.meterEvery = Math.max(128, Math.round(sampleRate * 0.03));
+    this.port.onmessage = (event) => {
+      const data = event && event.data;
+      if (!data) return;
+      if (data.type === "params") this.dsp.setParams(data.params || {});
+      else if (data.type === "reset") this.dsp.reset();
+    };
+  }
+  process(inputs, outputs) {
+    const output = (outputs && outputs[0]) || [];
+    const outL = output[0];
+    const outR = output[1] || outL;
+    if (!outL) return true;
+    const frames = outL.length;
+    const input = (inputs && inputs[0]) || [];
+    const inL = input[0];
+    const inR = input[1] || inL;
+    if (!inL) {
+      outL.fill(0);
+      if (outR !== outL) outR.fill(0);
+    } else {
+      this.dsp.process(inL, inR, outL, outR, frames);
+    }
+    this.frameCount += frames;
+    if (this.frameCount >= this.meterEvery) {
+      this.frameCount = 0;
+      try {
+        this.port.postMessage({ type: "meters", meters: this.dsp.meters() });
+      } catch (err) {
+        // A closed port during teardown must not kill the audio thread.
+      }
+    }
+    return true;
+  }
+}
+registerProcessor(${JSON.stringify(DYNAMICS_PROCESSOR_NAME)}, CrateLabDynamicsProcessor);
+`;
+}
+
+function workletModuleUrl(): string {
+  if (moduleUrl) return moduleUrl;
+  const source = buildDynamicsWorkletSource();
+  if (typeof Blob === "undefined" || typeof URL === "undefined" || !URL.createObjectURL) {
+    throw new DynamicsWorkletUnavailableError(
+      "Blob URLs are unavailable, so the dynamics AudioWorklet module cannot be installed."
+    );
+  }
+  moduleUrl = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+  return moduleUrl;
+}
+
+export function isDynamicsWorkletReady(ctx: BaseAudioContext): boolean {
+  return readyContexts.has(ctx);
+}
+
+/** Installs the dynamics module on a context (idempotent, cached per context). */
+export function ensureDynamicsWorklet(ctx: BaseAudioContext): Promise<void> {
+  if (readyContexts.has(ctx)) return Promise.resolve();
+  const existing = pending.get(ctx);
+  if (existing) return existing;
+  const worklet = (ctx as BaseAudioContext & { audioWorklet?: AudioWorklet }).audioWorklet;
+  if (!worklet || typeof worklet.addModule !== "function") {
+    const err = new DynamicsWorkletUnavailableError(
+      "This audio context does not expose AudioWorklet; dynamics/mastering DSP requires a Chromium or Firefox context with worklet support."
+    );
+    // Store and return the *same* rejected promise: creating two would leave a
+    // stored rejection with no handler (an unhandledRejection in tests/Node).
+    const rejected = Promise.reject(err);
+    rejected.catch(() => {});
+    pending.set(ctx, rejected);
+    return rejected;
+  }
+  const promise = (async () => {
+    let url: string;
+    try {
+      url = workletModuleUrl();
+    } catch (err) {
+      throw err instanceof Error ? err : new DynamicsWorkletUnavailableError(String(err));
+    }
+    try {
+      await worklet.addModule(url);
+    } catch (err) {
+      // A CSP that blocks blob: URLs can still run data: modules.
+      const fallback = `data:text/javascript;base64,${base64Utf8(buildDynamicsWorkletSource())}`;
+      await worklet.addModule(fallback);
+    }
+    readyContexts.add(ctx);
+  })();
+  pending.set(ctx, promise);
+  return promise;
+}
+
+function base64Utf8(text: string): string {
+  if (typeof btoa === "function") {
+    // Encode UTF-8 safely before btoa.
+    const bytes = new TextEncoder().encode(text);
+    let binary = "";
+    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+    return btoa(binary);
+  }
+  // Node/test fallback (worklets are browser-only, but this keeps the helper
+  // usable from Node tooling without importing Buffer).
+  return "";
+}
+
+export interface CreateDynamicsNodeOptions {
+  kind: DynamicsKind;
+  params: DynamicsParams;
+  /** 2 = stereo processing (default). */
+  channelCount?: number;
+}
+
+/**
+ * Creates a dynamics AudioWorkletNode. Throws a typed error when the module has
+ * not been installed — callers must await `ensureDynamicsWorklet` first. There
+ * is deliberately no silent pass-through fallback.
+ */
+export function createDynamicsNode(
+  ctx: BaseAudioContext,
+  options: CreateDynamicsNodeOptions
+): AudioWorkletNode {
+  if (!readyContexts.has(ctx)) {
+    throw new DynamicsWorkletUnavailableError(
+      `Dynamics AudioWorklet is not installed on this context; cannot create '${options.kind}'.`
+    );
+  }
+  const WorkletNode = (globalThis as { AudioWorkletNode?: typeof AudioWorkletNode }).AudioWorkletNode;
+  if (!WorkletNode) {
+    throw new DynamicsWorkletUnavailableError("AudioWorkletNode is not available in this environment.");
+  }
+  const channelCount = options.channelCount ?? 2;
+  return new WorkletNode(ctx, DYNAMICS_PROCESSOR_NAME, {
+    numberOfInputs: 1,
+    numberOfOutputs: 1,
+    outputChannelCount: [channelCount],
+    channelCount,
+    channelCountMode: "explicit",
+    channelInterpretation: "speakers",
+    processorOptions: {
+      kind: options.kind,
+      params: options.params,
+    },
+  });
+}
+
+export function updateDynamicsNode(node: AudioWorkletNode, params: DynamicsParams): void {
+  node.port.postMessage({ type: "params", params });
+}
+
+export function resetDynamicsNode(node: AudioWorkletNode): void {
+  node.port.postMessage({ type: "reset" });
+}
+
+/** Latency (in samples) the lookahead limiter introduces at a sample rate. */
+export function dynamicsLatencySamples(
+  kind: DynamicsKind,
+  params: DynamicsParams,
+  sampleRate: number
+): number {
+  if (kind !== "limiter" && kind !== "mastering") return 0;
+  const raw = params.lookahead;
+  const ms = typeof raw === "number" && Number.isFinite(raw) ? raw : 4;
+  return Math.max(1, Math.min(2048, Math.round(ms * 0.001 * sampleRate))) + 4;
+}
+
+/** True when a Fusion graph contains at least one dynamics node. */
+export function graphUsesDynamicsNodes(graph: {
+  nodes: Array<{ type: string; bypassed?: boolean }>;
+}): boolean {
+  const kinds = new Set<string>([
+    "dyneq",
+    "multiband",
+    "transient",
+    "deesser",
+    "gate",
+    "limiter",
+    "mastering",
+  ]);
+  return graph.nodes.some((node) => !node.bypassed && kinds.has(node.type));
+}
