@@ -73,6 +73,30 @@ export const AGENT_CAPABILITIES: Record<string, Capability> = {
     available: true,
     detail: "Voice/FX-graph/heap census for leak checks (get_runtime_stats).",
   },
+  notation: {
+    available: true,
+    detail:
+      "Score/notation editor with MIDI round-trip, MusicXML 4.0/SVG export and printing (get_score, export_score).",
+  },
+  videoSync: {
+    available: true,
+    detail:
+      "Local video import, frame-accurate transport sync, offset/scrub and audio-for-video BWF + cue-sheet export (get_video_state, set_video_sync, export_video_audio).",
+  },
+  multichannelExport: {
+    available: true,
+    detail:
+      "Multichannel WAV export with WAVE speaker masks and open AmbiX (ACN/SN3D) ambisonics 1st–3rd order. Dolby Atmos object authoring/certification is not available.",
+  },
+  localLoopLibrary: {
+    available: true,
+    detail: "Local-only loop import/tag/search/audition/load; no cloud marketplace.",
+  },
+  controllerPresets: {
+    available: true,
+    detail:
+      "Web MIDI controller presets, learn and monitor for common hardware (list_controller_presets).",
+  },
 };
 
 export function capabilitySnapshot() {

@@ -1335,6 +1335,118 @@ const TOOLS = [
     },
   },
 {
+    name: "get_score",
+    description:
+      "Read the current score/notation model derived from the arrangement (tempo, meter, key, parts, note counts, warnings). Pass includeNotes:true for every note's pitch/beat/duration/velocity. Notes are absolute quarter-note beats and MIDI pitches.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        includeNotes: { type: "boolean", description: "Include every note in every part (default false)" },
+      },
+    },
+  },
+{
+    name: "export_score",
+    description:
+      "Export the current score as MusicXML 4.0, a Standard MIDI File, or a printable SVG. Downloads it in the UI, saves it to the Hub renders folder and returns the bytes (base64) unless includeData:false. Use outputPath to write it from the MCP process.",
+    inputSchema: {
+      type: "object",
+      required: ["format"],
+      properties: {
+        format: { type: "string", enum: ["musicxml", "midi", "svg"] },
+        filename: { type: "string" },
+        outputPath: { type: "string", description: "Absolute path for the MCP process to write the file" },
+        includeData: { type: "boolean", description: "Include base64 bytes in the response (default true)" },
+        download: { type: "boolean", description: "Also trigger a browser download (default true)" },
+      },
+    },
+  },
+{
+    name: "get_channel_layouts",
+    description:
+      "List the multichannel/ambisonic layouts CrateLab can export: WAVE speaker masks, channel order and AmbiX ACN/SN3D orders. Also states that Dolby Atmos object authoring/certification is unavailable.",
+    inputSchema: { type: "object", properties: {} },
+  },
+{
+    name: "export_multichannel",
+    description:
+      "Render the arrangement master and export it as a multichannel WAV: standard speaker layouts (5.1, 7.1, 5.1.4, 7.1.4, quad) with the correct WAVE channel mask, or open AmbiX ambisonics (1st–3rd order, ACN/SN3D). This is not Dolby Atmos. Speaker layouts use a documented matrix upmix from the stereo master.",
+    inputSchema: {
+      type: "object",
+      required: ["layout"],
+      properties: {
+        layout: {
+          type: "string",
+          description: "Layout id from get_channel_layouts: mono, stereo, quad, 5.1, 7.1, 5.1.4, 7.1.4, ambisonic-1/2/3",
+        },
+        bitDepth: { type: "integer", enum: [16, 24, 32] },
+        filename: { type: "string" },
+        outputPath: { type: "string" },
+        includeData: { type: "boolean", description: "Include base64 WAV bytes (default false; set outputPath implies true)" },
+        download: { type: "boolean" },
+      },
+    },
+  },
+{
+    name: "get_video_state",
+    description:
+      "Report the loaded video clip (name, fps, offset, duration, resolution), its frame-accurate sync plan, markers as frames/timecode and any warnings. Returns clip:null when no video is loaded.",
+    inputSchema: { type: "object", properties: {} },
+  },
+{
+    name: "set_video_sync",
+    description:
+      "Set the loaded video's offset (seconds), frame rate, mute or volume. Fails with FEATURE_UNAVAILABLE when no video is loaded; the picture stays frame-locked to the transport.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        offsetSec: { type: "number", minimum: -86400, maximum: 86400 },
+        fps: { type: "number", minimum: 1, maximum: 240 },
+        muted: { type: "boolean" },
+        volume: { type: "number", minimum: 0, maximum: 1.5 },
+      },
+    },
+  },
+{
+    name: "export_video_audio",
+    description:
+      "Render audio for the loaded picture: 24-bit Broadcast-WAVE with a BWF time reference and cue points at every marker, plus a CSV/JSON frame sync sheet. CrateLab does not re-encode video. Fails with FEATURE_UNAVAILABLE when no video is loaded.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        filename: { type: "string" },
+        outputPath: { type: "string" },
+        includeData: { type: "boolean", description: "Include base64 WAV bytes (default false; set outputPath implies true)" },
+        download: { type: "boolean" },
+      },
+    },
+  },
+{
+    name: "list_loops",
+    description:
+      "List the local loop library (name, BPM, key, tags, duration, channels, favorite) with tag counts. Local-only: there is no cloud marketplace.",
+    inputSchema: { type: "object", properties: {} },
+  },
+{
+    name: "load_loop",
+    description:
+      "Load a local loop by id or exact name into the project as a sampler track with bar-aligned slices (and apply its BPM when present).",
+    inputSchema: {
+      type: "object",
+      required: ["id"],
+      properties: {
+        id: { type: "string", description: "Loop id or exact name" },
+        loopId: { type: "string", description: "Alias for id" },
+      },
+    },
+  },
+{
+    name: "list_controller_presets",
+    description:
+      "List MIDI controller presets (bindings, messages, targets) and the current controller settings. Web MIDI access still requires a user gesture in Pro → Controllers.",
+    inputSchema: { type: "object", properties: {} },
+  },
+{
     name: "add_marker",
     description:
       "Add an arrangement marker or section (kind 'section' shows as a colored band). Beat defaults to the playhead.",
@@ -1832,6 +1944,10 @@ async function handleRequest(req) {
         "16. Capabilities & QA: call `get_capabilities` before planning. Features that are absent return `code: FEATURE_UNAVAILABLE` and never mutate state; do not retry them. Use `get_runtime_stats` after `stop_audio` to verify voices and graph nodes return to baseline, and `validate_project` before a bounce or hand-off. `get_project_summary`, `get_automation`, `list_markers` and `list_templates` are read-only.",
         "17. Sessions and project files: `list_saved_sessions` returns flat sessions plus version groups. `save_named_session({name})` saves a new version automatically when the name already exists (v1, v2, ...); `load_named_session({id})` or `{name, version?}` (latest by default) restores audio, tracks, clips, FX, mixer, automation and markers; `delete_named_session({id})` or `{name, version?|allVersions?}` deletes individual versions or a whole group. Saved sessions live on disk in the CrateLab session folder (default ~/CrateLabSessions) and survive Spotify updates/IndexedDB wipes; legacy same-name sessions are normalized into versions and legacy IndexedDB records are imported read-only on boot without touching their audio. `export_project_json({outputPath?, includeAudio?, includeData?})` writes/returns a `.cratelab.json` document; `load_project_json({filePath|json})` restores one.",
         "18. Performance & render cache: on a heavy arrangement run `render_performance_mix({mode:'full'|'sections', quality:'draft'|'studio', chunkBars, wait})`; cached sections are used automatically while uncached sections render live. Cached playback is pre-master and the live master strip still applies. `set_playback_mode` remains available for compatibility, but no manual mode switch is required. `get_render_status` shows live-vs-performance playback, render progress, per-beat-chunk cache readiness, quality, cache bytes, errors and frozen tracks. `freeze_track({trackId})` caches that track's source + channel strip pre-routing, so faders, pans and bus FX stay live; `unfreeze_track({trackId})` returns it to live synthesis. `clear_render_cache` stops cached playback and reclaims bytes. Any edit invalidates the affected cache.",
+        "19. Score & notation: `get_score` returns the engraved score derived from the arrangement (or the unapplied editor draft) with tempo, meter, key, parts and warnings; `includeNotes:true` adds every note. `export_score({format:'musicxml'|'midi'|'svg'})` downloads/saves and returns base64; MusicXML 4.0 round-trips through MuseScore/Finale/Dorico, and the MIDI path is the same SMF writer used by `export_midi`. Apply edits in the Score tab before relying on them in the arrangement.",
+        "20. Video sync: import the picture in Pro → Video (local file, no upload). `get_video_state` reports the clip, measured/default fps, offset, frame/timecode sync plan and markers; `set_video_sync` changes offset/fps/mute/volume. `export_video_audio` renders a 24-bit Broadcast-WAVE mix with BWF time reference + cue points and CSV/JSON frame sheets; CrateLab does not re-encode picture. Unavailable video returns FEATURE_UNAVAILABLE.",
+        "21. Multichannel/ambisonic: `get_channel_layouts` lists supported masks and AmbiX orders; `export_multichannel({layout:'5.1'|'7.1'|'5.1.4'|'7.1.4'|'quad'|'ambisonic-1..3', bitDepth:16|24|32})` renders a real WAVE_FORMAT_EXTENSIBLE file with the correct mask (ambisonic files use mask 0, ACN/SN3D). Speaker layouts are a matrix upmix from the stereo master. Dolby Atmos object authoring/certification is NOT available; do not claim it.",
+        "22. Loops & controllers: `list_loops` and `load_loop({id|name})` operate on the local loop library only (no marketplace). `list_controller_presets` reports editable MIDI maps; Web MIDI access itself needs a user gesture in Pro → Controllers.",
       ].join("\n");
       return reply(id, {
         contents: [{ uri, mimeType: "text/markdown", text: guideText }],
@@ -1947,6 +2063,13 @@ async function handleRequest(req) {
       // The UI has to send the bytes back for us to write them to disk.
       delete args.includeData;
     }
+    const outputDataTools = ["export_score", "export_multichannel", "export_video_audio"];
+    const outputDataSuppressed = outputDataTools.includes(name) && args.includeData === false;
+    if (outputDataTools.includes(name) && args.outputPath && args.includeData !== true) {
+      // outputPath requires the bytes in the response; they are stripped below
+      // again so the agent does not receive a multi-megabyte payload.
+      args.includeData = true;
+    }
 
     const toolTimeoutMs =
       name === "capture_spotify_audio"
@@ -1960,7 +2083,9 @@ async function handleRequest(req) {
           name === "export_stems" ||
           name === "get_mix_report" ||
           name === "render_performance_mix" ||
-          name === "freeze_track"
+          name === "freeze_track" ||
+          name === "export_video_audio" ||
+          name === "export_multichannel"
         ? 180000
         : 15000;
     const timeoutMs = Math.min(toolTimeoutMs, MAX_COMMAND_TIMEOUT_MS);
@@ -1984,6 +2109,15 @@ async function handleRequest(req) {
         result.outputWriteError = String(err);
       }
       if (args.includeData === false) delete result.dataBase64;
+    }
+    if (outputDataTools.includes(name) && result.ok !== false && args.outputPath && result.dataBase64) {
+      try {
+        fs.writeFileSync(String(args.outputPath), Buffer.from(result.dataBase64, "base64"));
+        result.outputPath = args.outputPath;
+      } catch (err) {
+        result.outputWriteError = String(err);
+      }
+      if (outputDataSuppressed) delete result.dataBase64;
     }
 
     return reply(id, {

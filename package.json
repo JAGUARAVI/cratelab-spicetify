@@ -18,7 +18,7 @@
     "test:browser": "node scripts/test-multisample-browser.mjs",
     "test:engine": "npm run build && node scripts/test-multisample-browser.mjs",
     "test:render": "node scripts/test-render.mjs",
-    "test:ui": "node scripts/test-ui.mjs && node scripts/test-features-ui.mjs",
+    "test:ui": "node scripts/test-ui.mjs && node scripts/test-features-ui.mjs && node scripts/test-pro-ui.mjs",
     "test:ux": "node scripts/test-ux.mjs",
     "test:qa": "node scripts/run-tests.mjs",
     "bench": "node scripts/benchmark.mjs",

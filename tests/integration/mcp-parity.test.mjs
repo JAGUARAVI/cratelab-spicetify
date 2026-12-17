@@ -251,6 +251,16 @@ const NEW_TOOLS = [
   "clear_render_cache",
   "freeze_track",
   "unfreeze_track",
+  "get_score",
+  "export_score",
+  "get_channel_layouts",
+  "export_multichannel",
+  "get_video_state",
+  "set_video_sync",
+  "export_video_audio",
+  "list_loops",
+  "load_loop",
+  "list_controller_presets",
 ];
 
 before(async () => {
@@ -720,6 +730,89 @@ test("render cache and track freeze tools validate, route and document their sem
   assert.match(guide.contents[0].text, /freeze_track/);
   assert.match(guide.contents[0].text, /set_playback_mode/);
   assert.match(guide.contents[0].text, /allVersions/);
+});
+
+test("notation, video, multichannel, loops and controller tools expose their contracts", async () => {
+  const { tools } = await mcp.rpc("tools/list", {});
+  const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
+
+  assert.deepEqual(byName.export_score.inputSchema.required, ["format"]);
+  assert.deepEqual(byName.export_score.inputSchema.properties.format.enum, ["musicxml", "midi", "svg"]);
+  assert.ok("includeNotes" in byName.get_score.inputSchema.properties);
+  assert.deepEqual(byName.export_multichannel.inputSchema.required, ["layout"]);
+  assert.deepEqual(byName.export_multichannel.inputSchema.properties.bitDepth.enum, [16, 24, 32]);
+  assert.deepEqual(byName.load_loop.inputSchema.required, ["id"]);
+  assert.match(byName.get_channel_layouts.description, /Dolby Atmos/);
+  assert.match(byName.get_channel_layouts.description, /unavailable/);
+  assert.match(byName.export_video_audio.description, /FEATURE_UNAVAILABLE|does not re-encode/);
+  assert.match(byName.list_loops.description, /no cloud marketplace/);
+
+  let before = hub.calls.length;
+  let result = await mcp.rpc("tools/call", { name: "get_score", arguments: { includeNotes: true } });
+  assert.equal(result.isError, false);
+  assert.equal(hub.calls[hub.calls.length - 1].action, "get_score");
+  assert.equal(hub.calls[hub.calls.length - 1].args.includeNotes, true);
+
+  result = await mcp.rpc("tools/call", { name: "export_score", arguments: { format: "musicxml" } });
+  assert.equal(result.isError, false);
+  assert.equal(hub.calls[hub.calls.length - 1].action, "export_score");
+  assert.equal(hub.calls[hub.calls.length - 1].args.format, "musicxml");
+
+  result = await mcp.rpc("tools/call", { name: "get_channel_layouts", arguments: {} });
+  assert.equal(result.isError, false);
+  assert.equal(hub.calls[hub.calls.length - 1].action, "get_channel_layouts");
+
+  result = await mcp.rpc("tools/call", {
+    name: "export_multichannel",
+    arguments: { layout: "ambisonic-1", bitDepth: 24 },
+  });
+  assert.equal(result.isError, false);
+  assert.equal(hub.calls[hub.calls.length - 1].args.layout, "ambisonic-1");
+
+  result = await mcp.rpc("tools/call", { name: "get_video_state", arguments: {} });
+  assert.equal(result.isError, false);
+  result = await mcp.rpc("tools/call", {
+    name: "set_video_sync",
+    arguments: { offsetSec: -0.5, fps: 29.97, muted: true, volume: 0.7 },
+  });
+  assert.equal(result.isError, false);
+  assert.equal(hub.calls[hub.calls.length - 1].args.offsetSec, -0.5);
+  assert.equal(hub.calls[hub.calls.length - 1].args.fps, 29.97);
+  result = await mcp.rpc("tools/call", { name: "export_video_audio", arguments: { download: false } });
+  assert.equal(result.isError, false);
+  assert.equal(hub.calls[hub.calls.length - 1].args.download, false);
+  result = await mcp.rpc("tools/call", { name: "list_loops", arguments: {} });
+  assert.equal(result.isError, false);
+  result = await mcp.rpc("tools/call", { name: "load_loop", arguments: { id: "loop-1" } });
+  assert.equal(result.isError, false);
+  assert.equal(hub.calls[hub.calls.length - 1].args.id, "loop-1");
+  result = await mcp.rpc("tools/call", { name: "list_controller_presets", arguments: {} });
+  assert.equal(result.isError, false);
+
+  before = hub.calls.length;
+  const invalid = [
+    { name: "export_score", arguments: {}, field: /format/ },
+    { name: "export_score", arguments: { format: "pdf" }, field: /format/ },
+    { name: "export_multichannel", arguments: {}, field: /layout/ },
+    { name: "export_multichannel", arguments: { layout: "5.1", bitDepth: 20 }, field: /bitDepth/ },
+    { name: "set_video_sync", arguments: { fps: 0 }, field: /fps/ },
+    { name: "set_video_sync", arguments: { fps: 300 }, field: /fps/ },
+    { name: "load_loop", arguments: {}, field: /id/ },
+  ];
+  for (const item of invalid) {
+    const bad = await mcp.rpc("tools/call", { name: item.name, arguments: item.arguments });
+    assert.equal(bad.isError, true, `${item.name} rejects invalid args`);
+    const payload = JSON.parse(bad.content[0].text);
+    assert.equal(payload.code, "INVALID_ARGUMENT", `${item.name} code`);
+    assert.match(payload.error, item.field, `${item.name} names the bad field`);
+  }
+  assert.equal(hub.calls.length, before, "invalid pro-extras args must not reach the hub");
+
+  const guide = await mcp.rpc("resources/read", { uri: "cratelab://agent-guide" });
+  assert.match(guide.contents[0].text, /MusicXML/);
+  assert.match(guide.contents[0].text, /Dolby Atmos/);
+  assert.match(guide.contents[0].text, /export_video_audio/);
+  assert.match(guide.contents[0].text, /list_loops/);
 });
 
 test("MCP schemas advertise handler aliases, node labels and multi-bar limits", async () => {

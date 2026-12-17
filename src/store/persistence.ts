@@ -1,4 +1,5 @@
 import type { ProjectAsset } from "../samples/assetContract";
+import type { VideoSessionState } from "../video/videoModel";
 import {
   AutomationLane,
   DawTrack,
@@ -27,11 +28,12 @@ export interface SavedFxChain {
 }
 
 /**
- * v4 adds the project asset registry + multi-sample clips, drawn automation,
- * arrangement markers, meter, count-in and the mix console. v3 and older
- * sessions load unchanged through `migrateProjectSession`.
+ * v5 adds video-sync metadata (the video blob itself lives in the dedicated
+ * local video store). v4 added the project asset registry + multi-sample clips,
+ * drawn automation, arrangement markers, meter, count-in and the mix console.
+ * v3 and older sessions load unchanged through `migrateProjectSession`.
  */
-export const SESSION_SCHEMA_VERSION = 4;
+export const SESSION_SCHEMA_VERSION = 5;
 
 export interface FullDawSession {
   /** Schema version of the serialized session (4 adds assets/clips/automation/meter). */
@@ -83,6 +85,8 @@ export interface FullDawSession {
   countInBars?: number;
   /** Mix console state (channel strips, master strip, returns, A/B snapshots). */
   mix?: MixState;
+  /** Video-sync metadata (clip blob lives in the local video store). */
+  video?: VideoSessionState;
   audioWav?: ArrayBuffer | null; // Full captured / AI-isolated WAV recording!
 }
 
