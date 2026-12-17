@@ -176,6 +176,17 @@ export class AudioEngine {
     return this.busState.get(busId)?.engine.getAnalyser(nodeId);
   }
 
+  /** Auto-Tune processor on the legacy main FX graph, for the tuner UI. */
+  getAutotuneProcessor(nodeId: string) {
+    return this.graph?.getAutotuneProcessor(nodeId);
+  }
+
+  /** Auto-Tune processor on a specific FX bus, for the tuner UI. */
+  getBusAutotuneProcessor(busId: string | null | undefined, nodeId: string) {
+    if (!busId || busId === "dry") return undefined;
+    return this.busState.get(busId)?.engine.getAutotuneProcessor(nodeId);
+  }
+
   setDefaultDest(dest: AudioNode | null) {
     this.defaultDest = dest;
   }
