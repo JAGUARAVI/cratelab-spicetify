@@ -45,6 +45,11 @@ sample pack. See [`demo/README.md`](demo/README.md).
 multi-sample test suite. Licence: `original`. They are committed so a clean
 checkout can run the audit before generating fixtures.
 
+`research/neural-autotune/fixtures/` contains the neural Auto-Tune research
+fixtures: owned CrateLab vocals shifted +40 cents, and a CC0 recording by
+Dcoetzee (Wikimedia Commons). They are declared in `audio-manifest.json` and
+`research/neural-autotune/fixtures/manifest.json`.
+
 ## Rules for new content
 
 1. Add the pack/asset to its manifest, or add a non-pack file to

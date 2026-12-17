@@ -159,3 +159,7 @@ After A1–A4 are integrated and reviewed, evaluate a neural research Auto-Tune
 (ONNX/WebGPU source-filter or diffusion/flow pitch correction) against the
 real-time DSP baseline. Neural work is a separate phase and must not block the
 shipping DSP feature.
+
+The phase-two prototype is documented in
+[`AUTOTUNE-NEURAL-RESULTS.md`](AUTOTUNE-NEURAL-RESULTS.md). It is feature-flagged
+off, browser-only, and does not change the shipping DSP path.

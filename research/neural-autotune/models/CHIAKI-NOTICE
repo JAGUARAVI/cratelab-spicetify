@@ -1,0 +1,22 @@
+chiaki_vocoder_2026.12.1
+NSF-HiFiGAN vocoder made for the CHiAKi voicebank
+Copyright 2026 Chiaki.C
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+It covers all files in this repository, including the model weights
+(chiaki_vocoder_2026.12.1.onnx, chiaki_vocoder_2026.12.1.ckpt, finetune/chiaki_vocoder_2026.12.1_GD.ckpt).
+
+Training data
+- VocalSet, Julia Wilkins, Prem Seetharaman, Alison Wahl, Bryan Pardo.
+  Licensed under CC BY 4.0. https://zenodo.org/records/1442513
+- NIT SONG070 F001, Nagoya Institute of Technology.
+  Licensed under CC BY 3.0. http://hts.sp.nitech.ac.jp/
+- Recordings by Chiaki.C (the Chiaki voicebank creator), used by the copyright
+  holder. The recordings themselves are not distributed.
+
+Training code
+- Trained from scratch with openvpi/SingingVocoders (MIT, commit a930663).
+  The multi-scale sub-band CQT discriminator was adapted from Amphion (MIT).
+
+This license applies to the vocoder only. The CHiAKi voicebank and its
+recordings remain under the voicebank's own terms of use.

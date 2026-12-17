@@ -1,0 +1,64 @@
+{
+  "ok": true,
+  "browser": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/155.0.0.0 Safari/537.36",
+  "crossOriginIsolated": true,
+  "wasmSimd": true,
+  "webgpuAvailable": true,
+  "modelLoadMs": 592.2249999940395,
+  "f0": {
+    "frames": 106,
+    "voiced": 64,
+    "medianHz": 266.88614271119485,
+    "analysisMs": 101.59999999403954,
+    "rtf": 0.05976470587884679,
+    "stableCents": 30.18631981806058,
+    "stableFrames": 28,
+    "yinAgreementMedianCents": 1202.7960488769488
+  },
+  "worker": {
+    "used": true,
+    "loadMs": 175.25,
+    "analysisMs": 84.84999999403954,
+    "frameDelta": 0,
+    "medianCentsDelta": 0
+  },
+  "notes": [
+    {
+      "startSec": 0.016,
+      "endSec": 0.30400000000000005,
+      "sourceMidi": 57.43767677566392,
+      "targetMidi": 57
+    },
+    {
+      "startSec": 0.304,
+      "endSec": 0.7040000000000001,
+      "sourceMidi": 60.34595035498951,
+      "targetMidi": 60
+    },
+    {
+      "startSec": 0.72,
+      "endSec": 1.056,
+      "sourceMidi": 64.43240774243506,
+      "targetMidi": 64
+    }
+  ],
+  "vocoder": {
+    "loadMs": 213.24500000476837,
+    "copyRtf": 0.5148470876991194,
+    "correctedRtf": 0.4456340633026541,
+    "frames": 146,
+    "stableCents": 6.745472633939504,
+    "formantHz": 56.099151989562976,
+    "mcdDb": 17.764569269869995,
+    "levelDb": 2.5129942571311403e-9,
+    "outputLength": 74970
+  },
+  "memoryMB": 322.2514371871948,
+  "webgpu": {
+    "available": true,
+    "used": true,
+    "loadMs": 312.0100000053644,
+    "rtf": 32.18200036788173,
+    "error": null
+  }
+}

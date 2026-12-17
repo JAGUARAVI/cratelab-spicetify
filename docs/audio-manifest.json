@@ -30,6 +30,34 @@
       "source": "Generated sine tone fixture for multi-sample tests",
       "author": "CrateLab",
       "redistributable": true
+    },
+    {
+      "path": "research/neural-autotune/fixtures/twinkle-cc0-12s.wav",
+      "license": "CC0-1.0",
+      "source": "12 s excerpt (from 8 s) of https://upload.wikimedia.org/wikipedia/commons/4/4f/Twinkle_Twinkle_Little_Star_-_sung_with_full_lyrics.ogg",
+      "author": "Dcoetzee (Wikimedia Commons)",
+      "redistributable": true
+    },
+    {
+      "path": "research/neural-autotune/fixtures/twinkle-cc0-detuned40.wav",
+      "license": "CC0-1.0",
+      "source": "twinkle-cc0-12s.wav, +40 cents via ffmpeg rubberband=pitch=1.023373892 (research fixture)",
+      "author": "Dcoetzee (Wikimedia Commons), processed by CrateLab",
+      "redistributable": true
+    },
+    {
+      "path": "research/neural-autotune/fixtures/aah-c3-detuned40.wav",
+      "license": "original",
+      "source": "src/library/packs/core/audio/vocals/aah-c3.wav, +40 cents via ffmpeg rubberband=pitch=1.023373892 (research fixture)",
+      "author": "CrateLab",
+      "redistributable": true
+    },
+    {
+      "path": "research/neural-autotune/fixtures/riff-amin-detuned40.wav",
+      "license": "original",
+      "source": "src/library/packs/core/audio/vocals/riff-amin.wav, +40 cents via ffmpeg rubberband=pitch=1.023373892 (research fixture)",
+      "author": "CrateLab",
+      "redistributable": true
     }
   ]
 }
