@@ -365,6 +365,12 @@ export const AppShell: React.FC = () => {
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
   const controlsCollapsed = prefs.collapsed["controls"] ?? false;
   const samplePanelCollapsed = prefs.collapsed["sample.panel"] ?? false;
+  const cachePanelOpen = prefs.collapsed["sequencer.cachePanel"] === false;
+  const [autoSampleHidden, setAutoSampleHidden] = useState(
+    () => activeTab === "sequencer" || activeTab === "mixer" || activeTab === "fusion"
+  );
+  const prevWorkspaceTabRef = useRef<WorkspaceTab>(activeTab);
+  const samplePanelHidden = samplePanelCollapsed || autoSampleHidden;
 
   // Real-time Live FX on unrecorded Spotify playback
   const [isLiveFx, setIsLiveFx] = useState(false);
@@ -4533,6 +4539,18 @@ export const AppShell: React.FC = () => {
         return;
       }
 
+      // The render-cache popover is a non-modal surface and must close before
+      // the blanket Spotify-key blocker consumes Escape.
+      if (e.key === "Escape" && cachePanelOpen) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setCollapsed("sequencer.cachePanel", true);
+        window.setTimeout(() => {
+          document.querySelector<HTMLButtonElement>(".cl-cache-trigger")?.focus();
+        }, 0);
+        return;
+      }
+
       if (isTypingInInput(e.target)) return;
       if (isInsideLibrary(e.target)) {
         // The Library owns Space/F/Enter for its focused rows; never let the
@@ -4757,6 +4775,7 @@ export const AppShell: React.FC = () => {
     lockSpotifyKeys,
     helpOpen,
     closeHelpPanel,
+    cachePanelOpen,
     playMode,
     activeTab,
     slices,
@@ -4772,6 +4791,40 @@ export const AppShell: React.FC = () => {
     handleToggleDawPlay,
     handleStopRewind,
   ]);
+
+  // When moving from a sample-editing tab to the arrangement/mixer/FX views,
+  // fold the sampler controls and waveform automatically to give the timeline
+  // room; restore the panel when returning to Sampler/Split. A manual toggle
+  // always wins over this behavior.
+  useEffect(() => {
+    if (prevWorkspaceTabRef.current === activeTab) return;
+    const previous = prevWorkspaceTabRef.current;
+    prevWorkspaceTabRef.current = activeTab;
+    const sampleTab = (tab: WorkspaceTab) => tab === "sampler" || tab === "split";
+    const arrangementTab = (tab: WorkspaceTab) =>
+      tab === "sequencer" || tab === "mixer" || tab === "fusion";
+    if (sampleTab(previous) && arrangementTab(activeTab)) {
+      if (!(prefs.collapsed["sample.panel"] ?? false)) setAutoSampleHidden(true);
+    } else if (sampleTab(activeTab)) {
+      setAutoSampleHidden(false);
+    }
+  }, [activeTab, prefs.collapsed]);
+
+  // DAW transport controls should not keep keyboard focus after a mouse click:
+  // otherwise Space re-activates the button (Loop, Cache, …) instead of
+  // starting playback. Keyboard focus via Tab is unaffected.
+  useEffect(() => {
+    const onClick = (event: MouseEvent) => {
+      if (event.detail <= 0) return;
+      const target = event.target as HTMLElement | null;
+      const button = target?.closest?.(
+        ".cl-daw-transport button, .cl-tabs button, .cl-control-strip button"
+      ) as HTMLButtonElement | null;
+      button?.blur();
+    };
+    document.addEventListener("click", onClick);
+    return () => document.removeEventListener("click", onClick);
+  }, []);
 
   // Web MIDI Support
   useEffect(() => {
@@ -8404,7 +8457,7 @@ export const AppShell: React.FC = () => {
       <div
         className={`cl-control-strip ${controlsCollapsed ? "is-collapsed" : ""}`}
         id="cl-control-strip"
-        hidden={controlsCollapsed || samplePanelCollapsed}
+        hidden={controlsCollapsed || samplePanelHidden}
       >
         <div className="cl-strip-group">
           <span className="cl-strip-label">Slice</span>
@@ -8595,7 +8648,7 @@ export const AppShell: React.FC = () => {
       </div>
 
       {/* Interactive Waveform Display */}
-      <div className="cl-wave-host" hidden={samplePanelCollapsed}>
+      <div className="cl-wave-host" hidden={samplePanelHidden}>
         <WaveformCanvas
           buffer={activeBuffer}
           slices={slices}
@@ -8655,6 +8708,12 @@ export const AppShell: React.FC = () => {
             <IconGrid size={13} /> Sampler
           </button>
           <button
+            role="tab"
+            id="cl-tab-library"
+            data-tab="library"
+            aria-selected={activeTab === "library"}
+            aria-controls="cl-workspace-panel"
+            tabIndex={activeTab === "library" ? 0 : -1}
             className={`cl-tab ${activeTab === "library" ? "active" : ""}`}
             onClick={() => setActiveTab("library")}
             title="Sample library — browse packs, preview, drag to load"
@@ -8674,6 +8733,12 @@ export const AppShell: React.FC = () => {
             <IconSequencer size={13} /> Sequencer
           </button>
           <button
+            role="tab"
+            id="cl-tab-mixer"
+            data-tab="mixer"
+            aria-selected={activeTab === "mixer"}
+            aria-controls="cl-workspace-panel"
+            tabIndex={activeTab === "mixer" ? 0 : -1}
             className={`cl-tab ${activeTab === "mixer" ? "active" : ""}`}
             onClick={() => setActiveTab("mixer")}
           >
@@ -8709,11 +8774,17 @@ export const AppShell: React.FC = () => {
           <button
             type="button"
             className="cl-btn cl-btn-xs"
-            aria-expanded={!samplePanelCollapsed}
-            onClick={() => setCollapsed("sample.panel", !samplePanelCollapsed)}
-            title={samplePanelCollapsed ? "Show the sampler controls and waveform" : "Hide the sampler controls and waveform"}
+            aria-expanded={!samplePanelHidden}
+            onClick={() => {
+              if (autoSampleHidden) {
+                setAutoSampleHidden(false);
+              } else {
+                setCollapsed("sample.panel", !samplePanelCollapsed);
+              }
+            }}
+            title={samplePanelHidden ? "Show the sampler controls and waveform" : "Hide the sampler controls and waveform"}
           >
-            {samplePanelCollapsed ? "Show sample" : "Hide sample"}
+            {samplePanelHidden ? "Show sample" : "Hide sample"}
           </button>
         </div>
 

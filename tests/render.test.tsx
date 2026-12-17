@@ -95,8 +95,9 @@ test("AppShell renders the full shell in a new session", async () => {
   assert.ok(html.includes("Ctrl K") || html.includes("⌘K"), "command button advertises its shortcut");
   assert.ok(html.includes("aria-label=\"Project tempo in beats per minute\""), "tempo input is labelled");
   assert.ok(html.includes("aria-label=\"Command palette\"") === false);
-  // The closed help drawer is referenced by aria-controls, so allow that one id.
-  assert.deepEqual(ariaReferenceIssues(html, ["cl-help-panel"]), []);
+  // Closed overlays (help drawer, cache popover portal) are referenced by
+  // aria-controls before their content is mounted.
+  assert.deepEqual(ariaReferenceIssues(html, ["cl-help-panel", "cl-cache-panel"]), []);
 });
 
 test("AppShell renders with a corrupt preference blob and a query-string tab", async () => {
@@ -111,5 +112,5 @@ test("AppShell renders with a corrupt preference blob and a query-string tab", a
   const html = renderToString(React.createElement(AppShell));
   assert.ok(html.includes('id="cl-tab-sequencer"'));
   assert.ok(html.includes('aria-selected="true"'));
-  assert.deepEqual(ariaReferenceIssues(html, ["cl-help-panel"]), []);
+  assert.deepEqual(ariaReferenceIssues(html, ["cl-help-panel", "cl-cache-panel"]), []);
 });

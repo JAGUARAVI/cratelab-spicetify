@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { DRUM_LANES, drumSampleNames, getCustomDrumKitNames } from "../audio/DrumSynth";
 import {
   AutomationLane,
@@ -474,7 +475,12 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   };
   const [timelineView, setTimelineView] = useState(0); // 0..1 fraction of the full timeline
   const transportRef = useRef<HTMLDivElement | null>(null);
+  const [rulerWidth, setRulerWidth] = useState(0);
+  const cacheTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const cachePanelRef = useRef<HTMLDivElement | null>(null);
+  const [cachePanelPos, setCachePanelPos] = useState({ top: 0, left: 0, width: 0 });
   const [transportHeight, setTransportHeight] = useState(0);
+  const cachePanelOpen = Boolean(renderStatus && !cachePanelCollapsed);
   const maxTimelineView = Math.max(0, 1 - 1 / timelineZoom);
   const viewStart = Math.min(timelineView, maxTimelineView);
   const visibleBeats = totalBeats / timelineZoom;
@@ -482,6 +488,13 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
     width: `${timelineZoom * 100}%`,
     transform: `translateX(-${viewStart * 100}%)`,
   };
+  const barLabelEvery = useMemo(() => {
+    if (bars <= 0 || rulerWidth <= 0) return 1;
+    const barPx = (rulerWidth * timelineZoom) / bars;
+    let every = 1;
+    while (every < 16 && barPx * every < 16) every *= 2;
+    return every;
+  }, [bars, rulerWidth, timelineZoom]);
   useEffect(() => {
     setTimelineView((v) => Math.min(v, Math.max(0, 1 - 1 / timelineZoom)));
   }, [timelineZoom]);
@@ -528,6 +541,21 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   const [drumEditBar, setDrumEditBar] = useState(0);
 
   useEffect(() => {
+    const el = rulerRef.current;
+    if (!el) return;
+    const update = () => setRulerWidth(el.getBoundingClientRect().width);
+    update();
+    const observer =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    observer?.observe(el);
+    window.addEventListener("resize", update);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, [arrangementCollapsed]);
+
+  useEffect(() => {
     const el = transportRef.current;
     if (!el) return;
     const update = () => setTransportHeight(el.getBoundingClientRect().height);
@@ -541,6 +569,63 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
       window.removeEventListener("resize", update);
     };
   }, []);
+
+  // The cache panel is a real popover: it lives outside the scroll container
+  // so it stays anchored to the sticky Cache trigger instead of scrolling away.
+  useLayoutEffect(() => {
+    if (!cachePanelOpen) return;
+    const update = () => {
+      const trigger = cacheTriggerRef.current;
+      if (!trigger) return;
+      const rect = trigger.getBoundingClientRect();
+      const root = trigger.closest(".cl-root") as HTMLElement | null;
+      const rootRect = root?.getBoundingClientRect();
+      const available = rootRect ? rootRect.width - 16 : window.innerWidth - 16;
+      const width = Math.max(280, Math.min(520, available));
+      const minLeft = rootRect ? rootRect.left + 8 : 8;
+      const maxLeft = rootRect
+        ? rootRect.right - width - 8
+        : window.innerWidth - width - 8;
+      setCachePanelPos({
+        top: Math.round(rect.bottom + 6),
+        left: Math.round(Math.max(minLeft, Math.min(maxLeft, rect.left))),
+        width: Math.round(width),
+      });
+    };
+    update();
+    window.addEventListener("resize", update);
+    document.addEventListener("scroll", update, true);
+    return () => {
+      window.removeEventListener("resize", update);
+      document.removeEventListener("scroll", update, true);
+    };
+  }, [cachePanelOpen, transportHeight]);
+
+  useEffect(() => {
+    if (!cachePanelOpen) return;
+    const close = () => setCollapsed("sequencer.cachePanel", true);
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (cachePanelRef.current?.contains(target)) return;
+      if (cacheTriggerRef.current?.contains(target)) return;
+      close();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      cacheTriggerRef.current?.focus();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    // Capture phase so the app's global shortcut handler cannot swallow Escape
+    // before the popover closes.
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [cachePanelOpen]);
 
   useEffect(() => {
     setDrumEditBar(0);
@@ -947,11 +1032,14 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
           <TransportPosition perBar={perBar} beat={currentBeat} className="cl-pos-readout" title="Current Bar : Beat" />
           {renderStatus ? (
             <button
+              ref={cacheTriggerRef}
               type="button"
               className={`cl-btn cl-btn-sm cl-cache-trigger ${renderStatus.rendering ? "is-rendering" : ""} ${
                 !cachePanelCollapsed ? "cl-btn-active" : ""
               }`}
               aria-expanded={!cachePanelCollapsed}
+              aria-haspopup="dialog"
+              aria-controls="cl-cache-panel"
               onClick={() => setCollapsed("sequencer.cachePanel", !cachePanelCollapsed)}
               title="Open render-cache controls, quality, chunk size and cached-section map"
             >
@@ -1158,20 +1246,48 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
         </div>
       </div>
 
-      {renderStatus && !cachePanelCollapsed ? (
-        <div className="cl-render-cache-shell cl-cache-panel" id="cl-cache-panel">
-          <RenderStatusBar
-            status={renderStatus}
-            onRender={(opts) => onRenderPerformance?.(opts)}
-            onCancel={() => onCancelRender?.()}
-            onClearCache={() => onClearRenderCache?.()}
-            onQualityChange={(quality) => onRenderQualityChange?.(quality)}
-            onChunkBarsChange={(bars) => onRenderChunkBarsChange?.(bars)}
-            onToggleAutoRender={onToggleAutoRender}
-          />
-          <ReadyMap status={renderStatus} loopRegion={loopRegion} height={10} showLabels />
-        </div>
-      ) : null}
+      {cachePanelOpen && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              className="cl-render-cache-shell cl-cache-panel"
+              id="cl-cache-panel"
+              ref={cachePanelRef}
+              role="dialog"
+              aria-label="Render cache"
+              style={{
+                top: cachePanelPos.top,
+                left: cachePanelPos.left,
+                width: cachePanelPos.width || 420,
+              }}
+            >
+              <div className="cl-cache-panel-head">
+                <span className="cl-cache-panel-title">Render cache</span>
+                <button
+                  type="button"
+                  className="cl-icon-btn cl-cache-panel-close"
+                  aria-label="Close render cache"
+                  onClick={() => {
+                    setCollapsed("sequencer.cachePanel", true);
+                    cacheTriggerRef.current?.focus();
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+              <RenderStatusBar
+                status={renderStatus!}
+                onRender={(opts) => onRenderPerformance?.(opts)}
+                onCancel={() => onCancelRender?.()}
+                onClearCache={() => onClearRenderCache?.()}
+                onQualityChange={(quality) => onRenderQualityChange?.(quality)}
+                onChunkBarsChange={(bars) => onRenderChunkBarsChange?.(bars)}
+                onToggleAutoRender={onToggleAutoRender}
+              />
+              <ReadyMap status={renderStatus!} loopRegion={loopRegion} height={10} showLabels />
+            </div>,
+            document.body
+          )
+        : null}
 
       {/* Multi-Track Arrangement & Mixer Stack */}
       <div className="cl-daw-section" ref={arrangementRef}>
@@ -1293,7 +1409,9 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                 className="cl-ruler-bar"
                 style={{ left: `${(b / bars) * 100}%`, width: `${(1 / bars) * 100}%` }}
               >
-                <span className="cl-ruler-barnum">{b + 1}</span>
+                {b % barLabelEvery === 0 ? (
+                  <span className="cl-ruler-barnum">{b + 1}</span>
+                ) : null}
               </div>
             ))}
 
