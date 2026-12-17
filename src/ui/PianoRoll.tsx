@@ -11,6 +11,22 @@ import {
   midiName,
   snapToScale,
 } from "../arrangement/scales";
+import { AutotuneMidiPanel, AutotuneMidiPreview } from "./AutotuneMidiPanel";
+import {
+  AutotuneMidiSnapSettings,
+  AutotuneTargetNote,
+  DEFAULT_AUTOTUNE_MIDI_SETTINGS,
+  autotuneMidiScaleLabel,
+  buildTargetTimelineFromSynthSteps,
+  chordPitchClassesFromNotes,
+  sanitizeAutotuneMidiSettings,
+  snapAutotuneSynthSteps,
+  synthStepKey,
+} from "../autotune/midi";
+import {
+  clearAutotuneMidiFollow,
+  setAutotuneMidiFollowFromTrack,
+} from "../autotune/midiFollow";
 
 /**
  * Professional piano roll for NovaSynth tracks.
@@ -111,6 +127,22 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const [status, setStatus] = useState<string>("");
 
+  // Auto-Tune MIDI: scale-snap and MIDI-follow controls. Settings stay in sync
+  // with the existing Key/Scale toolbar selects, so the panel never edits a
+  // different key than the one used by drawing/scale lock.
+  const [autotuneOpen, setAutotuneOpen] = useState(false);
+  const [autotuneSettings, setAutotuneSettings] = useState<AutotuneMidiSnapSettings>(() =>
+    sanitizeAutotuneMidiSettings({
+      ...DEFAULT_AUTOTUNE_MIDI_SETTINGS,
+      key: 0,
+      scale: "minor",
+      mode: "scale",
+    })
+  );
+  const [autotuneFollow, setAutotuneFollow] = useState(false);
+  const [autotuneFollowSource, setAutotuneFollowSource] = useState<"track" | "selection">("track");
+  const [autotuneMessage, setAutotuneMessage] = useState("");
+
   const gridRef = useRef<HTMLDivElement | null>(null);
   const velRef = useRef<HTMLDivElement | null>(null);
   const keyHandlerRef = useRef<HTMLDivElement | null>(null);
@@ -162,6 +194,159 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   );
 
   const targetNotes = selectedNotes.length > 0 ? selectedNotes : steps;
+
+  const selectedPitchClasses = useMemo(
+    () => chordPitchClassesFromNotes(selectedNotes),
+    [selectedNotes]
+  );
+
+  useEffect(() => {
+    setAutotuneSettings((prev) => {
+      const mode = scaleMode === "chromatic" ? "chromatic" : "scale";
+      if (prev.key === scaleRoot && prev.scale === scaleMode && prev.mode === mode) return prev;
+      return { ...prev, key: scaleRoot, scale: scaleMode, mode };
+    });
+  }, [scaleRoot, scaleMode]);
+
+  useEffect(() => {
+    if (autotuneSettings.chordPitchClasses.length === 0) return;
+    setAutotuneSettings((prev) => {
+      const same =
+        prev.chordPitchClasses.length === selectedPitchClasses.length &&
+        prev.chordPitchClasses.every((pc, i) => pc === selectedPitchClasses[i]);
+      return same ? prev : { ...prev, chordPitchClasses: selectedPitchClasses };
+    });
+  }, [selectedPitchClasses, autotuneSettings.chordPitchClasses.length]);
+
+  const updateAutotuneSettings = useCallback(
+    (patch: Partial<AutotuneMidiSnapSettings>) => {
+      setAutotuneSettings((prev) => sanitizeAutotuneMidiSettings({ ...prev, ...patch }));
+      setAutotuneMessage("");
+    },
+    []
+  );
+
+  const autotunePreview: AutotuneMidiPreview = useMemo(() => {
+    const empty: AutotuneMidiPreview = {
+      selectionChanged: 0,
+      trackChanged: 0,
+      selectionTotal: 0,
+      trackTotal: 0,
+      outsideRange: 0,
+    };
+    if (!autotuneOpen) return empty;
+    const selectionResult = snapAutotuneSynthSteps(steps, autotuneSettings, {
+      scope: "selection",
+      selection: selected,
+    });
+    const trackResult = snapAutotuneSynthSteps(steps, autotuneSettings, { scope: "track" });
+    return {
+      selectionChanged: selectionResult.changed,
+      trackChanged: trackResult.changed,
+      selectionTotal: selectionResult.examined,
+      trackTotal: trackResult.examined,
+      outsideRange:
+        selectionResult.examined > 0 ? selectionResult.outsideRange : trackResult.outsideRange,
+    };
+  }, [autotuneOpen, steps, autotuneSettings, selected]);
+
+  const autotuneFollowNotes: AutotuneTargetNote[] = useMemo(
+    () =>
+      autotuneFollow
+        ? buildTargetTimelineFromSynthSteps(
+            autotuneFollowSource === "selection" ? selectedNotes : steps,
+            { transitionMs: autotuneSettings.transitionMs }
+          )
+        : [],
+    [
+      autotuneFollow,
+      autotuneFollowSource,
+      selectedNotes,
+      steps,
+      autotuneSettings.transitionMs,
+    ]
+  );
+
+  const autotuneOwner = `pianoroll:${track.id}`;
+  useEffect(() => {
+    if (!autotuneFollow) {
+      clearAutotuneMidiFollow(autotuneOwner);
+      return;
+    }
+    setAutotuneMidiFollowFromTrack(track, {
+      owner: autotuneOwner,
+      enabled: true,
+      source: autotuneFollowSource,
+      key: autotuneSettings.key,
+      scale: autotuneSettings.scale,
+      mode: autotuneSettings.mode,
+      transitionMs: autotuneSettings.transitionMs,
+      selectedSynthKeys: new Set(selectedNotes.map(synthStepKey)),
+    });
+    return () => clearAutotuneMidiFollow(autotuneOwner);
+  }, [
+    autotuneFollow,
+    autotuneFollowSource,
+    autotuneOwner,
+    track,
+    selectedNotes,
+    autotuneSettings.key,
+    autotuneSettings.scale,
+    autotuneSettings.mode,
+    autotuneSettings.transitionMs,
+  ]);
+
+  const followNoteKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const note of autotuneFollowNotes) {
+      keys.add(`${Math.round(note.startBeat * 4)}:${note.midi}`);
+    }
+    return keys;
+  }, [autotuneFollowNotes]);
+
+  const applyAutotune = useCallback(
+    (scope: "selection" | "track") => {
+      const result = snapAutotuneSynthSteps(steps, autotuneSettings, {
+        scope,
+        selection: selected,
+      });
+      if (result.examined === 0) {
+        setAutotuneMessage(
+          scope === "selection" ? "Select notes first" : "This track has no notes"
+        );
+        return;
+      }
+      if (result.changed === 0) {
+        setAutotuneMessage(
+          `Already in ${autotuneMidiScaleLabel({
+            mode: autotuneSettings.mode,
+            key: autotuneSettings.key,
+            scale: autotuneSettings.scale,
+          })}`
+        );
+        return;
+      }
+      onBeginEdit?.();
+      if (scope === "selection") {
+        // Re-apply the caller's selection to the moved notes so the user can
+        // keep nudging or transposing the same phrase.
+        commit(result.after, result.selection);
+      } else {
+        const alive = new Set(result.after.map(synthStepKey));
+        commit(result.after, new Set(Array.from(selected).filter((key) => alive.has(key))));
+      }
+      setAutotuneMessage(
+        `Auto-Tuned ${result.changed} note${result.changed === 1 ? "" : "s"} to ${autotuneMidiScaleLabel(
+          {
+            mode: autotuneSettings.mode,
+            key: autotuneSettings.key,
+            scale: autotuneSettings.scale,
+          }
+        )}`
+      );
+    },
+    [steps, autotuneSettings, selected, onBeginEdit, commit]
+  );
 
   const stepAtClientX = (clientX: number): number => {
     const el = gridRef.current;
@@ -832,6 +1017,17 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         </div>
 
         <div className="cl-pr-group">
+          <button
+            className={`cl-chip ${autotuneOpen ? "active" : ""} ${autotuneFollow ? "follow-on" : ""}`}
+            onClick={() => setAutotuneOpen((v) => !v)}
+            title="Scale-snap notes, or feed these notes to the live Auto-Tune node as a target melody"
+            aria-expanded={autotuneOpen}
+          >
+            Auto-Tune MIDI
+          </button>
+        </div>
+
+        <div className="cl-pr-group">
           <button className="cl-btn cl-btn-xs" onClick={quantizeSelection} title="Quantize selected (or all) notes to the snap grid">
             Quantize
           </button>
@@ -916,6 +1112,56 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         )}
       </div>
 
+      {autotuneOpen && (
+        <AutotuneMidiPanel
+          keyRoot={scaleRoot}
+          scale={scaleMode}
+          onKeyChange={setScaleRoot}
+          onScaleChange={setScaleMode}
+          settings={autotuneSettings}
+          onSettingsChange={updateAutotuneSettings}
+          selectedPitchClasses={selectedPitchClasses}
+          selectedCount={selectedNotes.length}
+          totalCount={steps.length}
+          onApplySelection={() => applyAutotune("selection")}
+          onApplyTrack={() => applyAutotune("track")}
+          preview={autotunePreview}
+          followEnabled={autotuneFollow}
+          onFollowChange={setAutotuneFollow}
+          followSource={autotuneFollowSource}
+          onFollowSourceChange={setAutotuneFollowSource}
+          followNotes={autotuneFollowNotes}
+          currentBeat={currentBeat}
+          message={autotuneMessage}
+        />
+      )}
+
+      {autotuneFollow && autotuneFollowNotes.length > 0 && (
+        <div className="cl-pr-target-lane" aria-label="MIDI follow target lane">
+          <span className="cl-pr-target-lane-lbl">TARGET</span>
+          <div className="cl-pr-target-lane-track">
+            {autotuneFollowNotes.map((note, index) => {
+              const startStep = note.startBeat * 4;
+              if (startStep < viewStartStep || startStep >= viewStartStep + viewSteps) return null;
+              const widthSteps = Math.max(0.25, note.durationBeats * 4);
+              return (
+                <span
+                  key={`${note.midi}-${note.startBeat}-${index}`}
+                  className="cl-pr-target-note"
+                  style={{
+                    left: `${((startStep - viewStartStep) / viewSteps) * 100}%`,
+                    width: `${Math.max(0.6, (widthSteps / viewSteps) * 100)}%`,
+                  }}
+                  title={`${midiName(note.midi)} follow target`}
+                >
+                  {midiName(note.midi)}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <div className="cl-pr-body">
         <div className="cl-pr-keys" style={{ width: KEY_W }}>
           {rows.map((midi) => {
@@ -993,7 +1239,9 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
               return (
                 <div
                   key={key}
-                  className={`cl-pr-note ${selectedNote ? "selected" : ""} ${inScale ? "" : "out-scale"}`}
+                  className={`cl-pr-note ${selectedNote ? "selected" : ""} ${
+                    inScale ? "" : "out-scale"
+                  } ${followNoteKeys.has(key) ? "follow-target" : ""}`}
                   style={{
                     left: `${((n.step - viewStartStep) / viewSteps) * 100}%`,
                     width: `${Math.max(0.35, ((n.lengthSteps ?? 1) / viewSteps) * 100)}%`,
