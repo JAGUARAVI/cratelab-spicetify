@@ -15,3 +15,16 @@ dist/
 !tests/fixtures/*.wav
 # Scratch profiles and generated fixtures
 tests/.tmp/
+
+# Neural Auto-Tune research assets (weights downloaded by fetch-models.mjs)
+research/neural-autotune/models/*.onnx
+research/neural-autotune/models/*.download
+research/neural-autotune/models/*.zip
+research/neural-autotune/models/*.oudep
+research/neural-autotune/node_modules/
+research/neural-autotune/.tmp/
+research/neural-autotune/.browser-tmp/
+research/neural-autotune/.twinkle-source.ogg
+research/neural-autotune/results/renders/*.wav
+# Research fixtures are real owned/CC0 audio used by the measured report.
+!research/neural-autotune/fixtures/*.wav

@@ -1,8 +1,10 @@
 # Neural Auto-Tune research plan
 
-Status: phase two, starts after the DSP Auto-Tune workstreams A1–A4 are
-integrated. No native audio backend. This is an offline-first research track;
-the shipping real-time path remains the DSP engine.
+Status: phase two research prototype implemented (branch
+`feature/autotune-neural`). No native audio backend. This is an offline-first
+research track; the shipping real-time path remains the DSP engine. Measured
+results, model hashes and licence findings are in
+[`AUTOTUNE-NEURAL-RESULTS.md`](AUTOTUNE-NEURAL-RESULTS.md).
 
 ## What the research frontier says
 
@@ -92,6 +94,17 @@ harder quantization; a pitch-controllable vocoder or TD-PSOLA handles the audio.
 - Prefer a model trained on owned/licensed data or permissive public datasets.
 - Neural voice conversion is not pitch correction; avoid changing singer
   identity.
+
+## Implemented (2026-12-18)
+
+- SwiftF0 ONNX F0/voicing behind a default-off flag, with YIN fallback and a
+  real module Worker.
+- Note-level context-aware target prediction preserving intra-note contour.
+- Browser-only pitch-controllable vocoder harness (Chiaki Apache-2.0 integrated;
+  PC-NSF-HiFiGAN gated as non-commercial research).
+- F0/formant/MCD/level/RTF/memory benchmarks and browser harness.
+- See `AUTOTUNE-NEURAL-RESULTS.md`; code in `src/autotune/neural/` and
+  `research/neural-autotune/`.
 
 ## Non-goals
 

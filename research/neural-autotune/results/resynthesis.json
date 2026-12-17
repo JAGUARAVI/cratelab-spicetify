@@ -1,0 +1,1656 @@
+{
+  "generatedAt": "2026-12-17T22:51:00.545Z",
+  "hardware": {
+    "platform": "linux",
+    "arch": "x64",
+    "cpuModel": "AMD Ryzen 9 8945HS w/ Radeon 780M Graphics",
+    "cpus": 16,
+    "node": "v26.11.1"
+  },
+  "models": {
+    "swiftf0": {
+      "id": "swiftf0",
+      "sha256": "6385e8c2ebc3872e82c9ff5946228de44cd3be77a750ea53698b7dbfe94b0a22",
+      "bytes": 135090,
+      "licence": "MIT",
+      "coldLoadMs": 40.074424
+    },
+    "chiaki": {
+      "id": "chiaki-vocoder-2026.12.1",
+      "sha256": "3880a7bf207da0f02b1f33c5db790f00e62a1cf15789d80298a3652e1fed71eb",
+      "bytes": 56762629,
+      "licence": "Apache License 2.0",
+      "commercialUse": true,
+      "coldLoadMs": 104.79289999999999
+    },
+    "pcNsf": {
+      "id": "pc-nsf-hifigan-44.1k-hop512-128bin-2025.02",
+      "sha256": "b297c0c790dbcfe6b2123d87cc20bf8718969f91ffa3170a198c8fb53686155d",
+      "bytes": 56616643,
+      "licence": "CC BY-NC-SA 4.0",
+      "commercialUse": false,
+      "coldLoadMs": 87.673708
+    }
+  },
+  "memory": {
+    "rssBeforeMB": 58.8203125,
+    "rssAfterF0MB": 93.47265625,
+    "rssAfterChiakiMB": 206.82421875,
+    "rssAfterPcMB": 322.44140625,
+    "rssPeakMB": 1144.65625,
+    "externalMB": 133.28548908233643,
+    "arrayBuffersMB": 130.90903568267822
+  },
+  "cases": [
+    {
+      "name": "owned-aah-c3-detuned40",
+      "note": "Owned CrateLab formant-synth vocal, shifted +40 cents with ffmpeg rubberband (formant-preserving).",
+      "durationSec": 1.65,
+      "sourceStableCents": 40.029218023850355,
+      "sourceRegion": {
+        "comparedFrames": 87,
+        "voicedReferenceFrames": 87,
+        "voicedEstimateFrames": 87,
+        "meanAbsCents": 40.029218023850355,
+        "medianAbsCents": 39.5066931204326,
+        "rawPitchAccuracy50": 0.8275862068965517,
+        "rawPitchAccuracy100": 1,
+        "octaveErrorRate": 0,
+        "voicingPrecision": null,
+        "voicingRecall": null,
+        "falseNegatives": 0,
+        "falsePositives": 0,
+        "noteFrames": 87
+      },
+      "notes": [
+        {
+          "startSec": 0.016,
+          "endSec": 1.6320000000000001,
+          "sourceMidi": 48.354049390655376,
+          "targetMidi": 48
+        }
+      ],
+      "targetMidiErrorCents": 35.40493906553763,
+      "copy": [
+        {
+          "method": "chiaki",
+          "note": "copy-synthesis (source pitch, source mel)",
+          "wallMs": 488.6608430000001,
+          "inferenceMs": 464.0826259999999,
+          "endToEndRtf": 0.29615808666666676,
+          "modelRtf": 0.28126219757575754,
+          "f0": {
+            "comparedFrames": 101,
+            "voicedReferenceFrames": 101,
+            "voicedEstimateFrames": 101,
+            "meanAbsCents": 37.81452481656392,
+            "medianAbsCents": 37.42456584540072,
+            "rawPitchAccuracy50": 0.9900990099009901,
+            "rawPitchAccuracy100": 1,
+            "octaveErrorRate": 0,
+            "voicingPrecision": 1,
+            "voicingRecall": 1,
+            "falseNegatives": 0,
+            "falsePositives": 0
+          },
+          "region": {
+            "comparedFrames": 87,
+            "voicedReferenceFrames": 87,
+            "voicedEstimateFrames": 87,
+            "meanAbsCents": 42.01783953048568,
+            "medianAbsCents": 41.74852627968306,
+            "rawPitchAccuracy50": 0.9080459770114943,
+            "rawPitchAccuracy100": 1,
+            "octaveErrorRate": 0,
+            "voicingPrecision": null,
+            "voicingRecall": null,
+            "falseNegatives": 0,
+            "falsePositives": 0,
+            "noteFrames": 87
+          },
+          "formants": {
+            "comparedFrames": 15,
+            "meanAbsF1Hz": 90.8023483365949,
+            "meanAbsF2Hz": 159.6868884540115,
+            "meanAbsF3Hz": 0,
+            "meanAbsFormantHz": 125.24461839530322
+          },
+          "mcd": {
+            "comparedFrames": 142,
+            "mcdDb": 16.74820793695013,
+            "logMelRmseDb": 4.759087077545057
+          },
+          "level": {
+            "sourceRmsDb": -11.394646066199932,
+            "outputRmsDb": -11.39464606505761,
+            "deltaDb": 1.142321792713119e-9,
+            "sourcePeak": 0.8289794921875,
+            "outputPeak": 0.7682137489318848,
+            "durationRatio": 1
+          },
+          "contour": {
+            "notes": 1,
+            "comparedFrames": 101,
+            "correlation": 0.861767385109547,
+            "residualRmseCents": 38.07585043363622
+          },
+          "outputLength": 72765,
+          "outputBytes": 291060,
+          "renderFile": "research/neural-autotune/results/renders/owned-aah-c3-detuned40-chiaki.wav"
+        },
+        {
+          "method": "pcnsf",
+          "note": "copy-synthesis (source pitch, source mel)",
+          "wallMs": 479.62305000000015,
+          "inferenceMs": 454.67617599999994,
+          "endToEndRtf": 0.2906806363636365,
+          "modelRtf": 0.27556131878787876,
+          "f0": {
+            "comparedFrames": 100,
+            "voicedReferenceFrames": 101,
+            "voicedEstimateFrames": 100,
+            "meanAbsCents": 37.052748705941184,
+            "medianAbsCents": 36.552859923588706,
+            "rawPitchAccuracy50": 0.98,
+            "rawPitchAccuracy100": 1,
+            "octaveErrorRate": 0,
+            "voicingPrecision": 1,
+            "voicingRecall": 0.9900990099009901,
+            "falseNegatives": 1,
+            "falsePositives": 0
+          },
+          "region": {
+            "comparedFrames": 87,
+            "voicedReferenceFrames": 87,
+            "voicedEstimateFrames": 87,
+            "meanAbsCents": 41.2515042958615,
+            "medianAbsCents": 41.45140320869629,
+            "rawPitchAccuracy50": 0.896551724137931,
+            "rawPitchAccuracy100": 1,
+            "octaveErrorRate": 0,
+            "voicingPrecision": null,
+            "voicingRecall": null,
+            "falseNegatives": 0,
+            "falsePositives": 0,
+            "noteFrames": 87
+          },
+          "formants": {
+            "comparedFrames": 11,
+            "meanAbsF1Hz": 15.655577299412885,
+            "meanAbsF2Hz": 28.464685998932467,
+            "meanAbsF3Hz": 0,
+            "meanAbsFormantHz": 22.060131649172675
+          },
+          "mcd": {
+            "comparedFrames": 142,
+            "mcdDb": 9.246071204463778,
+            "logMelRmseDb": 3.6661601421179673
+          },
+          "level": {
+            "sourceRmsDb": -11.394646066199932,
+            "outputRmsDb": -12.18865392756003,
+            "deltaDb": -0.7940078613600967,
+            "sourcePeak": 0.8289794921875,
+            "outputPeak": 0.9990000128746033,
+            "durationRatio": 1
+          },
+          "contour": {
+            "notes": 1,
+            "comparedFrames": 100,
+            "correlation": 0.8694783711668219,
+            "residualRmseCents": 37.29633258423802
+          },
+          "outputLength": 72765,
+          "outputBytes": 291060,
+          "renderFile": "research/neural-autotune/results/renders/owned-aah-c3-detuned40-pcnsf.wav"
+        }
+      ],
+      "methods": [
+        {
+          "method": "source",
+          "note": "",
+          "wallMs": 0,
+          "inferenceMs": 0,
+          "endToEndRtf": 0,
+          "modelRtf": 0,
+          "f0": {
+            "comparedFrames": 101,
+            "voicedReferenceFrames": 101,
+            "voicedEstimateFrames": 101,
+            "meanAbsCents": 35.40493906553774,
+            "medianAbsCents": 35.4049390655377,
+            "rawPitchAccuracy50": 1,
+            "rawPitchAccuracy100": 1,
+            "octaveErrorRate": 0,
+            "voicingPrecision": 1,
+            "voicingRecall": 1,
+            "falseNegatives": 0,
+            "falsePositives": 0
+          },
+          "region": {
+            "comparedFrames": 87,
+            "voicedReferenceFrames": 87,
+            "voicedEstimateFrames": 87,
+            "meanAbsCents": 40.029218023850355,
+            "medianAbsCents": 39.5066931204326,
+            "rawPitchAccuracy50": 0.8275862068965517,
+            "rawPitchAccuracy100": 1,
+            "octaveErrorRate": 0,
+            "voicingPrecision": null,
+            "voicingRecall": null,
+            "falseNegatives": 0,
+            "falsePositives": 0,
+            "noteFrames": 87
+          },
+          "formants": {
+            "comparedFrames": 18,
+            "meanAbsF1Hz": 0,
+            "meanAbsF2Hz": 0,
+            "meanAbsF3Hz": 0,
+            "meanAbsFormantHz": 0
+          },
+          "mcd": {
+            "comparedFrames": 142,
+            "mcdDb": 0,
+            "logMelRmseDb": 0
+          },
+          "level": {
+            "sourceRmsDb": -11.394646066199932,
+            "outputRmsDb": -11.394646066199932,
+            "deltaDb": 0,
+            "sourcePeak": 0.8289794921875,
+            "outputPeak": 0.8289794921875,
+            "durationRatio": 1
+          },
+          "contour": {
+            "notes": 1,
+            "comparedFrames": 101,
+            "correlation": 0.9999999999999932,
+            "residualRmseCents": 35.404939065537654
+          },
+          "outputLength": 72765,
+          "outputBytes": 291060,
+          "renderFile": "research/neural-autotune/results/renders/owned-aah-c3-detuned40-source.wav"
+        },
+        {
+          "method": "psola",
+          "note": "",
+          "wallMs": 49.020288999999934,
+          "inferenceMs": 49.020288999999934,
+          "endToEndRtf": 0.029709266060606022,
+          "modelRtf": 0.029709266060606022,
+          "f0": {
+            "comparedFrames": 101,
+            "voicedReferenceFrames": 101,
+            "voicedEstimateFrames": 101,
+            "meanAbsCents": 34.15959758457684,
+            "medianAbsCents": 34.6843621329518,
+            "rawPitchAccuracy50": 0.8118811881188119,
+            "rawPitchAccuracy100": 1,
+            "octaveErrorRate": 0,
+            "voicingPrecision": 1,
+            "voicingRecall": 1,
+            "falseNegatives": 0,
+            "falsePositives": 0
+          },
+          "region": {
+            "comparedFrames": 87,
+            "voicedReferenceFrames": 87,
+            "voicedEstimateFrames": 87,
+            "meanAbsCents": 40.079446567494564,
+            "medianAbsCents": 37.284522601788694,
+            "rawPitchAccuracy50": 0.6551724137931034,
+            "rawPitchAccuracy100": 1,
+            "octaveErrorRate": 0,
+            "voicingPrecision": null,
+            "voicingRecall": null,
+            "falseNegatives": 0,
+            "falsePositives": 0,
+            "noteFrames": 87
+          },
+          "formants": {
+            "comparedFrames": 11,
+            "meanAbsF1Hz": 12.809108699519646,
+            "meanAbsF2Hz": 9.962640099626366,
+            "meanAbsF3Hz": 0,
+            "meanAbsFormantHz": 11.385874399573005
+          },
+          "mcd": {
+            "comparedFrames": 142,
+            "mcdDb": 7.0386683949315065,
+            "logMelRmseDb": 3.181391897963399
+          },
+          "level": {
+            "sourceRmsDb": -11.394646066199932,
+            "outputRmsDb": -11.39491098534174,
+            "deltaDb": -0.0002649191418075958,
+            "sourcePeak": 0.8289794921875,
+            "outputPeak": 0.8371032476425171,
+            "durationRatio": 1
+          },
+          "contour": {
+            "notes": 1,
+            "comparedFrames": 101,
+            "correlation": 0.46460294616400527,
+            "residualRmseCents": 38.79607230002779
+          },
+          "outputLength": 72765,
+          "outputBytes": 291060,
+          "renderFile": "research/neural-autotune/results/renders/owned-aah-c3-detuned40-psola.wav"
+        },
+        {
+          "method": "psola-chromatic",
+          "note": "",
+          "wallMs": 30.014032999999927,
+          "inferenceMs": 30.014032999999927,
+          "endToEndRtf": 0.018190323030302987,
+          "modelRtf": 0.018190323030302987,
+          "f0": {
+            "comparedFrames": 101,
+            "voicedReferenceFrames": 101,
+            "voicedEstimateFrames": 101,
+            "meanAbsCents": 21.162077328511007,
+            "medianAbsCents": 9.086001399593604,
+            "rawPitchAccuracy50": 0.8217821782178217,
+            "rawPitchAccuracy100": 1,
+            "octaveErrorRate": 0,
+            "voicingPrecision": 1,
+            "voicingRecall": 1,
+            "falseNegatives": 0,
+            "falsePositives": 0
+          },
+          "region": {
+            "comparedFrames": 87,
+            "voicedReferenceFrames": 87,
+            "voicedEstimateFrames": 87,
+            "meanAbsCents": 22.511870218049502,
+            "medianAbsCents": 4.70811495658694,
+            "rawPitchAccuracy50": 0.7816091954022989,
+            "rawPitchAccuracy100": 0.9425287356321839,
+            "octaveErrorRate": 0,
+            "voicingPrecision": null,
+            "voicingRecall": null,
+            "falseNegatives": 0,
+            "falsePositives": 0,
+            "noteFrames": 87
+          },
+          "formants": {
+            "comparedFrames": 12,
+            "meanAbsF1Hz": 24.787997390737075,
+            "meanAbsF2Hz": 40.44357469014998,
+            "meanAbsF3Hz": 0,
+            "meanAbsFormantHz": 32.61578604044353
+          },
+          "mcd": {
+            "comparedFrames": 142,
+            "mcdDb": 12.041876251653477,
+            "logMelRmseDb": 5.881348599356233
+          },
+          "level": {
+            "sourceRmsDb": -11.394646066199932,
+            "outputRmsDb": -11.396534221361163,
+            "deltaDb": -0.0018881551612306424,
+            "sourcePeak": 0.8289794921875,
+            "outputPeak": 0.8626073002815247,
+            "durationRatio": 1
+          },
+          "contour": {
+            "notes": 1,
+            "comparedFrames": 101,
+            "correlation": 0.5160334673525655,
+            "residualRmseCents": 34.318594711276305
+          },
+          "outputLength": 72765,
+          "outputBytes": 291060,
+          "renderFile": "research/neural-autotune/results/renders/owned-aah-c3-detuned40-psola-chromatic.wav"
+        },
+        {
+          "method": "chiaki",
+          "note": "",
+          "wallMs": 439.91136200000005,
+          "inferenceMs": 413.98631,
+          "endToEndRtf": 0.2666129466666667,
+          "modelRtf": 0.25090079393939396,
+          "f0": {
+            "comparedFrames": 101,
+            "voicedReferenceFrames": 101,
+            "voicedEstimateFrames": 101,
+            "meanAbsCents": 4.6054025579102715,
+            "medianAbsCents": 4.314824416428583,
+            "rawPitchAccuracy50": 1,
+            "rawPitchAccuracy100": 1,
+            "octaveErrorRate": 0,
+            "voicingPrecision": 1,
+            "voicingRecall": 1,
+            "falseNegatives": 0,
+            "falsePositives": 0
+          },
+          "region": {
+            "comparedFrames": 87,
+            "voicedReferenceFrames": 87,
+            "voicedEstimateFrames": 87,
+            "meanAbsCents": 9.229582845931239,
+            "medianAbsCents": 8.964547251187582,
+            "rawPitchAccuracy50": 1,
+            "rawPitchAccuracy100": 1,
+            "octaveErrorRate": 0,
+            "voicingPrecision": null,
+            "voicingRecall": null,
+            "falseNegatives": 0,
+            "falsePositives": 0,
+            "noteFrames": 87
+          },
+          "formants": {
+            "comparedFrames": 13,
+            "meanAbsF1Hz": 67.43940990516329,
+            "meanAbsF2Hz": 171.0070751166639,
+            "meanAbsF3Hz": 0,
+            "meanAbsFormantHz": 119.22324251091362
+          },
+          "mcd": {
+            "comparedFrames": 142,
+            "mcdDb": 14.239543658164365,
+            "logMelRmseDb": 6.121615043628955
+          },
+          "level": {
+            "sourceRmsDb": -11.394646066199932,
+            "outputRmsDb": -11.394646064686839,
+            "deltaDb": 1.5130936503737757e-9,
+            "sourcePeak": 0.8289794921875,
+            "outputPeak": 0.8075383305549622,
+            "durationRatio": 1
+          },
+          "contour": {
+            "notes": 1,
+            "comparedFrames": 101,
+            "correlation": 0.9087600629075702,
+            "residualRmseCents": 5.73618922098895
+          },
+          "outputLength": 72765,
+          "outputBytes": 291060,
+          "renderFile": "research/neural-autotune/results/renders/owned-aah-c3-detuned40-chiaki.wav"
+        },
+        {
+          "method": "pcnsf",
+          "note": "",
+          "wallMs": 437.944665,
+          "inferenceMs": 407.3152090000001,
+          "endToEndRtf": 0.2654210090909091,
+          "modelRtf": 0.24685770242424251,
+          "f0": {
+            "comparedFrames": 101,
+            "voicedReferenceFrames": 101,
+            "voicedEstimateFrames": 101,
+            "meanAbsCents": 3.4452443363664447,
+            "medianAbsCents": 2.548503832269298,
+            "rawPitchAccuracy50": 1,
+            "rawPitchAccuracy100": 1,
+            "octaveErrorRate": 0,
+            "voicingPrecision": 1,
+            "voicingRecall": 1,
+            "falseNegatives": 0,
+            "falsePositives": 0
+          },
+          "region": {
+            "comparedFrames": 87,
+            "voicedReferenceFrames": 87,
+            "voicedEstimateFrames": 87,
+            "meanAbsCents": 6.278123954824414,
+            "medianAbsCents": 4.983481988452354,
+            "rawPitchAccuracy50": 1,
+            "rawPitchAccuracy100": 1,
+            "octaveErrorRate": 0,
+            "voicingPrecision": null,
+            "voicingRecall": null,
+            "falseNegatives": 0,
+            "falsePositives": 0,
+            "noteFrames": 87
+          },
+          "formants": {
+            "comparedFrames": 10,
+            "meanAbsF1Hz": 17.221135029354162,
+            "meanAbsF2Hz": 37.573385518590975,
+            "meanAbsF3Hz": 0,
+            "meanAbsFormantHz": 27.39726027397257
+          },
+          "mcd": {
+            "comparedFrames": 142,
+            "mcdDb": 9.25312746802031,
+            "logMelRmseDb": 6.234997246498048
+          },
+          "level": {
+            "sourceRmsDb": -11.394646066199932,
+            "outputRmsDb": -12.163097096770304,
+            "deltaDb": -0.7684510305703718,
+            "sourcePeak": 0.8289794921875,
+            "outputPeak": 0.9990000128746033,
+            "durationRatio": 1
+          },
+          "contour": {
+            "notes": 1,
+            "comparedFrames": 101,
+            "correlation": 0.7425646246903728,
+            "residualRmseCents": 6.2236325281340825
+          },
+          "outputLength": 72765,
+          "outputBytes": 291060,
+          "renderFile": "research/neural-autotune/results/renders/owned-aah-c3-detuned40-pcnsf.wav"
+        }
+      ]
+    },
+    {
+      "name": "owned-riff-amin-detuned40",
+      "note": "Owned CrateLab A-minor vocal riff, +40 cents. Two detuned voices in the source; YIN takes the subharmonic.",
+      "durationSec": 1.7,
+      "sourceStableCents": 49.1695317592851,
+      "sourceRegion": {
+        "comparedFrames": 59,
+        "voicedReferenceFrames": 59,
+        "voicedEstimateFrames": 59,
+        "meanAbsCents": 49.1695317592851,
+        "medianAbsCents": 40.3183732023642,
+        "rawPitchAccuracy50": 0.8135593220338984,
+        "rawPitchAccuracy100": 0.9661016949152542,
+        "octaveErrorRate": 0,
+        "voicingPrecision": null,
+        "voicingRecall": null,
+        "falseNegatives": 1,
+        "falsePositives": 0,
+        "noteFrames": 60
+      },
+      "notes": [
+        {
+          "startSec": 0.016,
+          "endSec": 0.30400000000000005,
+          "sourceMidi": 57.437677308874505,
+          "targetMidi": 57
+        },
+        {
+          "startSec": 0.304,
+          "endSec": 0.7040000000000001,
+          "sourceMidi": 60.34595074471305,
+          "targetMidi": 60
+        },
+        {
+          "startSec": 0.72,
+          "endSec": 1.056,
+          "sourceMidi": 64.43240761678967,
+          "targetMidi": 64
+        }
+      ],
+      "targetMidiErrorCents": 40.534522345907696,
+      "copy": [
+        {
+          "method": "chiaki",
+          "note": "copy-synthesis (source pitch, source mel)",
+          "wallMs": 469.24439899999925,
+          "inferenceMs": 445.4754810000004,
+          "endToEndRtf": 0.2760261170588231,
+          "modelRtf": 0.2620444005882355,
+          "f0": {
+            "comparedFrames": 64,
+            "voicedReferenceFrames": 64,
+            "voicedEstimateFrames": 65,
+            "meanAbsCents": 42.17559616721068,
+            "medianAbsCents": 42.64674598575346,
+            "rawPitchAccuracy50": 0.953125,
+            "rawPitchAccuracy100": 0.984375,
+            "octaveErrorRate": 0,
+            "voicingPrecision": 0.9846153846153847,
+            "voicingRecall": 1,
+            "falseNegatives": 0,
+            "falsePositives": 1
+          },
+          "region": {
+            "comparedFrames": 59,
+            "voicedReferenceFrames": 59,
+            "voicedEstimateFrames": 59,
+            "meanAbsCents": 49.801767112714565,
+            "medianAbsCents": 41.38592460583368,
+            "rawPitchAccuracy50": 0.711864406779661,
+            "rawPitchAccuracy100": 0.9661016949152542,
+            "octaveErrorRate": 0,
+            "voicingPrecision": null,
+            "voicingRecall": null,
+            "falseNegatives": 1,
+            "falsePositives": 0,
+            "noteFrames": 60
+          },
+          "formants": {
+            "comparedFrames": 21,
+            "meanAbsF1Hz": 44.73022085546548,
+            "meanAbsF2Hz": 65.6043239213494,
+            "meanAbsF3Hz": 0,
+            "meanAbsFormantHz": 55.167272388407454
+          },
+          "mcd": {
+            "comparedFrames": 95,
+            "mcdDb": 17.544326496349385,
+            "logMelRmseDb": 6.727146265418822
+          },
+          "level": {
+            "sourceRmsDb": -17.64389186938308,
+            "outputRmsDb": -17.64389187016014,
+            "deltaDb": -7.77060193968282e-10,
+            "sourcePeak": 0.7965087890625,
+            "outputPeak": 0.6187813878059387,
+            "durationRatio": 1
+          },
+          "contour": {
+            "notes": 3,
+            "comparedFrames": 65,
+            "correlation": 0.8973653385046266,
+            "residualRmseCents": 44.97686872790826
+          },
+          "outputLength": 74970,
+          "outputBytes": 299880,
+          "renderFile": "research/neural-autotune/results/renders/owned-riff-amin-detuned40-chiaki.wav"
+        },
+        {
+          "method": "pcnsf",
+          "note": "copy-synthesis (source pitch, source mel)",
+          "wallMs": 462.28067699999974,
+          "inferenceMs": 440.4757580000005,
+          "endToEndRtf": 0.2719298099999999,
+          "modelRtf": 0.25910338705882385,
+          "f0": {
+            "comparedFrames": 63,
+            "voicedReferenceFrames": 64,
+            "voicedEstimateFrames": 63,
+            "meanAbsCents": 40.91067780394458,
+            "medianAbsCents": 41.24383089607857,
+            "rawPitchAccuracy50": 0.9682539682539683,
+            "rawPitchAccuracy100": 0.9841269841269841,
+            "octaveErrorRate": 0,
+            "voicingPrecision": 1,
+            "voicingRecall": 0.984375,
+            "falseNegatives": 1,
+            "falsePositives": 0
+          },
+          "region": {
+            "comparedFrames": 58,
+            "voicedReferenceFrames": 58,
+            "voicedEstimateFrames": 58,
+            "meanAbsCents": 49.85670567642123,
+            "medianAbsCents": 41.2849731409338,
+            "rawPitchAccuracy50": 0.7931034482758621,
+            "rawPitchAccuracy100": 0.9482758620689655,
+            "octaveErrorRate": 0,
+            "voicingPrecision": null,
+            "voicingRecall": null,
+            "falseNegatives": 2,
+            "falsePositives": 0,
+            "noteFrames": 60
+          },
+          "formants": {
+            "comparedFrames": 17,
+            "meanAbsF1Hz": 16.576493611143093,
+            "meanAbsF2Hz": 46.96673189823878,
+            "meanAbsF3Hz": 0,
+            "meanAbsFormantHz": 31.77161275469094
+          },
+          "mcd": {
+            "comparedFrames": 95,
+            "mcdDb": 14.933029891293616,
+            "logMelRmseDb": 5.241143991489903
+          },
+          "level": {
+            "sourceRmsDb": -17.64389186938308,
+            "outputRmsDb": -17.64389186787623,
+            "deltaDb": 1.5068479797264445e-9,
+            "sourcePeak": 0.7965087890625,
+            "outputPeak": 0.5989762544631958,
+            "durationRatio": 1
+          },
+          "contour": {
+            "notes": 3,
+            "comparedFrames": 64,
+            "correlation": 0.8988768453923143,
+            "residualRmseCents": 44.76695722150189
+          },
+          "outputLength": 74970,
+          "outputBytes": 299880,
+          "renderFile": "research/neural-autotune/results/renders/owned-riff-amin-detuned40-pcnsf.wav"
+        }
+      ],
+      "methods": [
+        {
+          "method": "source",
+          "note": "",
+          "wallMs": 0,
+          "inferenceMs": 0,
+          "endToEndRtf": 0,
+          "modelRtf": 0,
+          "f0": {
+            "comparedFrames": 64,
+            "voicedReferenceFrames": 64,
+            "voicedEstimateFrames": 64,
+            "meanAbsCents": 40.01175020336023,
+            "medianAbsCents": 43.24076167896737,
+            "rawPitchAccuracy50": 1,
+            "rawPitchAccuracy100": 1,
+            "octaveErrorRate": 0,
+            "voicingPrecision": 1,
+            "voicingRecall": 1,
+            "falseNegatives": 0,
+            "falsePositives": 0
+          },
+          "region": {
+            "comparedFrames": 59,
+            "voicedReferenceFrames": 59,
+            "voicedEstimateFrames": 59,
+            "meanAbsCents": 49.1695317592851,
+            "medianAbsCents": 40.3183732023642,
+            "rawPitchAccuracy50": 0.8135593220338984,
+            "rawPitchAccuracy100": 0.9661016949152542,
+            "octaveErrorRate": 0,
+            "voicingPrecision": null,
+            "voicingRecall": null,
+            "falseNegatives": 1,
+            "falsePositives": 0,
+            "noteFrames": 60
+          },
+          "formants": {
+            "comparedFrames": 27,
+            "meanAbsF1Hz": 0,
+            "meanAbsF2Hz": 0,
+            "meanAbsF3Hz": 0,
+            "meanAbsFormantHz": 0
+          },
+          "mcd": {
+            "comparedFrames": 95,
+            "mcdDb": 0,
+            "logMelRmseDb": 0
+          },
+          "level": {
+            "sourceRmsDb": -17.64389186938308,
+            "outputRmsDb": -17.64389186938308,
+            "deltaDb": 0,
+            "sourcePeak": 0.7965087890625,
+            "outputPeak": 0.7965087890625,
+            "durationRatio": 1
+          },
+          "contour": {
+            "notes": 3,
+            "comparedFrames": 65,
+            "correlation": 0.9940131681470588,
+            "residualRmseCents": 40.303117535016995
+          },
+          "outputLength": 74970,
+          "outputBytes": 299880,
+          "renderFile": "research/neural-autotune/results/renders/owned-riff-amin-detuned40-source.wav"
+        },
+        {
+          "method": "psola",
+          "note": "",
+          "wallMs": 36.119272999999794,
+          "inferenceMs": 36.119272999999794,
+          "endToEndRtf": 0.021246631176470465,
+          "modelRtf": 0.021246631176470465,
+          "f0": {
+            "comparedFrames": 50,
+            "voicedReferenceFrames": 64,
+            "voicedEstimateFrames": 51,
+            "meanAbsCents": 732.1729431503927,
+            "medianAbsCents": 1103.200698682596,
+            "rawPitchAccuracy50": 0.36,
+            "rawPitchAccuracy100": 0.46,
+            "octaveErrorRate": 0.2,
+            "voicingPrecision": 0.9803921568627451,
+            "voicingRecall": 0.78125,
+            "falseNegatives": 14,
+            "falsePositives": 1
+          },
+          "region": {
+            "comparedFrames": 45,
+            "voicedReferenceFrames": 45,
+            "voicedEstimateFrames": 45,
+            "meanAbsCents": 677.012305138489,
+            "medianAbsCents": 774.4988328077056,
+            "rawPitchAccuracy50": 0.4,
+            "rawPitchAccuracy100": 0.4888888888888889,
+            "octaveErrorRate": 0.2222222222222222,
+            "voicingPrecision": null,
+            "voicingRecall": null,
+            "falseNegatives": 15,
+            "falsePositives": 0,
+            "noteFrames": 60
+          },
+          "formants": {
+            "comparedFrames": 24,
+            "meanAbsF1Hz": 3.9138943248532314,
+            "meanAbsF2Hz": 13.69863013698631,
+            "meanAbsF3Hz": 0,
+            "meanAbsFormantHz": 8.80626223091977
+          },
+          "mcd": {
+            "comparedFrames": 95,
+            "mcdDb": 20.897548736347783,
+            "logMelRmseDb": 7.76178964659431
+          },
+          "level": {
+            "sourceRmsDb": -17.64389186938308,
+            "outputRmsDb": -17.646410992582382,
+            "deltaDb": -0.0025191231993026975,
+            "sourcePeak": 0.7965087890625,
+            "outputPeak": 0.7094289660453796,
+            "durationRatio": 1
+          },
+          "contour": {
+            "notes": 3,
+            "comparedFrames": 51,
+            "correlation": 0.2285578663237896,
+            "residualRmseCents": 1003.384816016082
+          },
+          "outputLength": 74970,
+          "outputBytes": 299880,
+          "renderFile": "research/neural-autotune/results/renders/owned-riff-amin-detuned40-psola.wav"
+        },
+        {
+          "method": "psola-chromatic",
+          "note": "",
+          "wallMs": 25.849267999999938,
+          "inferenceMs": 25.849267999999938,
+          "endToEndRtf": 0.015205451764705847,
+          "modelRtf": 0.015205451764705847,
+          "f0": {
+            "comparedFrames": 43,
+            "voicedReferenceFrames": 64,
+            "voicedEstimateFrames": 44,
+            "meanAbsCents": 712.0204441493762,
+            "medianAbsCents": 1179.0858584762832,
+            "rawPitchAccuracy50": 0.2558139534883721,
+            "rawPitchAccuracy100": 0.37209302325581395,
+            "octaveErrorRate": 0.5348837209302325,
+            "voicingPrecision": 0.9772727272727273,
+            "voicingRecall": 0.671875,
+            "falseNegatives": 21,
+            "falsePositives": 1
+          },
+          "region": {
+            "comparedFrames": 38,
+            "voicedReferenceFrames": 38,
+            "voicedEstimateFrames": 38,
+            "meanAbsCents": 711.2065546323927,
+            "medianAbsCents": 1192.0639212540918,
+            "rawPitchAccuracy50": 0.2631578947368421,
+            "rawPitchAccuracy100": 0.34210526315789475,
+            "octaveErrorRate": 0.5263157894736842,
+            "voicingPrecision": null,
+            "voicingRecall": null,
+            "falseNegatives": 22,
+            "falsePositives": 0,
+            "noteFrames": 60
+          },
+          "formants": {
+            "comparedFrames": 24,
+            "meanAbsF1Hz": 11.089367253750822,
+            "meanAbsF2Hz": 28.701891715590364,
+            "meanAbsF3Hz": 0,
+            "meanAbsFormantHz": 19.895629484670593
+          },
+          "mcd": {
+            "comparedFrames": 95,
+            "mcdDb": 18.89626575058546,
+            "logMelRmseDb": 6.658230944359697
+          },
+          "level": {
+            "sourceRmsDb": -17.64389186938308,
+            "outputRmsDb": -17.645593892855146,
+            "deltaDb": -0.001702023472066827,
+            "sourcePeak": 0.7965087890625,
+            "outputPeak": 0.7912386059761047,
+            "durationRatio": 1
+          },
+          "contour": {
+            "notes": 3,
+            "comparedFrames": 43,
+            "correlation": 0.6177153606318495,
+            "residualRmseCents": 900.6358636186832
+          },
+          "outputLength": 74970,
+          "outputBytes": 299880,
+          "renderFile": "research/neural-autotune/results/renders/owned-riff-amin-detuned40-psola-chromatic.wav"
+        },
+        {
+          "method": "chiaki",
+          "note": "",
+          "wallMs": 436.166796,
+          "inferenceMs": 412.712231,
+          "endToEndRtf": 0.25656870352941175,
+          "modelRtf": 0.24277190058823528,
+          "f0": {
+            "comparedFrames": 64,
+            "voicedReferenceFrames": 64,
+            "voicedEstimateFrames": 65,
+            "meanAbsCents": 5.976744454988123,
+            "medianAbsCents": 3.5963183267143153,
+            "rawPitchAccuracy50": 0.96875,
+            "rawPitchAccuracy100": 1,
+            "octaveErrorRate": 0,
+            "voicingPrecision": 0.9846153846153847,
+            "voicingRecall": 1,
+            "falseNegatives": 0,
+            "falsePositives": 1
+          },
+          "region": {
+            "comparedFrames": 59,
+            "voicedReferenceFrames": 59,
+            "voicedEstimateFrames": 59,
+            "meanAbsCents": 16.37284973373559,
+            "medianAbsCents": 5.383319579959789,
+            "rawPitchAccuracy50": 0.9491525423728814,
+            "rawPitchAccuracy100": 0.9661016949152542,
+            "octaveErrorRate": 0,
+            "voicingPrecision": null,
+            "voicingRecall": null,
+            "falseNegatives": 1,
+            "falsePositives": 0,
+            "noteFrames": 60
+          },
+          "formants": {
+            "comparedFrames": 23,
+            "meanAbsF1Hz": 42.20199098102612,
+            "meanAbsF2Hz": 37.437250063813515,
+            "meanAbsF3Hz": 0,
+            "meanAbsFormantHz": 39.819620522419825
+          },
+          "mcd": {
+            "comparedFrames": 95,
+            "mcdDb": 17.55266209456068,
+            "logMelRmseDb": 8.233875247014801
+          },
+          "level": {
+            "sourceRmsDb": -17.64389186938308,
+            "outputRmsDb": -17.643891870502827,
+            "deltaDb": -1.1197478499980207e-9,
+            "sourcePeak": 0.7965087890625,
+            "outputPeak": 0.5890263319015503,
+            "durationRatio": 1
+          },
+          "contour": {
+            "notes": 3,
+            "comparedFrames": 65,
+            "correlation": 0.9202040700047109,
+            "residualRmseCents": 15.332024527299998
+          },
+          "outputLength": 74970,
+          "outputBytes": 299880,
+          "renderFile": "research/neural-autotune/results/renders/owned-riff-amin-detuned40-chiaki.wav"
+        },
+        {
+          "method": "pcnsf",
+          "note": "",
+          "wallMs": 435.1141370000005,
+          "inferenceMs": 412.5796999999998,
+          "endToEndRtf": 0.25594949235294145,
+          "modelRtf": 0.24269394117647047,
+          "f0": {
+            "comparedFrames": 64,
+            "voicedReferenceFrames": 64,
+            "voicedEstimateFrames": 64,
+            "meanAbsCents": 6.535114386554454,
+            "medianAbsCents": 2.5759514162894437,
+            "rawPitchAccuracy50": 0.953125,
+            "rawPitchAccuracy100": 1,
+            "octaveErrorRate": 0,
+            "voicingPrecision": 1,
+            "voicingRecall": 1,
+            "falseNegatives": 0,
+            "falsePositives": 0
+          },
+          "region": {
+            "comparedFrames": 59,
+            "voicedReferenceFrames": 59,
+            "voicedEstimateFrames": 59,
+            "meanAbsCents": 18.55750003316514,
+            "medianAbsCents": 4.82085499405116,
+            "rawPitchAccuracy50": 0.9322033898305084,
+            "rawPitchAccuracy100": 0.9491525423728814,
+            "octaveErrorRate": 0,
+            "voicingPrecision": null,
+            "voicingRecall": null,
+            "falseNegatives": 1,
+            "falsePositives": 0,
+            "noteFrames": 60
+          },
+          "formants": {
+            "comparedFrames": 22,
+            "meanAbsF1Hz": 32.022771748799144,
+            "meanAbsF2Hz": 14.232342999466296,
+            "meanAbsF3Hz": 0,
+            "meanAbsFormantHz": 23.127557374132724
+          },
+          "mcd": {
+            "comparedFrames": 95,
+            "mcdDb": 15.778574458237106,
+            "logMelRmseDb": 7.607260600815347
+          },
+          "level": {
+            "sourceRmsDb": -17.64389186938308,
+            "outputRmsDb": -17.643891867350277,
+            "deltaDb": 2.032802370877107e-9,
+            "sourcePeak": 0.7965087890625,
+            "outputPeak": 0.6016305088996887,
+            "durationRatio": 1
+          },
+          "contour": {
+            "notes": 3,
+            "comparedFrames": 65,
+            "correlation": 0.8645603914524258,
+            "residualRmseCents": 19.314395818617054
+          },
+          "outputLength": 74970,
+          "outputBytes": 299880,
+          "renderFile": "research/neural-autotune/results/renders/owned-riff-amin-detuned40-pcnsf.wav"
+        }
+      ]
+    },
+    {
+      "name": "public-domain-twinkle-detuned40",
+      "note": "CC0 Wikimedia Commons recording by Dcoetzee, 12 s, +40 cents; no score annotation is claimed.",
+      "durationSec": 12,
+      "sourceStableCents": null,
+      "sourceRegion": null,
+      "notes": [
+        {
+          "startSec": 0.016,
+          "endSec": 0.22400000000000003,
+          "sourceMidi": 51.992968796033,
+          "targetMidi": 51
+        },
+        {
+          "startSec": 0.224,
+          "endSec": 0.32,
+          "sourceMidi": 48.512810201384234,
+          "targetMidi": 48
+        },
+        {
+          "startSec": 0.32,
+          "endSec": 0.784,
+          "sourceMidi": 49.826629575344384,
+          "targetMidi": 49
+        },
+        {
+          "startSec": 0.784,
+          "endSec": 0.88,
+          "sourceMidi": 50.24402155765823,
+          "targetMidi": 51
+        },
+        {
+          "startSec": 0.88,
+          "endSec": 0.9600000000000001,
+          "sourceMidi": 49.56531902282455,
+          "targetMidi": 49
+        },
+        {
+          "startSec": 0.96,
+          "endSec": 1.056,
+          "sourceMidi": 50.71979645974888,
+          "targetMidi": 51
+        },
+        {
+          "startSec": 1.504,
+          "endSec": 1.744,
+          "sourceMidi": 55.88909833269489,
+          "targetMidi": 56
+        },
+        {
+          "startSec": 2.016,
+          "endSec": 2.4,
+          "sourceMidi": 56.635096978560895,
+          "targetMidi": 56
+        },
+        {
+          "startSec": 2.544,
+          "endSec": 2.912,
+          "sourceMidi": 54.762272431203925,
+          "targetMidi": 54
+        },
+        {
+          "startSec": 2.912,
+          "endSec": 2.976,
+          "sourceMidi": 54.06078453451285,
+          "targetMidi": 54.06078453451285
+        },
+        {
+          "startSec": 3.072,
+          "endSec": 3.552,
+          "sourceMidi": 54.939903523115504,
+          "targetMidi": 54
+        },
+        {
+          "startSec": 3.648,
+          "endSec": 4.08,
+          "sourceMidi": 53.68828661402637,
+          "targetMidi": 53
+        },
+        {
+          "startSec": 4.272,
+          "endSec": 4.6080000000000005,
+          "sourceMidi": 53.76581520697217,
+          "targetMidi": 54
+        },
+        {
+          "startSec": 4.6080000000000005,
+          "endSec": 4.672,
+          "sourceMidi": 52.93947800296243,
+          "targetMidi": 52.93947800296243
+        },
+        {
+          "startSec": 4.8,
+          "endSec": 5.024,
+          "sourceMidi": 51.1810893174345,
+          "targetMidi": 51
+        },
+        {
+          "startSec": 5.024,
+          "endSec": 5.12,
+          "sourceMidi": 51.72487243360126,
+          "targetMidi": 51
+        },
+        {
+          "startSec": 5.12,
+          "endSec": 5.216,
+          "sourceMidi": 51.22447150181482,
+          "targetMidi": 51
+        },
+        {
+          "startSec": 5.216,
+          "endSec": 5.296,
+          "sourceMidi": 51.93038393271586,
+          "targetMidi": 51
+        },
+        {
+          "startSec": 5.296,
+          "endSec": 5.392,
+          "sourceMidi": 51.17134405664715,
+          "targetMidi": 51
+        },
+        {
+          "startSec": 5.392,
+          "endSec": 5.5360000000000005,
+          "sourceMidi": 52.26444107756087,
+          "targetMidi": 53
+        },
+        {
+          "startSec": 6.016,
+          "endSec": 6.416,
+          "sourceMidi": 56.47006931225618,
+          "targetMidi": 56
+        },
+        {
+          "startSec": 6.5920000000000005,
+          "endSec": 6.96,
+          "sourceMidi": 56.49189073437567,
+          "targetMidi": 56
+        },
+        {
+          "startSec": 6.96,
+          "endSec": 7.024,
+          "sourceMidi": 55.50390834556107,
+          "targetMidi": 55.50390834556107
+        },
+        {
+          "startSec": 7.152,
+          "endSec": 8.16,
+          "sourceMidi": 54.83627863263308,
+          "targetMidi": 54
+        },
+        {
+          "startSec": 8.208,
+          "endSec": 9.040000000000001,
+          "sourceMidi": 53.58873355255864,
+          "targetMidi": 53
+        },
+        {
+          "startSec": 9.344,
+          "endSec": 9.424,
+          "sourceMidi": 51.67883041418986,
+          "targetMidi": 51
+        },
+        {
+          "startSec": 9.424,
+          "endSec": 9.616,
+          "sourceMidi": 51.491258369597844,
+          "targetMidi": 51
+        },
+        {
+          "startSec": 9.616,
+          "endSec": 9.696,
+          "sourceMidi": 50.94972429511317,
+          "targetMidi": 51
+        },
+        {
+          "startSec": 9.696,
+          "endSec": 9.792,
+          "sourceMidi": 51.66750753986737,
+          "targetMidi": 51
+        },
+        {
+          "startSec": 9.792,
+          "endSec": 9.888,
+          "sourceMidi": 50.98283829467495,
+          "targetMidi": 51
+        },
+        {
+          "startSec": 9.888,
+          "endSec": 9.968,
+          "sourceMidi": 51.809138501778065,
+          "targetMidi": 51
+        },
+        {
+          "startSec": 9.968,
+          "endSec": 10.032,
+          "sourceMidi": 50.95183762744953,
+          "targetMidi": 50.95183762744953
+        },
+        {
+          "startSec": 10.032,
+          "endSec": 10.096,
+          "sourceMidi": 51.94819771448208,
+          "targetMidi": 51.94819771448208
+        },
+        {
+          "startSec": 10.608,
+          "endSec": 10.784,
+          "sourceMidi": 47.78618641056639,
+          "targetMidi": 48
+        },
+        {
+          "startSec": 10.784,
+          "endSec": 11.584,
+          "sourceMidi": 49.40492963822997,
+          "targetMidi": 49
+        },
+        {
+          "startSec": 11.728,
+          "endSec": 11.776,
+          "sourceMidi": 54.75145507440617,
+          "targetMidi": 54.75145507440617
+        },
+        {
+          "startSec": 11.776,
+          "endSec": 11.872,
+          "sourceMidi": 56.082321743117795,
+          "targetMidi": 56
+        },
+        {
+          "startSec": 11.872,
+          "endSec": 11.984,
+          "sourceMidi": 56.827714980507785,
+          "targetMidi": 56
+        }
+      ],
+      "targetMidiErrorCents": 52.81937552759116,
+      "copy": [
+        {
+          "method": "chiaki",
+          "note": "copy-synthesis (source pitch, source mel)",
+          "wallMs": 3546.917719000001,
+          "inferenceMs": 3381.155175,
+          "endToEndRtf": 0.2955764765833334,
+          "modelRtf": 0.28176293125,
+          "f0": {
+            "comparedFrames": 545,
+            "voicedReferenceFrames": 550,
+            "voicedEstimateFrames": 545,
+            "meanAbsCents": 56.25402003022629,
+            "medianAbsCents": 58.12947117019699,
+            "rawPitchAccuracy50": 0.4055045871559633,
+            "rawPitchAccuracy100": 0.9871559633027523,
+            "octaveErrorRate": 0,
+            "voicingPrecision": 1,
+            "voicingRecall": 0.990909090909091,
+            "falseNegatives": 5,
+            "falsePositives": 0
+          },
+          "region": null,
+          "formants": {
+            "comparedFrames": 659,
+            "meanAbsF1Hz": 127.50149220933099,
+            "meanAbsF2Hz": 335.2526659321933,
+            "meanAbsF3Hz": 110.6343300202822,
+            "meanAbsFormantHz": 249.34100274487338
+          },
+          "mcd": {
+            "comparedFrames": 967,
+            "mcdDb": 13.723714653172765,
+            "logMelRmseDb": 4.93275423477504
+          },
+          "level": {
+            "sourceRmsDb": -19.785655399518152,
+            "outputRmsDb": -19.785655399211144,
+            "deltaDb": 3.070077525535453e-10,
+            "sourcePeak": 0.782684326171875,
+            "outputPeak": 0.6515089869499207,
+            "durationRatio": 1
+          },
+          "contour": {
+            "notes": 36,
+            "comparedFrames": 541,
+            "correlation": 0.5730737762439737,
+            "residualRmseCents": 64.0585769367373
+          },
+          "outputLength": 529200,
+          "outputBytes": 2116800,
+          "renderFile": "research/neural-autotune/results/renders/public-domain-twinkle-detuned40-chiaki.wav"
+        },
+        {
+          "method": "pcnsf",
+          "note": "copy-synthesis (source pitch, source mel)",
+          "wallMs": 3332.886412,
+          "inferenceMs": 3167.203224000001,
+          "endToEndRtf": 0.2777405343333333,
+          "modelRtf": 0.2639336020000001,
+          "f0": {
+            "comparedFrames": 540,
+            "voicedReferenceFrames": 550,
+            "voicedEstimateFrames": 540,
+            "meanAbsCents": 55.24237045736011,
+            "medianAbsCents": 56.92137696714923,
+            "rawPitchAccuracy50": 0.40370370370370373,
+            "rawPitchAccuracy100": 0.9981481481481481,
+            "octaveErrorRate": 0,
+            "voicingPrecision": 1,
+            "voicingRecall": 0.9818181818181818,
+            "falseNegatives": 10,
+            "falsePositives": 0
+          },
+          "region": null,
+          "formants": {
+            "comparedFrames": 685,
+            "meanAbsF1Hz": 51.94909080520518,
+            "meanAbsF2Hz": 188.9182510320403,
+            "meanAbsF3Hz": 39.72174211150315,
+            "meanAbsFormantHz": 126.68447440970193
+          },
+          "mcd": {
+            "comparedFrames": 967,
+            "mcdDb": 9.00527583893761,
+            "logMelRmseDb": 3.5572998166943557
+          },
+          "level": {
+            "sourceRmsDb": -19.785655399518152,
+            "outputRmsDb": -19.78565540222088,
+            "deltaDb": -2.702726931147481e-9,
+            "sourcePeak": 0.782684326171875,
+            "outputPeak": 0.9268989562988281,
+            "durationRatio": 1
+          },
+          "contour": {
+            "notes": 34,
+            "comparedFrames": 531,
+            "correlation": 0.5993866101846322,
+            "residualRmseCents": 63.007640773586196
+          },
+          "outputLength": 529200,
+          "outputBytes": 2116800,
+          "renderFile": "research/neural-autotune/results/renders/public-domain-twinkle-detuned40-pcnsf.wav"
+        }
+      ],
+      "methods": [
+        {
+          "method": "source",
+          "note": "",
+          "wallMs": 0,
+          "inferenceMs": 0,
+          "endToEndRtf": 0,
+          "modelRtf": 0,
+          "f0": {
+            "comparedFrames": 550,
+            "voicedReferenceFrames": 550,
+            "voicedEstimateFrames": 550,
+            "meanAbsCents": 55.0071550287014,
+            "medianAbsCents": 58.87335525586371,
+            "rawPitchAccuracy50": 0.44545454545454544,
+            "rawPitchAccuracy100": 1,
+            "octaveErrorRate": 0,
+            "voicingPrecision": 1,
+            "voicingRecall": 1,
+            "falseNegatives": 0,
+            "falsePositives": 0
+          },
+          "region": null,
+          "formants": {
+            "comparedFrames": 735,
+            "meanAbsF1Hz": 0,
+            "meanAbsF2Hz": 0,
+            "meanAbsF3Hz": 0,
+            "meanAbsFormantHz": 0
+          },
+          "mcd": {
+            "comparedFrames": 967,
+            "mcdDb": 0,
+            "logMelRmseDb": 0
+          },
+          "level": {
+            "sourceRmsDb": -19.785655399518152,
+            "outputRmsDb": -19.785655399518152,
+            "deltaDb": 0,
+            "sourcePeak": 0.782684326171875,
+            "outputPeak": 0.782684326171875,
+            "durationRatio": 1
+          },
+          "contour": {
+            "notes": 37,
+            "comparedFrames": 549,
+            "correlation": 0.6005931298194185,
+            "residualRmseCents": 62.70310611724137
+          },
+          "outputLength": 529200,
+          "outputBytes": 2116800,
+          "renderFile": "research/neural-autotune/results/renders/public-domain-twinkle-detuned40-source.wav"
+        },
+        {
+          "method": "psola",
+          "note": "",
+          "wallMs": 202.52988800000003,
+          "inferenceMs": 202.52988800000003,
+          "endToEndRtf": 0.016877490666666668,
+          "modelRtf": 0.016877490666666668,
+          "f0": {
+            "comparedFrames": 547,
+            "voicedReferenceFrames": 550,
+            "voicedEstimateFrames": 552,
+            "meanAbsCents": 117.41332031454455,
+            "medianAbsCents": 103.89210613392396,
+            "rawPitchAccuracy50": 0.2449725776965265,
+            "rawPitchAccuracy100": 0.47714808043875684,
+            "octaveErrorRate": 0,
+            "voicingPrecision": 0.9909420289855072,
+            "voicingRecall": 0.9945454545454545,
+            "falseNegatives": 3,
+            "falsePositives": 5
+          },
+          "region": null,
+          "formants": {
+            "comparedFrames": 692,
+            "meanAbsF1Hz": 55.31486488015108,
+            "meanAbsF2Hz": 278.7461963960517,
+            "meanAbsF3Hz": 60.94815786794573,
+            "meanAbsFormantHz": 174.37568106663048
+          },
+          "mcd": {
+            "comparedFrames": 967,
+            "mcdDb": 8.756963307320632,
+            "logMelRmseDb": 6.6736326437013345
+          },
+          "level": {
+            "sourceRmsDb": -19.785655399518152,
+            "outputRmsDb": -19.78950652691946,
+            "deltaDb": -0.0038511274013082186,
+            "sourcePeak": 0.782684326171875,
+            "outputPeak": 0.8023719191551208,
+            "durationRatio": 1
+          },
+          "contour": {
+            "notes": 37,
+            "comparedFrames": 546,
+            "correlation": 0.24019565486937736,
+            "residualRmseCents": 143.61862735913888
+          },
+          "outputLength": 529200,
+          "outputBytes": 2116800,
+          "renderFile": "research/neural-autotune/results/renders/public-domain-twinkle-detuned40-psola.wav"
+        },
+        {
+          "method": "psola-chromatic",
+          "note": "",
+          "wallMs": 190.99563299999954,
+          "inferenceMs": 190.99563299999954,
+          "endToEndRtf": 0.01591630274999996,
+          "modelRtf": 0.01591630274999996,
+          "f0": {
+            "comparedFrames": 546,
+            "voicedReferenceFrames": 550,
+            "voicedEstimateFrames": 549,
+            "meanAbsCents": 66.18516228569341,
+            "medianAbsCents": 75.65694294175105,
+            "rawPitchAccuracy50": 0.36996336996337,
+            "rawPitchAccuracy100": 0.793040293040293,
+            "octaveErrorRate": 0,
+            "voicingPrecision": 0.994535519125683,
+            "voicingRecall": 0.9927272727272727,
+            "falseNegatives": 4,
+            "falsePositives": 3
+          },
+          "region": null,
+          "formants": {
+            "comparedFrames": 705,
+            "meanAbsF1Hz": 35.21949730052336,
+            "meanAbsF2Hz": 121.58054711246218,
+            "meanAbsF3Hz": 35.39714924150945,
+            "meanAbsFormantHz": 83.72587935397608
+          },
+          "mcd": {
+            "comparedFrames": 967,
+            "mcdDb": 9.159119093379164,
+            "logMelRmseDb": 4.392300338438449
+          },
+          "level": {
+            "sourceRmsDb": -19.785655399518152,
+            "outputRmsDb": -19.790772182070725,
+            "deltaDb": -0.005116782552573085,
+            "sourcePeak": 0.782684326171875,
+            "outputPeak": 0.7850533723831177,
+            "durationRatio": 1
+          },
+          "contour": {
+            "notes": 37,
+            "comparedFrames": 545,
+            "correlation": 0.42340222354786256,
+            "residualRmseCents": 78.76807672482713
+          },
+          "outputLength": 529200,
+          "outputBytes": 2116800,
+          "renderFile": "research/neural-autotune/results/renders/public-domain-twinkle-detuned40-psola-chromatic.wav"
+        },
+        {
+          "method": "chiaki",
+          "note": "",
+          "wallMs": 3393.467041,
+          "inferenceMs": 3223.1854160000003,
+          "endToEndRtf": 0.28278892008333334,
+          "modelRtf": 0.2685987846666667,
+          "f0": {
+            "comparedFrames": 545,
+            "voicedReferenceFrames": 550,
+            "voicedEstimateFrames": 546,
+            "meanAbsCents": 7.485785276557622,
+            "medianAbsCents": 4.437011414494805,
+            "rawPitchAccuracy50": 0.9926605504587156,
+            "rawPitchAccuracy100": 1,
+            "octaveErrorRate": 0,
+            "voicingPrecision": 0.9981684981684982,
+            "voicingRecall": 0.990909090909091,
+            "falseNegatives": 5,
+            "falsePositives": 1
+          },
+          "region": null,
+          "formants": {
+            "comparedFrames": 666,
+            "meanAbsF1Hz": 131.99109089520056,
+            "meanAbsF2Hz": 353.6609016061076,
+            "meanAbsF3Hz": 83.56693288200145,
+            "meanAbsFormantHz": 256.05644783726996
+          },
+          "mcd": {
+            "comparedFrames": 967,
+            "mcdDb": 13.710253934658445,
+            "logMelRmseDb": 7.441393495692054
+          },
+          "level": {
+            "sourceRmsDb": -19.785655399518152,
+            "outputRmsDb": -19.78565539974743,
+            "deltaDb": -2.2927792997506913e-10,
+            "sourcePeak": 0.782684326171875,
+            "outputPeak": 0.6911051869392395,
+            "durationRatio": 1
+          },
+          "contour": {
+            "notes": 35,
+            "comparedFrames": 538,
+            "correlation": 0.7976379399649751,
+            "residualRmseCents": 22.789569336681538
+          },
+          "outputLength": 529200,
+          "outputBytes": 2116800,
+          "renderFile": "research/neural-autotune/results/renders/public-domain-twinkle-detuned40-chiaki.wav"
+        },
+        {
+          "method": "pcnsf",
+          "note": "",
+          "wallMs": 3439.6486800000002,
+          "inferenceMs": 3279.591251,
+          "endToEndRtf": 0.28663739000000005,
+          "modelRtf": 0.27329927091666667,
+          "f0": {
+            "comparedFrames": 541,
+            "voicedReferenceFrames": 550,
+            "voicedEstimateFrames": 541,
+            "meanAbsCents": 7.011664422917839,
+            "medianAbsCents": 3.6200778800918876,
+            "rawPitchAccuracy50": 0.988909426987061,
+            "rawPitchAccuracy100": 0.9963031423290203,
+            "octaveErrorRate": 0,
+            "voicingPrecision": 1,
+            "voicingRecall": 0.9836363636363636,
+            "falseNegatives": 9,
+            "falsePositives": 0
+          },
+          "region": null,
+          "formants": {
+            "comparedFrames": 679,
+            "meanAbsF1Hz": 59.97077548714714,
+            "meanAbsF2Hz": 195.36039242698985,
+            "meanAbsF3Hz": 48.995731607146524,
+            "meanAbsFormantHz": 134.37895988786715
+          },
+          "mcd": {
+            "comparedFrames": 967,
+            "mcdDb": 10.020774677306983,
+            "logMelRmseDb": 6.61209961778463
+          },
+          "level": {
+            "sourceRmsDb": -19.785655399518152,
+            "outputRmsDb": -19.785655399704705,
+            "deltaDb": -1.865529952738143e-10,
+            "sourcePeak": 0.782684326171875,
+            "outputPeak": 0.8275043964385986,
+            "durationRatio": 1
+          },
+          "contour": {
+            "notes": 34,
+            "comparedFrames": 531,
+            "correlation": 0.8027616366888763,
+            "residualRmseCents": 22.62724886339165
+          },
+          "outputLength": 529200,
+          "outputBytes": 2116800,
+          "renderFile": "research/neural-autotune/results/renders/public-domain-twinkle-detuned40-pcnsf.wav"
+        }
+      ]
+    }
+  ]
+}

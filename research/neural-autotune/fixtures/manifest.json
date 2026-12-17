@@ -1,0 +1,42 @@
+{
+  "generatedAt": "2026-12-17T22:39:36.372Z",
+  "method": "+40 cents via ffmpeg rubberband=pitch=1.023373892 (formant-preserving pitch shift, duration unchanged).",
+  "fixtures": [
+    {
+      "file": "twinkle-cc0-12s.wav",
+      "licence": "CC0-1.0",
+      "author": "Dcoetzee (Wikimedia Commons)",
+      "source": "https://upload.wikimedia.org/wikipedia/commons/4/4f/Twinkle_Twinkle_Little_Star_-_sung_with_full_lyrics.ogg",
+      "sourceSha256": "0a9b05a0929699e30cf5f6f124c6e05251ed1505e2a5eb954746e7cd6a6c2f40",
+      "sha256": "422d54763f1da9e0a23bdb62dd42389e72a961313b5c456cb8e77d626c2ee6f3",
+      "note": "12 s excerpt starting at 8 s, mono 44.1 kHz, no score annotation claimed."
+    },
+    {
+      "file": "aah-c3-detuned40.wav",
+      "licence": "original",
+      "author": "CrateLab",
+      "source": "src/library/packs/core/audio/vocals/aah-c3.wav",
+      "sourceSha256": "da93810b05be1b1a698cd118f699eb9cce81bbe8ab9b0267bd81413d4213acb0",
+      "sha256": "f28a0f751090a646b0f87ee4a903ae503a59472c459000b7d1ea9aba29c140fc",
+      "note": "Owned CrateLab formant-synthesized vocal, detuned +40 cents for the correction experiment."
+    },
+    {
+      "file": "riff-amin-detuned40.wav",
+      "licence": "original",
+      "author": "CrateLab",
+      "source": "src/library/packs/core/audio/vocals/riff-amin.wav",
+      "sourceSha256": "44b2257f227a2972685b2045d67df9fec9ad01b851638df5dcdc8b8721a6c8bf",
+      "sha256": "bbbc4b7ff3ea3174ad47548a75983f37f8f664ba6c0b141e1e6056f76ffb9b3b",
+      "note": "Owned CrateLab formant-synthesized vocal, detuned +40 cents for the correction experiment."
+    },
+    {
+      "file": "twinkle-cc0-detuned40.wav",
+      "licence": "CC0-1.0",
+      "author": "Dcoetzee (Wikimedia Commons)",
+      "source": "https://upload.wikimedia.org/wikipedia/commons/4/4f/Twinkle_Twinkle_Little_Star_-_sung_with_full_lyrics.ogg",
+      "sourceSha256": "0a9b05a0929699e30cf5f6f124c6e05251ed1505e2a5eb954746e7cd6a6c2f40",
+      "sha256": "0002e40fbac9adb00ebf78cc2a18e76c31dd98ca32b95418ead499b37c9a5088",
+      "note": "CC0 Twinkle excerpt detuned +40 cents; no score annotation claimed."
+    }
+  ]
+}

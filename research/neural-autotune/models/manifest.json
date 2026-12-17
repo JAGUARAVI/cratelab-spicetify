@@ -1,0 +1,33 @@
+{
+  "generatedAt": "2026-12-17T22:52:45.227Z",
+  "note": "Research weights are not part of the CrateLab production bundle.",
+  "models": [
+    {
+      "id": "swiftf0",
+      "file": "swiftf0-model.onnx",
+      "bytes": 135090,
+      "sha256": "6385e8c2ebc3872e82c9ff5946228de44cd3be77a750ea53698b7dbfe94b0a22",
+      "licence": "MIT",
+      "commercialUse": true,
+      "url": "https://raw.githubusercontent.com/lars76/swift-f0/main/swift_f0/model.onnx"
+    },
+    {
+      "id": "chiaki-vocoder",
+      "file": "chiaki_vocoder_2026.12.1.onnx",
+      "bytes": 56762629,
+      "sha256": "3880a7bf207da0f02b1f33c5db790f00e62a1cf15789d80298a3652e1fed71eb",
+      "licence": "Apache-2.0",
+      "commercialUse": true,
+      "url": "https://github.com/chiakich/chiaki-vocoder/releases/download/v2026.12.1/chiaki_vocoder_2026.12.1.onnx"
+    },
+    {
+      "id": "pc-nsf-hifigan",
+      "file": "pc_nsf_hifigan_44.1k_hop512_128bin_2025.02.onnx",
+      "bytes": 56616643,
+      "sha256": "b297c0c790dbcfe6b2123d87cc20bf8718969f91ffa3170a198c8fb53686155d",
+      "licence": "CC-BY-NC-SA-4.0",
+      "commercialUse": false,
+      "url": "https://github.com/openvpi/vocoders/releases/download/pc-nsf-hifigan-44.1k-hop512-128bin-2025.02/pc_nsf_hifigan_44.1k_hop512_128bin_2025.02.oudep"
+    }
+  ]
+}
