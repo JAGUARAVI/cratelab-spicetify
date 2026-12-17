@@ -21,6 +21,16 @@ export const AGENT_CAPABILITIES: Record<string, Capability> = {
     available: true,
     detail: "Per-track and per-clip sample assets, timeline clips, fades and live/offline playback.",
   },
+  samplerMapping: {
+    available: true,
+    detail:
+      "Multisample zones with velocity layers, round robin, key/velocity ranges, crossfade loops, per-zone filter/LFO/start-end modulation, drum layering, choke groups, pad performance, chord sets and JSON/SFZ import/export.",
+  },
+  samplerNativeStreaming: {
+    available: false,
+    detail:
+      "Large-sample streaming through the Rust bridge (/native/sample/*). Requires the native bridge; JS decoding remains available when it is absent.",
+  },
   midiExport: {
     available: true,
     detail: "Exports the current arrangement (sampler, synth and drum tracks) as a Standard MIDI File.",

@@ -157,6 +157,7 @@ import {
   PlayMode,
   ProjectMarker,
   QuantizeGrid,
+  SamplerMapping,
   SequencerEvent,
   Slice,
   SynthPatch,
@@ -223,8 +224,22 @@ import { isOverlayOpen } from "./overlayLock";
 import { PadKeyboard } from "./PadKeyboard";
 import { ShortcutSheet } from "./ShortcutSheet";
 import { SliceInspector } from "./SliceInspector";
+import { SamplerMappingEditor } from "./SamplerMappingEditor";
 import { TEMPLATES, getTemplate, TemplateId } from "./templates";
 import { ReadyMap } from "./ReadyMap";
+import {
+  releasePadPerformance,
+  resetPadRoundRobin,
+  triggerPadPerformance,
+  type PadPerformanceResult,
+} from "../sampler/padPerformance";
+import {
+  createEmptyMapping,
+  createMappingFromSlices,
+  sanitizeSamplerMapping,
+} from "../sampler/mappingModel";
+import { exportMappingJson, exportMappingSfz, importMapping } from "../sampler/mappingIO";
+import { NativeSampleStreamClient, loadSampleThroughBridge } from "../sampler/nativeStream";
 import { RenderStatusBar } from "./RenderStatusBar";
 import { SessionMenu } from "./SessionMenu";
 import type { RenderChunkUi, RenderStatusUi, TrackFreezeUi } from "./renderUiTypes";
@@ -337,6 +352,8 @@ export const AppShell: React.FC = () => {
   const [fxGraph, setFxGraph] = useState<FxGraphState>(() =>
     JSON.parse(JSON.stringify(FX_PRESETS[0].graph))
   );
+  const [mappingOpen, setMappingOpen] = useState(true);
+  const padVoicesRef = useRef<Map<number, PadPerformanceResult>>(new Map());
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(() => {
     const q = new URLSearchParams(window.location.search).get("tab");
     if (q === "sequencer" || q === "fusion" || q === "sampler" || q === "split" || q === "library" || q === "mixer") {
@@ -4442,6 +4459,43 @@ export const AppShell: React.FC = () => {
 
   const selectedSlice = slices.find((s) => s.id === selectedSliceId) || slices[0] || null;
 
+  const updateSamplerMapping = useCallback((mapping: SamplerMapping) => {
+    const trackId = activeSamplerTrackRef.current?.id;
+    if (!trackId) return;
+    setDawTracks((prev) =>
+      prev.map((t) => (t.id === trackId ? { ...t, samplerMapping: mapping } : t))
+    );
+  }, []);
+
+  const triggerMappedPad = useCallback(
+    (padIndex: number, velocity = 0.9) => {
+      const track = activeSamplerTrackRef.current;
+      if (!track) return;
+      const mapping = track.samplerMapping || createEmptyMapping();
+      const result = triggerPadPerformance(
+        {
+          trackId: track.id,
+          mapping,
+          slices: slicesRef.current,
+          defaultBuffer: activeBufferRef.current,
+          resolveBuffer: (assetId) => projectAssets.getBuffer(assetId),
+          playbackSpeed,
+        },
+        padIndex,
+        { velocity }
+      );
+      padVoicesRef.current.set(padIndex, result);
+    },
+    [playbackSpeed]
+  );
+
+  const releaseMappedPad = useCallback((padIndex: number) => {
+    const result = padVoicesRef.current.get(padIndex);
+    if (!result) return;
+    releasePadPerformance(result, "gate");
+    padVoicesRef.current.delete(padIndex);
+  }, []);
+
   // Suspend Spotify's built-in Mousetrap keyboard shortcuts while CrateLab is mounted
   useEffect(() => {
     if (!lockSpotifyKeys) return;
@@ -6515,6 +6569,201 @@ export const AppShell: React.FC = () => {
                 cachedBuffers: projectAssets.cachedBufferCount(),
                 memoryBytes: projectAssets.memoryBytes(),
               },
+            };
+          }
+
+          case "get_sampler_mapping": {
+            const trackId = args.trackId
+              ? String(args.trackId)
+              : dawRef.current.tracks.find((t) => t.type === "sampler")?.id;
+            const track = dawRef.current.tracks.find((t) => t.id === trackId);
+            if (!track) throw new Error(`Unknown sampler track: ${trackId || "(none)"}`);
+            if (track.type !== "sampler") throw new Error(`Track ${track.id} is not a sampler track.`);
+            return {
+              trackId: track.id,
+              trackName: track.name,
+              slices: (track.slices || slicesRef.current).length,
+              mapping: track.samplerMapping || null,
+            };
+          }
+
+          case "set_sampler_mapping": {
+            const trackId = args.trackId
+              ? String(args.trackId)
+              : dawRef.current.tracks.find((t) => t.type === "sampler")?.id;
+            const track = dawRef.current.tracks.find((t) => t.id === trackId);
+            if (!track) throw new Error(`Unknown sampler track: ${trackId || "(none)"}`);
+            if (track.type !== "sampler") throw new Error(`Track ${track.id} is not a sampler track.`);
+            const trackSlices = Array.isArray(track.slices) ? track.slices : slicesRef.current;
+            let base =
+              args.buildFromSlices === true
+                ? createMappingFromSlices(trackSlices)
+                : track.samplerMapping
+                  ? sanitizeSamplerMapping(track.samplerMapping) || createEmptyMapping()
+                  : createEmptyMapping();
+            if (args.mapping && typeof args.mapping === "object") {
+              const parsed = sanitizeSamplerMapping(args.mapping);
+              if (!parsed) throw new Error("mapping has no usable zones or pads.");
+              base = parsed;
+            } else if (typeof args.json === "string" && args.json.trim()) {
+              base = importMapping(args.json, { sampleRate: activeBufferRef.current?.sampleRate });
+            }
+            if (typeof args.enabled === "boolean") base = { ...base, enabled: args.enabled };
+            pushUndoSnapshot();
+            setDawTracks((prev) =>
+              prev.map((t) => (t.id === track.id ? { ...t, samplerMapping: base } : t))
+            );
+            flashStatus(
+              `MCP: ${track.name} mapping — ${base.zones.length} zones · ${base.pads.length} pads`
+            );
+            return {
+              trackId: track.id,
+              enabled: base.enabled,
+              zones: base.zones.length,
+              pads: base.pads.length,
+              chordSets: base.chordSets.length,
+              mapping: base,
+            };
+          }
+
+          case "trigger_pad": {
+            const trackId = args.trackId
+              ? String(args.trackId)
+              : activeSamplerTrackRef.current?.id ||
+                dawRef.current.tracks.find((t) => t.type === "sampler")?.id;
+            const track = dawRef.current.tracks.find((t) => t.id === trackId);
+            if (!track) throw new Error(`Unknown sampler track: ${trackId || "(none)"}`);
+            if (track.type !== "sampler") throw new Error(`Track ${track.id} is not a sampler track.`);
+            const mapping = track.samplerMapping || createEmptyMapping();
+            const trackSlices = Array.isArray(track.slices) ? track.slices : slicesRef.current;
+            const result = triggerPadPerformance(
+              {
+                trackId: track.id,
+                mapping,
+                slices: trackSlices,
+                defaultBuffer: projectAssets.getBuffer(track.assetId || LEGACY_ASSET_ID),
+                resolveBuffer: (id) => projectAssets.getBuffer(id),
+                playbackSpeed,
+              },
+              Number(args.padIndex),
+              {
+                velocity:
+                  typeof args.velocity === "number" ? Number(args.velocity) : undefined,
+                chordSetId:
+                  typeof args.chordSetId === "string" ? args.chordSetId : undefined,
+              }
+            );
+            padVoicesRef.current.set(Number(args.padIndex), result);
+            return {
+              trackId: track.id,
+              padIndex: result.padIndex,
+              padIndices: result.padIndices,
+              keys: result.keys,
+              voices: result.voiceKeys.length,
+              zones: result.ticks.map((t) => ({
+                zoneId: t.zone.id,
+                name: t.zone.name,
+                key: t.key,
+                velocity: t.play.velocity,
+                loop: t.play.loopEnabled,
+                chokeGroup: t.play.chokeGroup,
+              })),
+            };
+          }
+
+          case "import_sampler_mapping": {
+            const trackId = args.trackId
+              ? String(args.trackId)
+              : dawRef.current.tracks.find((t) => t.type === "sampler")?.id;
+            const track = dawRef.current.tracks.find((t) => t.id === trackId);
+            if (!track) throw new Error(`Unknown sampler track: ${trackId || "(none)"}`);
+            if (track.type !== "sampler") throw new Error(`Track ${track.id} is not a sampler track.`);
+            const mapping = importMapping(String(args.text || ""), {
+              sampleRate:
+                typeof args.sampleRate === "number" ? Number(args.sampleRate) : undefined,
+            });
+            pushUndoSnapshot();
+            setDawTracks((prev) =>
+              prev.map((t) => (t.id === track.id ? { ...t, samplerMapping: mapping } : t))
+            );
+            flashStatus(`MCP: imported ${mapping.zones.length} mapping zones into ${track.name}`);
+            return {
+              trackId: track.id,
+              zones: mapping.zones.length,
+              pads: mapping.pads.length,
+              mapping,
+            };
+          }
+
+          case "export_sampler_mapping": {
+            const trackId = args.trackId
+              ? String(args.trackId)
+              : dawRef.current.tracks.find((t) => t.type === "sampler")?.id;
+            const track = dawRef.current.tracks.find((t) => t.id === trackId);
+            if (!track) throw new Error(`Unknown sampler track: ${trackId || "(none)"}`);
+            if (track.type !== "sampler") throw new Error(`Track ${track.id} is not a sampler track.`);
+            const mapping = track.samplerMapping;
+            if (!mapping) throw new Error(`Track ${track.name} has no sampler mapping to export.`);
+            const format = args.format === "sfz" ? "sfz" : "json";
+            const sampleRate =
+              typeof args.sampleRate === "number" ? Number(args.sampleRate) : undefined;
+            const text =
+              format === "sfz"
+                ? exportMappingSfz(mapping, { sampleRate })
+                : exportMappingJson(mapping);
+            return {
+              trackId: track.id,
+              format,
+              bytes: text.length,
+              text,
+            };
+          }
+
+          case "load_native_stream_sample": {
+            const path = String(args.path || "");
+            if (!path) throw new Error("path is required.");
+            const bridgeUrl =
+              typeof args.bridgeUrl === "string" && args.bridgeUrl
+                ? args.bridgeUrl
+                : "http://127.0.0.1:47892";
+            const client = new NativeSampleStreamClient({ baseUrl: bridgeUrl });
+            const ctx = audioEngine.ensureContext();
+            const loaded = await loadSampleThroughBridge(client, ctx, path, {
+              windowFrames:
+                typeof args.windowFrames === "number" ? Number(args.windowFrames) : undefined,
+            });
+            const name =
+              typeof args.name === "string" && args.name.trim()
+                ? args.name.trim()
+                : path.split("/").pop() || "Native stream sample";
+            const assetId = registerLoadedAsset(loaded.buffer, name, "import", {
+              sourceUrl: `native:${path}`,
+              author: "Rust bridge stream",
+            });
+            const targetId =
+              typeof args.trackId === "string"
+                ? args.trackId
+                : activeSamplerTrackRef.current?.id;
+            if (targetId) {
+              setDawTracks((prev) =>
+                prev.map((t) =>
+                  t.id === targetId ? { ...t, assetId, noSample: false } : t
+                )
+              );
+            }
+            refreshAssetList();
+            flashStatus(
+              `MCP: streamed ${loaded.info.durationSec.toFixed(2)}s from the Rust bridge (${loaded.info.sampleRate} Hz)`
+            );
+            return {
+              assetId,
+              name,
+              path,
+              frames: loaded.info.frames,
+              sampleRate: loaded.info.sampleRate,
+              channels: loaded.info.channels,
+              durationSec: loaded.info.durationSec,
+              trackId: targetId || null,
             };
           }
 
@@ -9366,7 +9615,18 @@ export const AppShell: React.FC = () => {
                   <span className="cl-sampler-track-meta">
                     {slices.length} chop{slices.length === 1 ? "" : "s"}
                     {activeBuffer ? ` · ${activeBuffer.duration.toFixed(2)}s` : " · no audio yet"}
+                    {activeSamplerTrack?.samplerMapping
+                      ? ` · ${activeSamplerTrack.samplerMapping.zones.length} mapping zones`
+                      : ""}
                   </span>
+                  <button
+                    className={`cl-btn cl-btn-xs ${mappingOpen ? "active" : ""}`}
+                    aria-pressed={mappingOpen}
+                    onClick={() => setMappingOpen((open) => !open)}
+                    title="Show multisample zones, drum layers and pad performance"
+                  >
+                    Mapping
+                  </button>
                 </div>
               </div>
             )}
@@ -9384,10 +9644,15 @@ export const AppShell: React.FC = () => {
                 onLayoutChange={handleLayoutChange}
                 onOctaveShiftChange={setOctaveShift}
                 onPadDown={(s) => {
-                  triggerSlice(s);
+                  if (activeSamplerTrack?.samplerMapping?.enabled) {
+                    triggerMappedPad(s.index, 0.9);
+                  } else {
+                    triggerSlice(s);
+                  }
                 }}
                 onPadUp={(s) => {
                   audioEngine.releaseVoice(`pad:${activeSamplerIdRef.current || "main"}:${s.id}:0`, s.triggerMode);
+                  if (activeSamplerTrack?.samplerMapping?.enabled) releaseMappedPad(s.index);
                 }}
                 onChromaticDown={(semi) => {
                   if (!selectedSlice) return;
@@ -9441,6 +9706,21 @@ export const AppShell: React.FC = () => {
                 onDelete={handleDeleteSlice}
                 onExportSlice={handleExportSlice}
                 onTrigger={(s) => triggerSlice(s)}
+              />
+            )}
+
+            {activeTab === "sampler" && mappingOpen && (activeBuffer || slices.length > 0) && (
+              <SamplerMappingEditor
+                mapping={activeSamplerTrack?.samplerMapping || null}
+                slices={slices}
+                sampleRate={activeBuffer?.sampleRate}
+                onMappingChange={(mapping) => {
+                  pushUndoSnapshot();
+                  updateSamplerMapping(mapping);
+                }}
+                onTriggerPad={triggerMappedPad}
+                onReleasePad={releaseMappedPad}
+                onStatus={flashStatus}
               />
             )}
           </div>

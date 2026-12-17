@@ -11,6 +11,7 @@ import {
 } from "../types";
 import { MAX_BARS, MIN_BARS } from "../audio/timing";
 import { beatsPerBar, normalizeTimeSignature } from "./meter";
+import { sanitizeSamplerMapping } from "../sampler/mappingModel";
 
 export const MIN_PROJECT_BPM = 40;
 export const MAX_PROJECT_BPM = 240;
@@ -127,6 +128,10 @@ export function sanitizeLoadedArrangement(input: LoadedArrangementInput): Saniti
         ...next,
         synthSteps: next.synthSteps.map((s) => sanitizeSynthStep(s)),
       };
+    }
+    if (next.type === "sampler" && next.samplerMapping !== undefined) {
+      const mapping = sanitizeSamplerMapping(next.samplerMapping);
+      next = mapping ? { ...next, samplerMapping: mapping } : { ...next, samplerMapping: undefined };
     }
     return next;
   });
