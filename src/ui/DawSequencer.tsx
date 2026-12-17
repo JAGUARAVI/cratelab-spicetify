@@ -586,11 +586,16 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
       const maxLeft = rootRect
         ? rootRect.right - width - 8
         : window.innerWidth - width - 8;
-      setCachePanelPos({
+      const next = {
         top: Math.round(rect.bottom + 6),
         left: Math.round(Math.max(minLeft, Math.min(maxLeft, rect.left))),
         width: Math.round(width),
-      });
+      };
+      setCachePanelPos((prev) =>
+        prev.top === next.top && prev.left === next.left && prev.width === next.width
+          ? prev
+          : next
+      );
     };
     update();
     window.addEventListener("resize", update);

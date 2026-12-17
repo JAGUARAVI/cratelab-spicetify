@@ -8326,3 +8326,7 @@
 .cl-root [hidden] {
   display: none !important;
 }
+
+.cl-lane-playhead-hit::after {
+  background: #ffffff;
+}

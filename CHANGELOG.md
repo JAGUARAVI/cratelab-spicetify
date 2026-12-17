@@ -34,6 +34,11 @@ All notable changes to CrateLab are documented here. The project follows
   secondary capture/session tools live in compact overflow menus. The layout
   also responds to the custom-app panel width with container queries, not just
   the desktop viewport.
+- The render-cache panel now opens as an anchored popover from the sticky
+  `Cache x/y` trigger instead of scrolling away with the timeline (close button,
+  Escape and outside click); the sampler controls fold automatically on
+  arrangement/mixer/FX tabs, and the track-header gutter plus ruler tick
+  density adapt to the custom-app panel width.
 - Playback is automatically hybrid: rendered performance-cache sections play
   from cache while uncached ranges keep synthesizing live, so the separate
   Live/Performance mode choice is gone. Cache invalidation is now
