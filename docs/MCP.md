@@ -39,7 +39,10 @@ single connected UI surface (Spotify Desktop or the standalone popout).
   plan into the render cache, and `set_playback_mode({ mode: "performance" })`
   plays from it. Performance mode requires a completed cache for the current
   project revision. Cached playback is pre-master, so the live master strip
-  (limiter, mono/dim, trims) still applies.
+  (limiter, mono/dim, trims) still applies. In the UI, Auto (default on)
+  caches missing sections in the background after edits, pressing Play fills
+  the cache while live playback continues, and contiguous missing chunks are
+  coalesced into a few larger offline passes instead of one context per chunk.
 - Track freeze: `freeze_track({ trackId })` caches a sampler/drums/synth track's
   source plus channel strip before routing, so fader, pan and bus FX remain
   live; `unfreeze_track({ trackId })` returns it to live synthesis.

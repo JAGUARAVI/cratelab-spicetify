@@ -6951,6 +6951,12 @@
   font-weight: 600;
 }
 
+.cl-render-auto.is-active {
+  border-color: var(--cl-accent);
+  color: var(--cl-accent);
+  background: rgba(52, 211, 153, 0.12);
+}
+
 .cl-render-error {
   padding: 5px 8px;
   border: 1px solid rgba(248, 113, 113, 0.32);

@@ -26,6 +26,7 @@ export interface RenderStatusBarProps {
   onTogglePerformanceMode: () => void;
   onQualityChange: (q: "draft" | "studio") => void;
   onChunkBarsChange: (n: number) => void;
+  onToggleAutoRender?: () => void;
   disabled?: boolean;
 }
 
@@ -64,6 +65,7 @@ export const RenderStatusBar: React.FC<RenderStatusBarProps> = ({
   onTogglePerformanceMode,
   onQualityChange,
   onChunkBarsChange,
+  onToggleAutoRender,
   disabled = false,
 }) => {
   const qualityId = React.useId();
@@ -207,6 +209,19 @@ export const RenderStatusBar: React.FC<RenderStatusBarProps> = ({
         <span className="cl-render-last-render" title="Local time of the last successful render">
           Last render <strong>{formatTimestamp(status.lastRenderedAt)}</strong>
         </span>
+
+        {onToggleAutoRender ? (
+          <button
+            type="button"
+            className={`cl-btn cl-btn-sm cl-render-auto ${status.autoRender ? "is-active" : ""}`}
+            aria-pressed={status.autoRender}
+            onClick={onToggleAutoRender}
+            disabled={disabled}
+            title="Automatically pre-render performance sections in the background and switch to cached playback when ready"
+          >
+            Auto
+          </button>
+        ) : null}
 
         <button
           type="button"

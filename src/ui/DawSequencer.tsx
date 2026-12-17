@@ -78,6 +78,7 @@ interface DawSequencerProps {
   onTogglePerformanceMode?: () => void;
   onRenderQualityChange?: (quality: "draft" | "studio") => void;
   onRenderChunkBarsChange?: (bars: number) => void;
+  onToggleAutoRender?: () => void;
   onFreezeTrack?: (trackId: string) => void;
   onUnfreezeTrack?: (trackId: string) => void;
   fxBuses: FxBus[];
@@ -371,6 +372,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   onTogglePerformanceMode,
   onRenderQualityChange,
   onRenderChunkBarsChange,
+  onToggleAutoRender,
   onFreezeTrack,
   onUnfreezeTrack,
   fxBuses,
@@ -1051,6 +1053,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
             onTogglePerformanceMode={() => onTogglePerformanceMode?.()}
             onQualityChange={(quality) => onRenderQualityChange?.(quality)}
             onChunkBarsChange={(bars) => onRenderChunkBarsChange?.(bars)}
+            onToggleAutoRender={onToggleAutoRender}
           />
           <ReadyMap status={renderStatus} loopRegion={loopRegion} height={22} showLabels />
         </div>

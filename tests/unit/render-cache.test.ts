@@ -4,6 +4,7 @@ import {
   DEFAULT_RENDER_CACHE_BYTES,
   RenderCache,
   RenderCacheInput,
+  coalesceMissingRenderRanges,
   hashString,
   planRenderSections,
   renderCacheEntryId,
@@ -564,4 +565,94 @@ test("duration is read from the buffer or derived from length/sampleRate", () =>
 
   // Defaults are exposed for engine callers that need the same constants.
   assert.equal(DEFAULT_RENDER_CACHE_BYTES, 256 * 1024 * 1024);
+});
+
+/* -------------------------------------------------------------------------- */
+/* Missing-range coalescing                                                    */
+/* -------------------------------------------------------------------------- */
+
+test("coalesceMissingRenderRanges merges contiguous uncached sections up to the span cap", () => {
+  const planned = planRenderSections(80 * 4, 4, 4); // 20 x 4-bar sections at 80 bars
+  // 120 BPM => 0.5s/beat. 120s cap = 240 beats = 15 four-bar (16-beat) sections.
+  const ranges = coalesceMissingRenderRanges(planned, () => false, { bpm: 120, maxSpanSec: 120 });
+  assert.equal(ranges.length, 2);
+  assert.deepEqual(ranges[0], { startBeat: 0, endBeat: 15 * 16 });
+  assert.deepEqual(ranges[1], { startBeat: 15 * 16, endBeat: 320 });
+
+  // Raising the cap lets the entire arrangement render in one offline pass.
+  const whole = coalesceMissingRenderRanges(planned, () => false, { bpm: 120, maxSpanSec: 300 });
+  assert.deepEqual(whole, [{ startBeat: 0, endBeat: 320 }]);
+
+  // Lowering the cap splits at section boundaries without overlapping.
+  const small = coalesceMissingRenderRanges(planned, () => false, { bpm: 120, maxSpanSec: 20 });
+  assert.ok(small.length > 5);
+  let previousEnd = -Infinity;
+  for (const range of small) {
+    assert.ok(range.startBeat >= previousEnd);
+    assert.ok(range.endBeat > range.startBeat);
+    assert.ok((range.endBeat - range.startBeat) * 0.5 <= 20 + 1e-6);
+    previousEnd = range.endBeat;
+  }
+});
+
+test("coalesceMissingRenderRanges preserves cached sections and renders only missing gaps", () => {
+  const planned = planRenderSections(16, 4, 1); // 0-4, 4-8, 8-12, 12-16
+  const cached = new Set(["4-8", "8-12"]);
+  const ranges = coalesceMissingRenderRanges(
+    planned,
+    (section) => cached.has(`${section.startBeat}-${section.endBeat}`),
+    { bpm: 120, maxSpanSec: 120 }
+  );
+  assert.deepEqual(ranges, [
+    { startBeat: 0, endBeat: 4 },
+    { startBeat: 12, endBeat: 16 },
+  ]);
+
+  // Everything covered => nothing to render.
+  assert.deepEqual(
+    coalesceMissingRenderRanges(planned, () => true, { bpm: 120, maxSpanSec: 120 }),
+    []
+  );
+
+  // A covered middle section breaks an otherwise mergeable run.
+  const oneCovered = coalesceMissingRenderRanges(
+    planned,
+    (section) => section.startBeat === 4 && section.endBeat === 8,
+    { bpm: 120, maxSpanSec: 120 }
+  );
+  assert.deepEqual(oneCovered, [
+    { startBeat: 0, endBeat: 4 },
+    { startBeat: 8, endBeat: 16 },
+  ]);
+});
+
+test("coalesceMissingRenderRanges tolerates invalid input and gaps", () => {
+  assert.deepEqual(coalesceMissingRenderRanges([], () => false), []);
+  assert.deepEqual(
+    coalesceMissingRenderRanges(
+      [
+        { startBeat: Number.NaN, endBeat: 4 },
+        { startBeat: 8, endBeat: 8 },
+        { startBeat: 12, endBeat: 8 },
+      ],
+      () => false
+    ),
+    []
+  );
+  // Non-contiguous sections stay separate rather than rendering a hole.
+  assert.deepEqual(
+    coalesceMissingRenderRanges(
+      [
+        { startBeat: 8, endBeat: 12 },
+        { startBeat: 0, endBeat: 4 },
+        { startBeat: 12, endBeat: 16 },
+      ],
+      () => false,
+      { bpm: 120, maxSpanSec: 120 }
+    ),
+    [
+      { startBeat: 0, endBeat: 4 },
+      { startBeat: 8, endBeat: 16 },
+    ]
+  );
 });

@@ -172,22 +172,81 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body,
         "buttons=" + freezeButtons.length
       );
 
-      // Render a draft section, then switch playback to the cached performance mix.
-      // Let initial mount normalization (mix strips / autosave restore) settle first.
+      // Auto-render: changing the render quality invalidates the cache and the
+      // background job should cache sections and promote playback automatically.
       await wait(500);
       nativeSet(renderSelects[0], "draft");
       await waitFor(() => qa(".cl-render-select")[0]?.value === "draft", 3000);
+      await waitFor(
+        () =>
+          q(".cl-ready-seg.is-ready") &&
+          (q(".cl-render-status")?.textContent || "").includes("Performance mode") &&
+          (q(".cl-render-status")?.textContent || "").includes("1/1 sections cached"),
+        20000
+      );
+      const autoStatus = q(".cl-render-status")?.textContent || "";
+      const autoCacheText = q(".cl-render-cache strong")?.textContent || "0 B";
+      check(
+        "auto render caches missing sections and switches to performance mode",
+        qa(".cl-ready-seg.is-ready").length >= 1 &&
+          autoStatus.includes("Performance mode · 1/1 sections cached") &&
+          autoCacheText !== "0 B" &&
+          q(".cl-render-auto")?.getAttribute("aria-pressed") === "true",
+        autoStatus.slice(0, 110) + " cache=" + autoCacheText
+      );
+      clickText(".cl-render-mode button", /^Live$/);
+      await waitFor(() => /Live engine/.test(q(".cl-render-status")?.textContent || ""), 4000);
+
+      // Clearing the cache suppresses the idle auto-render timer. Pressing Play
+      // should still fill the cache in the background while live playback runs.
+      clickText(".cl-render-status button", /^Clear cache$/);
+      await waitFor(
+        () =>
+          qa(".cl-ready-seg.is-ready").length === 0 &&
+          (q(".cl-render-cache strong")?.textContent || "") === "0 B",
+        4000
+      );
+      const playBeat = q('button[aria-label="Play beat"]');
+      check("transport play control is available", !!playBeat);
+      playBeat.click();
+      await waitFor(() => q('button[aria-label="Stop beat"]'), 4000);
+      await wait(150);
+      const stopBeat = q('button[aria-label="Stop beat"]');
+      if (stopBeat) stopBeat.click();
+      await waitFor(
+        () =>
+          q(".cl-ready-seg.is-ready") &&
+          (q(".cl-render-status")?.textContent || "").includes("1/1 sections cached") &&
+          (q(".cl-render-cache strong")?.textContent || "0 B") !== "0 B",
+        20000
+      );
+      check(
+        "pressing Play saves the arrangement to the render cache",
+        qa(".cl-ready-seg.is-ready").length >= 1 &&
+          (q(".cl-render-cache strong")?.textContent || "0 B") !== "0 B",
+        "cache=" + (q(".cl-render-cache strong")?.textContent || "0 B")
+      );
+
+      // Clear again and verify the manual Render sections button still works.
+      clickText(".cl-render-status button", /^Clear cache$/);
+      await waitFor(
+        () =>
+          qa(".cl-ready-seg.is-ready").length === 0 &&
+          (q(".cl-render-cache strong")?.textContent || "") === "0 B",
+        4000
+      );
       clickText(".cl-render-status button", /^Render sections$/);
       await waitFor(
         () =>
           q(".cl-ready-seg.is-ready") &&
-          (q(".cl-render-status")?.textContent || "").includes("1/1 sections cached"),
+          (q(".cl-render-status")?.textContent || "").includes("1/1 sections cached") &&
+          (q(".cl-render-cache strong")?.textContent || "0 B") !== "0 B",
         20000
       );
       const readyStatus = q(".cl-render-status")?.textContent || "";
       const cacheText = q(".cl-render-cache strong")?.textContent || "0 B";
       check(
-        "render sections completes and marks the ready map",
+        "manual render sections completes after clearing cache",
         qa(".cl-ready-seg.is-ready").length >= 1 &&
           readyStatus.includes("1/1 sections cached") &&
           cacheText !== "0 B",

@@ -44,7 +44,7 @@ restored.*
 | **Mix** | Channel strips with EQ3, compressor, parallel mix, sidechain ducking and sends; master limiter, mono check, dim and LUFS/true-peak metering; A/B snapshots; multiple FX buses and send returns |
 | **Design** | Fusion-style node graph with 18 DSP nodes, eight studio chains, scopes, LFO/pump MOD controllers and per-track routing |
 | **Deliver** | Master bounce, range bounce with pre-roll, per-track and per-bus stems, 16/24-bit WAV, peak/LUFS normalisation and ZIP fallback |
-| **Perform** | Pre-master performance render cache with per-chunk ready map, live/performance playback switching, draft/studio quality, per-track freeze with live fader/pan/FX routing, and named-session versions with dated history and legacy IndexedDB recovery |
+| **Perform** | Pre-master performance render cache with automatic background section rendering, Play-time caching, per-chunk ready map, live/performance playback switching, draft/studio quality, per-track freeze with live fader/pan/FX routing, and named-session versions with dated history and legacy IndexedDB recovery |
 | **Automate** | 92-tool MCP server, project validation, runtime census, sample-library tools, MIDI, automation, mixer, stems, render/freeze controls and a bundled producer skill |
 
 ## Screenshots

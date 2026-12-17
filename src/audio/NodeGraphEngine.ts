@@ -658,17 +658,53 @@ export function createDspNode(
       crackleSrc.buffer = generateVinylNoiseBuffer(ctx, 5);
       crackleSrc.loop = true;
       const crackleGain = ctx.createGain();
+      // Free-running vinyl crackle must not leak static while the live engine
+      // is paused: in a live AudioContext the noise only opens while input
+      // signal is present (kept open briefly for gaps/decays). Offline renders
+      // keep the full effect through the whole range.
+      const liveContext = typeof AudioContext !== "undefined" && ctx instanceof AudioContext;
+      const crackleGate = ctx.createGain();
+      crackleGate.gain.value = liveContext ? 0 : 1;
       const out = ctx.createGain();
 
       input.connect(crusher).connect(lp).connect(wowDelay).connect(out);
       wowLfo.connect(wowDepth).connect(wowDelay.delayTime);
-      crackleSrc.connect(crackleGain).connect(out);
+      crackleSrc.connect(crackleGain).connect(crackleGate).connect(out);
 
       wowLfo.start();
       crackleSrc.start();
       disposers.push(() => {
         try { wowLfo.stop(); crackleSrc.stop(); } catch {}
       });
+
+      let activityTimer: number | null = null;
+      let activityAnalyser: AnalyserNode | null = null;
+      let activityTap: GainNode | null = null;
+      if (liveContext && typeof window !== "undefined" && typeof ctx.createAnalyser === "function") {
+        activityAnalyser = ctx.createAnalyser();
+        activityAnalyser.fftSize = 256;
+        activityAnalyser.smoothingTimeConstant = 0;
+        activityTap = ctx.createGain();
+        activityTap.gain.value = 0;
+        input.connect(activityAnalyser);
+        activityAnalyser.connect(activityTap).connect(out);
+        const samples = new Float32Array(activityAnalyser.fftSize);
+        let openUntil = 0;
+        const poll = () => {
+          try {
+            activityAnalyser?.getFloatTimeDomainData(samples);
+            let sum = 0;
+            for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+            const rms = Math.sqrt(sum / samples.length);
+            const now = ctx.currentTime;
+            if (rms > 0.0008) openUntil = now + 0.25;
+            const open = now < openUntil;
+            crackleGate.gain.setTargetAtTime(open ? 1 : 0, now, open ? 0.008 : 0.06);
+          } catch {}
+          activityTimer = window.setTimeout(poll, 50);
+        };
+        activityTimer = window.setTimeout(poll, 30);
+      }
 
       let lastBits = Number.NaN;
       const apply = (params: Record<string, number | string | boolean>) => {
@@ -690,8 +726,27 @@ export function createDspNode(
         output: out,
         updateParams: (params) => apply(params),
         dispose: () => {
+          if (activityTimer !== null && typeof window !== "undefined") {
+            window.clearTimeout(activityTimer);
+            activityTimer = null;
+          }
           disposers.forEach((d) => d());
-          [input, crusher, lp, wowDelay, wowLfo, wowDepth, crackleSrc, crackleGain, out].forEach((n) => n.disconnect());
+          [
+            input,
+            crusher,
+            lp,
+            wowDelay,
+            wowLfo,
+            wowDepth,
+            crackleSrc,
+            crackleGain,
+            crackleGate,
+            activityAnalyser,
+            activityTap,
+            out,
+          ].forEach((n) => {
+            if (n) n.disconnect();
+          });
         },
       };
     }

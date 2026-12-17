@@ -313,6 +313,76 @@ export function planRenderSections(
   return sections;
 }
 
+export interface RenderRange {
+  startBeat: number;
+  endBeat: number;
+}
+
+/**
+ * Coalesces missing render sections into fewer, larger offline ranges.
+ *
+ * Rendering every bar chunk in a separate OfflineAudioContext recompiles the
+ * full project/FX graph and adds a tail per chunk, so an uncached 80-bar song
+ * used to pay that cost 20 times. Contiguous missing sections are merged up to
+ * `maxSpanSec`; already-covered sections split ranges so a partial cache is
+ * preserved. Rendering section boundaries are still planned for the ready map.
+ */
+export function coalesceMissingRenderRanges(
+  sections: RenderRange[],
+  isCovered: (section: RenderRange) => boolean,
+  options: { bpm?: number; maxSpanSec?: number } = {}
+): RenderRange[] {
+  const bpmRaw = finiteOr(options.bpm, DEFAULT_RENDER_BPM);
+  const bpm = Math.max(40, Math.min(240, bpmRaw));
+  const secPerBeat = 60 / bpm;
+  const maxSpanSec =
+    isFiniteNumber(options.maxSpanSec) && options.maxSpanSec > 0
+      ? options.maxSpanSec
+      : 120;
+
+  const ordered = (Array.isArray(sections) ? sections : [])
+    .filter(
+      (section) =>
+        section &&
+        Number.isFinite(section.startBeat) &&
+        Number.isFinite(section.endBeat) &&
+        section.endBeat > section.startBeat
+    )
+    .map((section) => ({
+      startBeat: roundBeat(section.startBeat),
+      endBeat: roundBeat(section.endBeat),
+    }))
+    .sort((a, b) => a.startBeat - b.startBeat || a.endBeat - b.endBeat);
+
+  const ranges: RenderRange[] = [];
+  let current: RenderRange | null = null;
+  const flush = () => {
+    if (current && current.endBeat > current.startBeat + BEAT_EPSILON) {
+      ranges.push({ ...current });
+    }
+    current = null;
+  };
+
+  for (const section of ordered) {
+    if (isCovered(section)) {
+      flush();
+      continue;
+    }
+    if (current) {
+      const contiguous = section.startBeat <= current.endBeat + BEAT_EPSILON;
+      const mergedSpanSec = (section.endBeat - current.startBeat) * secPerBeat;
+      if (contiguous && mergedSpanSec <= maxSpanSec + 1e-9) {
+        current.endBeat = Math.max(current.endBeat, section.endBeat);
+        continue;
+      }
+      flush();
+    }
+    current = { startBeat: section.startBeat, endBeat: section.endBeat };
+  }
+  flush();
+  return ranges;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Cache                                                                       */
 /* -------------------------------------------------------------------------- */

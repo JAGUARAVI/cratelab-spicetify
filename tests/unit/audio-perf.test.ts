@@ -211,6 +211,7 @@ class FakeNode {
   loopEnd = 0;
   fftSize = 2048;
   smoothingTimeConstant = 0;
+  analysisValue = 0;
   oversample = "none";
   curve: any = null;
   edges = new Set<FakeNode>();
@@ -230,6 +231,9 @@ class FakeNode {
     this.started.push(t);
   }
   stop() {}
+  getFloatTimeDomainData(arr: Float32Array) {
+    arr.fill(this.analysisValue);
+  }
 }
 
 class FakeAudioContext {
@@ -262,6 +266,9 @@ class FakeAudioContext {
   }
   createOscillator() {
     return this.create("oscillator");
+  }
+  createDelay() {
+    return this.create("delay");
   }
   createBufferSource() {
     return this.create("bufferSource");
@@ -361,5 +368,110 @@ test("NodeGraphEngine compile updates params in place when topology is unchanged
     assert.equal(engine.getNodeCount(), 0);
   } finally {
     g.AudioContext = prev;
+  }
+});
+
+
+function lofiGraph(): FxGraphState {
+  const lofi = {
+    id: "lofi",
+    type: "lofi" as const,
+    label: "SP-404 Vinyl",
+    x: 0,
+    y: 0,
+    bypassed: false,
+    params: { bits: 8, tone: 3100, crackle: 0.14, wow: 0.0032 },
+  };
+  return {
+    nodes: [
+      { id: "in", type: "input", label: "In", x: 0, y: 0, bypassed: false, params: {} },
+      lofi,
+      { id: "out", type: "output", label: "Out", x: 0, y: 0, bypassed: false, params: { volume: 1, limiter: false } },
+    ],
+    connections: [
+      { id: "c1", fromNodeId: "in", fromPort: 0, toNodeId: "lofi", toPort: 0 },
+      { id: "c2", fromNodeId: "lofi", fromPort: 0, toNodeId: "out", toPort: 0 },
+    ],
+  };
+}
+
+function findLofiCrackleGate(ctx: FakeAudioContext): FakeNode {
+  const noiseSrc = ctx.created.find((n) => n.kind === "bufferSource" && n.buffer);
+  assert.ok(noiseSrc, "vinyl noise buffer source exists");
+  const crackleGain = Array.from(noiseSrc!.edges)[0];
+  assert.ok(crackleGain, "crackle gain connected to noise source");
+  const gate = Array.from(crackleGain.edges)[0];
+  assert.ok(gate, "activity gate connected after crackle gain");
+  return gate;
+}
+
+test("lofi live crackle gate opens only while input signal is present", () => {
+  const g = globalThis as any;
+  const prevAudio = g.AudioContext;
+  const prevWindow = g.window;
+  const timers = new Map<number, () => void>();
+  let nextId = 1;
+  const runNextTimer = () => {
+    const entries = Array.from(timers.entries());
+    timers.clear();
+    for (const [, fn] of entries) fn();
+  };
+  g.AudioContext = FakeAudioContext;
+  g.window = {
+    setTimeout: (fn: () => void) => {
+      const id = nextId++;
+      timers.set(id, fn);
+      return id;
+    },
+    clearTimeout: (id: number) => {
+      timers.delete(id);
+    },
+  };
+  try {
+    const ctx = new FakeAudioContext();
+    const engine = new NodeGraphEngine(ctx as any);
+    engine.compile(lofiGraph(), 120);
+    const gate = findLofiCrackleGate(ctx);
+    // Live graphs start with the noise gate closed so paused playback is silent.
+    assert.equal(gate.gain.value, 0);
+    assert.equal(gate.gain.writes.length, 0);
+
+    const analyser = ctx.created.find((n) => n.kind === "analyser");
+    assert.ok(analyser, "live lofi node attaches an input activity analyser");
+    assert.equal(timers.size, 1);
+
+    analyser!.analysisValue = 0.5;
+    runNextTimer();
+    assert.equal(gate.gain.writes.at(-1)?.value, 1);
+
+    // Silence: the gate closes after the short keep-open window.
+    analyser!.analysisValue = 0;
+    ctx.currentTime = 1;
+    runNextTimer();
+    assert.equal(gate.gain.writes.at(-1)?.value, 0);
+
+    engine.dispose();
+    assert.equal(timers.size, 0, "dispose clears the activity timer");
+  } finally {
+    g.AudioContext = prevAudio;
+    g.window = prevWindow;
+  }
+});
+
+test("lofi offline render gate stays open and creates no timers", () => {
+  const g = globalThis as any;
+  const prevAudio = g.AudioContext;
+  class OfflineOnlyContext {}
+  g.AudioContext = OfflineOnlyContext;
+  try {
+    const ctx = new FakeAudioContext();
+    const engine = new NodeGraphEngine(ctx as any);
+    engine.compile(lofiGraph(), 120);
+    const gate = findLofiCrackleGate(ctx);
+    assert.equal(gate.gain.value, 1);
+    assert.equal(ctx.created.some((n) => n.kind === "analyser"), false);
+    engine.dispose();
+  } finally {
+    g.AudioContext = prevAudio;
   }
 });

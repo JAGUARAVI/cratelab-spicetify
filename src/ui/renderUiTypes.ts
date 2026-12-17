@@ -18,6 +18,8 @@ export interface RenderChunkUi {
 export interface RenderStatusUi {
   /** true when playback uses cached audio */
   performanceMode: boolean;
+  /** true when the background auto-render cache is enabled */
+  autoRender: boolean;
   rendering: boolean;
   /** 0..1 */
   progress: number;

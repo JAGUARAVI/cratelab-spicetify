@@ -18,6 +18,7 @@ const BASE_BEAT = 1_700_000_000_000;
 function renderStatus(): RenderStatusUi {
   return {
     performanceMode: true,
+    autoRender: true,
     rendering: true,
     progress: 0.5,
     totalBeats: 32,
@@ -175,6 +176,7 @@ test("RenderStatusBar shows rendering progress, section counts, quality and cach
       onTogglePerformanceMode={() => {}}
       onQualityChange={() => {}}
       onChunkBarsChange={() => {}}
+      onToggleAutoRender={() => {}}
     />
   );
 
@@ -191,6 +193,8 @@ test("RenderStatusBar shows rendering progress, section counts, quality and cach
   assert.match(html, /<option value="2" selected="">2(?:<!-- -->)?[\s\S]{0,30}bars<\/option>/);
   assert.match(html, /aria-label="Playback mode"/);
   assert.match(html, /aria-pressed="true"[^>]*>Performance<\/button>/);
+  assert.match(html, /class="cl-btn cl-btn-sm cl-render-auto is-active"/);
+  assert.match(html, /aria-pressed="true"[^>]*title="Automatically pre-render/);
 });
 
 test("RenderStatusBar reports idle performance playback, errors and empty cache", () => {

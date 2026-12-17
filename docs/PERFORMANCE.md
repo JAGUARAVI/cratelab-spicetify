@@ -72,11 +72,20 @@ in-memory render cache (`src/audio/RenderCache.ts`) over the live scheduler:
   (limiter, mono/dim, trims) still applies to playback. Fingerprints are
   pre-master so mastering changes do not invalidate the mix.
 - **Render-ahead sections and ready map.** Projects are planned in configurable
-  bar chunks (1/2/4/8 bars). The status bar and `ReadyMap` show ready,
-  rendering, stale and empty sections per chunk, loop bounds, cache bytes,
-  render progress and quality. Full renders longer than 300 seconds fall back
-  to section rendering automatically; unfinished sections remain cached when
-  a render is cancelled.
+  bar chunks (1/2/4/8/16 bars, default 8). The status bar and `ReadyMap` show
+  ready, rendering, stale and empty sections per chunk, loop bounds, cache
+  bytes, render progress and quality. Missing contiguous chunks are coalesced
+  into larger offline passes (up to the 120 s section span) so an empty cache
+  does not recompile the full graph and pay a tail for every chunk; full
+  renders longer than 300 seconds fall back to section rendering automatically;
+  unfinished sections remain cached when a render is cancelled.
+- **Automatic background caching (Auto).** With Auto enabled (default), idle
+  edits are debounced and missing sections render automatically in the
+  background; when complete while stopped, playback switches to the cached
+  performance mix automatically. Pressing Play also starts caching immediately
+  if sections are missing, even after Clear cache suppressed the idle timer.
+  Auto can be toggled off in the render bar; Cancel and Clear cache suppress
+  auto-render for the current revision until the next edit.
 - **Quality options.** Draft renders at 32 kHz for iteration; Studio renders at
   48 kHz for delivery. Any project, strip, tempo or render-setting change
   invalidates the performance cache and switches playback back to Live.

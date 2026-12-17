@@ -23,9 +23,11 @@ import {
 import { createDefaultParams, FX_PRESETS, NODE_DEFINITIONS } from "../audio/NodeDefinitions";
 import { applySlicePatch } from "../audio/sliceEdits";
 import {
+  coalesceMissingRenderRanges,
   planRenderSections,
   renderCache,
   type RenderCacheEntry,
+  type RenderRange,
 } from "../audio/RenderCache";
 import {
   performanceRenderFingerprint,
@@ -336,22 +338,38 @@ export const AppShell: React.FC = () => {
   // Render cache / performance playback / track freeze state.
   const [renderPlaybackMode, setRenderPlaybackMode] = useState<"live" | "performance">("live");
   const [renderQuality, setRenderQuality] = useState<RenderQuality>("studio");
-  const [renderChunkBars, setRenderChunkBars] = useState(4);
+  const [renderChunkBars, setRenderChunkBars] = useState(8);
+  const [renderAutoEnabled, setRenderAutoEnabled] = useState<boolean>(() => {
+    try {
+      return typeof window === "undefined" || !window.localStorage
+        ? true
+        : window.localStorage.getItem("cratelab.render.auto.v1") !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const [autoPerformancePending, setAutoPerformancePending] = useState(false);
   const [renderBusy, setRenderBusy] = useState(false);
   const [renderProgress, setRenderProgress] = useState(0);
   const [renderError, setRenderError] = useState<string | undefined>(undefined);
   const [renderLastRenderedAt, setRenderLastRenderedAt] = useState<number | undefined>(undefined);
-  const [renderingChunkIds, setRenderingChunkIds] = useState<Set<string>>(() => new Set());
+  const [renderingRange, setRenderingRange] = useState<RenderRange | null>(null);
   const [freezingTrackIds, setFreezingTrackIds] = useState<Set<string>>(() => new Set());
   const [renderCacheRevision, setRenderCacheRevision] = useState(0);
   const renderJobRef = useRef(0);
   const renderBusyRef = useRef(false);
   const lastRenderSettingsRef = useRef<string>("");
   const renderSettingsAppliedRef = useRef<string>("");
+  const renderSettingsKeyRef = useRef<string>("");
+  const renderAutoSuppressedKeyRef = useRef<string>("");
+  const livePlaybackPinnedRef = useRef<string>("");
+  const autoRenderKickRef = useRef<(forceFromPlayback?: boolean) => void>(() => {});
   const renderQualityRef = useRef<RenderQuality>(renderQuality);
   renderQualityRef.current = renderQuality;
   const renderChunkBarsRef = useRef(renderChunkBars);
   renderChunkBarsRef.current = renderChunkBars;
+  const renderAutoEnabledRef = useRef(renderAutoEnabled);
+  renderAutoEnabledRef.current = renderAutoEnabled;
   /**
    * Serializable asset metadata for the multi-sample engine. Decoded PCM lives
    * in `projectAssets`; this state exists so React re-renders when assets are
@@ -564,7 +582,11 @@ export const AppShell: React.FC = () => {
         if (cachedPerformanceEntryFor(chunk.startBeat, chunk.endBeat)) {
           return { ...chunk, id, state: "ready" as const };
         }
-        if (renderingChunkIds.has(id)) {
+        if (
+          renderingRange &&
+          renderingRange.startBeat <= chunk.startBeat + 0.001 &&
+          renderingRange.endBeat >= chunk.endBeat - 0.001
+        ) {
           return { ...chunk, id, state: "rendering" as const };
         }
         const stale = renderCache.find(
@@ -582,7 +604,7 @@ export const AppShell: React.FC = () => {
       performanceFingerprint,
       renderSampleRate,
       renderCacheRevision,
-      renderingChunkIds,
+      renderingRange,
       fullPerformanceEntry,
       currentPerformanceEntries,
     ]
@@ -631,6 +653,7 @@ export const AppShell: React.FC = () => {
   const renderStatus = useMemo<RenderStatusUi>(
     () => ({
       performanceMode: renderPlaybackMode === "performance",
+      autoRender: renderAutoEnabled,
       rendering: renderBusy,
       progress: renderProgress,
       totalBeats: renderTotalBeats,
@@ -644,6 +667,7 @@ export const AppShell: React.FC = () => {
     }),
     [
       renderPlaybackMode,
+      renderAutoEnabled,
       renderBusy,
       renderProgress,
       renderTotalBeats,
@@ -1672,6 +1696,9 @@ export const AppShell: React.FC = () => {
           ? `Count-in: ${countIn} bar${countIn > 1 ? "s" : ""} — playing arrangement`
           : "Playing arrangement"
       );
+      // Playback also fills the render cache: if sections are missing, start
+      // caching immediately in the background instead of waiting for a click.
+      autoRenderKickRef.current(true);
     }
   }, [flashStatus]);
 
@@ -3383,6 +3410,7 @@ export const AppShell: React.FC = () => {
 
   // --- Render cache: invalidation, performance render, track freeze ----------
   const renderSettingsKey = `${performanceFingerprint}|${renderSampleRate}|${renderChunkBars}`;
+  renderSettingsKeyRef.current = renderSettingsKey;
   useEffect(() => {
     if (lastRenderSettingsRef.current === "") {
       lastRenderSettingsRef.current = renderSettingsKey;
@@ -3394,6 +3422,9 @@ export const AppShell: React.FC = () => {
       return;
     }
     lastRenderSettingsRef.current = renderSettingsKey;
+    renderAutoSuppressedKeyRef.current = "";
+    livePlaybackPinnedRef.current = "";
+    setAutoPerformancePending(false);
     // Any source/mix/quality/chunk change invalidates performance renders. The
     // old buffers stay alive only for already-playing source nodes; the cache
     // itself is cleared so a stale render can never be selected again.
@@ -3402,7 +3433,7 @@ export const AppShell: React.FC = () => {
     renderBusyRef.current = false;
     setRenderBusy(false);
     setRenderProgress(0);
-    setRenderingChunkIds(new Set());
+    setRenderingRange(null);
     renderCache.invalidate((entry) => entry.kind === "performance");
     setRenderCacheRevision((v) => v + 1);
     if (cancelledRender) {
@@ -3456,6 +3487,7 @@ export const AppShell: React.FC = () => {
         mode?: "full" | "sections";
         quality?: RenderQuality;
         chunkBars?: number;
+        auto?: boolean;
       } = {}
     ) => {
       if (renderBusyRef.current) {
@@ -3479,7 +3511,7 @@ export const AppShell: React.FC = () => {
       const sampleRate = quality === "draft" ? 32000 : 48000;
       const bpm = clampProjectBpm(state.bpm, 94);
       const fullSeconds = totalBeats * (60 / bpm);
-      let planned =
+      let planned: RenderRange[] =
         mode === "sections"
           ? planRenderSections(totalBeats, beatsPerBar(state.timeSignature), chunkBars)
           : [{ startBeat: 0, endBeat: totalBeats }];
@@ -3491,6 +3523,39 @@ export const AppShell: React.FC = () => {
         flashStatus("Nothing to render");
         return false;
       }
+      // Merge contiguous missing chunks into larger offline passes. Rendering
+      // an empty 80-bar cache as 20 separate 4-bar OfflineAudioContexts
+      // recompiled every track/FX graph 20 times and paid 20 tails; coalescing
+      // keeps the ready-map chunk plan but renders a handful of ranges.
+      if (mode === "sections" || (mode === "full" && fullSeconds > 300)) {
+        planned = coalesceMissingRenderRanges(
+          planned,
+          (section) =>
+            renderCache.find(
+              (entry) =>
+                entry.kind === "performance" &&
+                entry.fingerprint === fp &&
+                entry.sampleRate === sampleRate &&
+                entry.startBeat <= section.startBeat + 0.001 &&
+                entry.endBeat >= section.endBeat - 0.001
+            ).length > 0,
+          { bpm, maxSpanSec: 120 }
+        );
+        if (planned.length === 0) {
+          setRenderProgress(1);
+          setRenderLastRenderedAt(Date.now());
+          if (opts.auto) {
+            const fpNow = performanceRenderFingerprint(renderFingerprintStateRef.current);
+            if (livePlaybackPinnedRef.current !== fpNow) setAutoPerformancePending(true);
+          }
+          flashStatus("Performance cache already up to date");
+          return true;
+        }
+      }
+      const isFullRange =
+        planned.length === 1 &&
+        planned[0].startBeat <= 0.001 &&
+        planned[0].endBeat >= totalBeats - 0.001;
       const jobId = ++renderJobRef.current;
       renderBusyRef.current = true;
       setRenderBusy(true);
@@ -3514,15 +3579,11 @@ export const AppShell: React.FC = () => {
             continue;
           }
           const label = `${section.startBeat}-${section.endBeat}`;
-          setRenderingChunkIds((prev) => {
-            const next = new Set(prev);
-            next.add(label);
-            return next;
-          });
+          setRenderingRange({ startBeat: section.startBeat, endBeat: section.endBeat });
           flashStatus(
             `Rendering performance cache ${completed + 1}/${planned.length} (${Math.round(
               ((completed + 1) / planned.length) * 100
-            )}%)…`
+            )}%)${opts.auto ? " — auto" : ""}…`
           );
           const rendered = await queueHeavyRender(() =>
             renderArrangementAudio(sourceBuffer, fxGraph, state, {
@@ -3533,7 +3594,7 @@ export const AppShell: React.FC = () => {
               includeReturns: true,
               ignoreMuteSolo: false,
               sampleRate,
-              tailSeconds: mode === "full" ? 4 : 3,
+              tailSeconds: mode === "full" && isFullRange ? 4 : 3,
             })
           );
           if (jobId !== renderJobRef.current) return false;
@@ -3550,11 +3611,7 @@ export const AppShell: React.FC = () => {
           completed++;
           setRenderCacheRevision((v) => v + 1);
           setRenderProgress(completed / planned.length);
-          setRenderingChunkIds((prev) => {
-            const next = new Set(prev);
-            next.delete(label);
-            return next;
-          });
+          setRenderingRange(null);
           // Yield so the renderer can reclaim the OfflineAudioContext and paint.
           await new Promise<void>((resolve) => setTimeout(resolve, 30));
         }
@@ -3562,6 +3619,10 @@ export const AppShell: React.FC = () => {
         setRenderLastRenderedAt(Date.now());
         setRenderProgress(1);
         flashStatus(`Performance cache ready (${planned.length} section${planned.length === 1 ? "" : "s"})`);
+        if (opts.auto) {
+          const fpNow = performanceRenderFingerprint(renderFingerprintStateRef.current);
+          if (livePlaybackPinnedRef.current !== fpNow) setAutoPerformancePending(true);
+        }
         return true;
       } catch (err) {
         if (jobId === renderJobRef.current) {
@@ -3574,7 +3635,7 @@ export const AppShell: React.FC = () => {
         if (jobId === renderJobRef.current) {
           renderBusyRef.current = false;
           setRenderBusy(false);
-          setRenderingChunkIds(new Set());
+          setRenderingRange(null);
         }
       }
     },
@@ -3584,19 +3645,23 @@ export const AppShell: React.FC = () => {
   const handleCancelRender = useCallback(() => {
     renderJobRef.current += 1;
     renderBusyRef.current = false;
+    renderAutoSuppressedKeyRef.current = renderSettingsKeyRef.current;
+    setAutoPerformancePending(false);
     setRenderBusy(false);
     setRenderProgress(0);
-    setRenderingChunkIds(new Set());
+    setRenderingRange(null);
     flashStatus("Render cancelled — completed sections remain cached");
   }, [flashStatus]);
 
   const handleClearRenderCache = useCallback(() => {
     renderJobRef.current += 1;
     renderBusyRef.current = false;
+    renderAutoSuppressedKeyRef.current = renderSettingsKeyRef.current;
+    setAutoPerformancePending(false);
     renderCache.clear();
     setRenderBusy(false);
     setRenderProgress(0);
-    setRenderingChunkIds(new Set());
+    setRenderingRange(null);
     setRenderLastRenderedAt(undefined);
     setRenderError(undefined);
     setDawTracks((prev) =>
@@ -3615,6 +3680,8 @@ export const AppShell: React.FC = () => {
   const handleSetRenderPlaybackMode = useCallback(
     (mode: "live" | "performance") => {
       if (mode === "live") {
+        livePlaybackPinnedRef.current = performanceRenderFingerprint(renderFingerprintStateRef.current);
+        setAutoPerformancePending(false);
         if (isDawPlaying) handleStopRewind();
         dawTransportRef.current?.setPerformancePlayback(null);
         setRenderPlaybackMode("live");
@@ -3623,9 +3690,15 @@ export const AppShell: React.FC = () => {
       }
       const descriptor = buildPerformanceDescriptor();
       if (!descriptor) {
-        flashStatus("No current performance render — click Render full or Render sections first");
+        flashStatus(
+          renderAutoEnabledRef.current
+            ? "Performance cache is still preparing — live playback continues meanwhile"
+            : "No current performance render — click Render full or Render sections first"
+        );
         return false;
       }
+      livePlaybackPinnedRef.current = "";
+      setAutoPerformancePending(false);
       if (isDawPlaying) handleStopRewind();
       dawTransportRef.current?.setPerformancePlayback(descriptor);
       setRenderPlaybackMode("performance");
@@ -3643,6 +3716,8 @@ export const AppShell: React.FC = () => {
 
   const handleQualityChange = useCallback(
     (quality: RenderQuality) => {
+      livePlaybackPinnedRef.current = "";
+      setAutoPerformancePending(false);
       setRenderQuality(quality);
       if (renderPlaybackMode === "performance") {
         setRenderPlaybackMode("live");
@@ -3653,6 +3728,8 @@ export const AppShell: React.FC = () => {
   );
   const handleChunkBarsChange = useCallback(
     (bars: number) => {
+      livePlaybackPinnedRef.current = "";
+      setAutoPerformancePending(false);
       setRenderChunkBars(Math.max(1, Math.min(16, Math.round(bars))));
       if (renderPlaybackMode === "performance") {
         setRenderPlaybackMode("live");
@@ -3790,6 +3867,7 @@ export const AppShell: React.FC = () => {
       mode?: "full" | "sections";
       quality?: RenderQuality;
       chunkBars?: number;
+      auto?: boolean;
     }) => Promise<boolean>;
     clear: () => void;
     freeze: (trackId: string, options?: { quality?: RenderQuality }) => Promise<boolean>;
@@ -3809,6 +3887,80 @@ export const AppShell: React.FC = () => {
     unfreeze: handleUnfreezeTrack,
     setMode: handleSetRenderPlaybackMode,
   };
+
+  const handleToggleAutoRender = useCallback(() => {
+    const next = !renderAutoEnabledRef.current;
+    renderAutoEnabledRef.current = next;
+    setRenderAutoEnabled(next);
+    try {
+      window.localStorage.setItem("cratelab.render.auto.v1", next ? "1" : "0");
+    } catch {}
+    if (next) {
+      renderAutoSuppressedKeyRef.current = "";
+      flashStatus("Auto-render on — caching sections in the background");
+    } else {
+      setAutoPerformancePending(false);
+      flashStatus("Auto-render off");
+    }
+  }, [flashStatus]);
+
+  // Background auto-render: any missing section is cached after edits settle,
+  // and pressing Play kicks it immediately if it has not started yet.
+  autoRenderKickRef.current = (forceFromPlayback = false) => {
+    if (!renderAutoEnabledRef.current) return;
+    if (renderBusyRef.current) return;
+    if (renderPlaybackModeRef.current === "performance") return;
+    const key = renderSettingsKeyRef.current;
+    // Pressing Play explicitly requests playback caching, so it also runs
+    // after Clear cache suppressed the idle auto-render timer. The Auto toggle
+    // still opts out completely.
+    if (!forceFromPlayback && renderAutoSuppressedKeyRef.current === key) return;
+    if (buildPerformanceDescriptorRef.current()) return;
+    if (forceFromPlayback) renderAutoSuppressedKeyRef.current = "";
+    void handleRenderPerformance({ mode: "sections", auto: true }).then((ok) => {
+      if (!ok) renderAutoSuppressedKeyRef.current = key;
+    });
+  };
+
+  useEffect(() => {
+    if (!renderAutoEnabled || !persistenceReady) return;
+    if (renderBusy || renderPlaybackMode === "performance") return;
+    if (renderAutoSuppressedKeyRef.current === renderSettingsKeyRef.current) return;
+    if (buildPerformanceDescriptor()) return;
+    const timer = window.setTimeout(() => {
+      autoRenderKickRef.current();
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [
+    renderAutoEnabled,
+    persistenceReady,
+    renderBusy,
+    renderPlaybackMode,
+    renderSettingsKey,
+    renderCacheRevision,
+    buildPerformanceDescriptor,
+  ]);
+
+  // Once an auto-render completes, promote playback to the cached mix when
+  // idle. If playback is running, defer until it stops so audio is not cut.
+  useEffect(() => {
+    if (!autoPerformancePending) return;
+    if (isDawPlaying) return;
+    const fpNow = performanceRenderFingerprint(renderFingerprintStateRef.current);
+    if (livePlaybackPinnedRef.current === fpNow) {
+      setAutoPerformancePending(false);
+      return;
+    }
+    const descriptor = buildPerformanceDescriptorRef.current();
+    if (!descriptor) {
+      setAutoPerformancePending(false);
+      return;
+    }
+    dawTransportRef.current?.setPerformancePlayback(descriptor);
+    setRenderPlaybackMode("performance");
+    setAutoPerformancePending(false);
+    flashStatus("Auto-rendered cache ready — switched to cached performance playback");
+  }, [autoPerformancePending, isDawPlaying, renderCacheRevision, flashStatus]);
 
   // Stable handles for the MCP command switch so mix callbacks never force the
   // agent SSE client to reconnect on every fader move.
@@ -8245,6 +8397,7 @@ export const AppShell: React.FC = () => {
             onTogglePerformanceMode={handleTogglePerformanceMode}
             onRenderQualityChange={handleQualityChange}
             onRenderChunkBarsChange={handleChunkBarsChange}
+            onToggleAutoRender={handleToggleAutoRender}
             onFreezeTrack={(trackId) => {
               void handleFreezeTrack(trackId);
             }}
