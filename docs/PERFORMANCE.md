@@ -102,11 +102,84 @@ in-memory render cache (`src/audio/RenderCache.ts`) over the live scheduler:
   tempo/meter/swing/speed, automation/controllers and sidechain key source;
   fader/pan/routing edits intentionally do not stale a freeze. Stale freezes
   are dropped automatically and their cache entries removed.
+- **Long renders are bounded but genuinely parallel.** Performance-cache
+  renders and master bounces over 45 s split into chunks that render on multiple
+  OfflineAudioContexts (bounded by hardware concurrency and playback state),
+  stitch deterministically, and fall back to the sequential path on failure.
 - **LRU/pinning.** The cache is byte-budgeted (256 MB default), pins active
   frozen-track buffers, and is invalidated wholesale on project/settings
   changes. MCP exposes `get_render_status`, `render_performance_mix`,
   `set_playback_mode`, `clear_render_cache`, `freeze_track` and
   `unfreeze_track`.
+
+## Parallel offline rendering
+
+Offline rendering is parallelised across bounded `OfflineAudioContext`
+instances. Web Audio is not exposed in Web Workers, so the chunk DSP cannot be
+moved into a worker; Chromium renders each offline context on its own native
+audio render thread, which is where the real speed-up comes from. Graph
+construction stays on the main thread but is a small fraction of a bounce next
+to the native DSP pass.
+
+- **Bounded scheduler.** `src/audio/ParallelRender.ts` provides a deterministic
+  bounded task pool (`runBoundedTasks` / `renderSectionsInParallel` /
+  `renderSectionsStreaming`), chunk planning (`planRenderRangeChunks`),
+  hardware-aware concurrency (`resolveRenderConcurrency`) and a streaming
+  stitcher (`SectionStitcher`). It has no AudioContext dependency at import
+  time and is covered by Node unit tests.
+- **Concurrency budget.** One core is reserved for the Spotify
+  renderer/UI; the default cap is 4 concurrent contexts
+  (`min(4, hardwareConcurrency - 1)`). While Spotify is playing live audio the
+  budget is halved (max 2) so offline DSP cannot starve the real-time thread.
+  A caller can request a lower limit with the `concurrency` option.
+- **Performance cache renders.** The Render button (`full` or `sections` mode)
+  now renders missing ranges through `renderSectionsStreaming` with the bounded
+  pool. Each completed chunk is written to the render cache and released
+  immediately, so peak memory is bounded by the number of in-flight chunks, not
+  by song length. When parallel contexts are available, long full renders
+  without multi-sample clips are split at 64 s and coalesced into at most 32 s
+  passes. Projects with clips keep the existing 120 s coalescing (and an
+  unsplit full render below 300 s) so parallel rendering does not place new
+  segment seams inside a clip; they still parallelise section-mode passes.
+- **Master bounces.** `renderMasterMix()` splits ranges longer than 45 s into
+  pre-master chunks (target 45 s, at least twice the FX tail), renders them in
+  parallel, stitches them, and applies the master strip/limiter exactly once
+  over the whole timeline. This keeps limiter behaviour continuous. Chunk
+  boundaries are moved out of multi-sample clips so a crossing clip is rendered
+  by one chunk and never doubled in the overlap. Ranges longer than 360 s (or
+  chunks dominated by a very long clip) fall back to the single-context path as
+  a memory guard.
+- **Deterministic stitching.** Chunk main bodies are copied on an exact
+  beat→frame grid (`round(beats * 60 / bpm * sampleRate)`); overlapping FX tails
+  are added in beat order at `finish()`. The output therefore does not depend on
+  which chunk finished first and is bit-identical between runs (it is not
+  bit-identical to a single-context render, because independent chunks start
+  with fresh dynamics/FX state; measured integrated-loudness parity is within
+  0.1 dB). Chunk boundaries, BPM/swing/automation, bus routing, sends and tails
+  are preserved; only the whole-song master pass is shared.
+- **Cancellation and fallback.** Cancel aborts scheduling of new chunks,
+  lets in-flight contexts drain (they cannot be interrupted mid-render), and
+  keeps completed cache sections. If a parallel pass fails (for example an
+  offline-context allocation failure), the unfinished chunks are retried
+  sequentially through the same renderer; `onParallelFallback` reports the
+  reason. When `OfflineAudioContext` is unavailable the concurrency budget is 1,
+  which is exactly the previous sequential path.
+- **Limits.** As with the existing chunked cache, a sustained note/clip or
+  reverb tail longer than `chunk duration + tailSeconds` is truncated at the
+  chunk boundary, and per-chunk dynamics state (track compressor / sidechain
+  ducking) restarts at each boundary. Master-bounce chunks are therefore kept
+  long (45 s+) and the whole-song limiter is applied once after stitching.
+  Chunked master bounces are limited to ranges up to 6 minutes; longer exports
+  use one context.
+
+Measured in the headless Firefox render harness, a 4-bar 3-track render split
+into two chunks matches the sequential master length exactly with a 0.09 dB
+integrated-loudness difference; that 8-second micro-render took 137 ms
+sequentially and 108 ms in parallel (1.27×), because graph setup and the final
+master pass dominate at that length. The win grows with song length: on an
+8-core host a multi-chunk performance cache or a long master bounce is expected
+to land around 3–3.5×; on a 4-core host at least a 2× ceiling (one core
+reserved, 2–3 contexts).
 
 ## Implemented workstreams
 

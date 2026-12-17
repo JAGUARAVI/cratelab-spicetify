@@ -68,6 +68,13 @@ import {
   resolveEffectiveFxBusId,
 } from "../audio/MixerEngine";
 import { blobToBytes, createZip } from "../audio/ZipWriter";
+import {
+  isParallelRenderSupported,
+  isRenderCancelledError,
+  RenderCancelledError,
+  renderSectionsStreaming,
+  resolveRenderConcurrency,
+} from "../audio/ParallelRender";
 import { encodeWav, renderSliceToWav, triggerDownload } from "../audio/WavExporter";
 import { AgentBridgeClient } from "../bridge/agentBridge";
 import { libraryClient } from "../library/libraryClient";
@@ -413,6 +420,7 @@ export const AppShell: React.FC = () => {
   const [freezingTrackIds, setFreezingTrackIds] = useState<Set<string>>(() => new Set());
   const [renderCacheRevision, setRenderCacheRevision] = useState(0);
   const renderJobRef = useRef(0);
+  const renderAbortRef = useRef<AbortController | null>(null);
   const renderBusyRef = useRef(false);
   const lastRenderSettingsRef = useRef<string>("");
   const renderSettingsAppliedRef = useRef<string>("");
@@ -2902,7 +2910,9 @@ export const AppShell: React.FC = () => {
     flashStatus("Bouncing full multi-track arrangement to WAV...");
     setBusyLabel("Bouncing arrangement");
     try {
-      const result = await renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer, fxGraph, dawRef.current, {});
+      const result = await renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer, fxGraph, dawRef.current, {
+        playbackActive: Boolean(isDawPlayingRef.current),
+      });
       setLastMixReport(result.report);
       const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
       triggerDownload(result.blob, `${safeName}_Beat_${projectBpm}bpm.wav`);
@@ -3352,7 +3362,10 @@ export const AppShell: React.FC = () => {
           : "Rendering master mix…"
       );
       try {
-        const result = await renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer, fxGraph, st, opts);
+        const result = await renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer, fxGraph, st, {
+          ...opts,
+          playbackActive: Boolean(isDawPlayingRef.current),
+        });
         setLastMixReport(result.report);
         const base = `${sanitizeFileName(track.name)}_Master_${projectBpm}bpm`;
         const rangeTag =
@@ -3537,7 +3550,10 @@ export const AppShell: React.FC = () => {
     }
     flashStatus("Rendering mix for LUFS / true-peak report…");
     try {
-      const result = await renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer, fxGraph, st, { normalize: "off" });
+      const result = await renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer, fxGraph, st, {
+        normalize: "off",
+        playbackActive: Boolean(isDawPlayingRef.current),
+      });
       setLastMixReport(result.report);
       const lufs = Number.isFinite(result.report.integratedLufs)
         ? result.report.integratedLufs.toFixed(1)
@@ -3658,8 +3674,28 @@ export const AppShell: React.FC = () => {
       const sampleRate = quality === "draft" ? 32000 : 48000;
       const bpm = clampProjectBpm(state.bpm, 94);
       const fullSeconds = totalBeats * (60 / bpm);
+      const parallelAvailable = isParallelRenderSupported();
+      const concurrency = parallelAvailable
+        ? resolveRenderConcurrency({
+            playbackActive: Boolean(isDawPlayingRef.current),
+          })
+        : 1;
+      // Multi-sample clips that cross a cache boundary are re-triggered by the
+      // next segment. Keep the existing 120 s cache boundaries (and a single
+      // full-range entry) for clip projects so parallel rendering never adds new
+      // seams to cached playback; clip-free projects can use smaller chunks.
+      const hasClipLanes = state.tracks.some((track) => (track.clips?.length ?? 0) > 0);
+      // Long full renders are split even below the 300 s safety threshold when
+      // parallel contexts are available, so a 1–5 minute song actually has
+      // multiple chunks to render at once.
+      const splitFull =
+        mode === "full" &&
+        parallelAvailable &&
+        concurrency > 1 &&
+        fullSeconds > 64 &&
+        !hasClipLanes;
       let planned: RenderRange[] =
-        mode === "sections"
+        mode === "sections" || splitFull
           ? planRenderSections(totalBeats, beatsPerBar(state.timeSignature), chunkBars)
           : [{ startBeat: 0, endBeat: totalBeats }];
       if (mode === "full" && fullSeconds > 300) {
@@ -3673,105 +3709,134 @@ export const AppShell: React.FC = () => {
       // Merge contiguous missing chunks into larger offline passes. Rendering
       // an empty 80-bar cache as 20 separate 4-bar OfflineAudioContexts
       // recompiled every track/FX graph 20 times and paid 20 tails; coalescing
-      // keeps the ready-map chunk plan but renders a handful of ranges.
-      if (mode === "sections" || (mode === "full" && fullSeconds > 300)) {
-        planned = coalesceMissingRenderRanges(
-          planned,
-          (section) =>
-            renderCache.find(
-              (entry) =>
-                entry.kind === "performance" &&
-                entry.fingerprint === fp &&
-                entry.sampleRate === sampleRate &&
-                entry.startBeat <= section.startBeat + 0.001 &&
-                entry.endBeat >= section.endBeat - 0.001
-            ).length > 0,
-          { bpm, maxSpanSec: 120 }
-        );
-        if (planned.length === 0) {
-          setRenderProgress(1);
-          setRenderLastRenderedAt(Date.now());
-          if (opts.auto) {
-            const fpNow = performanceRenderFingerprint(renderFingerprintStateRef.current);
-            if (livePlaybackPinnedRef.current !== fpNow) setAutoPerformancePending(true);
-          }
-          flashStatus("Performance cache already up to date");
-          return true;
+      // keeps the ready-map chunk plan but renders a handful of ranges. When
+      // chunks render in parallel the span is kept smaller so peak memory stays
+      // bounded and there are enough chunks to fill every render thread.
+      const usesSectionPlan =
+        mode === "sections" || splitFull || (mode === "full" && fullSeconds > 300);
+      const coveredPerformanceRange = (section: RenderRange) =>
+        renderCache.find(
+          (entry) =>
+            entry.kind === "performance" &&
+            entry.fingerprint === fp &&
+            entry.sampleRate === sampleRate &&
+            entry.startBeat <= section.startBeat + 0.001 &&
+            entry.endBeat >= section.endBeat - 0.001
+        ).length > 0;
+      if (usesSectionPlan) {
+        planned = coalesceMissingRenderRanges(planned, coveredPerformanceRange, {
+          bpm,
+          maxSpanSec: concurrency > 1 && !hasClipLanes ? 32 : 120,
+        });
+      } else {
+        // A short full render may already be covered by one full-range entry.
+        planned = planned.filter((section) => !coveredPerformanceRange(section));
+      }
+      if (planned.length === 0) {
+        setRenderProgress(1);
+        setRenderLastRenderedAt(Date.now());
+        if (opts.auto) {
+          const fpNow = performanceRenderFingerprint(renderFingerprintStateRef.current);
+          if (livePlaybackPinnedRef.current !== fpNow) setAutoPerformancePending(true);
         }
+        flashStatus("Performance cache already up to date");
+        return true;
       }
       const isFullRange =
         planned.length === 1 &&
         planned[0].startBeat <= 0.001 &&
         planned[0].endBeat >= totalBeats - 0.001;
+      const chunkTailSeconds = mode === "full" && isFullRange ? 4 : 3;
       const jobId = ++renderJobRef.current;
+      const controller = new AbortController();
+      renderAbortRef.current?.abort();
+      renderAbortRef.current = controller;
       renderBusyRef.current = true;
       setRenderBusy(true);
       setRenderError(undefined);
       setRenderProgress(0);
-      let completed = 0;
+      setRenderingRange({
+        startBeat: planned[0].startBeat,
+        endBeat: planned[planned.length - 1].endBeat,
+      });
       try {
-        for (const section of planned) {
-          if (jobId !== renderJobRef.current) return false;
-          const existing = renderCache.find(
-            (entry) =>
-              entry.kind === "performance" &&
-              entry.fingerprint === fp &&
-              entry.sampleRate === sampleRate &&
-              entry.startBeat <= section.startBeat + 0.001 &&
-              entry.endBeat >= section.endBeat - 0.001
-          );
-          if (existing.length > 0) {
-            completed++;
-            setRenderProgress(completed / planned.length);
-            continue;
-          }
-          const label = `${section.startBeat}-${section.endBeat}`;
-          setRenderingRange({ startBeat: section.startBeat, endBeat: section.endBeat });
-          flashStatus(
-            `Rendering performance cache ${completed + 1}/${planned.length} (${Math.round(
-              ((completed + 1) / planned.length) * 100
-            )}%)${opts.auto ? " — auto" : ""}…`
-          );
-          const rendered = await queueHeavyRender(() =>
-            renderArrangementAudio(sourceBuffer, fxGraph, state, {
-              startBeat: section.startBeat,
-              endBeat: section.endBeat,
-              applyMaster: false,
-              bypassOutputHighpass: true,
-              includeReturns: true,
-              ignoreMuteSolo: false,
-              sampleRate,
-              tailSeconds: mode === "full" && isFullRange ? 4 : 3,
-            })
-          );
-          if (jobId !== renderJobRef.current) return false;
-          renderCache.put({
-            kind: "performance",
-            fingerprint: fp,
-            startBeat: section.startBeat,
-            endBeat: section.endBeat,
-            bpm,
-            sampleRate,
-            label,
-            buffer: rendered.buffer,
-          });
-          completed++;
-          setRenderCacheRevision((v) => v + 1);
-          setRenderProgress(completed / planned.length);
-          setRenderingRange(null);
-          // Yield so the renderer can reclaim the OfflineAudioContext and paint.
-          await new Promise<void>((resolve) => setTimeout(resolve, 30));
-        }
+        await queueHeavyRender(() =>
+          renderSectionsStreaming(
+            planned,
+            async (section, context) => {
+              if (jobId !== renderJobRef.current || context.signal.aborted) {
+                throw new RenderCancelledError();
+              }
+              const rendered = await renderArrangementAudio(sourceBuffer, fxGraph, state, {
+                startBeat: section.startBeat,
+                endBeat: section.endBeat,
+                applyMaster: false,
+                bypassOutputHighpass: true,
+                includeReturns: true,
+                ignoreMuteSolo: false,
+                sampleRate,
+                tailSeconds: chunkTailSeconds,
+              });
+              if (jobId !== renderJobRef.current || context.signal.aborted) {
+                throw new RenderCancelledError();
+              }
+              renderCache.put({
+                kind: "performance",
+                fingerprint: fp,
+                startBeat: section.startBeat,
+                endBeat: section.endBeat,
+                bpm,
+                sampleRate,
+                label: `${section.startBeat}-${section.endBeat}`,
+                buffer: rendered.buffer,
+              });
+              return rendered.buffer;
+            },
+            () => undefined,
+            {
+              concurrency,
+              signal: controller.signal,
+              onProgress: (completed, total, section) => {
+                if (jobId !== renderJobRef.current) return;
+                setRenderCacheRevision((v) => v + 1);
+                setRenderProgress(completed / total);
+                setRenderingRange({
+                  startBeat: section.startBeat,
+                  endBeat: section.endBeat,
+                });
+                flashStatus(
+                  `Rendering performance cache ${completed}/${total} (${Math.round(
+                    (completed / total) * 100
+                  )}%)${opts.auto ? " — auto" : ""}${
+                    concurrency > 1 ? ` · ${concurrency}×` : ""
+                  }…`
+                );
+              },
+              onFallback: (reason) => {
+                if (jobId === renderJobRef.current) {
+                  flashStatus(
+                    `Parallel render unavailable (${reason}) — continuing sequentially`
+                  );
+                }
+              },
+            }
+          )
+        );
         if (jobId !== renderJobRef.current) return false;
         setRenderLastRenderedAt(Date.now());
         setRenderProgress(1);
-        flashStatus(`Performance cache ready (${planned.length} section${planned.length === 1 ? "" : "s"})`);
+        flashStatus(
+          `Performance cache ready (${planned.length} section${
+            planned.length === 1 ? "" : "s"
+          }${concurrency > 1 ? ` · ${concurrency}× parallel` : ""})`
+        );
         if (opts.auto) {
           const fpNow = performanceRenderFingerprint(renderFingerprintStateRef.current);
           if (livePlaybackPinnedRef.current !== fpNow) setAutoPerformancePending(true);
         }
         return true;
       } catch (err) {
+        if (isRenderCancelledError(err) || jobId !== renderJobRef.current) return false;
         if (jobId === renderJobRef.current) {
           const message = err instanceof Error ? err.message : String(err);
           setRenderError(message);
@@ -3779,6 +3844,7 @@ export const AppShell: React.FC = () => {
         }
         return false;
       } finally {
+        if (renderAbortRef.current === controller) renderAbortRef.current = null;
         if (jobId === renderJobRef.current) {
           renderBusyRef.current = false;
           setRenderBusy(false);
@@ -3791,6 +3857,8 @@ export const AppShell: React.FC = () => {
 
   const handleCancelRender = useCallback(() => {
     renderJobRef.current += 1;
+    renderAbortRef.current?.abort();
+    renderAbortRef.current = null;
     renderBusyRef.current = false;
     renderAutoSuppressedKeyRef.current = renderSettingsKeyRef.current;
     renderAheadWindowRef.current = 1;
@@ -3803,6 +3871,8 @@ export const AppShell: React.FC = () => {
 
   const handleClearRenderCache = useCallback(() => {
     renderJobRef.current += 1;
+    renderAbortRef.current?.abort();
+    renderAbortRef.current = null;
     renderBusyRef.current = false;
     renderAutoSuppressedKeyRef.current = renderSettingsKeyRef.current;
     renderAheadWindowRef.current = 1;
@@ -5875,7 +5945,9 @@ export const AppShell: React.FC = () => {
               // Render the full arrangement through the mix console/master path so
               // analysis hears exactly what the app and stem exports hear.
               const mixResult = await queueHeavyRender(() =>
-                renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer, cur.fxGraph, dawRef.current, {})
+                renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer, cur.fxGraph, dawRef.current, {
+                  playbackActive: Boolean(isDawPlayingRef.current),
+                })
               );
               wavBlob = mixResult.blob;
               decoded = await ctx.decodeAudioData(await wavBlob.arrayBuffer());
@@ -6713,7 +6785,9 @@ export const AppShell: React.FC = () => {
 
           case "bounce_beat_wav": {
             const mixResult = await queueHeavyRender(() =>
-              renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer, cur.fxGraph, dawRef.current, {})
+              renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer, cur.fxGraph, dawRef.current, {
+                playbackActive: Boolean(isDawPlayingRef.current),
+              })
             );
             const safeName = cur.track.name.replace(/[^a-z0-9]+/gi, "_");
             const filename = String(args.filename || `${safeName}_Beat_${cur.projectBpm}bpm.wav`);
@@ -6986,6 +7060,7 @@ export const AppShell: React.FC = () => {
               const result = await queueHeavyRender(() =>
                 renderMasterMix(sourceBuf, cur.fxGraph, st, {
                   normalize: "off",
+                  playbackActive: Boolean(isDawPlayingRef.current),
                 })
               );
               report.loudness = result.report;
@@ -7055,6 +7130,7 @@ export const AppShell: React.FC = () => {
               renderMasterMix(projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer, cur.fxGraph, { ...dawRef.current, mix: cur.mix }, {
                 format,
                 normalize: normalizeMode,
+                playbackActive: Boolean(isDawPlayingRef.current),
                 targetLufs: typeof args.targetLufs === "number" ? args.targetLufs : cur.mix.master.targetLufs,
                 fadeInSec: typeof args.fadeInSec === "number" ? args.fadeInSec : 0,
                 fadeOutSec: typeof args.fadeOutSec === "number" ? args.fadeOutSec : 0,
@@ -7096,6 +7172,7 @@ export const AppShell: React.FC = () => {
                 endBeat,
                 format,
                 normalize: normalizeMode,
+                playbackActive: Boolean(isDawPlayingRef.current),
                 targetLufs: typeof args.targetLufs === "number" ? args.targetLufs : cur.mix.master.targetLufs,
                 fadeInSec: typeof args.fadeInSec === "number" ? args.fadeInSec : 0,
                 fadeOutSec: typeof args.fadeOutSec === "number" ? args.fadeOutSec : 0,
