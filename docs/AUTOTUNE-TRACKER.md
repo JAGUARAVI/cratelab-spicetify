@@ -18,6 +18,10 @@ Started: 2026-12-18
 | A3 | /mnt/shared/Production/Project0-autotune/target | feature/autotune-target | ses_d7a0b1a17ffe2mmJmFR37bLTjg | ✅ a88fc3b |
 | A4 | /mnt/shared/Production/Project0-autotune/ui | feature/autotune-ui | ses_d7a0b1a15ffeKdYpxMCw4yOChk | ✅ c0a8594 |
 
+## Status
+
+A1–A4 integrated into `main`; full suite and headless Auto-Tune tests pass. Install/reload is deferred until the user is not actively producing.
+
 ## Next phase
 
 Neural/research Auto-Tune after A1–A4 integrate:

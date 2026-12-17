@@ -7,6 +7,18 @@ All notable changes to CrateLab are documented here. The project follows
 
 ### Added
 
+- Auto-Tune across the Spotify-native workflow:
+  - live monophonic FX node with YIN tracking, pitch-synchronous delay-line
+    shifter, retune/transition/humanize/vibrato, key/scale targeting, correction
+    range, transpose and mix;
+  - offline TD-PSOLA studio correction with formant preservation for slices and
+    samples, previewable and non-destructively applied as a new asset;
+  - MIDI scale/chord snap with strength, range, humanize and a MIDI-follow target
+    bus for the live node;
+  - real-time tuner, cents gauge, scrolling pitch graph, scale keyboard and six
+    presets in the Node FX inspector.
+- Persistent render cache and theme-safe sticky transport from the previous
+  release remain in place.
 - Per-sampler-track chop banks: each Sampler track owns its own decoded sample
   asset and slice definitions, so two or more sampler tracks can be chopped,
   sequenced, edited and bounced independently. Legacy projects fall back to the
