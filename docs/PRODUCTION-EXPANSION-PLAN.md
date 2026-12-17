@@ -1,300 +1,235 @@
-# CrateLab production-DAW expansion plan
+# CrateLab production-DAW expansion plan (Rust-first)
 
 Status: active parallel implementation plan.
 
-Goal: close every production, arrangement, mixing, sampling, instrument, MIDI,
-delivery and pro-workflow gap identified in the DAW/sample-tool audit, excluding
-cloud collaboration. Work is split into independent worktrees so 10+ agents can
-implement in parallel.
+Goal: close the full DAW/sample-tool feature gap identified in the audit,
+excluding cloud collaboration, using a Rust native bridge for everything the
+Chromium/CEF sandbox cannot do. Built-in Web Audio remains the live path for the
+existing sampler/synth/FX until a feature explicitly requires the native engine.
+
+Read first: `docs/RUST-BRIDGE.md`.
 
 ## Non-negotiable rules
 
-- Real implementations only. No mock, dummy, placeholder, TODO, lorem, generated
-  fake metadata, synthetic audio content presented as a real instrument, or
-  no-op UI.
-- Every workstream must build, typecheck, pass its tests and include new tests
-  for the DSP/state/UI it adds.
-- Work only inside the assigned worktree. Do not touch the live app install,
-  Spotify, the hub, `/home/jaguar/CrateLabSessions`, or the main worktree.
-- Do not run `npm run install:spicetify`.
-- Prefer new modules and narrowly scoped integration. Avoid broad refactors of
-  shared files that other workstreams also need.
-- If a capability needs the local bridge (native audio I/O, external plugins,
-  heavy analysis, encoders), implement the bridge service and the client
-  protocol end to end. It is acceptable for the browser UI to depend on the
-  bridge being online, but it must fail clearly when offline.
-- Platform limitations must be documented with a real fallback, not stubbed.
-- Do not implement cloud collaboration, accounts, remote multiplayer, or a
-  hosted sample marketplace.
+- Real implementations only. No mock, dummy, placeholder, TODO, synthetic
+  content presented as a real instrument, or no-op UI.
+- Each workstream must typecheck, build, pass its tests and add new tests for
+  the state/DSP/UI it adds.
+- Work only in the assigned worktree. Never touch the live app, Spotify, the
+  hub, `/home/jaguar/CrateLabSessions`, or the main worktree.
+- Never run `npm run install:spicetify`.
+- Keep shared-file edits narrow. Prefer new crates/modules/components.
+- Rust audio callbacks follow the real-time rules in `docs/RUST-BRIDGE.md`.
+- Native-only features must fail with a real typed error when the bridge/device
+  is missing; no silent fallback that pretends the feature ran.
+- No cloud collaboration, accounts, remote multiplayer or hosted sample
+  marketplace.
 
-## Architecture constraints
-
-- CrateLab runs in Spotify's Chromium/CEF shell. Web Audio, AudioWorklet, WASM,
-  Web MIDI, MediaRecorder and getUserMedia are available.
-- Native device drivers (ASIO, CoreAudio, WASAPI), VST/AU/CLAP loading and
-  proprietary Atmos encoding are not available directly to the browser. These
-  are handled by a local bridge where possible.
-- The existing bridge process (`bridge/audio-capture-server.mjs` and related
-  helpers) is the integration point for native I/O, external plugin hosting,
-  encoder processes and heavy offline analysis.
-- The session store, asset registry, DAW transport and render cache are the
-  source of truth for persistence. New features must integrate with them.
-
-## Worktrees and branches
-
-All worktrees live under:
+## Worktrees
 
 `/mnt/shared/Production/Project0-worktrees/<workstream>`
 
-Branches: `feature/production-<workstream>`
-
-Base: `main` at the commit containing this plan.
+Branches: `feature/production-<workstream>`, based on `main` after this plan.
 
 ## Workstreams
 
-### W1 — Multitrack audio recording, takes and comping
+### W1 — Rust bridge daemon, protocol, Spotify capture and packaging
 
-Branch/worktree: `feature/production-recording`, `recording`
+Path/branch: `rust-bridge` / `feature/production-rust-bridge`
 
-Scope:
-- Record microphone/line/instrument input into dedicated audio tracks or the
-  existing sampler/audio-clip system with real assets.
-- Input selection, record arm, monitoring, count-in, punch-in/out, loop record,
-  take lanes, take naming, comping and crossfades.
-- Latency calibration and recorded-region offset.
-- Bridge-backed multichannel recording when browser input is insufficient.
-- Waveform display, undo/redo and session/asset persistence.
+- Rust workspace, `cratelab-bridge` binary, axum HTTP/WS server, typed protocol,
+  localhost auth/CORS, capabilities/health, config, tracing, graceful shutdown.
+- Port Spotify PipeWire/Pulse capture and feedback-free null-sink live-FX routing
+  into Rust; preserve Spicetify metadata/transport integration.
+- Keep Node hub/MCP compatible: native endpoints proxied/available, no audio
+  through Node.
+- Build/install scripts, systemd/user service, restart policy, logs, benchmark
+  harness `docs/RUST-BENCH.md`.
 
-Acceptance:
-- Record a real input stream, see it as a take, comp two takes, undo/redo.
-- Recorded audio survives save/load and offline bounce.
-- Tests cover take model, comp resolution, punch math and latency offset.
+Acceptance: real capture produces valid 48k stereo WAV/PCM; routing restores
+cleanly; API parity tests; process survives device/hub errors; CI builds release.
 
-### W2 — Time-stretch, independent pitch-shift and warp markers
+### W2 — Rust real-time audio engine, multitrack recording and comping
 
-Branch/worktree: `feature/production-warp`, `warp`
+Path/branch: `rust-audio` / `feature/production-rust-audio`
 
-Scope:
-- High-quality offline and realtime time-stretch (WSOLA/phase vocoder or
-  equivalent) with transient handling.
-- Independent pitch shift with optional formant preservation.
-- Warp markers/beat grid on audio clips, per-clip stretch mode and pitch.
-- Realtime playback integration and render-cache/freeze integration.
-- Expose values in MCP and UI; tests for duration/pitch/level parity.
+- cpal device enumeration, multi-channel capture/playback, monitor path, clock,
+  transport, preallocated graph and lock-free command/event rings.
+- Record takes, punch/loop record, input latency calibration, take lanes and
+  comping; assets into the existing session/asset store.
+- UI: audio track lane, record arm, punch, take comping, monitoring.
+- Offline/live parity and device-loss recovery.
 
-Acceptance:
-- 50–200% stretch without pitch change; ±24 semitone shift without duration
-  change; warp markers survive save/load and cached playback.
-- DSP tests measure duration, pitch and peak sanity.
+Acceptance: record real input, comp two takes, monitor with measured offset,
+persist/reload, bounce identical; RT callback allocation-free tests/bench.
 
-### W3 — Non-destructive audio editor and repair suite
+### W3 — Rust time-stretch, pitch/warp and audio editor DSP
 
-Branch/worktree: `feature/production-audio-editor`, `audio-editor`
+Path/branch: `rust-dsp` / `feature/production-rust-dsp`
 
-Scope:
-- Selection-based waveform editor with trim, crop, normalize, DC offset removal,
-  fade in/out, zero-crossing snap, resample, bit-depth conversion, dither,
-  reverse, silence removal.
-- Spectral repair primitives: de-click, de-noise, spectral attenuation,
-  de-esser (shared with W11 where appropriate), pitch-correction hook.
-- Non-destructive command history; save as new asset or replace with undo.
-- Real waveform/selection UI and preview.
+- Rust WSOLA/phase-vocoder time-stretch, independent pitch/formant shift,
+  resampling, warp markers, beat grid.
+- Non-destructive editor DSP: trim/crop, normalize, DC removal, fades,
+  zero-crossing, resample, bit-depth, dither, reverse, silence, de-click,
+  de-noise, spectral attenuation.
+- UI: warp editor + selection waveform editor with undo/redo and A/B preview.
+- Integrate with render cache, freeze and offline bounce.
 
-Acceptance:
-- Every operation has measurable DSP tests and undo/redo.
-- Edited assets reload correctly and bounce identically.
+Acceptance: 50–200% stretch with stable pitch, ±24 semitone shift with stable
+duration, DSP quality/level tests, editor operations measurable and undoable.
 
-### W4 — Pattern/clip library, scenes and clip launcher
+### W4 — Rust plugin host, native MIDI, MPE, clock and Ableton Link
 
-Branch/worktree: `feature/production-patterns`, `patterns`
+Path/branch: `rust-plugins` / `feature/production-rust-plugins`
 
-Scope:
-- Multiple named patterns per instrument track, pattern library, duplicate/
-  rename/delete, pattern clips on the arrangement.
-- Pattern automation and per-clip overrides.
-- Scene/clip launcher with quantized launch, stop, follow actions and
-  performance mode.
-- Migration of existing single-pattern projects.
+- CLAP host and VST3 host (AU on macOS only), out-of-process scan/host, crash
+  recovery, parameter discovery/automation/state, editor window hook.
+- WAM/AudioWorklet host for web-native plugins.
+- Native MIDI via `midir`, Web MIDI mapping/learn, CC, MPE/aftertouch,
+  controller presets, MIDI clock and Ableton Link; 24/48 PPQ scheduling.
+- UI: plugin browser, mapping/learn panel, MIDI monitor, controller presets.
 
-Acceptance:
-- Existing projects load unchanged; new patterns persist and play.
-- Launch/stop timing is sample-accurate in live and offline playback.
-- UI tests cover pattern selection, duplication and scene launch.
+Acceptance: real CLAP/VST3 plugin scans/loads/automates/renders; unavailable
+format returns a precise host error; native MIDI learn and clock pass tests.
 
-### W5 — MIDI learn, CC mapping, MPE, clock and controllers
+### W5 — Rust analysis, audio-to-MIDI, BPM/key and native encoders
 
-Branch/worktree: `feature/production-midi`, `midi`
+Path/branch: `rust-analysis` / `feature/production-rust-analysis`
 
-Scope:
-- Web MIDI device discovery, channel/CC/note learn, mapping persistence.
-- Controller presets (generic, keyboard, pad, control surface), parameter
-  takeover and feedback.
-- MPE/aftertouch per-note support through the synth and transport.
-- MIDI clock send/receive, start/stop/continue, song-position pointer and
-  external sync; bridge fallback for tighter clocking.
-- MIDI monitor and mapping UI.
+- BPM/beat-grid/key detection, monophonic/percussion audio-to-MIDI,
+  slice-to-MIDI, groove extraction, MFCC similarity/tagging/duplicate detection.
+- WAV/FLAC/MP3/AAC/OGG encoders, dither/noise shaping, metadata, export presets,
+  batch naming, true-peak safety.
+- UI: analysis panel, detection overlays, sample collections, export dialog.
+- CLI + HTTP endpoints + JS client; fixture/tolerance tests.
 
-Acceptance:
-- A real/virtual MIDI device can learn a control and move a plugin/DAW
-  parameter; mapping survives reload.
-- Clock messages schedule transport without drift in tests.
+Acceptance: measured BPM/key/note accuracy on fixtures; exported files decode
+and match masters; metadata readable; no fake analysis values.
 
-### W6 — Group buses, VCAs, routing matrix and delay compensation
+### W6 — Pattern library, pattern clips, scenes and clip launcher
 
-Branch/worktree: `feature/production-routing`, `routing`
+Path/branch: `patterns` / `feature/production-patterns`
 
-Scope:
-- Group buses and nested buses, VCAs, multi-out instrument routing, parallel
-  chains and a routing matrix UI.
-- Plugin/process delay compensation across live and offline paths.
-- Solo/mute propagation, gain-staging, bus meters and routing persistence.
-- MCP support for creating/editing groups and routes.
+- Multiple named patterns per track, library, duplicate/rename/delete, pattern
+  clips, pattern automation and per-clip overrides.
+- Scene/clip launcher, quantized launch/stop, follow actions, performance mode.
+- Migration of existing single-pattern sessions.
+- MCP/UI/persistence integration.
 
-Acceptance:
-- Offline and live renders phase-align; stems sum correctly through groups.
-- PDC tests cover mixed-latency chains and nested buses.
+Acceptance: old projects load unchanged; patterns/scenes persist and play;
+launch timing sample-accurate live and offline; UI tests.
 
-### W7 — Delivery formats, dithering, metadata and export presets
+### W7 — Group buses, VCAs, routing matrix and delay compensation
 
-Branch/worktree: `feature/production-export`, `export`
+Path/branch: `routing` / `feature/production-routing`
 
-Scope:
-- MP3, FLAC, AAC/OGG and WAV encoding through a real encoder.
-- Bit-depth/sample-rate selection, dither/noise shaping, true-peak safety.
-- ID3/Vorbis/FLAC metadata, ISRC, artwork hook, master/stem/range presets.
-- Batch export and file naming templates; offline integrity tests.
+- Nested group buses, VCAs, multi-out instruments, parallel chains, routing
+  matrix, solo/mute propagation, gain staging and bus meters.
+- Plugin/process delay compensation in live and offline paths.
+- MCP support and persistence.
 
-Acceptance:
-- Exported files decode to valid audio and match the master within tolerance.
-- Metadata is readable; no fake encoder paths.
+Acceptance: stems sum correctly through nested groups; PDC phase-alignment
+tests; live/offline parity.
 
-### W8 — Tempo/meter maps, automation recording and macros
+### W8 — Tempo/meter maps, automation recording and macro modulation
 
-Branch/worktree: `feature/production-tempo-automation`, `tempo-automation`
+Path/branch: `tempo-automation` / `feature/production-tempo-automation`
 
-Scope:
-- Tempo map/automation curve with ramps and steps; multiple time-signature
-  changes; marker-driven meter/tempo changes.
-- Automation write/latch/touch recording, automation clips, trim/read modes.
-- Macro controls, parameter links and a modulation matrix.
-- Migration of static BPM/meter projects; tests for beat/time conversion.
+- Tempo automation/ramps/steps, multiple time signatures, marker-driven changes.
+- Automation write/latch/touch, automation clips, trim/read modes.
+- Macro knobs, parameter links, modulation matrix.
+- Migration of static tempo/meter projects.
 
-Acceptance:
-- Tempo/meter changes align audio, MIDI, transport and offline render.
-- Live automation recording produces the same curve as a drawn envelope.
+Acceptance: beat/time conversion aligns audio/MIDI/transport/offline; recorded
+automation matches drawn envelope; undo/redo and persistence.
 
 ### W9 — Composition tools and advanced groove editing
 
-Branch/worktree: `feature/production-composition`, `composition`
+Path/branch: `composition` / `feature/production-composition`
 
-Scope:
-- Chord track/generator, chord detection from notes, chord sets/pad perform.
+- Chord track/generator/detection, chord sets/pad perform.
 - Arpeggiator, strum, note repeat, probability, ratchet/flam, humanize,
-  per-note swing and advanced quantize/groove extraction.
-- Scale/chord-aware editing and progression tools.
-- UI in piano roll/step sequencer/pattern tools.
+  per-note swing, advanced quantize, groove extraction/application.
+- Scale/chord-aware piano roll and step tools.
 
-Acceptance:
-- Generated/edited notes are deterministic and undoable.
-- Groove extraction/application round-trips and offline render matches.
+Acceptance: deterministic/undoable generation; groove round-trip; offline render
+matches; UI tests.
 
-### W10 — Audio-to-MIDI, slice-to-MIDI, BPM/key detection and sample intelligence
+### W10 — Dynamics, EQ, mastering FX and metering
 
-Branch/worktree: `feature/production-analysis`, `analysis`
+Path/branch: `dynamics` / `feature/production-dynamics`
 
-Scope:
-- BPM/beat-grid and key detection for arbitrary samples.
-- Audio-to-MIDI (monophonic + percussion), slice-to-MIDI, groove extraction.
-- Sample similarity/tagging/organization (MFCC/feature search), duplicate
-  detection and useful auto-collections.
-- Real analysis UI and library integration.
-
-Acceptance:
-- Detected BPM/key/notes pass fixture-based tolerance tests.
-- Analysis results persist with assets and are exposed via MCP.
-
-### W11 — Dynamics, EQ, mastering FX and metering
-
-Branch/worktree: `feature/production-dynamics`, `dynamics`
-
-Scope:
 - Dynamic EQ, multiband compressor, transient shaper, de-esser, gate/expander,
   advanced limiter and mastering chain.
-- Spectrum analyzer, phase correlation, mid/side, dynamic-range and per-band
-  metering.
-- Integration into mixer strips, master and node graph.
+- Spectrum analyzer, phase correlation, mid/side, dynamic range, per-band meters.
+- Node graph/mixer/master/automation integration.
 
-Acceptance:
-- DSP tests for gain reduction, crossover isolation and limiter true peak.
-- Metering components render without re-rendering the mixer tree.
+Acceptance: gain-reduction/crossover/true-peak DSP tests; isolated meter
+components; no mixer re-render at meter rate.
 
-### W12 — Creative FX, pitch correction, granular and spectral processing
+### W11 — Creative FX, convolution, pitch correction, granular and spectral
 
-Branch/worktree: `feature/production-creative-fx`, `creative-fx`
+Path/branch: `creative-fx` / `feature/production-creative-fx`
 
-Scope:
-- Convolution reverb with real impulse responses, tape/console saturation, amp
-  simulation, bitcrusher, vocoder, pitch correction, granular and spectral FX.
-- Node definitions, presets, parameter UI, automation targets and offline
-  render support.
+- Convolution reverb with real IRs, tape/console saturation, amp simulation,
+  bitcrusher, vocoder, pitch correction, granular and spectral FX.
+- Node definitions, presets, parameter UI, automation and offline render.
+- Rust DSP for heavy effects where real-time Web Audio is insufficient.
 
-Acceptance:
-- Each effect has measurable tests and no bypass/no-op paths.
-- Convolution reverb works with real IR assets; pitch correction reports
-  detected pitch and correction amount.
+Acceptance: each effect has measurable tests; real IR assets; pitch correction
+reports detected/corrected pitch; no bypass/no-op paths.
 
-### W13 — Multisample mapping, drum layering and pad performance
+### W12 — Multisample mapping, drum layering and pad performance
 
-Branch/worktree: `feature/production-sampler`, `sampler`
+Path/branch: `sampler` / `feature/production-sampler`
 
-Scope:
 - Velocity layers, round robin, key/velocity zones, loop points, crossfade
-  looping, per-slice filter/LFO/modulation and sample start/end modulation.
-- Drum layering, choke groups, pad performance/chord sets and slice-to-pad.
-- Instrument mapping editor and persistence.
+  looping, per-slice filter/LFO/modulation, sample start/end modulation.
+- Drum layering, choke groups, pad performance/chord sets, slice-to-pad.
+- Mapping editor/persistence; streaming for large libraries via Rust when needed.
 
-Acceptance:
-- Mapping plays correct layer/round robin at each velocity/key.
-- Loop/crossfade and per-slice modulation survive playback and bounce.
+Acceptance: correct layer/round robin per key/velocity; loops/modulation survive
+playback/bounce; import/export mapping.
 
-### W14 — Plugin hosting, native bridge and instrument expansion
+### W13 — Instrument content and instrument engine expansion
 
-Branch/worktree: `feature/production-plugins`, `plugins`
+Path/branch: `instruments` / `feature/production-instruments`
 
-Scope:
-- WAM/AudioWorklet plugin host for web-native instruments/effects.
-- Local bridge host for VST3/AU/CLAP-compatible plugins (scan, load, parameter
-  automation, audio streaming, offline render); if a particular native format
-  is unavailable on the host, fail honestly and document it.
-- Multisampled instrument engine with real licensed samples already available
-  in the library: piano, strings, brass, guitars, world instruments, wavetable/
-  granular/FM instruments.
-- Instrument browser, preset management and state persistence.
+- Real licensed multisampled instruments already available in the sample
+  library: piano, strings, brass, guitars, world.
+- Wavetable, granular and deeper FM engines; preset browser and macro mapping.
+- Integration with W12 mapping and W4 plugin host.
 
-Acceptance:
-- A real external plugin can be scanned, loaded, automated and rendered, or the
-  bridge reports a specific unsupported-host error.
-- Instrument presets use real sample assets and pass render tests.
+Acceptance: every instrument uses real assets, not synthetic stand-ins; render
+tests for each engine/preset; memory/streaming budget.
 
-### W15 — Notation, video sync, multichannel/ambisonic export and pro extras
+### W14 — Audio editor, analysis and export UIs integration
 
-Branch/worktree: `feature/production-pro-extras`, `pro-extras`
+Path/branch: `audio-ui` / `feature/production-audio-ui`
 
-Scope:
-- Score/notation view with editing and MIDI export.
-- Video import, transport sync, frame-accurate offset and video export hook.
-- Multichannel/ambisonic WAV export and channel layout metadata; document the
-  absence of proprietary Atmos encoding.
-- Controller integration presets and local loop-library/macro performance tools.
-- Any remaining pro workflow gaps not covered above.
+- Complete UI for W3 editor/warp, W5 analysis/collections/export, W1 bridge
+  status/devices, W2 takes/comping, with clear native-offline states.
+- Drag/drop, keyboard, accessibility, undo/redo, progress/error surfaces.
+- MCP tool descriptions and command palette actions.
 
-Acceptance:
-- Notation round-trips from MIDI; video remains synced through seek/play;
-  multichannel files have correct channel masks and decode.
+Acceptance: every native feature is reachable from UI without dev tools; UI
+tests; offline bridge error states; no hidden fake controls.
+
+### W15 — Notation, video sync, multichannel/ambisonic and pro extras
+
+Path/branch: `pro-extras` / `feature/production-pro-extras`
+
+- Score/notation view/editor with MIDI round-trip.
+- Video import, frame-accurate transport sync, offset/scrub and export hook.
+- Multichannel/ambisonic WAV export and channel metadata; document that
+  proprietary Dolby Atmos certification/encoding is unavailable.
+- Local loop library management, controller integration presets and any pro
+  workflow leftovers.
+
+Acceptance: notation round-trips; video stays synced through seek/play;
+multichannel files have correct masks and decode; no Atmos claim.
 
 ## Review groups
-
-Each review agent covers three implementation workstreams:
 
 - R1: W1, W2, W3
 - R2: W4, W5, W6
@@ -302,38 +237,25 @@ Each review agent covers three implementation workstreams:
 - R4: W10, W11, W12
 - R5: W13, W14, W15
 
-Reviewers run the full suite in each worktree, inspect for shortcuts/mocks,
-verify acceptance criteria and external data is real, check merge risk, and
-produce a blocker report.
+Reviewers run full tests in each worktree, audit for mocks/shortcuts, verify
+real devices/plugins/assets, check merge risk and produce a blocker report.
 
 ## Merge order
 
-1. W2, W3, W7, W10, W11, W12 (mostly new DSP modules)
-2. W13, W14, W15 (instruments/plugins/extras)
-3. W1, W4, W5, W6 (large shared workflow models)
-4. W8, W9 (transport/composition shared state)
-5. Integration fixes, full test suite, live smoke.
+1. W1 Rust workspace/daemon
+2. W2, W3, W4, W5 Rust engines
+3. W12/W13 sampler/instruments
+4. W7/W8/W9 workflow core
+5. W6/W10/W11/W14/W15 UI/FX/extras
+6. Integration fixes, full suite, live smoke, benchmark report.
 
-Conflicts in shared files are resolved by the integrator; workstreams must keep
-their integration diff small and document every shared-file edit.
+## Coverage
 
-## Coverage map
+The 15 workstreams cover recording/comping, time-stretch/warp, audio editor,
+patterns/scenes, MIDI/MPE/clock/controllers, routing/PDC, exports, tempo/meter
+maps, automation/macros, composition/groove, analysis/audio-to-MIDI/BPM/key,
+dynamics/mastering/metering, creative FX/pitch/granular/spectral, multisample
+mapping/drum layering/pad performance, instruments/plugins, notation/video/
+multichannel, and the Rust bridge that makes native features possible.
 
-This plan covers all audit gaps:
-
-- recording, monitoring, takes, comping, punch, latency → W1
-- time-stretch, pitch, warp, key lock → W2
-- trim, normalize, DC, fades, zero-cross, resample, dither, spectral repair → W3
-- patterns, pattern library, scenes, clip launcher → W4
-- MIDI learn, CC, MPE, clock, controllers → W5
-- groups, VCAs, matrix, multi-out, PDC → W6
-- MP3/FLAC/AAC/OGG, dither, metadata, presets → W7
-- tempo/meter maps, automation recording, macros/mod matrix → W8
-- chords, arp, strum, probability, ratchet, groove, quantize → W9
-- audio-to-MIDI, slice-to-MIDI, BPM/key detection, similarity → W10
-- dynamic EQ, multiband, transient, de-esser, gate, limiter, metering → W11
-- convolution, tape, amp, bitcrusher, vocoder, pitch correction, granular → W12
-- velocity layers, round robin, zones, loops, per-slice modulation, drum layers → W13
-- plugin hosting, multisampled instruments, wavetable/granular/FM → W14
-- notation, video, multichannel/ambisonic, controller extras, loop library → W15
-- cloud collaboration → explicitly out of scope
+Cloud collaboration is explicitly excluded.
