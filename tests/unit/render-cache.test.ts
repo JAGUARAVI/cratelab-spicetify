@@ -4,9 +4,11 @@ import {
   DEFAULT_RENDER_CACHE_BYTES,
   RenderCache,
   RenderCacheInput,
+  adaptRenderAheadWindow,
   coalesceMissingRenderRanges,
   hashString,
   planRenderSections,
+  selectAdaptiveRenderSection,
   renderCacheEntryId,
   renderFingerprint,
   stableSerialize,
@@ -655,4 +657,88 @@ test("coalesceMissingRenderRanges tolerates invalid input and gaps", () => {
       { startBeat: 8, endBeat: 16 },
     ]
   );
+});
+
+/* -------------------------------------------------------------------------- */
+/* Adaptive render-ahead (TCP-like feedback)                                   */
+/* -------------------------------------------------------------------------- */
+
+test("adaptRenderAheadWindow doubles while faster than playback and halves when behind", () => {
+  // 1 -> 2 -> 4 -> 8 when a chunk renders well under its playback duration.
+  let w = 1;
+  w = adaptRenderAheadWindow(w, 100, 1000);
+  assert.equal(w, 2);
+  w = adaptRenderAheadWindow(w, 100, 1000);
+  assert.equal(w, 4);
+  w = adaptRenderAheadWindow(w, 100, 1000);
+  assert.equal(w, 8);
+
+  // Never exceed the available section count.
+  assert.equal(adaptRenderAheadWindow(8, 100, 1000, { max: 10 }), 10);
+  assert.equal(adaptRenderAheadWindow(10, 100, 1000, { max: 10 }), 10);
+
+  // Falling behind playback backs off multiplicatively to 1.
+  assert.equal(adaptRenderAheadWindow(8, 1200, 1000), 4);
+  assert.equal(adaptRenderAheadWindow(4, 1200, 1000), 2);
+  assert.equal(adaptRenderAheadWindow(2, 1200, 1000), 1);
+  assert.equal(adaptRenderAheadWindow(1, 1200, 1000), 1);
+
+  // Marginal (between 90% and 100%) holds steady instead of oscillating.
+  assert.equal(adaptRenderAheadWindow(4, 950, 1000), 4);
+  assert.equal(adaptRenderAheadWindow(1, 950, 1000), 1);
+});
+
+test("adaptRenderAheadWindow tolerates invalid timings and custom thresholds", () => {
+  assert.equal(adaptRenderAheadWindow(4, Number.NaN, 1000), 4);
+  assert.equal(adaptRenderAheadWindow(4, -1, 1000), 4);
+  assert.equal(adaptRenderAheadWindow(4, 100, 0), 4);
+  assert.equal(adaptRenderAheadWindow(4, 100, Number.NaN), 4);
+  assert.equal(adaptRenderAheadWindow(Number.NaN, 100, 1000, { min: 2 }), 4);
+  assert.equal(adaptRenderAheadWindow(4, 500, 1000, { fasterThreshold: 0.6 }), 8);
+  assert.equal(adaptRenderAheadWindow(4, 500, 1000, { fasterThreshold: 0.4 }), 4);
+});
+
+test("selectAdaptiveRenderSection renders the current chunk plus only the lookahead window", () => {
+  const sections = planRenderSections(16, 4, 1); // 4 one-bar chunks
+  const coveredSet = (...ranges: Array<[number, number]>) =>
+    (section: { startBeat: number; endBeat: number }) =>
+      ranges.some(([a, b]) => section.startBeat === a && section.endBeat === b);
+
+  // Empty cache at beat 0, paused lookahead 0 => only the current chunk.
+  assert.deepEqual(
+    selectAdaptiveRenderSection(sections, () => false, 0, 0),
+    { index: 0, section: { startBeat: 0, endBeat: 4 } }
+  );
+  // Current chunk covered + lookahead 1 => first missing chunk ahead.
+  assert.deepEqual(
+    selectAdaptiveRenderSection(sections, coveredSet([0, 4]), 1, 1),
+    { index: 1, section: { startBeat: 4, endBeat: 8 } }
+  );
+  // Window 2 skips cached chunks and returns the next missing within window.
+  assert.deepEqual(
+    selectAdaptiveRenderSection(sections, coveredSet([0, 4], [4, 8]), 1, 2),
+    { index: 2, section: { startBeat: 8, endBeat: 12 } }
+  );
+  // Lookahead window covered => no work (does not jump outside the window).
+  assert.equal(
+    selectAdaptiveRenderSection(sections, coveredSet([0, 4], [4, 8], [8, 12]), 1, 2),
+    null
+  );
+  // Playhead in chunk 2 with window 1 only looks at chunks 2..3.
+  assert.deepEqual(
+    selectAdaptiveRenderSection(sections, () => false, 9, 1),
+    { index: 2, section: { startBeat: 8, endBeat: 12 } }
+  );
+  // End of song: no work without wrap, ring back to 0 with wrap.
+  assert.equal(selectAdaptiveRenderSection(sections, () => false, 16, 1), null);
+  assert.deepEqual(
+    selectAdaptiveRenderSection(sections, () => false, 16, 1, { wrap: true }),
+    { index: 0, section: { startBeat: 0, endBeat: 4 } }
+  );
+  // Loop wrap scans from chunk 3 into chunk 0.
+  assert.deepEqual(
+    selectAdaptiveRenderSection(sections, coveredSet([12, 16]), 13, 1, { wrap: true }),
+    { index: 0, section: { startBeat: 0, endBeat: 4 } }
+  );
+  assert.equal(selectAdaptiveRenderSection([], () => false, 0, 1), null);
 });

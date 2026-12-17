@@ -79,13 +79,19 @@ in-memory render cache (`src/audio/RenderCache.ts`) over the live scheduler:
   does not recompile the full graph and pay a tail for every chunk; full
   renders longer than 300 seconds fall back to section rendering automatically;
   unfinished sections remain cached when a render is cancelled.
-- **Automatic background caching (Auto).** With Auto enabled (default), idle
-  edits are debounced and missing sections render automatically in the
-  background; when complete while stopped, playback switches to the cached
-  performance mix automatically. Pressing Play also starts caching immediately
-  if sections are missing, even after Clear cache suppressed the idle timer.
-  Auto can be toggled off in the render bar; Cancel and Clear cache suppress
-  auto-render for the current revision until the next edit.
+- **Adaptive background caching (Auto).** With Auto enabled (default), the
+  cache is filled like a TCP slow-start stream instead of rendering the whole
+  song upfront. A scheduler keeps the current chunk plus an adaptive lookahead
+  window around the playhead: it starts at **1 chunk ahead**, doubles
+  (`1 → 2 → 4 → 8 …`) whenever a chunk renders comfortably faster than its
+  playback duration, and halves back toward 1 when rendering falls behind
+  real-time playback. Paused, only the current chunk is pre-cached. Pressing
+  Play starts the lookahead loop immediately and also runs after Clear cache
+  suppressed the idle timer. If the adaptive window happens to cover the whole
+  project/loop, playback promotes to the cached mix once stopped (deferred
+  while playing so audio is not cut). Auto can be toggled off in the render
+  bar; Cancel and Clear cache suppress auto-render for the current revision
+  until the next edit.
 - **Quality options.** Draft renders at 32 kHz for iteration; Studio renders at
   48 kHz for delivery. Any project, strip, tempo or render-setting change
   invalidates the performance cache and switches playback back to Live.

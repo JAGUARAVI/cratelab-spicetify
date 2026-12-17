@@ -191,10 +191,11 @@ test("RenderStatusBar shows rendering progress, section counts, quality and cach
   assert.match(html, /<option value="draft">Draft<\/option>/);
   assert.match(html, /<option value="studio" selected="">Studio<\/option>/);
   assert.match(html, /<option value="2" selected="">2(?:<!-- -->)?[\s\S]{0,30}bars<\/option>/);
+  assert.match(html, /<option value="16">16(?:<!-- -->)?[\s\S]{0,30}bars<\/option>/);
   assert.match(html, /aria-label="Playback mode"/);
   assert.match(html, /aria-pressed="true"[^>]*>Performance<\/button>/);
   assert.match(html, /class="cl-btn cl-btn-sm cl-render-auto is-active"/);
-  assert.match(html, /aria-pressed="true"[^>]*title="Automatically pre-render/);
+  assert.match(html, /aria-pressed="true"[^>]*title="Automatically render ahead/);
 });
 
 test("RenderStatusBar reports idle performance playback, errors and empty cache", () => {

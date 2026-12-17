@@ -40,9 +40,12 @@ single connected UI surface (Spotify Desktop or the standalone popout).
   plays from it. Performance mode requires a completed cache for the current
   project revision. Cached playback is pre-master, so the live master strip
   (limiter, mono/dim, trims) still applies. In the UI, Auto (default on)
-  caches missing sections in the background after edits, pressing Play fills
-  the cache while live playback continues, and contiguous missing chunks are
-  coalesced into a few larger offline passes instead of one context per chunk.
+  uses TCP-style adaptive render-ahead around the playhead: it starts with 1
+  chunk ahead, doubles to 2/4/8 while chunks render faster than their playback
+  duration, and backs off toward 1 when rendering falls behind, so a slow
+  heavy song is never queued end-to-end. Pressing Play starts the lookahead
+  loop immediately even after Clear cache; explicit manual renders coalesce
+  contiguous missing chunks into larger offline passes.
 - Track freeze: `freeze_track({ trackId })` caches a sampler/drums/synth track's
   source plus channel strip before routing, so fader, pan and bus FX remain
   live; `unfreeze_track({ trackId })` returns it to live synthesis.

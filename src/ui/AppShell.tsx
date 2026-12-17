@@ -23,9 +23,11 @@ import {
 import { createDefaultParams, FX_PRESETS, NODE_DEFINITIONS } from "../audio/NodeDefinitions";
 import { applySlicePatch } from "../audio/sliceEdits";
 import {
+  adaptRenderAheadWindow,
   coalesceMissingRenderRanges,
   planRenderSections,
   renderCache,
+  selectAdaptiveRenderSection,
   type RenderCacheEntry,
   type RenderRange,
 } from "../audio/RenderCache";
@@ -363,7 +365,12 @@ export const AppShell: React.FC = () => {
   const renderSettingsKeyRef = useRef<string>("");
   const renderAutoSuppressedKeyRef = useRef<string>("");
   const livePlaybackPinnedRef = useRef<string>("");
+  const renderAheadWindowRef = useRef<number>(1);
+  const lastRenderSettingsChangeAtRef = useRef<number>(0);
   const autoRenderKickRef = useRef<(forceFromPlayback?: boolean) => void>(() => {});
+  const renderAheadStepRef = useRef<(force?: boolean) => Promise<void>>(async () => {});
+  const isDawPlayingRef = useRef<boolean>(isDawPlaying);
+  isDawPlayingRef.current = isDawPlaying;
   const renderQualityRef = useRef<RenderQuality>(renderQuality);
   renderQualityRef.current = renderQuality;
   const renderChunkBarsRef = useRef(renderChunkBars);
@@ -3424,6 +3431,9 @@ export const AppShell: React.FC = () => {
     lastRenderSettingsRef.current = renderSettingsKey;
     renderAutoSuppressedKeyRef.current = "";
     livePlaybackPinnedRef.current = "";
+    renderAheadWindowRef.current = 1;
+    lastRenderSettingsChangeAtRef.current =
+      typeof performance !== "undefined" ? performance.now() : Date.now();
     setAutoPerformancePending(false);
     // Any source/mix/quality/chunk change invalidates performance renders. The
     // old buffers stay alive only for already-playing source nodes; the cache
@@ -3646,6 +3656,7 @@ export const AppShell: React.FC = () => {
     renderJobRef.current += 1;
     renderBusyRef.current = false;
     renderAutoSuppressedKeyRef.current = renderSettingsKeyRef.current;
+    renderAheadWindowRef.current = 1;
     setAutoPerformancePending(false);
     setRenderBusy(false);
     setRenderProgress(0);
@@ -3657,6 +3668,7 @@ export const AppShell: React.FC = () => {
     renderJobRef.current += 1;
     renderBusyRef.current = false;
     renderAutoSuppressedKeyRef.current = renderSettingsKeyRef.current;
+    renderAheadWindowRef.current = 1;
     setAutoPerformancePending(false);
     renderCache.clear();
     setRenderBusy(false);
@@ -3897,70 +3909,210 @@ export const AppShell: React.FC = () => {
     } catch {}
     if (next) {
       renderAutoSuppressedKeyRef.current = "";
-      flashStatus("Auto-render on — caching sections in the background");
+      renderAheadWindowRef.current = 1;
+      flashStatus("Auto-render on — caching ahead of playback");
+      autoRenderKickRef.current();
     } else {
       setAutoPerformancePending(false);
       flashStatus("Auto-render off");
     }
   }, [flashStatus]);
 
-  // Background auto-render: any missing section is cached after edits settle,
-  // and pressing Play kicks it immediately if it has not started yet.
+  // TCP-like adaptive render-ahead: keep the current chunk plus only the
+  // lookahead window around the playhead cached. Each completed chunk gives
+  // throughput feedback: if it rendered faster than its playback duration the
+  // window doubles (1 -> 2 -> 4 -> ...), and if it fell behind playback the
+  // window halves back toward 1 so a heavy project never queues the whole song.
   autoRenderKickRef.current = (forceFromPlayback = false) => {
     if (!renderAutoEnabledRef.current) return;
+    const key = renderSettingsKeyRef.current;
+    if (!forceFromPlayback && renderAutoSuppressedKeyRef.current === key) return;
+    if (forceFromPlayback) renderAutoSuppressedKeyRef.current = "";
+    void renderAheadStepRef.current(forceFromPlayback);
+  };
+
+  renderAheadStepRef.current = async (force = false) => {
+    if (!renderAutoEnabledRef.current) return;
+    if (!persistenceReady) return;
     if (renderBusyRef.current) return;
     if (renderPlaybackModeRef.current === "performance") return;
     const key = renderSettingsKeyRef.current;
-    // Pressing Play explicitly requests playback caching, so it also runs
-    // after Clear cache suppressed the idle auto-render timer. The Auto toggle
-    // still opts out completely.
-    if (!forceFromPlayback && renderAutoSuppressedKeyRef.current === key) return;
-    if (buildPerformanceDescriptorRef.current()) return;
-    if (forceFromPlayback) renderAutoSuppressedKeyRef.current = "";
-    void handleRenderPerformance({ mode: "sections", auto: true }).then((ok) => {
-      if (!ok) renderAutoSuppressedKeyRef.current = key;
+    if (!force && renderAutoSuppressedKeyRef.current === key) return;
+    if (
+      !force &&
+      !isDawPlayingRef.current &&
+      Date.now() - lastRenderSettingsChangeAtRef.current < 600
+    ) {
+      return;
+    }
+    const state = dawRef.current;
+    const fp = performanceRenderFingerprint(renderFingerprintStateRef.current);
+    const sampleRate = renderQualityRef.current === "draft" ? 32000 : 48000;
+    const totalBeats = meterTotalBeats(state.bars, state.timeSignature);
+    const perBar = Math.max(1, beatsPerBar(state.timeSignature));
+    const plan = planRenderSections(totalBeats, perBar, renderChunkBarsRef.current);
+    if (plan.length === 0) return;
+    const loop = state.loopRegion;
+    const loopActive = Boolean(loop?.enabled && loop.endBeat > loop.startBeat + 0.25);
+    const sections = loopActive
+      ? plan.filter(
+          (chunk) =>
+            chunk.endBeat > loop.startBeat + 0.001 &&
+            chunk.startBeat < loop.endBeat - 0.001
+        )
+      : plan;
+    if (sections.length === 0) return;
+    const covered = (section: RenderRange) =>
+      renderCache.find(
+        (entry) =>
+          entry.kind === "performance" &&
+          entry.fingerprint === fp &&
+          entry.sampleRate === sampleRate &&
+          entry.startBeat <= section.startBeat + 0.001 &&
+          entry.endBeat >= section.endBeat - 0.001
+      ).length > 0;
+    const transport = dawTransportRef.current;
+    const playing = Boolean(transport?.isRunning());
+    const rawBeat = transport?.getCurrentBeat() ?? playheadStore.getSnapshot().beat;
+    const playheadBeat = loopActive
+      ? Math.max(
+          loop.startBeat,
+          Math.min(Math.max(loop.startBeat, loop.endBeat - 0.001), rawBeat)
+        )
+      : rawBeat;
+    // Paused: cache only the current chunk (lookahead 0). Playing: keep the
+    // adaptive lookahead window ahead of the current chunk.
+    const lookahead = playing ? renderAheadWindowRef.current : 0;
+    const picked = selectAdaptiveRenderSection(sections, covered, playheadBeat, lookahead, {
+      wrap: loopActive,
     });
+    if (!picked) return;
+    const section = picked.section;
+    const bpm = clampProjectBpm(state.bpm, 94);
+    const coveredBefore = sections.reduce((count, chunk) => count + (covered(chunk) ? 1 : 0), 0);
+    const startBar = Math.floor(section.startBeat / perBar) + 1;
+    const endBar = Math.max(startBar, Math.ceil(section.endBeat / perBar));
+    const barLabel = startBar === endBar ? `bar ${startBar}` : `bars ${startBar}–${endBar}`;
+    const sourceBuffer = projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer;
+    const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const jobId = ++renderJobRef.current;
+    renderBusyRef.current = true;
+    setRenderBusy(true);
+    setRenderError(undefined);
+    setRenderingRange({ startBeat: section.startBeat, endBeat: section.endBeat });
+    setRenderProgress(coveredBefore / sections.length);
+    flashStatus(
+      `Caching ${barLabel} (${coveredBefore + 1}/${sections.length} · lookahead ${lookahead})…`
+    );
+    try {
+      const rendered = await queueHeavyRender(() =>
+        renderArrangementAudio(sourceBuffer, fxGraph, state, {
+          startBeat: section.startBeat,
+          endBeat: section.endBeat,
+          applyMaster: false,
+          bypassOutputHighpass: true,
+          includeReturns: true,
+          ignoreMuteSolo: false,
+          sampleRate,
+          tailSeconds: 3,
+        })
+      );
+      if (jobId !== renderJobRef.current) return;
+      renderCache.put({
+        kind: "performance",
+        fingerprint: fp,
+        startBeat: section.startBeat,
+        endBeat: section.endBeat,
+        bpm,
+        sampleRate,
+        label: `${section.startBeat}-${section.endBeat}`,
+        buffer: rendered.buffer,
+      });
+      const elapsedMs =
+        (typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt;
+      const playbackMs = Math.max(1, ((section.endBeat - section.startBeat) * 60000) / bpm);
+      if (playing && dawTransportRef.current?.isRunning()) {
+        renderAheadWindowRef.current = adaptRenderAheadWindow(
+          renderAheadWindowRef.current,
+          elapsedMs,
+          playbackMs,
+          { max: Math.max(1, sections.length) }
+        );
+      }
+      setRenderCacheRevision((v) => v + 1);
+      setRenderLastRenderedAt(Date.now());
+      setRenderProgress(Math.min(1, (coveredBefore + 1) / sections.length));
+      const timeLabel =
+        elapsedMs < 1000 ? `${Math.round(elapsedMs)} ms` : `${(elapsedMs / 1000).toFixed(1)} s`;
+      flashStatus(
+        `Cached ${barLabel} in ${timeLabel} · lookahead ${renderAheadWindowRef.current} chunk${
+          renderAheadWindowRef.current === 1 ? "" : "s"
+        }`
+      );
+    } catch (err) {
+      if (jobId === renderJobRef.current) {
+        const message = err instanceof Error ? err.message : String(err);
+        renderAutoSuppressedKeyRef.current = key;
+        setRenderError(message);
+        flashStatus(`Render ahead failed: ${message}`);
+      }
+    } finally {
+      if (jobId === renderJobRef.current) {
+        renderBusyRef.current = false;
+        setRenderBusy(false);
+        setRenderingRange(null);
+      }
+    }
   };
 
   useEffect(() => {
     if (!renderAutoEnabled || !persistenceReady) return;
-    if (renderBusy || renderPlaybackMode === "performance") return;
-    if (renderAutoSuppressedKeyRef.current === renderSettingsKeyRef.current) return;
-    if (buildPerformanceDescriptor()) return;
-    const timer = window.setTimeout(() => {
-      autoRenderKickRef.current();
-    }, 700);
-    return () => window.clearTimeout(timer);
-  }, [
-    renderAutoEnabled,
-    persistenceReady,
-    renderBusy,
-    renderPlaybackMode,
-    renderSettingsKey,
-    renderCacheRevision,
-    buildPerformanceDescriptor,
-  ]);
+    const interval = window.setInterval(() => {
+      void renderAheadStepRef.current();
+    }, 120);
+    const initial = window.setTimeout(() => {
+      void renderAheadStepRef.current();
+    }, 80);
+    return () => {
+      window.clearInterval(interval);
+      window.clearTimeout(initial);
+    };
+  }, [renderAutoEnabled, persistenceReady]);
 
-  // Once an auto-render completes, promote playback to the cached mix when
-  // idle. If playback is running, defer until it stops so audio is not cut.
+  // Once the adaptive cache covers the current loop/project, promote playback
+  // to the cached mix when stopped. If playback is running, defer until it
+  // stops so audio is never cut mid-song.
   useEffect(() => {
-    if (!autoPerformancePending) return;
-    if (isDawPlaying) return;
-    const fpNow = performanceRenderFingerprint(renderFingerprintStateRef.current);
+    if (!renderAutoEnabled || renderBusy || renderPlaybackMode === "performance") return;
+    const fpNow = performanceFingerprint;
     if (livePlaybackPinnedRef.current === fpNow) {
-      setAutoPerformancePending(false);
+      if (autoPerformancePending) setAutoPerformancePending(false);
       return;
     }
-    const descriptor = buildPerformanceDescriptorRef.current();
+    const descriptor = buildPerformanceDescriptor();
     if (!descriptor) {
-      setAutoPerformancePending(false);
+      if (autoPerformancePending) setAutoPerformancePending(false);
+      return;
+    }
+    if (isDawPlaying) {
+      if (!autoPerformancePending) setAutoPerformancePending(true);
       return;
     }
     dawTransportRef.current?.setPerformancePlayback(descriptor);
     setRenderPlaybackMode("performance");
-    setAutoPerformancePending(false);
+    if (autoPerformancePending) setAutoPerformancePending(false);
     flashStatus("Auto-rendered cache ready — switched to cached performance playback");
-  }, [autoPerformancePending, isDawPlaying, renderCacheRevision, flashStatus]);
+  }, [
+    renderAutoEnabled,
+    renderBusy,
+    renderPlaybackMode,
+    renderCacheRevision,
+    performanceFingerprint,
+    isDawPlaying,
+    autoPerformancePending,
+    buildPerformanceDescriptor,
+    flashStatus,
+  ]);
 
   // Stable handles for the MCP command switch so mix callbacks never force the
   // agent SSE client to reconnect on every fader move.

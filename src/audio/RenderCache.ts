@@ -383,6 +383,108 @@ export function coalesceMissingRenderRanges(
   return ranges;
 }
 
+/**
+ * TCP-like adaptive lookahead window for streaming renders.
+ *
+ * `window` is the number of chunks to keep cached ahead of the currently
+ * playing chunk. Start at 1. When a chunk renders comfortably faster than its
+ * playback duration, double the window (slow start 1 -> 2 -> 4 -> ...); when
+ * rendering is slower than real-time playback, halve it back toward 1 so a
+ * heavy project never queues up the entire song. Marginal timings keep the
+ * current window steady.
+ */
+export function adaptRenderAheadWindow(
+  currentWindow: number,
+  renderMs: number,
+  playbackMs: number,
+  options: { min?: number; max?: number; fasterThreshold?: number } = {}
+): number {
+  const min =
+    isFiniteNumber(options.min) && options.min >= 1 ? Math.floor(options.min) : 1;
+  const max =
+    isFiniteNumber(options.max) && options.max >= min ? Math.floor(options.max) : 64;
+  const current = Math.max(
+    min,
+    Math.min(max, isFiniteNumber(currentWindow) ? Math.round(currentWindow) : min)
+  );
+  if (
+    !isFiniteNumber(renderMs) ||
+    renderMs < 0 ||
+    !isFiniteNumber(playbackMs) ||
+    playbackMs <= 0
+  ) {
+    return current;
+  }
+  const threshold =
+    isFiniteNumber(options.fasterThreshold) &&
+    options.fasterThreshold > 0 &&
+    options.fasterThreshold <= 1
+      ? options.fasterThreshold
+      : 0.9;
+  if (renderMs <= playbackMs * threshold) {
+    return Math.min(max, current <= 1 ? 2 : current * 2);
+  }
+  if (renderMs >= playbackMs) {
+    return Math.max(min, Math.floor(current / 2) || min);
+  }
+  return current;
+}
+
+export interface AdaptiveRenderSection {
+  index: number;
+  section: RenderRange;
+}
+
+/**
+ * Picks the next missing section inside the adaptive lookahead window around
+ * `playheadBeat`. The current section is always included; `lookaheadChunks`
+ * adds that many sections ahead of it (window 1 = current + next chunk, which
+ * is "render 1 ahead"). With `wrap`, the scan rings around for loop playback.
+ */
+export function selectAdaptiveRenderSection(
+  sections: RenderRange[],
+  isCovered: (section: RenderRange) => boolean,
+  playheadBeat: number,
+  lookaheadChunks: number,
+  options: { wrap?: boolean } = {}
+): AdaptiveRenderSection | null {
+  const ordered = (Array.isArray(sections) ? sections : [])
+    .filter(
+      (section) =>
+        section &&
+        Number.isFinite(section.startBeat) &&
+        Number.isFinite(section.endBeat) &&
+        section.endBeat > section.startBeat
+    )
+    .map((section) => ({
+      startBeat: roundBeat(section.startBeat),
+      endBeat: roundBeat(section.endBeat),
+    }))
+    .sort((a, b) => a.startBeat - b.startBeat || a.endBeat - b.endBeat);
+  if (ordered.length === 0) return null;
+
+  const beat = isFiniteNumber(playheadBeat) ? playheadBeat : 0;
+  let currentIndex = ordered.findIndex((section) => beat < section.endBeat - BEAT_EPSILON);
+  if (currentIndex < 0) {
+    if (!options.wrap) return null;
+    currentIndex = 0;
+  }
+
+  const aheadRaw = isFiniteNumber(lookaheadChunks)
+    ? Math.max(0, Math.floor(lookaheadChunks))
+    : 0;
+  const windowCount = Math.min(ordered.length, aheadRaw + 1);
+  for (let offset = 0; offset < windowCount; offset++) {
+    const index = options.wrap
+      ? (currentIndex + offset) % ordered.length
+      : currentIndex + offset;
+    if (index >= ordered.length) break;
+    const section = ordered[index];
+    if (!isCovered(section)) return { index, section };
+  }
+  return null;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Cache                                                                       */
 /* -------------------------------------------------------------------------- */

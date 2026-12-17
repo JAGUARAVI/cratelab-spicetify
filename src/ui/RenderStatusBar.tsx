@@ -217,7 +217,7 @@ export const RenderStatusBar: React.FC<RenderStatusBarProps> = ({
             aria-pressed={status.autoRender}
             onClick={onToggleAutoRender}
             disabled={disabled}
-            title="Automatically pre-render performance sections in the background and switch to cached playback when ready"
+            title="Automatically render ahead of playback with adaptive lookahead (1 → 2 → 4 chunks while rendering faster than playback) and switch to cached playback when ready"
           >
             Auto
           </button>
