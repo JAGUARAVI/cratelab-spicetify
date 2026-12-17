@@ -1,3 +1,5 @@
+> **ARCHIVED / NOT ACTIVE:** The custom Rust backend, native plugin hosting and native audio bridge are not part of the current CrateLab roadmap. See `docs/BACKGROUND-FEATURE-PLAN.md` for the Spotify-native plan. Preserve this document for historical/reference only.
+
 # CrateLab Rust native bridge
 
 CrateLab stays a Spicetify/Spotify custom app. The Rust bridge is a native local
