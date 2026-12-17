@@ -184,6 +184,44 @@ test("help drawer exposes guide, settings, templates and shortcuts", async () =>
   assert.deepEqual(ariaReferenceIssues(html), []);
 });
 
+test("help drawer exposes the complete FX node manual", async () => {
+  installBrowserStubs();
+  const React = await import("react");
+  const { HelpPanel } = await import("../src/ui/HelpPanel");
+  const { TEMPLATES } = await import("../src/ui/templates");
+
+  const html = await render(
+    React.createElement(HelpPanel, {
+      open: true,
+      initialTab: "fx",
+      onClose: () => {},
+      templates: TEMPLATES,
+      onApplyTemplate: () => {},
+      onOpenTour: () => {},
+      onOpenShortcuts: () => {},
+      onResetLayout: () => {},
+      bridgeOnline: true,
+      agentConnected: false,
+      keysLocked: true,
+      trackCount: 4,
+      sliceCount: 16,
+      bpm: 94,
+      activeBusName: "Main FX Bus",
+    })
+  );
+
+  assert.ok(html.includes("FX Nodes"));
+  assert.ok(html.includes("Fusion FX node manual"));
+  assert.ok(html.includes("Wet/Dry Merge"));
+  assert.ok(html.includes("Input A"));
+  assert.ok(html.includes("Input B"));
+  assert.ok(html.includes("Convolver Reverb"));
+  assert.ok(html.includes("Punch Comp"));
+  assert.ok(html.includes("Quick recipes"));
+  assert.ok(html.includes("A ↔ B") || html.includes("A &harr; B"));
+  assert.deepEqual(ariaReferenceIssues(html), []);
+});
+
 test("template cards and empty state render every starting point", async () => {
   installBrowserStubs();
   const React = await import("react");

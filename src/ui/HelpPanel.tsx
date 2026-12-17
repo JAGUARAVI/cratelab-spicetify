@@ -10,12 +10,23 @@ import { ProjectTemplate, TemplateId } from "./templates";
 import { SHORTCUT_GROUPS } from "./shortcuts";
 import { ResizeHandle } from "./layout";
 import { TemplateCards } from "./EmptyState";
+import { NODE_DEFINITIONS, FX_PRESETS, type ParamSpec } from "../audio/NodeDefinitions";
+import {
+  FX_CATEGORY_LABELS,
+  FX_CATEGORY_ORDER,
+  FX_MANUAL_ENTRIES,
+  FX_MANUAL_RECIPES,
+  FX_NODE_COUNT,
+  FX_SIGNAL_FLOW_STEPS,
+} from "./fxManual";
+import type { NodeType } from "../types";
 import { announce } from "./a11y";
 
-type HelpTab = "guide" | "shortcuts" | "templates" | "settings";
+type HelpTab = "guide" | "fx" | "shortcuts" | "templates" | "settings";
 
 const TABS: { id: HelpTab; label: string }[] = [
   { id: "guide", label: "Guide" },
+  { id: "fx", label: "FX Nodes" },
   { id: "shortcuts", label: "Shortcuts" },
   { id: "templates", label: "Templates" },
   { id: "settings", label: "Settings" },
@@ -46,6 +57,8 @@ interface HelpPanelProps {
   sliceCount: number;
   bpm: number;
   activeBusName: string;
+  /** Optional deep-link target for docs/tests; normal open state uses the Guide. */
+  initialTab?: HelpTab;
 }
 
 export const HelpPanel: React.FC<HelpPanelProps> = ({
@@ -63,9 +76,10 @@ export const HelpPanel: React.FC<HelpPanelProps> = ({
   sliceCount,
   bpm,
   activeBusName,
+  initialTab = "guide",
 }) => {
   const prefs = useUiPreferences();
-  const [tab, setTab] = useState<HelpTab>("guide");
+  const [tab, setTab] = useState<HelpTab>(initialTab);
   const tabRefs = useRef<Map<HelpTab, HTMLButtonElement>>(new Map());
 
   const orderedTabs = useMemo(() => TABS, []);
@@ -201,6 +215,114 @@ export const HelpPanel: React.FC<HelpPanelProps> = ({
                 </div>
               ))}
             </dl>
+          </section>
+        )}
+
+        {tab === "fx" && (
+          <section className="cl-help-section cl-fx-manual">
+            <h3 className="cl-help-h3">Fusion FX node manual</h3>
+            <p className="cl-muted">
+              Node FX processes the active FX bus. Tracks routed to a bus send their wet signal here;
+              the graph shapes it and returns it to the song. This guide describes every node and its
+              controls. For deeper reference, open <code>docs/FX-NODES.md</code> in the project.
+            </p>
+
+            <h3 className="cl-help-h3">How a graph flows</h3>
+            <ol className="cl-help-steps">
+              {FX_SIGNAL_FLOW_STEPS.map((step) => (
+                <li key={step}>{step}</li>
+              ))}
+            </ol>
+
+            <div className="cl-help-callout">
+              <div className="cl-help-callout-title">Wet/Dry Merge (MRG)</div>
+              <p>
+                The two-input merge is for parallel processing. Patch dry audio into <strong>Input A</strong>{" "}
+                (upper-left) and a processed duplicate into <strong>Input B</strong> (lower-left), then
+                send the output onward. <strong>A ↔ B</strong> is equal-power: 0 = A only, 0.5 = equal
+                blend, 1 = B only. Keep one path truly dry and the other genuinely processed to avoid
+                comb filtering. For a single effect's internal blend, use that node's <strong>Wet Mix</strong>.
+              </p>
+            </div>
+
+            <h3 className="cl-help-h3">Quick recipes</h3>
+            <div className="cl-fx-help-recipes">
+              {FX_MANUAL_RECIPES.map((recipe) => (
+                <div className="cl-fx-help-recipe" key={recipe.name}>
+                  <strong>{recipe.name}</strong>
+                  <span>{recipe.steps}</span>
+                </div>
+              ))}
+            </div>
+
+            <h3 className="cl-help-h3">Node catalog ({FX_NODE_COUNT})</h3>
+            {FX_CATEGORY_ORDER.map((category) => {
+              const nodes = Object.values(NODE_DEFINITIONS).filter((def) => def.category === category);
+              if (nodes.length === 0) return null;
+              return (
+                <div className="cl-fx-help-group" key={category}>
+                  <div className="cl-fx-help-group-title">{FX_CATEGORY_LABELS[category]}</div>
+                  {nodes.map((def) => {
+                    const entry = FX_MANUAL_ENTRIES[def.type as NodeType];
+                    if (!entry) return null;
+                    return (
+                      <details
+                        className="cl-fx-help-node"
+                        key={def.type}
+                        open={def.type === "mixer"}
+                      >
+                        <summary>
+                          <span className="cl-fx-badge" style={{ background: def.color }}>
+                            {def.shortName}
+                          </span>
+                          <span className="cl-fx-help-node-name">{def.title}</span>
+                          <span className="cl-fx-help-node-summary">{entry.summary}</span>
+                        </summary>
+                        <div className="cl-fx-help-node-body">
+                          <p>{entry.use}</p>
+                          {def.params.length > 0 ? (
+                            <dl className="cl-fx-help-params">
+                              {def.params.map((spec) => (
+                                <div className="cl-fx-help-param" key={spec.key}>
+                                  <dt>{spec.label}</dt>
+                                  <dd>{paramDescription(spec)}</dd>
+                                </div>
+                              ))}
+                            </dl>
+                          ) : (
+                            <p className="cl-muted">No parameters — this is a fixed input node.</p>
+                          )}
+                          {entry.tips && entry.tips.length > 0 ? (
+                            <ul className="cl-fx-help-tips">
+                              {entry.tips.map((tip) => (
+                                <li key={tip}>{tip}</li>
+                              ))}
+                            </ul>
+                          ) : null}
+                        </div>
+                      </details>
+                    );
+                  })}
+                </div>
+              );
+            })}
+
+            <h3 className="cl-help-h3">Studio chains</h3>
+            <ul className="cl-fx-help-presets">
+              {FX_PRESETS.map((preset) => (
+                <li key={preset.id}>
+                  <strong>{preset.name}</strong>
+                  <span>{preset.vibe}</span>
+                </li>
+              ))}
+            </ul>
+
+            <h3 className="cl-help-h3">Agent control</h3>
+            <p className="cl-muted">
+              MCP clients can add and edit nodes with <code>add_fx_node</code>, <code>update_fx_node</code>,{" "}
+              <code>remove_fx_node</code> and <code>connect_fx_nodes</code> (use <code>toPort: 1</code> for
+              Wet/Dry Merge Input B). Select the bus first with <code>select_fx_bus</code>.
+            </p>
           </section>
         )}
 
@@ -344,6 +466,18 @@ export const HelpPanel: React.FC<HelpPanelProps> = ({
     </aside>
   );
 };
+
+
+function paramDescription(spec: ParamSpec): string {
+  if (spec.type === "range") {
+    return `${spec.min ?? 0}–${spec.max ?? 1}${spec.unit ? ` ${spec.unit}` : ""} · default ${spec.defaultValue}`;
+  }
+  if (spec.type === "select") {
+    const options = (spec.options || []).map((option) => option.label).join(" / ");
+    return `${options} · default ${spec.defaultValue}`;
+  }
+  return `${spec.defaultValue ? "on" : "off"} by default`;
+}
 
 const ToggleRow: React.FC<{
   label: string;

@@ -42,7 +42,7 @@ restored.*
 | **Sample** | Spotify capture, AI vocal/instrumental isolation, transient/BPM/equal/manual slicing, varispeed and per-slice pitch, reverse, ADSR, choke groups, Web MIDI and QWERTY/MPC layouts |
 | **Arrange** | Unlimited sampler, drum and NovaSynth tracks; playlist-style bar clips; multi-select clip editing; 1–128 bars; MIDI import/export; piano roll; drawn automation; markers and meter changes |
 | **Mix** | Channel strips with EQ3, compressor, parallel mix, sidechain ducking and sends; master limiter, mono check, dim and LUFS/true-peak metering; A/B snapshots; multiple FX buses and send returns |
-| **Design** | Fusion-style node graph with 18 DSP nodes, eight studio chains, scopes, LFO/pump MOD controllers and per-track routing |
+| **Design** | Fusion-style node graph with 20 DSP nodes, eight studio chains, scopes, LFO/pump MOD controllers and per-track routing |
 | **Deliver** | Master bounce, range bounce with pre-roll, per-track and per-bus stems, 16/24-bit WAV, peak/LUFS normalisation and ZIP fallback |
 | **Perform** | Pre-master performance render cache with TCP-style adaptive render-ahead (1 → 2 → 4 chunks based on render-vs-playback throughput), Play-time caching, per-chunk ready map, live/performance playback switching, draft/studio quality, per-track freeze with live fader/pan/FX routing, and named-session versions with dated history, and filesystem-persisted sessions/audio in `~/CrateLabSessions` (survives Spotify updates/IndexedDB wipes) |
 | **Automate** | 92-tool MCP server, project validation, runtime census, sample-library tools, MIDI, automation, mixer, stems, render/freeze controls and a bundled producer skill |
@@ -94,6 +94,13 @@ hub, **not** to Spotify's IndexedDB:
   are copied (not moved) when changing folders.
 - On first launch, any legacy IndexedDB-only sessions are imported read-only into
   the filesystem store; IndexedDB is no longer written to.
+
+### Manuals
+
+- [FX Nodes manual](docs/FX-NODES.md) — graph routing, every node/parameter, parallel processing, recipes and troubleshooting
+- [MCP reference](docs/MCP.md) — agent tools and workflow notes
+- [Persistence and performance](docs/PERFORMANCE.md) — render cache, freeze and readiness details
+- [Arrangement, MIDI and automation](docs/ARRANGEMENT-MIDI-AUTOMATION.md) — piano roll, meters, sends and automation
 
 ### Agent control
 

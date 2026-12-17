@@ -1761,7 +1761,7 @@ async function handleRequest(req) {
         {
           uri: "cratelab://fx-catalog",
           name: "Fusion FX Node & Preset Catalog",
-          description: "All 18 DSP FX node types, parameter ranges, and 1-click presets",
+          description: "All 20 DSP FX node types, parameter ranges, and 1-click presets",
           mimeType: "application/json",
         },
         {

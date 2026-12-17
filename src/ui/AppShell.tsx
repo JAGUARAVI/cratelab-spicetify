@@ -256,6 +256,55 @@ function createDefaultFxBuses(): FxBus[] {
   ];
 }
 
+interface ActiveSessionInfo {
+  id: string;
+  name: string;
+  version: number;
+  savedAt: number;
+}
+
+const ACTIVE_SESSION_KEY = "cratelab_active_session_v1";
+
+function readStoredActiveSession(): { session: ActiveSessionInfo | null; dirty: boolean } {
+  try {
+    if (typeof localStorage === "undefined") return { session: null, dirty: false };
+    const raw = localStorage.getItem(ACTIVE_SESSION_KEY);
+    if (!raw) return { session: null, dirty: false };
+    const parsed = JSON.parse(raw);
+    const id = typeof parsed?.id === "string" ? parsed.id : "";
+    const name = typeof parsed?.name === "string" ? parsed.name : "";
+    if (!id || !name) return { session: null, dirty: false };
+    return {
+      session: {
+        id,
+        name,
+        version:
+          typeof parsed.version === "number" && Number.isFinite(parsed.version)
+            ? Math.max(1, Math.round(parsed.version))
+            : 1,
+        savedAt:
+          typeof parsed.savedAt === "number" && Number.isFinite(parsed.savedAt)
+            ? parsed.savedAt
+            : 0,
+      },
+      dirty: Boolean(parsed.dirty),
+    };
+  } catch {
+    return { session: null, dirty: false };
+  }
+}
+
+function persistActiveSession(session: ActiveSessionInfo | null, dirty: boolean): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    if (!session) {
+      localStorage.removeItem(ACTIVE_SESSION_KEY);
+      return;
+    }
+    localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify({ ...session, dirty }));
+  } catch {}
+}
+
 export const AppShell: React.FC = () => {
   const [track, setTrack] = useState<TrackMetadata>({
     uri: "cratelab:demo",
@@ -338,6 +387,10 @@ export const AppShell: React.FC = () => {
   const [mix, setMix] = useState<MixState>(() => createDefaultMixState([]));
   const [lastMixReport, setLastMixReport] = useState<LoudnessReport | null>(null);
   const [savedSessions, setSavedSessions] = useState<SavedSessionMeta[]>([]);
+  const [activeSession, setActiveSession] = useState<ActiveSessionInfo | null>(
+    () => readStoredActiveSession().session
+  );
+  const [sessionDirty, setSessionDirty] = useState<boolean>(() => readStoredActiveSession().dirty);
   // Render cache / performance playback / track freeze state.
   const [renderPlaybackMode, setRenderPlaybackMode] = useState<"live" | "performance">("live");
   const [renderQuality, setRenderQuality] = useState<RenderQuality>("studio");
@@ -750,6 +803,11 @@ export const AppShell: React.FC = () => {
   const hasSavedSinceBootRef = useRef(false);
   const audioRestorePendingRef = useRef(true);
   const mirrorQuotaWarnedRef = useRef(false);
+  // Suppress dirty flags while a session is being restored, so programmatic
+  // state application does not look like a user edit.
+  const suppressSessionDirtyRef = useRef(true);
+  const activeSessionRef = useRef<ActiveSessionInfo | null>(activeSession);
+  activeSessionRef.current = activeSession;
   const tapTimesRef = useRef<number[]>([]);
   const lastAutoUndoRef = useRef(0);
 
@@ -2252,6 +2310,17 @@ export const AppShell: React.FC = () => {
         const list = await listSavedSessions();
         if (cancelled) return;
         setSavedSessions(list);
+        setActiveSession((prev) => {
+          if (!prev) return prev;
+          const match = list.find((s) => s.id === prev.id);
+          if (!match) return null;
+          return {
+            id: match.id,
+            name: match.name,
+            version: match.version,
+            savedAt: match.savedAt,
+          };
+        });
         if (changed > 0) {
           flashStatus(
             `Updated ${changed} saved session${changed === 1 ? "" : "s"} with version metadata`
@@ -2356,6 +2425,7 @@ export const AppShell: React.FC = () => {
         // Re-run the autosave effect now that restore has settled: edits made
         // during the restore window were previously never flushed.
         markReady();
+        suppressSessionDirtyRef.current = false;
       });
 
     return () => {
@@ -2383,14 +2453,49 @@ export const AppShell: React.FC = () => {
       if (saved) hasSavedSinceBootRef.current = true;
     }, 1800);
     return () => window.clearTimeout(timer);
-  }, [persistenceReady, track, projectBpm, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, automation, markers, timeSignature, countInBars, buildFullSession, flashStatus]);
+  }, [persistenceReady, track, projectBpm, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, automation, markers, timeSignature, countInBars, mix, buildFullSession, flashStatus]);
+
+  // Keep the loaded-session identity in sync with persistent browser storage.
+  useEffect(() => {
+    persistActiveSession(activeSession, sessionDirty);
+  }, [activeSession, sessionDirty]);
+
+  // Mark the loaded session modified whenever any persisted project field
+  // changes. `persistenceReady` is deliberately not a dependency: the initial
+  // boot restore must not count as an edit.
+  useEffect(() => {
+    if (!persistenceReady || suppressSessionDirtyRef.current) return;
+    setSessionDirty(true);
+  }, [track, projectBpm, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, automation, markers, timeSignature, countInBars, mix]);
 
   const handleSaveNamedSession = useCallback(async () => {
     const defaultName = `${track.name} (${projectBpm} BPM)`;
-    const name = window.prompt("Save session name (includes audio recording, tracks, FX & synths):", defaultName);
-    if (!name || !name.trim()) return;
+    let targetName = "";
+    if (activeSessionRef.current) {
+      const sameName = window.confirm(
+        `Save a new version of "${activeSessionRef.current.name}"?\n\nOK — same name, new version\nCancel — choose a different name`
+      );
+      if (sameName) {
+        targetName = activeSessionRef.current.name;
+      } else {
+        const entered = window.prompt(
+          "Save under a different session name (includes audio recording, tracks, FX & synths):",
+          defaultName
+        );
+        if (!entered || !entered.trim()) return;
+        targetName = entered.trim();
+      }
+    } else {
+      const entered = window.prompt(
+        "Save session name (includes audio recording, tracks, FX & synths):",
+        defaultName
+      );
+      if (!entered || !entered.trim()) return;
+      targetName = entered.trim();
+    }
+
     const existing = await listSavedSessions();
-    const plan = planSessionVersion(existing, name.trim());
+    const plan = planSessionVersion(existing, targetName);
     const snap = await buildFullSession(plan.id, plan.name);
     snap.version = plan.version;
     snap.versionGroup = plan.versionGroup;
@@ -2398,6 +2503,13 @@ export const AppShell: React.FC = () => {
     const saved = await saveSessionRecord(snap);
     setSavedSessions(await listSavedSessions());
     if (saved) {
+      setActiveSession({
+        id: plan.id,
+        name: plan.name,
+        version: plan.version,
+        savedAt: plan.savedAt,
+      });
+      setSessionDirty(false);
       const versionLabel = plan.version > 1 ? ` v${plan.version}` : "";
       flashStatus(`Saved session "${plan.name}"${versionLabel}`);
       pushToast({
@@ -2406,7 +2518,7 @@ export const AppShell: React.FC = () => {
       });
     } else {
       flashStatus(
-        `⚠ Could not save "${name.trim()}" — persistent session storage is unavailable or unwritable (check the CrateLab Hub / storage folder).`,
+        `⚠ Could not save "${targetName}" — persistent session storage is unavailable or unwritable (check the CrateLab Hub / storage folder).`,
         { label: "Retry", run: () => void handleSaveNamedSession() }
       );
     }
@@ -2425,8 +2537,23 @@ export const AppShell: React.FC = () => {
       }
       pushUndoSnapshot();
       const hasAudio = Boolean(sess.audioWav && sess.audioWav.byteLength > 44);
-      const version = typeof sess.version === "number" ? ` v${sess.version}` : "";
+      const versionNumber =
+        typeof sess.version === "number" && Number.isFinite(sess.version)
+          ? Math.max(1, Math.round(sess.version))
+          : 1;
+      const version = versionNumber > 1 ? ` v${versionNumber}` : "";
+      suppressSessionDirtyRef.current = true;
       await applyFullSession(sess, `Loaded session "${sess.name}"${version}`);
+      setActiveSession({
+        id: sess.id,
+        name: sess.name,
+        version: versionNumber,
+        savedAt: sess.savedAt,
+      });
+      setSessionDirty(false);
+      window.setTimeout(() => {
+        suppressSessionDirtyRef.current = false;
+      }, 400);
       if (!hasAudio) {
         flashStatus(`Loaded "${sess.name}"${version} — session has no audio, keeping the current sample`);
       }
@@ -2438,6 +2565,9 @@ export const AppShell: React.FC = () => {
     async (id: string) => {
       await deleteSessionRecord(id);
       setSavedSessions(await listSavedSessions());
+      if (activeSessionRef.current?.id === id) {
+        setActiveSession(null);
+      }
       flashStatus("Deleted saved session version");
     },
     [flashStatus]
@@ -2462,6 +2592,12 @@ export const AppShell: React.FC = () => {
         await deleteSessionRecord(version.id);
       }
       setSavedSessions(await listSavedSessions());
+      if (
+        activeSessionRef.current &&
+        group.versions.some((version) => version.id === activeSessionRef.current?.id)
+      ) {
+        setActiveSession(null);
+      }
       flashStatus(`Deleted ${group.versions.length} versions of "${group.latest.name}"`);
     },
     [flashStatus]
@@ -7318,6 +7454,13 @@ export const AppShell: React.FC = () => {
               );
             }
             setSavedSessions(await listSavedSessions());
+            setActiveSession({
+              id: plan.id,
+              name: plan.name,
+              version: plan.version,
+              savedAt: plan.savedAt,
+            });
+            setSessionDirty(false);
             flashStatus(`Saved session "${plan.name}" v${plan.version}`);
             return {
               ok: true,
@@ -7361,8 +7504,19 @@ export const AppShell: React.FC = () => {
             const sess = await loadSessionRecord(match.id);
             if (!sess) throw new Error(`Could not read session '${match.id}' from persistent storage.`);
             pushUndoSnapshot();
+            suppressSessionDirtyRef.current = true;
             await applyFullSessionRef.current(sess, `Loaded session "${sess.name}"${match.version > 1 ? ` v${match.version}` : ""}`);
             setSavedSessions(await listSavedSessions());
+            setActiveSession({
+              id: match.id,
+              name: sess.name,
+              version: match.version,
+              savedAt: sess.savedAt,
+            });
+            setSessionDirty(false);
+            window.setTimeout(() => {
+              suppressSessionDirtyRef.current = false;
+            }, 400);
             return {
               ok: true,
               id: match.id,
@@ -7403,6 +7557,9 @@ export const AppShell: React.FC = () => {
             }
             for (const match of matches) await deleteSessionRecord(match.id);
             setSavedSessions(await listSavedSessions());
+            if (activeSessionRef.current && matches.some((m) => m.id === activeSessionRef.current?.id)) {
+              setActiveSession(null);
+            }
             flashStatus(
               matches.length === 1
                 ? `Deleted saved session "${matches[0].name}" v${matches[0].version}`
@@ -8526,6 +8683,9 @@ export const AppShell: React.FC = () => {
             canUndo={undoStack.length > 0}
             canRedo={redoStack.length > 0}
             savedSessions={savedSessions}
+            activeSessionName={activeSession?.name || null}
+            activeSessionVersion={activeSession?.version}
+            sessionDirty={sessionDirty}
             onSaveNamedSession={handleSaveNamedSession}
             onLoadNamedSession={handleLoadNamedSession}
             onDeleteNamedSession={handleDeleteNamedSession}

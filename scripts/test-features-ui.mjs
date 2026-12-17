@@ -289,15 +289,44 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body,
 
       // Saving the same name repeatedly creates a version history instead of clutter.
       Object.defineProperty(window, "prompt", { configurable: true, value: () => "Night Drive" });
+      Object.defineProperty(window, "confirm", { configurable: true, value: () => true });
       clickText("button", /^Save Session$/);
       await waitFor(
         () => (q(".cl-session-summary")?.textContent || "").includes("Sessions (1 versions · 1 names)"),
         15000
       );
+      const loadedChip = q('[data-testid="session-current"]');
+      check(
+        "loaded session name and saved state are visible",
+        /Night Drive/.test(loadedChip?.textContent || "") && /Saved/.test(loadedChip?.textContent || ""),
+        loadedChip?.textContent || "missing session chip"
+      );
+
+      // Any project edit marks the loaded session as modified.
+      const barsSelect = q('select[aria-label="Arrangement length in bars"]');
+      nativeSet(barsSelect, "8");
+      await waitFor(
+        () => /Modified/.test(q('[data-testid="session-current"]')?.textContent || ""),
+        4000
+      );
+      check(
+        "editing marks the loaded session modified",
+        /Modified/.test(q('[data-testid="session-current"]')?.textContent || ""),
+        q('[data-testid="session-current"]')?.textContent || "missing session chip"
+      );
+
       clickText("button", /^Save Session$/);
       await waitFor(
         () => (q(".cl-session-summary")?.textContent || "").includes("Sessions (2 versions · 1 names)"),
         15000
+      );
+      const savedChip = q('[data-testid="session-current"]');
+      check(
+        "saving same name updates the chip to the new version and clears modified",
+        /Night Drive/.test(savedChip?.textContent || "") &&
+          /v2/.test(savedChip?.textContent || "") &&
+          /Saved/.test(savedChip?.textContent || ""),
+        savedChip?.textContent || "missing session chip"
       );
       const menu = q(".cl-session-menu");
       if (menu) menu.open = true;

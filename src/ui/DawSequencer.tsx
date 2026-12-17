@@ -66,6 +66,9 @@ interface DawSequencerProps {
   canUndo: boolean;
   canRedo: boolean;
   savedSessions: SavedSessionMeta[];
+  activeSessionName?: string | null;
+  activeSessionVersion?: number;
+  sessionDirty?: boolean;
   onSaveNamedSession: () => void;
   onLoadNamedSession: (id: string) => void;
   onDeleteNamedSession: (id: string) => void;
@@ -360,6 +363,9 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   canUndo,
   canRedo,
   savedSessions,
+  activeSessionName,
+  activeSessionVersion,
+  sessionDirty = false,
   onSaveNamedSession,
   onLoadNamedSession,
   onDeleteNamedSession,
@@ -972,10 +978,44 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
           >
             Redo
           </button>
+          <div
+            className={`cl-session-current ${sessionDirty ? "is-dirty" : ""}`}
+            data-testid="session-current"
+            data-dirty={sessionDirty ? "true" : "false"}
+            aria-label={
+              activeSessionName
+                ? `Loaded session ${activeSessionName}${
+                    activeSessionVersion && activeSessionVersion > 1 ? ` version ${activeSessionVersion}` : ""
+                  }${sessionDirty ? ", modified since last save" : ", saved"}`
+                : "Unsaved session"
+            }
+            title={
+              activeSessionName
+                ? `${activeSessionName}${
+                    activeSessionVersion && activeSessionVersion > 1 ? ` v${activeSessionVersion}` : ""
+                  } — ${sessionDirty ? "modified since last save" : "saved"}`
+                : "No named session loaded — save to name this project"
+            }
+          >
+            <span className="cl-session-current-dot" aria-hidden="true" />
+            <span className="cl-session-current-name">
+              {activeSessionName || "Unsaved session"}
+            </span>
+            {activeSessionName && activeSessionVersion ? (
+              <span className="cl-session-current-version">v{activeSessionVersion}</span>
+            ) : null}
+            <span className="cl-session-current-state">
+              {activeSessionName ? (sessionDirty ? "Modified" : "Saved") : "Not saved"}
+            </span>
+          </div>
           <button
             className="cl-btn cl-btn-sm"
             onClick={onSaveNamedSession}
-            title="Save full session (including audio recording) to CrateLab Studio"
+            title={
+              activeSessionName
+                ? `Save a new version of "${activeSessionName}" or save under a different name`
+                : "Save full session (including audio recording) to CrateLab Studio"
+            }
           >
             Save Session
           </button>
