@@ -4358,6 +4358,13 @@
   border-color: rgba(167, 139, 250, 0.5);
 }
 
+.cl-chip.follow-on,
+.cl-btn.follow-on {
+  border-color: rgba(251, 113, 133, 0.65);
+  box-shadow: 0 0 0 1px rgba(251, 113, 133, 0.28) inset;
+  color: #fda4af;
+}
+
 .cl-pr-body {
   display: flex;
   align-items: stretch;
@@ -4600,6 +4607,181 @@
 
 .cl-pr-hint {
   opacity: 0.8;
+}
+
+/* --- Auto-Tune MIDI (scale snap + MIDI follow) --- */
+.cl-at-midi {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 8px;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(14, 22, 32, 0.92), rgba(8, 9, 14, 0.92));
+}
+
+.cl-at-midi.compact {
+  padding: 5px 7px;
+  border-radius: 6px;
+}
+
+.cl-at-midi-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cl-at-midi-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cl-at-midi-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: #7dd3fc;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.cl-at-midi-badge.live {
+  background: rgba(251, 113, 133, 0.14);
+  border-color: rgba(251, 113, 133, 0.45);
+  color: #fda4af;
+}
+
+.cl-at-midi-scale {
+  color: var(--cl-text);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.cl-at-midi-hint {
+  color: var(--cl-text-dim);
+  font-size: 9px;
+}
+
+.cl-at-midi-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.cl-at-midi-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cl-at-midi-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cl-at-midi .cl-pan-slider {
+  width: 72px;
+}
+
+.cl-at-midi-follow {
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.cl-at-midi-follow-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--cl-text);
+  cursor: pointer;
+}
+
+.cl-at-midi-follow-toggle.disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cl-at-midi-follow-toggle input {
+  accent-color: #38bdf8;
+}
+
+.cl-at-midi-target {
+  font-size: 9.5px;
+  color: #7dd3fc;
+  font-variant-numeric: tabular-nums;
+}
+
+.cl-at-midi-status {
+  font-size: 9px;
+  color: var(--cl-text-dim);
+  row-gap: 3px;
+}
+
+.cl-at-midi-message {
+  color: #fbbf24;
+  font-weight: 600;
+}
+
+.cl-pr-note.follow-target {
+  outline: 1px dashed rgba(251, 113, 133, 0.9);
+  outline-offset: 1px;
+}
+
+.cl-pr-target-lane {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 20px;
+  padding: 2px 4px;
+  border: 1px solid rgba(251, 113, 133, 0.22);
+  border-radius: 5px;
+  background: rgba(251, 113, 133, 0.045);
+}
+
+.cl-pr-target-lane-lbl {
+  flex: 0 0 auto;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #fda4af;
+}
+
+.cl-pr-target-lane-track {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 15px;
+}
+
+.cl-pr-target-note {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgba(251, 113, 133, 0.22);
+  border: 1px solid rgba(251, 113, 133, 0.55);
+  color: #fecdd3;
+  font-size: 7.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .cl-pr-roll-host {
@@ -8712,3 +8894,799 @@
 .cl-mixer-sliders .cl-num-suffix {
   display: none;
 }
+
+/* ---------------------------------------------------------------------------
+   Auto-Tune Studio (offline TD-PSOLA panel in the sampler workflow)
+   --------------------------------------------------------------------------- */
+
+.cl-at-panel {
+  margin-top: 12px;
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.015));
+  border: 1px solid var(--cl-border);
+  border-radius: var(--cl-radius-lg);
+  box-shadow: var(--cl-specular);
+}
+
+.cl-at-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 18px;
+}
+
+.cl-at-head > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cl-at-head strong {
+  font-size: 14px;
+  letter-spacing: 0.02em;
+}
+
+.cl-at-badge {
+  padding: 2px 7px;
+  border: 1px solid rgba(240, 179, 74, 0.45);
+  border-radius: 999px;
+  color: #f0b34a;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.cl-at-head-note {
+  color: var(--cl-text-dim);
+  font-size: 10.5px;
+  max-width: 520px;
+}
+
+.cl-at-target-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 14px;
+}
+
+.cl-at-select {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 10px;
+  color: var(--cl-text-muted);
+}
+
+.cl-at-select select {
+  min-width: 116px;
+}
+
+.cl-at-mode {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.cl-at-target-label {
+  margin-left: auto;
+  align-self: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(240, 179, 74, 0.12);
+  border: 1px solid rgba(240, 179, 74, 0.3);
+  color: #f0b34a;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.cl-at-readouts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cl-at-readout {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  background: rgba(0, 0, 0, 0.18);
+  border: 1px solid var(--cl-border);
+  border-radius: var(--cl-radius-sm);
+}
+
+.cl-at-readout span {
+  color: var(--cl-text-dim);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.cl-at-readout strong {
+  font-size: 20px;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.cl-at-readout small {
+  color: var(--cl-text-muted);
+  font-size: 10px;
+}
+
+.cl-at-readout.target strong {
+  color: #f0b34a;
+}
+
+.cl-at-readout.corrected strong {
+  color: #58d68d;
+}
+
+.cl-at-graph-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cl-at-graph {
+  width: 100%;
+  height: 128px;
+  display: block;
+  border-radius: var(--cl-radius-sm);
+  overflow: hidden;
+}
+
+.cl-at-graph-bg {
+  fill: rgba(0, 0, 0, 0.24);
+}
+
+.cl-at-graph-region {
+  fill: rgba(240, 179, 74, 0.09);
+}
+
+.cl-at-grid {
+  stroke: rgba(255, 255, 255, 0.055);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.cl-at-grid-major {
+  stroke: rgba(255, 255, 255, 0.12);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.cl-at-grid-label {
+  fill: rgba(255, 255, 255, 0.35);
+  font-size: 10px;
+  font-family: inherit;
+}
+
+.cl-at-line-detected {
+  fill: none;
+  stroke: rgba(232, 238, 246, 0.82);
+  stroke-width: 1.6;
+  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
+}
+
+.cl-at-line-target {
+  fill: none;
+  stroke: #f0b34a;
+  stroke-width: 1.4;
+  stroke-dasharray: 4 3;
+  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
+}
+
+.cl-at-legend {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  color: var(--cl-text-dim);
+  font-size: 9.5px;
+}
+
+.cl-at-legend-item::before {
+  content: "";
+  display: inline-block;
+  width: 16px;
+  height: 2px;
+  margin-right: 5px;
+  vertical-align: middle;
+  border-radius: 2px;
+}
+
+.cl-at-legend-item.detected::before {
+  background: rgba(232, 238, 246, 0.82);
+}
+
+.cl-at-legend-item.target::before {
+  background: repeating-linear-gradient(90deg, #f0b34a 0 4px, transparent 4px 7px);
+}
+
+.cl-at-legend-region::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 9px;
+  margin-right: 5px;
+  vertical-align: middle;
+  background: rgba(240, 179, 74, 0.18);
+  border: 1px solid rgba(240, 179, 74, 0.3);
+  border-radius: 2px;
+}
+
+.cl-at-graph-empty {
+  height: 72px;
+  display: grid;
+  place-items: center;
+  color: var(--cl-text-dim);
+  font-size: 11px;
+  background: rgba(0, 0, 0, 0.16);
+  border: 1px dashed var(--cl-border);
+  border-radius: var(--cl-radius-sm);
+}
+
+.cl-at-warn {
+  padding: 8px 10px;
+  border-left: 3px solid #f0b34a;
+  background: rgba(240, 179, 74, 0.08);
+  color: var(--cl-text);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.cl-at-warnings {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--cl-text-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.cl-at-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+  gap: 12px;
+}
+
+.cl-at-fieldset {
+  margin: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--cl-border);
+  border-radius: var(--cl-radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cl-at-fieldset legend {
+  padding: 0 4px;
+  color: var(--cl-text-dim);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.cl-at-param {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cl-at-param-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--cl-text-muted);
+}
+
+.cl-at-param-head output {
+  color: var(--cl-text);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+}
+
+.cl-at-param input[type="range"] {
+  width: 100%;
+  accent-color: var(--cl-accent);
+}
+
+.cl-at-hint {
+  color: var(--cl-text-dim);
+  font-size: 9px;
+  line-height: 1.35;
+}
+
+.cl-at-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cl-at-scope,
+.cl-at-buttons {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cl-at-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cl-at-progress {
+  flex: 1 1 auto;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.cl-at-progress span {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--cl-accent);
+  transition: width 0.18s var(--cl-ease);
+}
+
+.cl-at-progress:not(.active) span {
+  opacity: 0.35;
+}
+
+.cl-at-status {
+  flex: 0 1 auto;
+  max-width: 62%;
+  color: var(--cl-text-muted);
+  font-size: 10px;
+  text-align: right;
+  line-height: 1.4;
+}
+
+.cl-at-error {
+  color: #ff8f8f;
+}
+
+@media (max-width: 720px) {
+  .cl-at-readouts {
+    grid-template-columns: 1fr;
+  }
+  .cl-at-status {
+    max-width: 100%;
+    text-align: left;
+  }
+  .cl-at-target-label {
+    margin-left: 0;
+  }
+}
++
++/* ---------------------------------------------------------------------------
++   Auto-Tune tuner + panel (Node FX inspector and track FX surface).
++   The panel is its own inline-size container so it adapts to the narrow
++   Spotify panel instead of relying on the whole-window media queries.
++--------------------------------------------------------------------------- */
++.cl-autotune-panel {
++  container-type: inline-size;
++  container-name: autotune;
++  display: flex;
++  flex-direction: column;
++  gap: 11px;
++  min-width: 0;
++  color: var(--cl-text, #e8eaf0);
++  font-size: 11px;
++}
++
++.cl-autotune-header {
++  display: flex;
++  align-items: flex-start;
++  justify-content: space-between;
++  gap: 8px;
++}
++
++.cl-autotune-eyebrow {
++  font-size: 9px;
++  font-weight: 800;
++  letter-spacing: 0.12em;
++  color: var(--cl-text-dim, rgba(255, 255, 255, 0.36));
++}
++
++.cl-autotune-title {
++  margin: 1px 0 0;
++  font-size: 14px;
++  font-weight: 650;
++  line-height: 1.2;
++}
++
++.cl-autotune-state {
++  flex: none;
++  padding: 2px 6px;
++  border-radius: 999px;
++  border: 1px solid var(--cl-border, rgba(255, 255, 255, 0.08));
++  font-size: 8.5px;
++  font-weight: 800;
++  letter-spacing: 0.08em;
++  color: var(--cl-text-dim, rgba(255, 255, 255, 0.36));
++}
++
++.cl-autotune-state.is-live {
++  color: #86efac;
++  border-color: rgba(34, 197, 94, 0.45);
++  background: rgba(34, 197, 94, 0.12);
++}
++
++.cl-autotune-tuner {
++  display: flex;
++  flex-direction: column;
++  gap: 6px;
++  min-width: 0;
++}
++
++.cl-autotune-readouts {
++  display: grid;
++  grid-template-columns: repeat(2, minmax(0, 1fr));
++  gap: 5px;
++}
++
++.cl-autotune-readout {
++  display: flex;
++  flex-direction: column;
++  gap: 1px;
++  min-width: 0;
++  padding: 6px 8px;
++  border: 1px solid var(--cl-border, rgba(255, 255, 255, 0.08));
++  border-radius: 8px;
++  background: rgba(255, 255, 255, 0.035);
++}
++
++.cl-autotune-readout-main {
++  border-color: rgba(56, 189, 248, 0.28);
++}
++
++.cl-autotune-readout-status {
++  grid-column: 1 / -1;
++}
++
++.cl-autotune-readout-label {
++  font-size: 8.5px;
++  font-weight: 700;
++  letter-spacing: 0.1em;
++  text-transform: uppercase;
++  color: var(--cl-text-dim, rgba(255, 255, 255, 0.36));
++}
++
++.cl-autotune-note {
++  font-size: 22px;
++  font-weight: 750;
++  line-height: 1.05;
++  font-variant-numeric: tabular-nums;
++  color: var(--cl-text, #e8eaf0);
++}
++
++.cl-autotune-note[data-voiced="true"] {
++  color: #7dd3fc;
++}
++
++.cl-autotune-note[data-in-tune="true"] {
++  color: #4ade80;
++}
++
++.cl-autotune-cents,
++.cl-autotune-shift {
++  font-size: 11px;
++  font-variant-numeric: tabular-nums;
++  color: var(--cl-text-muted, rgba(255, 255, 255, 0.56));
++}
++
++.cl-autotune-target {
++  font-size: 18px;
++  font-weight: 700;
++  line-height: 1.1;
++  color: #bef264;
++  font-variant-numeric: tabular-nums;
++}
++
++.cl-autotune-status {
++  font-size: 11px;
++  font-weight: 600;
++  color: var(--cl-text, #e8eaf0);
++}
++
++.cl-autotune-meta {
++  font-size: 9.5px;
++  color: var(--cl-text-dim, rgba(255, 255, 255, 0.36));
++  font-variant-numeric: tabular-nums;
++}
++
++.cl-autotune-canvas-wrap {
++  display: flex;
++  flex-direction: column;
++  gap: 5px;
++  min-width: 0;
++}
++
++.cl-autotune-gauge,
++.cl-autotune-graph {
++  display: block;
++  width: 100%;
++  border: 1px solid var(--cl-border, rgba(255, 255, 255, 0.08));
++  border-radius: 9px;
++  background: #080a0f;
++}
++
++.cl-autotune-live {
++  position: absolute;
++  width: 1px;
++  height: 1px;
++  margin: -1px;
++  padding: 0;
++  overflow: hidden;
++  clip: rect(0 0 0 0);
++  clip-path: inset(50%);
++  white-space: nowrap;
++  border: 0;
++}
++
++.cl-autotune-section {
++  display: flex;
++  flex-direction: column;
++  gap: 6px;
++}
++
++.cl-autotune-section-head {
++  display: flex;
++  align-items: baseline;
++  justify-content: space-between;
++  gap: 8px;
++  font-size: 9px;
++  font-weight: 750;
++  letter-spacing: 0.09em;
++  text-transform: uppercase;
++  color: var(--cl-text-dim, rgba(255, 255, 255, 0.36));
++}
++
++.cl-autotune-section-meta {
++  font-size: 9px;
++  font-weight: 600;
++  letter-spacing: 0;
++  text-transform: none;
++  color: var(--cl-text-muted, rgba(255, 255, 255, 0.56));
++  text-align: right;
++}
++
++.cl-autotune-presets {
++  display: grid;
++  grid-template-columns: repeat(2, minmax(0, 1fr));
++  gap: 4px;
++}
++
++.cl-autotune-preset {
++  display: flex;
++  flex-direction: column;
++  gap: 1px;
++  min-width: 0;
++  padding: 5px 7px;
++  text-align: left;
++  border: 1px solid var(--cl-border, rgba(255, 255, 255, 0.08));
++  border-radius: 7px;
++  background: var(--cl-surface, rgba(255, 255, 255, 0.045));
++  color: var(--cl-text-muted, rgba(255, 255, 255, 0.56));
++  cursor: pointer;
++  font: inherit;
++}
++
++.cl-autotune-preset strong {
++  color: var(--cl-text, #e8eaf0);
++  font-size: 10.5px;
++  font-weight: 650;
++  white-space: nowrap;
++  overflow: hidden;
++  text-overflow: ellipsis;
++}
++
++.cl-autotune-preset span {
++  font-size: 8.5px;
++  white-space: nowrap;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  color: var(--cl-text-dim, rgba(255, 255, 255, 0.36));
++}
++
++.cl-autotune-preset:hover {
++  background: var(--cl-surface-hover, rgba(255, 255, 255, 0.09));
++  border-color: var(--cl-border-strong, rgba(255, 255, 255, 0.16));
++}
++
++.cl-autotune-preset.is-active {
++  border-color: rgba(34, 197, 94, 0.55);
++  background: rgba(34, 197, 94, 0.14);
++}
++
++.cl-autotune-preset.is-active strong {
++  color: #86efac;
++}
++
++.cl-autotune-target-grid {
++  display: grid;
++  grid-template-columns: 1fr 0.75fr;
++  gap: 5px 7px;
++}
++
++.cl-autotune-field {
++  display: flex;
++  flex-direction: column;
++  gap: 3px;
++  min-width: 0;
++}
++
++.cl-autotune-field-wide {
++  grid-column: 1 / -1;
++}
++
++.cl-autotune-field label {
++  font-size: 9.5px;
++  color: var(--cl-text-muted, rgba(255, 255, 255, 0.56));
++}
++
++.cl-autotune-field .cl-select {
++  width: 100%;
++  min-width: 0;
++}
++
++.cl-autotune-keys {
++  display: grid;
++  grid-template-columns: repeat(12, minmax(0, 1fr));
++  gap: 2px;
++  padding: 3px;
++  border: 1px solid var(--cl-border, rgba(255, 255, 255, 0.08));
++  border-radius: 7px;
++  background: rgba(0, 0, 0, 0.22);
++}
++
++.cl-autotune-key {
++  min-width: 0;
++  padding: 6px 0;
++  border: 1px solid transparent;
++  border-radius: 5px;
++  background: rgba(255, 255, 255, 0.05);
++  color: var(--cl-text-dim, rgba(255, 255, 255, 0.36));
++  font: 600 9px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
++  cursor: pointer;
++}
++
++.cl-autotune-key[data-black="true"] {
++  background: rgba(0, 0, 0, 0.55);
++  color: rgba(255, 255, 255, 0.5);
++}
++
++.cl-autotune-key[data-active="true"] {
++  background: rgba(34, 197, 94, 0.24);
++  border-color: rgba(34, 197, 94, 0.32);
++  color: #dcfce7;
++}
++
++.cl-autotune-key[data-root="true"] {
++  box-shadow: inset 0 0 0 1.5px #4ade80;
++  color: #ffffff;
++}
++
++.cl-autotune-keys.is-chromatic .cl-autotune-key {
++  background: rgba(56, 189, 248, 0.12);
++  color: #e0f2fe;
++}
++
++.cl-autotune-key:hover {
++  border-color: rgba(255, 255, 255, 0.28);
++}
++
++.cl-autotune-key:focus-visible,
++.cl-autotune-preset:focus-visible {
++  outline: 2px solid var(--cl-accent, #1ed760);
++  outline-offset: 1px;
++}
++
++.cl-autotune-explainer {
++  margin: 0;
++  font-size: 9.5px;
++  line-height: 1.4;
++  color: var(--cl-text-muted, rgba(255, 255, 255, 0.56));
++}
++
++.cl-autotune-param-grid {
++  display: grid;
++  grid-template-columns: repeat(2, minmax(0, 1fr));
++  gap: 8px 10px;
++}
++
++.cl-autotune-param {
++  display: flex;
++  flex-direction: column;
++  gap: 2px;
++  min-width: 0;
++}
++
++.cl-autotune-param-head {
++  display: flex;
++  align-items: baseline;
++  justify-content: space-between;
++  gap: 5px;
++  min-width: 0;
++  font-size: 10px;
++  color: var(--cl-text-muted, rgba(255, 255, 255, 0.56));
++}
++
++.cl-autotune-param-head label {
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
++.cl-autotune-param input[type="range"] {
++  width: 100%;
++  margin: 1px 0 0;
++  accent-color: var(--cl-accent, #1ed760);
++}
++
++.cl-autotune-hint {
++  font-size: 8.5px;
++  line-height: 1.3;
++  color: var(--cl-text-dim, rgba(255, 255, 255, 0.36));
++}
++
++.cl-autotune-notes {
++  display: flex;
++  flex-direction: column;
++  gap: 5px;
++  padding-top: 7px;
++  border-top: 1px solid var(--cl-border, rgba(255, 255, 255, 0.08));
++  font-size: 9.5px;
++  line-height: 1.42;
++  color: var(--cl-text-muted, rgba(255, 255, 255, 0.56));
++}
++
++.cl-autotune-notes p {
++  margin: 0;
++}
++
++.cl-autotune-notes strong {
++  color: var(--cl-text, #e8eaf0);
++  font-weight: 650;
++}
++
++.cl-autotune-limit {
++  padding-left: 7px;
++  border-left: 2px solid rgba(245, 158, 11, 0.55);
++}
++
++@container autotune (max-width: 280px) {
++  .cl-autotune-readouts,
++  .cl-autotune-param-grid,
++  .cl-autotune-presets {
++    grid-template-columns: 1fr;
++  }
++  .cl-autotune-readout-status {
++    grid-column: auto;
++  }
++  .cl-autotune-target-grid {
++    grid-template-columns: 1fr;
++  }
++  .cl-autotune-keys {
++    grid-template-columns: repeat(6, minmax(0, 1fr));
++  }
++  .cl-autotune-note {
++    font-size: 20px;
++  }
++}

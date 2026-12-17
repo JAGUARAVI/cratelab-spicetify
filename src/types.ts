@@ -47,7 +47,8 @@ export type NodeType =
   | "ringmod"
   | "tremolo"
   | "compressor"
-  | "sidechain";
+  | "sidechain"
+  | "autotune";
 
 export type NodeCategory = "routing" | "space" | "tone" | "character" | "dynamics";
 

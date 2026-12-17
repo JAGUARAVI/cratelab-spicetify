@@ -18,12 +18,14 @@
     "test:browser": "node scripts/test-multisample-browser.mjs",
     "test:engine": "npm run build && node scripts/test-multisample-browser.mjs",
     "test:render": "node scripts/test-render.mjs",
-    "test:ui": "node scripts/test-ui.mjs && node scripts/test-features-ui.mjs",
+    "test:autotune": "node scripts/test-autotune-render.mjs",
+    "test:ui": "node scripts/test-ui.mjs && node scripts/test-features-ui.mjs && node scripts/test-autotune-ui.mjs",
+    "test:autotune-ui": "node scripts/test-autotune-ui.mjs",
     "test:ux": "node scripts/test-ux.mjs",
     "test:qa": "node scripts/run-tests.mjs",
     "bench": "node scripts/benchmark.mjs",
     "audit:licenses": "node scripts/audit-licenses.mjs",
-    "test:all": "npm run build && npm test && npm run test:render && npm run test:ui && npm run test:ux && npm run test:qa",
+    "test:all": "npm run build && npm test && npm run test:render && npm run test:autotune && npm run test:ui && npm run test:ux && npm run test:qa",
     "verify": "npm run typecheck && npm run test:all && npm run audit:licenses -- --strict && npm run bench -- --assert"
   },
   "devDependencies": {

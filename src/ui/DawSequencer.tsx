@@ -50,6 +50,22 @@ import { SessionMenu } from "./SessionMenu";
 import type { RenderStatusUi, TrackFreezeUi } from "./renderUiTypes";
 import { playheadStore, readPlayheadBeat, usePlayhead } from "./playheadStore";
 import { setCollapsed, useUiPreferences } from "./uiPreferences";
+import { AutotuneMidiPanel, AutotuneMidiPreview } from "./AutotuneMidiPanel";
+import {
+  AutotuneMidiSnapSettings,
+  AutotuneTargetNote,
+  DEFAULT_AUTOTUNE_MIDI_SETTINGS,
+  autotuneMidiScaleLabel,
+  buildTargetTimelineFromSamplerEvents,
+  chordPitchClassesFromNotes,
+  samplerEventMidi,
+  sanitizeAutotuneMidiSettings,
+  snapAutotuneSamplerEvents,
+} from "../autotune/midi";
+import {
+  clearAutotuneMidiFollow,
+  setAutotuneMidiFollowFromTrack,
+} from "../autotune/midiFollow";
 
 interface DawSequencerProps {
   isPlaying: boolean;
@@ -551,6 +567,147 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   const [clipboardClips, setClipboardClips] = useState<SequencerEvent[]>([]);
   const [curveEditorId, setCurveEditorId] = useState<string | null>(null);
   const [drumEditBar, setDrumEditBar] = useState(0);
+  const [autotuneOpen, setAutotuneOpen] = useState(false);
+  const [autotuneSettings, setAutotuneSettings] = useState<AutotuneMidiSnapSettings>(() =>
+    sanitizeAutotuneMidiSettings({
+      ...DEFAULT_AUTOTUNE_MIDI_SETTINGS,
+      key: 0,
+      scale: "minor",
+      mode: "scale",
+    })
+  );
+  const [autotuneFollow, setAutotuneFollow] = useState(false);
+  const [autotuneFollowSource, setAutotuneFollowSource] = useState<"track" | "selection">("track");
+  const [autotuneMessage, setAutotuneMessage] = useState("");
+
+  const samplerAutotuneEvents =
+    selectedTrack && selectedTrack.type === "sampler" ? selectedTrack.events || [] : [];
+
+  const samplerAutotunePreview: AutotuneMidiPreview = useMemo(() => {
+    const empty: AutotuneMidiPreview = {
+      selectionChanged: 0,
+      trackChanged: 0,
+      selectionTotal: 0,
+      trackTotal: 0,
+      outsideRange: 0,
+    };
+    if (!selectedTrack || selectedTrack.type !== "sampler") return empty;
+    if (!autotuneOpen) return empty;
+    const events = selectedTrack.events || [];
+    const selectionResult = snapAutotuneSamplerEvents(events, autotuneSettings, {
+      scope: "selection",
+      selection: selectedClipIds,
+    });
+    const trackResult = snapAutotuneSamplerEvents(events, autotuneSettings, { scope: "track" });
+    return {
+      selectionChanged: selectionResult.changed,
+      trackChanged: trackResult.changed,
+      selectionTotal: selectionResult.examined,
+      trackTotal: trackResult.examined,
+      outsideRange:
+        selectionResult.examined > 0 ? selectionResult.outsideRange : trackResult.outsideRange,
+    };
+  }, [autotuneOpen, selectedTrack, autotuneSettings, selectedClipIds]);
+
+  const samplerAutotunePitchClasses = useMemo(() => {
+    if (!selectedTrack || selectedTrack.type !== "sampler" || selectedClipIds.size === 0) {
+      return [];
+    }
+    const events = selectedTrack.events || [];
+    const source = events.filter((event) => selectedClipIds.has(event.id));
+    return chordPitchClassesFromNotes(
+      source.map((event) => ({ midi: samplerEventMidi(event) }))
+    );
+  }, [selectedTrack, selectedClipIds]);
+
+  const samplerAutotuneFollowNotes: AutotuneTargetNote[] = useMemo(() => {
+    if (!autotuneFollow || !selectedTrack || selectedTrack.type !== "sampler") {
+      return [];
+    }
+    const events = selectedTrack.events || [];
+    const source =
+      autotuneFollowSource === "selection"
+        ? events.filter((event) => selectedClipIds.has(event.id))
+        : events;
+    return buildTargetTimelineFromSamplerEvents(source, {
+      transitionMs: autotuneSettings.transitionMs,
+    });
+  }, [
+    autotuneFollow,
+    autotuneFollowSource,
+    selectedTrack,
+    selectedClipIds,
+    autotuneSettings.transitionMs,
+  ]);
+
+  const samplerAutotuneOwner = `sampler:${selectedTrack?.id || "none"}`;
+  useEffect(() => {
+    if (!autotuneFollow || !selectedTrack || selectedTrack.type !== "sampler") {
+      clearAutotuneMidiFollow(samplerAutotuneOwner);
+      return;
+    }
+    setAutotuneMidiFollowFromTrack(selectedTrack, {
+      owner: samplerAutotuneOwner,
+      enabled: true,
+      source: autotuneFollowSource,
+      key: autotuneSettings.key,
+      scale: autotuneSettings.scale,
+      mode: autotuneSettings.mode,
+      transitionMs: autotuneSettings.transitionMs,
+      selectedEventIds: new Set(selectedClipIds),
+    });
+    return () => clearAutotuneMidiFollow(samplerAutotuneOwner);
+  }, [
+    autotuneFollow,
+    autotuneFollowSource,
+    samplerAutotuneOwner,
+    selectedTrack,
+    selectedClipIds,
+    autotuneSettings.key,
+    autotuneSettings.scale,
+    autotuneSettings.mode,
+    autotuneSettings.transitionMs,
+  ]);
+
+  const updateAutotuneSettings = (patch: Partial<AutotuneMidiSnapSettings>) => {
+    setAutotuneSettings((prev) => sanitizeAutotuneMidiSettings({ ...prev, ...patch }));
+    setAutotuneMessage("");
+  };
+
+  const applySamplerAutotune = (scope: "selection" | "track") => {
+    if (!selectedTrack || selectedTrack.type !== "sampler") return;
+    const result = snapAutotuneSamplerEvents(selectedTrack.events || [], autotuneSettings, {
+      scope,
+      selection: selectedClipIds,
+    });
+    if (result.examined === 0) {
+      setAutotuneMessage(
+        scope === "selection" ? "Select clips first" : "This track has no clips"
+      );
+      return;
+    }
+    if (result.changed === 0) {
+      setAutotuneMessage(
+        `Already in ${autotuneMidiScaleLabel({
+          mode: autotuneSettings.mode,
+          key: autotuneSettings.key,
+          scale: autotuneSettings.scale,
+        })}`
+      );
+      return;
+    }
+    onBeginArrangementEdit();
+    onUpdateTrack(selectedTrack.id, { events: result.after });
+    setAutotuneMessage(
+      `Auto-Tuned ${result.changed} clip${result.changed === 1 ? "" : "s"} to ${autotuneMidiScaleLabel(
+        {
+          mode: autotuneSettings.mode,
+          key: autotuneSettings.key,
+          scale: autotuneSettings.scale,
+        }
+      )}`
+    );
+  };
 
   useEffect(() => {
     const el = rulerRef.current;
@@ -2124,6 +2281,16 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                 Click empty to add · Drag clip to move · Drag right edge to resize · Shift+Click multi-select
               </span>
               <button
+                className={`cl-btn cl-btn-sm ${autotuneOpen ? "active" : ""} ${
+                  autotuneFollow ? "follow-on" : ""
+                }`}
+                onClick={() => setAutotuneOpen((v) => !v)}
+                aria-expanded={autotuneOpen}
+                title="Scale-snap this chop sequence, or feed it to the live Auto-Tune node as a target melody"
+              >
+                Auto-Tune MIDI
+              </button>
+              <button
                 className="cl-btn cl-btn-sm"
                 onClick={copySelectedClips}
                 disabled={selectedClipIds.size === 0}
@@ -2182,6 +2349,29 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
               </button>
             </div>
           </div>
+
+          {autotuneOpen && (
+            <AutotuneMidiPanel
+              keyRoot={autotuneSettings.key}
+              scale={autotuneSettings.scale}
+              settings={autotuneSettings}
+              onSettingsChange={updateAutotuneSettings}
+              selectedPitchClasses={samplerAutotunePitchClasses}
+              selectedCount={selectedClipIds.size}
+              totalCount={samplerAutotuneEvents.length}
+              onApplySelection={() => applySamplerAutotune("selection")}
+              onApplyTrack={() => applySamplerAutotune("track")}
+              preview={samplerAutotunePreview}
+              followEnabled={autotuneFollow}
+              onFollowChange={setAutotuneFollow}
+              followSource={autotuneFollowSource}
+              onFollowSourceChange={setAutotuneFollowSource}
+              followNotes={samplerAutotuneFollowNotes}
+              currentBeat={readPlayheadBeat(currentBeat)}
+              message={autotuneMessage}
+              compact
+            />
+          )}
 
           {selectedClipIds.size > 0 && selectedClip && (
             <div className="cl-clip-inspector">

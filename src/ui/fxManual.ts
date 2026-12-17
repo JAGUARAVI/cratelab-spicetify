@@ -146,6 +146,17 @@ export const FX_MANUAL_ENTRIES: Record<NodeType, FxManualEntry> = {
       "Attack faster than ~5 ms can soften transients; slower attacks preserve punch.",
     ],
   },
+  autotune: {
+    summary: "Real-time monophonic pitch correction to a key and scale.",
+    use: "Correct vocals, vocal chops and monophonic bass/lead/flute lines. Pick Key + Scale (or Chromatic), then set Retune Speed, Humanize and Vibrato Preserve.",
+    tips: [
+      "Monophonic only: chords and polyphonic material are not detected reliably and should use the Studio Auto-Tune path instead.",
+      "Short Retune Speed is the hard-tune sound; longer settings glide like natural corrective tuning. Note Transition controls the glide between target notes.",
+      "Correction Range is the maximum distance from the nearest allowed note. Notes outside it pass through cleanly.",
+      "Live mode uses a pitch-synchronous delay line and does not shift formants; use the Studio Auto-Tune path for formant-preserving correction of a slice or sample.",
+      "The node adds about 512 frames of ScriptProcessor buffering plus a fraction of the detected period of latency. It runs the same DSP in live playback and offline bounce.",
+    ],
+  },
   sidechain: {
     summary: "Tempo-synced ducking pump.",
     use: "Create the classic kick-driven pumping effect on pads, basses or full buses.",

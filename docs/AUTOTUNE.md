@@ -41,22 +41,73 @@ native bridge or custom audio backend. Use the shared contract in
 
 - `src/autotune/types.ts`: params, clamping, key/scale targeting, MIDI target
   lookup, note labels.
-- `src/autotune/pitch.ts`: YIN detector.
+- `src/autotune/pitch.ts`: YIN detector. `YinAnalyzer` is the reusable,
+  preallocated form used by the live node; `detectPitchYin` remains the one-shot
+  API used by tests and analysis tools.
 - `src/autotune/types.test` coverage lives in `tests/unit/autotune-core.test.ts`.
 
 ## Workstreams
 
-### A1 — live Auto-Tune FX node
+### A1 — live Auto-Tune FX node (implemented)
 Worktree `autotune-live`, branch `feature/autotune-live`.
-- `src/autotune/live.ts`: real-time processor state, delay-line/period-splice
-  shifter, retune/target smoothing, formant-preserving defaults.
-- AudioWorklet processor source/preload (blob module) OR a real ScriptProcessor
-  fallback if AudioWorklet cannot be synchronously wired; document exact path.
-- Add `autotune` to `NodeType`, `NODE_DEFINITIONS`, `createDspNode` and graph
-  validation; node params map to the shared contract.
-- Presets, parameter descriptions, tests for pitch/target/smoothing; offline
-  render must include the node.
-- Do not edit the studio/MIDI/UI files owned by A2–A4 except minimal imports.
+
+- `src/autotune/live.ts`: real-time processor state, YIN tracking, target
+  selection with hysteresis, retune/transition smoothing, humanize, vibrato
+  preservation, correction range, transpose, mix, and a pitch-synchronous
+  delay-line/period-splice shifter.
+- `src/autotune/pitch.ts`: extracted `YinAnalyzer` (preallocated scratch) so the
+  audio callback does not allocate per analysis frame. `detectPitchYin` is
+  unchanged for callers.
+- `autotune` is part of `NodeType`, `NODE_DEFINITIONS`, `createDspNode`, the
+  Fusion palette (generic `NODE_DEFINITIONS` category list), the in-app FX
+  manual and the MCP node catalogue.
+- Tests: `tests/unit/autotune-live.test.ts` (tracking, target/hysteresis,
+  correction, transition, transpose, vibrato, humanize, range, mix,
+  silence/noise, stereo, graph wiring) and a real `OfflineAudioContext` render
+  check in `tests/autotune-render-harness.ts` (`npm run test:autotune`).
+
+#### Exact live path and why it is `ScriptProcessorNode`
+
+The Fusion graph is compiled synchronously by `createDspNode` and then rendered
+immediately, both live and in `OfflineAudioContext`. `AudioWorklet` requires an
+asynchronous `audioWorklet.addModule()` before `new AudioWorkletNode(...)`, so it
+cannot be guaranteed ready at that synchronous compile point (and offline
+contexts need their own module load). The node therefore uses a real
+`ScriptProcessorNode` with a 256-frame buffer. It is not a no-op or fallback
+stub: the same `AutotuneProcessor` runs sample-by-sample in live playback and in
+offline bounces, and the render harness verifies a 445.1 Hz input comes out at
+440 Hz.
+
+Trade-offs and limits:
+
+- Main-thread DSP. Measured ~2% of realtime for one node for 10 s of 48 kHz audio
+  on the development machine (Node harness); the browser is slower but the node
+  is still far below realtime. Analysis is ~4 ms / adaptive 20–40 ms window.
+- Added latency: Chromium's `ScriptProcessorNode` double-buffers the 256-frame
+  block; the offline mix-zero passthrough measures 512 frames (10.7 ms at
+  48 kHz). Add the shifter delay, which stays within roughly 0.25–1.25 input
+  periods (≈1–6 ms for 100–400 Hz, up to ~12 ms at 65 Hz). The detection window
+  adds response lag, not audio latency. `getState().latencySamples` reports the
+  current delay-line value.
+- Stereo: both channels share one detector and one ratio/period state, so the
+  stereo image is preserved. Mono input is duplicated to stereo by Web Audio.
+- Unvoiced/silent input and notes outside Correction Range fade to the dry path
+  over ~12 ms; the wet/dry mix is smoothed over ~10 ms.
+- Formant shift is **not** implemented live. The shifter moves the spectral
+  envelope with the pitch, as a delay-line shifter must. `AutotuneParams`
+  accepts `formantSemitones`, but the live node pins it to 0 and reports
+  `formantSupported: false`; the TD-PSOLA studio path (A2) owns formant
+  preservation/shift.
+- Monophonic only. Chords, stacked vocals and polyphonic instruments are not
+  valid input; the manual and node docs state this explicitly.
+- Offline verification runs in Chromium (`npm run test:autotune`) because that
+  is Spotify Desktop's engine. Firefox's current `OfflineAudioContext`
+  implementation drops `ScriptProcessorNode` blocks even for a bare passthrough,
+  so the shared Firefox render suite cannot host this check. The DSP itself is
+  browser-independent and the same class runs in both places; the limitation is
+  Firefox's offline ScriptProcessor scheduling, not the node.
+
+Do not edit the studio/MIDI/UI files owned by A2–A4 except minimal imports.
 
 ### A2 — studio TD-PSOLA + sample/slice autotune
 Worktree `autotune-studio`, branch `feature/autotune-studio`.
@@ -78,6 +129,8 @@ Worktree `autotune-target`, branch `feature/autotune-target`.
 - Tests for target selection, note relationships, and undoable transforms.
 - Use the shared types; do not edit `types.ts`, `pitch.ts`, NodeDefinitions or
   the live node.
+- Implementation: `src/autotune/midi.ts`, `src/autotune/midiFollow.ts`,
+  `src/ui/AutotuneMidiPanel.tsx`; see `docs/AUTOTUNE-MIDI.md`.
 
 ### A4 — tuner/pitch graph, presets and integration UI
 Worktree `autotune-ui`, branch `feature/autotune-ui`.

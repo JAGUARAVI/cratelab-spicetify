@@ -67,6 +67,7 @@ describe("arrangement UI rendering", () => {
     assert.match(html, /C4/);
     assert.match(html, /Dup →/);
     assert.match(html, /Quantize/);
+    assert.match(html, /Auto-Tune MIDI/);
     // 3 notes in the first two visible bars, one outside the visible window.
     const noteCount = (html.match(/cl-pr-note-label/g) || []).length;
     assert.ok(noteCount >= 2);
@@ -244,6 +245,7 @@ describe("arrangement UI rendering", () => {
     const html = renderToString(React.createElement(DawSequencer, props));
     assert.match(html, /cl-sample-clip/);
     assert.match(html, /Hat Roll Sample|Hat Rolls/);
+    assert.match(html, /Auto-Tune MIDI/);
   });
 
   it("renders an automation lane with points and an editable envelope", () => {

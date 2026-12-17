@@ -49,8 +49,8 @@ and engine (`src/audio/NodeDefinitions.ts`).
 There are three different dry/wet controls in CrateLab:
 
 1. **Effect Wet Mix** — inside `Convolver Reverb`, `Ping-Pong Delay`, `Juno
-   Chorus`, `Jet Flanger`, `Psychedelic Phaser`, `Tape / Tube Sat` and
-   `Ring Modulator`. Use this for the simplest blend.
+   Chorus`, `Jet Flanger`, `Psychedelic Phaser`, `Tape / Tube Sat`,
+   `Ring Modulator` and `Auto-Tune (Live)`. Use this for the simplest blend.
 2. **Wet/Dry Merge** — a routing node with two inputs and an equal-power A/B
    blend. Use it when the dry and wet paths are separate chains.
 3. **Track send** — the mixer's channel send splits dry → master and wet → FX
@@ -110,6 +110,7 @@ increase; keep one path truly dry and the other genuinely processed.
 | **LFO Auto-Filter** (`AFL`) | **Type** low-pass / band-pass / high-pass; **LFO Rate** 0.05–8 Hz; **Base Hz** 120–6,000; **Depth** 50–4,000 Hz; **Resonance** 0.5–12 | Free-running (not tempo-synced) filter movement. |
 | **3-Band EQ** (`EQ3`) | **Low 120 Hz**, **Mid 1.2 kHz**, **High 6.5 kHz**, each −18…+18 dB | Fast broad tone shaping. Cut before boosting. |
 | **Vocal / Mid-Side** (`M/S`) | **Center (Vocals)** 0–2×; **Sides (Width)** 0–2×; **Vocal Air HP** 40–800 Hz | True M/S matrix. The high-pass sits on the mid path; raise it to clear low rumble while keeping the centre strong. |
+| **Auto-Tune (Live)** (`TUNE`) | **Target Mode** Key + Scale / Chromatic; **Key** 0–11 (C = 0); **Scale**; **Retune Speed** 0–250 ms; **Note Transition** 0–250 ms; **Humanize** 0–1; **Vibrato Preserve** 0–1; **Correction Range** 1–12 st; **Transpose** −12…+12 st; **Tracking** 0–1; **Wet Mix** 0–1 | Monophonic real-time pitch correction using a YIN detector and a pitch-synchronous delay-line shifter. Retune Speed is time to 50% of the target; Note Transition glides between target notes. Chords/polyphony are out of scope. Live mode does not shift formants; use the Studio Auto-Tune path for slice/sample correction. Adds about 512 frames of ScriptProcessor buffering plus a fraction of the detected period of latency. |
 
 ### Character & Grit
 
@@ -196,6 +197,14 @@ against the pumped branch with Wet/Dry Merge to keep the pad's attack.
 
 `Input → Vocal / Mid-Side → 3-Band EQ → Master Out`. Raise Center until the vocal
 sits, then widen Sides carefully. Check mono compatibility before delivery.
+
+### Hard-tune vocal
+
+`Input → Auto-Tune (Live) → EQ → Master Out`. Set Target Mode to Key + Scale,
+choose the song key/scale, keep Correction Range wide enough for the performance,
+and start with Retune Speed around 0–5 ms, Note Transition around 10–30 ms,
+Vibrato Preserve around 0.1–0.4 and Humanize low. Raise Retune Speed for natural
+correction, or raise Vibrato Preserve to keep expressive movement.
 
 ## Agent/MCP control
 
