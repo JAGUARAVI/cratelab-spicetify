@@ -34,7 +34,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     id: "transport",
     title: "Transport & arrangement",
     items: [
-      { keys: ["Space"], label: "Play / pause beat" },
+      { keys: ["Space"], label: "Play / pause — sampler tabs preview the sample" },
       { keys: ["Shift", "Space"], label: "Stop & return to loop start" },
       { keys: ["L"], label: "Toggle loop region", detail: "Sequencer tab" },
       { keys: ["M"], label: "Toggle metronome", detail: "Sequencer tab" },

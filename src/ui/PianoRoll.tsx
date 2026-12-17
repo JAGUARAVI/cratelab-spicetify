@@ -73,6 +73,7 @@ interface PianoRollProps {
   onAudition?: (midi: number, velocity: number) => void;
   onBeginEdit?: () => void;
   ghostSteps?: SynthStep[];
+  onSeekBeat?: (beat: number) => void;
 }
 
 export const PianoRoll: React.FC<PianoRollProps> = ({
@@ -85,6 +86,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   onAudition,
   onBeginEdit,
   ghostSteps,
+  onSeekBeat,
 }) => {
   const totalSteps = Math.max(1, bars * stepsPerBar);
   const steps: SynthStep[] = track.synthSteps || [];
@@ -649,6 +651,31 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     return map;
   }, [steps]);
 
+  const beginPlayheadDrag = (e: React.MouseEvent) => {
+    if (!onSeekBeat) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const grid = gridRef.current;
+    if (!grid) return;
+    const rect = grid.getBoundingClientRect();
+    const seek = (clientX: number) => {
+      const norm = Math.max(0, Math.min(0.999999, (clientX - rect.left) / rect.width));
+      const step = viewStartStep + norm * viewSteps;
+      onSeekBeat(Math.min(bars - 0.25, step / 4));
+    };
+    seek(e.clientX);
+    const onMove = (me: MouseEvent) => seek(me.clientX);
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      dragCleanupRef.current = null;
+    };
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = onUp;
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
   const playheadSteps = currentBeat * 4;
   const playheadPct =
     playheadSteps >= viewStartStep && playheadSteps <= viewStartStep + viewSteps
@@ -988,7 +1015,17 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
             )}
 
             {playheadPct !== null && (
-              <div className="cl-pr-playhead" style={{ left: `${playheadPct}%` }} />
+              <>
+                <div className="cl-pr-playhead" style={{ left: `${playheadPct}%` }} />
+                {onSeekBeat ? (
+                  <div
+                    className="cl-pr-playhead-hit"
+                    style={{ left: `${playheadPct}%` }}
+                    title="Drag the playhead"
+                    onMouseDown={beginPlayheadDrag}
+                  />
+                ) : null}
+              </>
             )}
           </div>
 

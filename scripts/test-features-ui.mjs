@@ -52,6 +52,14 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body,
       clickText("button", /^Demo Loop$/);
       await waitFor(() => qa(".cl-pad").length > 0, 12000);
       check("demo loads chops into main sampler", qa(".cl-slice-list-row").length === 16, "rows=" + qa(".cl-slice-list-row").length);
+
+      const previewButton = () => qa(".cl-control-strip button").find((b) => /^(Preview|Stop)$/.test((b.textContent || "").trim()));
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "Space", key: " ", bubbles: true }));
+      await waitFor(() => (previewButton()?.textContent || "").includes("Stop"), 4000);
+      check("Space previews the active sample on the Sampler tab", (previewButton()?.textContent || "").includes("Stop"), previewButton()?.textContent || "");
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "Space", key: " ", bubbles: true }));
+      await waitFor(() => (previewButton()?.textContent || "").includes("Preview"), 4000);
+      check("Space stops the sample preview", (previewButton()?.textContent || "").includes("Preview"), previewButton()?.textContent || "");
       clickText('[data-testid="sampler-track-bar"] button', /\\+ Sampler/);
       await waitFor(() => qa('[data-testid="sampler-track-bar"] select option').length === 2);
       await waitFor(() => qa(".cl-slice-list-row").length === 0);
@@ -148,7 +156,9 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body,
         check("lane block resize changes length", resBlock.style.width !== widthBefore, widthBefore + " -> " + resBlock.style.width);
       }
 
-      // Render status bar + ready map + track freeze controls
+      // Cache panel is collapsed by default; open it from the transport toolbar.
+      const cacheTrigger = qa(".cl-daw-transport button").find((b) => /^Cache /.test((b.textContent || "").trim()));
+      if (cacheTrigger && !q("#cl-cache-panel")) cacheTrigger.click();
       await waitFor(() => q(".cl-render-status") && q(".cl-ready-map"), 5000);
       const renderSelects = qa(".cl-render-select");
       const freezeButtons = qa(".cl-track-freeze");
@@ -174,30 +184,28 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body,
         "buttons=" + freezeButtons.length
       );
 
-      // Auto-render: changing the render quality invalidates the cache and the
-      // background job should cache sections and promote playback automatically.
+      // Changing the render quality invalidates the cache; the background job
+      // should refill it and playback should automatically use cached sections.
       await wait(500);
       nativeSet(renderSelects[0], "draft");
       await waitFor(() => qa(".cl-render-select")[0]?.value === "draft", 3000);
       await waitFor(
         () =>
           q(".cl-ready-seg.is-ready") &&
-          (q(".cl-render-status")?.textContent || "").includes("Performance mode") &&
-          (q(".cl-render-status")?.textContent || "").includes("1/1 sections cached"),
+          (q(".cl-render-status")?.textContent || "").includes("Cached playback") &&
+          (q(".cl-render-status")?.textContent || "").includes("1/1 sections"),
         20000
       );
       const autoStatus = q(".cl-render-status")?.textContent || "";
       const autoCacheText = q(".cl-render-cache strong")?.textContent || "0 B";
       check(
-        "auto render caches missing sections and switches to performance mode",
+        "auto render caches sections and auto-selects cached playback",
         qa(".cl-ready-seg.is-ready").length >= 1 &&
-          autoStatus.includes("Performance mode · 1/1 sections cached") &&
+          autoStatus.includes("Cached playback · 1/1 sections") &&
           autoCacheText !== "0 B" &&
           q(".cl-render-auto")?.getAttribute("aria-pressed") === "true",
         autoStatus.slice(0, 110) + " cache=" + autoCacheText
       );
-      clickText(".cl-render-mode button", /^Live$/);
-      await waitFor(() => /Live engine/.test(q(".cl-render-status")?.textContent || ""), 4000);
 
       // Clearing the cache suppresses the idle auto-render timer. Pressing Play
       // should still fill the cache in the background while live playback runs.
@@ -218,7 +226,7 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body,
       await waitFor(
         () =>
           q(".cl-ready-seg.is-ready") &&
-          (q(".cl-render-status")?.textContent || "").includes("1/1 sections cached") &&
+          (q(".cl-render-status")?.textContent || "").includes("Cached playback · 1/1 sections") &&
           (q(".cl-render-cache strong")?.textContent || "0 B") !== "0 B",
         20000
       );
@@ -241,7 +249,7 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body,
       await waitFor(
         () =>
           q(".cl-ready-seg.is-ready") &&
-          (q(".cl-render-status")?.textContent || "").includes("1/1 sections cached") &&
+          (q(".cl-render-status")?.textContent || "").includes("Cached playback · 1/1 sections") &&
           (q(".cl-render-cache strong")?.textContent || "0 B") !== "0 B",
         20000
       );
@@ -250,20 +258,16 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body,
       check(
         "manual render sections completes after clearing cache",
         qa(".cl-ready-seg.is-ready").length >= 1 &&
-          readyStatus.includes("1/1 sections cached") &&
+          readyStatus.includes("Cached playback · 1/1 sections") &&
           cacheText !== "0 B",
         (q(".cl-ready-map")?.textContent || readyStatus).slice(0, 100) + " cache=" + cacheText
       );
-      clickText(".cl-render-mode button", /^Performance$/);
-      await waitFor(() => /Performance mode/.test(q(".cl-render-status")?.textContent || ""), 4000);
       check(
-        "performance playback mode activates from the render bar",
-        /Performance mode/.test(q(".cl-render-status")?.textContent || "") &&
-          q(".cl-render-mode button.active")?.textContent.trim() === "Performance",
+        "valid cached sections are used automatically for playback",
+        /Cached playback/.test(q(".cl-render-status")?.textContent || "") &&
+          qa(".cl-ready-seg.is-ready").length >= 1,
         q(".cl-render-status")?.textContent?.slice(0, 80) || ""
       );
-      clickText(".cl-render-mode button", /^Live$/);
-      await waitFor(() => /Live engine/.test(q(".cl-render-status")?.textContent || ""), 4000);
 
       // Freeze a track through the track row control, then unfreeze it.
       const freezeBtn =

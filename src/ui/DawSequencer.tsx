@@ -23,7 +23,7 @@ import type { ProjectAsset } from "../samples/assetContract";
 import { SampleClip } from "../samples/clipModel";
 import { LEGACY_ASSET_ID } from "../samples/clipModel";
 import { hasSampleDrag, readSampleDrop, SampleDropPayload } from "../samples/clipDrag";
-import { IconDownload, IconPlay, IconRecord, IconStop, IconTrash } from "./Icons";
+import { IconChevron, IconDownload, IconPlay, IconRecord, IconStop, IconTrash } from "./Icons";
 import { SampleClipInspector, SampleClipLane } from "./SampleClipLane";
 import { SynthStudio } from "./SynthStudio";
 import { beatsPerBar, stepsPerBar } from "../arrangement/meter";
@@ -37,6 +37,7 @@ import { RenderStatusBar } from "./RenderStatusBar";
 import { SessionMenu } from "./SessionMenu";
 import type { RenderStatusUi, TrackFreezeUi } from "./renderUiTypes";
 import { playheadStore, readPlayheadBeat, usePlayhead } from "./playheadStore";
+import { setCollapsed, useUiPreferences } from "./uiPreferences";
 
 interface DawSequencerProps {
   isPlaying: boolean;
@@ -78,7 +79,6 @@ interface DawSequencerProps {
   onRenderPerformance?: (opts?: { mode?: "full" | "sections" }) => void;
   onCancelRender?: () => void;
   onClearRenderCache?: () => void;
-  onTogglePerformanceMode?: () => void;
   onRenderQualityChange?: (quality: "draft" | "studio") => void;
   onRenderChunkBarsChange?: (bars: number) => void;
   onToggleAutoRender?: () => void;
@@ -260,6 +260,7 @@ const LiveSynthStudio: React.FC<{
   onUpdateTrack: (patch: Partial<DawTrack>) => void;
   onBeginEdit: () => void;
   ghostSteps: SynthStep[];
+  onSeekBeat?: (beat: number) => void;
   currentBeat?: number;
   currentStep16?: number;
 }> = (props) => {
@@ -336,6 +337,23 @@ function useDrumStepHighlight(
   ]);
 }
 
+const SectionCollapseButton: React.FC<{
+  collapsed: boolean;
+  onClick: () => void;
+  label: string;
+}> = ({ collapsed, onClick, label }) => (
+  <button
+    type="button"
+    className={`cl-section-collapse ${collapsed ? "is-collapsed" : ""}`}
+    aria-expanded={!collapsed}
+    aria-label={collapsed ? `Expand ${label}` : `Collapse ${label}`}
+    title={collapsed ? `Expand ${label}` : `Collapse ${label}`}
+    onClick={onClick}
+  >
+    <IconChevron size={12} className={collapsed ? "cl-chevron-collapsed" : "cl-chevron-expanded"} />
+  </button>
+);
+
 export const DawSequencer: React.FC<DawSequencerProps> = ({
   isPlaying,
   isRecordingPattern,
@@ -375,7 +393,6 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   onRenderPerformance,
   onCancelRender,
   onClearRenderCache,
-  onTogglePerformanceMode,
   onRenderQualityChange,
   onRenderChunkBarsChange,
   onToggleAutoRender,
@@ -435,6 +452,12 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   onBounceWav,
   onVerifyMultisample,
 }) => {
+  const prefs = useUiPreferences();
+  const cachePanelCollapsed = prefs.collapsed["sequencer.cachePanel"] ?? true;
+  const arrangementCollapsed = prefs.collapsed["sequencer.arrangement"] ?? false;
+  const arrangementSetupCollapsed = prefs.collapsed["sequencer.arrangementSetup"] ?? true;
+  const fxBusesCollapsed = prefs.collapsed["sequencer.fxBuses"] ?? false;
+  const modControllersCollapsed = prefs.collapsed["sequencer.modControllers"] ?? false;
   const perBar = beatsPerBar(timeSignature);
   const barSteps = stepsPerBar(timeSignature);
   const totalBeats = bars * perBar;
@@ -450,6 +473,8 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
     );
   };
   const [timelineView, setTimelineView] = useState(0); // 0..1 fraction of the full timeline
+  const transportRef = useRef<HTMLDivElement | null>(null);
+  const [transportHeight, setTransportHeight] = useState(0);
   const maxTimelineView = Math.max(0, 1 - 1 / timelineZoom);
   const viewStart = Math.min(timelineView, maxTimelineView);
   const visibleBeats = totalBeats / timelineZoom;
@@ -501,6 +526,21 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   const [clipboardClips, setClipboardClips] = useState<SequencerEvent[]>([]);
   const [curveEditorId, setCurveEditorId] = useState<string | null>(null);
   const [drumEditBar, setDrumEditBar] = useState(0);
+
+  useEffect(() => {
+    const el = transportRef.current;
+    if (!el) return;
+    const update = () => setTransportHeight(el.getBoundingClientRect().height);
+    update();
+    const observer =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    observer?.observe(el);
+    window.addEventListener("resize", update);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, []);
 
   useEffect(() => {
     setDrumEditBar(0);
@@ -832,6 +872,14 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
     window.addEventListener("mouseup", onUp);
   };
 
+  const beginChartPlayheadDrag = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragModeRef.current = "playhead";
+    onSeekBeat(Math.min(totalBeats - 0.25, beatFromClientX(e.clientX, 0.25)));
+    attachRulerWindowDrag();
+  };
+
   const toggleTrackBarMute = (trk: DawTrack, barIdx: number) => {
     const cur = new Set(trk.mutedBars || []);
     if (cur.has(barIdx)) cur.delete(barIdx);
@@ -864,10 +912,19 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
     setDrumEditBar((b) => Math.min(b, Math.max(0, drumPatternBars - 1)));
   }, [drumPatternBars]);
 
+  const renderChunkCount = renderStatus?.chunks?.length ?? 0;
+  const renderReadyCount = renderStatus?.chunks?.filter((chunk) => chunk.state === "ready").length ?? 0;
+  const cacheButtonLabel = renderStatus
+    ? `Cache ${renderReadyCount}/${renderChunkCount}`
+    : "Cache";
+
   return (
-    <div className="cl-daw-wrap">
+    <div
+      className="cl-daw-wrap"
+      style={{ "--cl-daw-transport-h": `${transportHeight}px` } as React.CSSProperties}
+    >
       {/* Master DAW Transport & Pro Workflow Toolbar */}
-      <div className="cl-daw-transport">
+      <div className="cl-daw-transport" ref={transportRef}>
         <div className="cl-strip-group">
           <button
             className={`cl-btn cl-btn-sm ${isPlaying ? "cl-btn-active" : "cl-btn-primary"}`}
@@ -888,6 +945,19 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
             ⏮
           </button>
           <TransportPosition perBar={perBar} beat={currentBeat} className="cl-pos-readout" title="Current Bar : Beat" />
+          {renderStatus ? (
+            <button
+              type="button"
+              className={`cl-btn cl-btn-sm cl-cache-trigger ${renderStatus.rendering ? "is-rendering" : ""} ${
+                !cachePanelCollapsed ? "cl-btn-active" : ""
+              }`}
+              aria-expanded={!cachePanelCollapsed}
+              onClick={() => setCollapsed("sequencer.cachePanel", !cachePanelCollapsed)}
+              title="Open render-cache controls, quality, chunk size and cached-section map"
+            >
+              {cacheButtonLabel}
+            </button>
+          ) : null}
           <button
             className={`cl-btn cl-btn-sm ${isRecordingPattern ? "cl-btn-rec-active" : ""}`}
             onClick={onToggleRecordPattern}
@@ -1027,83 +1097,102 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
               onDeleteGroup={onDeleteNamedSessionGroup}
             />
           )}
-          <button className="cl-btn cl-btn-sm" onClick={onSaveProject} title="Export project JSON file (Ctrl+S)">
-            Export
-          </button>
-          <label className="cl-btn cl-btn-sm" style={{ cursor: "pointer" }} title="Import saved .cratelab.json project">
-            Import
-            <input
-              type="file"
-              accept=".json,application/json"
-              style={{ display: "none" }}
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) onLoadProject(f);
-                e.target.value = "";
-              }}
-            />
-          </label>
-          <button className="cl-btn cl-btn-sm" onClick={() => onAddTrack("sampler")}>+ Sampler</button>
-          <button className="cl-btn cl-btn-sm" onClick={() => onAddTrack("drums")}>+ Drums</button>
-          <button className="cl-btn cl-btn-sm" onClick={() => onAddTrack("synth")}>+ Synth</button>
-          <button
-            className="cl-btn cl-btn-sm"
-            onClick={onVerifyMultisample}
-            title="Render two generated samples on two sampler tracks and verify independent playback in the bounce"
-          >
-            Test Samples
-          </button>
+          <details className="cl-tools-menu">
+            <summary className="cl-btn cl-btn-sm" title="More session and track tools">Tools</summary>
+            <div className="cl-tools-pop" role="menu" aria-label="Session and track tools">
+              <button className="cl-btn cl-btn-sm" onClick={() => onAddTrack("sampler")}>+ Sampler</button>
+              <button className="cl-btn cl-btn-sm" onClick={() => onAddTrack("drums")}>+ Drums</button>
+              <button className="cl-btn cl-btn-sm" onClick={() => onAddTrack("synth")}>+ Synth</button>
+              <button className="cl-btn cl-btn-sm" onClick={onSaveProject} title="Export project JSON file (Ctrl+S)">
+                Export JSON
+              </button>
+              <label className="cl-btn cl-btn-sm" style={{ cursor: "pointer" }} title="Import saved .cratelab.json project">
+                Import JSON
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  style={{ display: "none" }}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) onLoadProject(f);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+              <button
+                className="cl-btn cl-btn-sm"
+                onClick={onVerifyMultisample}
+                title="Render two generated samples on two sampler tracks and verify independent playback in the bounce"
+              >
+                Test samples
+              </button>
+              <label
+                className="cl-btn cl-btn-sm"
+                style={{ cursor: "pointer" }}
+                title="Import a Standard MIDI File (.mid/.midi) into NovaSynth and drum tracks"
+              >
+                Import MIDI
+                <input
+                  type="file"
+                  accept=".mid,.midi,audio/midi,audio/x-midi"
+                  style={{ display: "none" }}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) onImportMidi(f);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+              <button
+                className="cl-btn cl-btn-sm"
+                onClick={onExportMidi}
+                title="Export the arrangement as a Standard MIDI File (tempo, meter, markers, notes)"
+              >
+                Export MIDI
+              </button>
+            </div>
+          </details>
           <button className="cl-btn cl-btn-sm cl-btn-primary" onClick={onBounceWav} style={{ marginLeft: 4 }}>
             <IconDownload size={12} /> Bounce WAV
-          </button>
-          <label
-            className="cl-btn cl-btn-sm"
-            style={{ cursor: "pointer" }}
-            title="Import a Standard MIDI File (.mid/.midi) into NovaSynth and drum tracks"
-          >
-            Import MIDI
-            <input
-              type="file"
-              accept=".mid,.midi,audio/midi,audio/x-midi"
-              style={{ display: "none" }}
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) onImportMidi(f);
-                e.target.value = "";
-              }}
-            />
-          </label>
-          <button
-            className="cl-btn cl-btn-sm"
-            onClick={onExportMidi}
-            title="Export the arrangement as a Standard MIDI File (tempo, meter, markers, notes)"
-          >
-            Export MIDI
           </button>
         </div>
       </div>
 
-      {renderStatus ? (
-        <div className="cl-render-cache-shell">
+      {renderStatus && !cachePanelCollapsed ? (
+        <div className="cl-render-cache-shell cl-cache-panel" id="cl-cache-panel">
           <RenderStatusBar
             status={renderStatus}
             onRender={(opts) => onRenderPerformance?.(opts)}
             onCancel={() => onCancelRender?.()}
             onClearCache={() => onClearRenderCache?.()}
-            onTogglePerformanceMode={() => onTogglePerformanceMode?.()}
             onQualityChange={(quality) => onRenderQualityChange?.(quality)}
             onChunkBarsChange={(bars) => onRenderChunkBarsChange?.(bars)}
             onToggleAutoRender={onToggleAutoRender}
           />
-          <ReadyMap status={renderStatus} loopRegion={loopRegion} height={22} showLabels />
+          <ReadyMap status={renderStatus} loopRegion={loopRegion} height={10} showLabels />
         </div>
       ) : null}
 
       {/* Multi-Track Arrangement & Mixer Stack */}
       <div className="cl-daw-section" ref={arrangementRef}>
         <div className="cl-daw-sec-hdr">
+          <SectionCollapseButton
+            collapsed={arrangementCollapsed}
+            onClick={() => setCollapsed("sequencer.arrangement", !arrangementCollapsed)}
+            label="arrangement"
+          />
           <span className="cl-daw-sec-title">Arrangement &amp; Playlist ({tracks.length} tracks · {bars} bars)</span>
           <div className="cl-timeline-zoom">
+            <button
+              className="cl-btn cl-btn-xs"
+              aria-expanded={!arrangementSetupCollapsed}
+              onClick={() =>
+                setCollapsed("sequencer.arrangementSetup", !arrangementSetupCollapsed)
+              }
+              title="Show or hide arrangement meter, length and template setup"
+            >
+              {arrangementSetupCollapsed ? "Setup" : "Hide setup"}
+            </button>
             <button
               className="cl-icon-mini"
               title="Zoom timeline out (fine step)"
@@ -1155,15 +1244,19 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
           </div>
         </div>
 
-        <ArrangementSettings
-          bars={bars}
-          timeSignature={timeSignature}
-          countInBars={countInBars}
-          onChangeBars={onBarsChange}
-          onChangeTimeSignature={onChangeTimeSignature}
-          onChangeCountIn={onChangeCountIn}
-          onApplyTemplate={onApplyTemplate}
-        />
+        {!arrangementCollapsed && (
+          <>
+        {!arrangementSetupCollapsed && (
+          <ArrangementSettings
+            bars={bars}
+            timeSignature={timeSignature}
+            countInBars={countInBars}
+            onChangeBars={onBarsChange}
+            onChangeTimeSignature={onChangeTimeSignature}
+            onChangeCountIn={onChangeCountIn}
+            onApplyTemplate={onApplyTemplate}
+          />
+        )}
 
         <SectionStrip
           markers={markers}
@@ -1203,6 +1296,21 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                 <span className="cl-ruler-barnum">{b + 1}</span>
               </div>
             ))}
+
+            {/* Dedicated scrub strip: always grabs the playhead, even when it
+                crosses the active loop brace. The lower ruler area remains the
+                loop-move/resize surface. */}
+            <div
+              className="cl-ruler-scrub"
+              title="Drag to scrub the playhead — works above the loop brace"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                dragModeRef.current = "playhead";
+                onSeekBeat(Math.min(totalBeats - 0.25, beatFromClientX(e.clientX, 0.25)));
+                attachRulerWindowDrag();
+              }}
+            />
 
             {/* Draggable Loop Brace with Left & Right Handles */}
             <div
@@ -1645,12 +1753,20 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
 
                   {/* Playhead Line (Always visible so scrubbing is clear) */}
                   <PlayheadCursor className="cl-tl-playhead" totalBeats={totalBeats} beat={currentBeat} />
+                  <div
+                    className="cl-lane-playhead-hit"
+                    style={{ left: `${Math.max(0, Math.min(100, (readPlayheadBeat(currentBeat) / totalBeats) * 100))}%` }}
+                    title="Drag the playhead"
+                    onMouseDown={beginChartPlayheadDrag}
+                  />
                   </div>
                 </div>
               </div>
             );
           })}
         </div>
+          </>
+        )}
       </div>
 
       {/* Drawn Automation Lanes (per track/parameter breakpoint envelopes) */}
@@ -1662,17 +1778,24 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
         currentBeat={currentBeat}
         onChange={onUpdateAutomation}
         onBeginEdit={onBeginArrangementEdit}
+        onSeekBeat={onSeekBeat}
       />
 
       {/* Multi-FX Buses & LMMS-Style Modulation Controllers Rack */}
       <div className="cl-synth-grid-2">
         <div className="cl-daw-section">
           <div className="cl-daw-sec-hdr">
+            <SectionCollapseButton
+              collapsed={fxBusesCollapsed}
+              onClick={() => setCollapsed("sequencer.fxBuses", !fxBusesCollapsed)}
+              label="FX return buses"
+            />
             <span className="cl-daw-sec-title">FX Return Buses ({fxBuses.length})</span>
             <button className="cl-btn cl-btn-xs" onClick={onAddFxBus}>
               + FX Bus
             </button>
           </div>
+          {!fxBusesCollapsed && (
           <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
             {fxBuses.map((bus, idx) => (
               <div
@@ -1734,15 +1857,23 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
               </div>
             ))}
           </div>
+          )}
         </div>
 
         <div className="cl-daw-section">
           <div className="cl-daw-sec-hdr">
+            <SectionCollapseButton
+              collapsed={modControllersCollapsed}
+              onClick={() => setCollapsed("sequencer.modControllers", !modControllersCollapsed)}
+              label="mod controllers"
+            />
             <span className="cl-daw-sec-title">Mod Controllers ({controllers.length})</span>
             <button className="cl-btn cl-btn-xs" onClick={onAddController}>
               + LFO / Pump
             </button>
           </div>
+          {!modControllersCollapsed && (
+          <>
           {controllers.length === 0 ? (
             <div className="cl-daw-sec-hint" style={{ padding: "6px 0" }}>
               Add LMMS-style LFO or Sidechain Pump controllers to automate any track&apos;s Volume, Pan, or Filter live.
@@ -1860,6 +1991,8 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                 </div>
               ))}
             </div>
+          )}
+          </>
           )}
         </div>
       </div>
@@ -2112,6 +2245,12 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
             })}
 
             <PlayheadCursor className="cl-tl-playhead" totalBeats={totalBeats} beat={currentBeat} />
+            <div
+              className="cl-lane-playhead-hit"
+              style={{ left: `${Math.max(0, Math.min(100, (readPlayheadBeat(currentBeat) / totalBeats) * 100))}%` }}
+              title="Drag the playhead"
+              onMouseDown={beginChartPlayheadDrag}
+            />
             </div>
           </div>
 
@@ -2296,6 +2435,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
             onUpdateTrack={stableSynthUpdate}
             onBeginEdit={onBeginArrangementEdit}
             ghostSteps={ghostSteps}
+            onSeekBeat={onSeekBeat}
           />
         </div>
       )}

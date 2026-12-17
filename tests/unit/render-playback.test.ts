@@ -21,6 +21,7 @@ import { ensureMixState } from "../../src/audio/MixerEngine";
 import { RenderCache } from "../../src/audio/RenderCache";
 import {
   performanceRenderFingerprint,
+  performanceSectionFingerprint,
   staleTrackFreezeIds,
   trackFreezeFingerprint,
   type RenderFingerprintState,
@@ -260,6 +261,41 @@ test("DawTransport switches back to live when cached playback is cleared", () =>
 /* -------------------------------------------------------------------------- */
 /* Fingerprint contracts                                                       */
 /* -------------------------------------------------------------------------- */
+
+test("section fingerprints invalidate only the chunks touched by a change", () => {
+  const state = baseFingerprintState();
+  state.bars = 8;
+  const sampler = state.tracks.find((track) => track.type === "sampler")!;
+  sampler.events = [
+    { id: "hit-a", sliceIndex: 0, beatStart: 2, durationBeats: 1, chromaticOffset: 0, velocity: 1 },
+    { id: "hit-b", sliceIndex: 0, beatStart: 20, durationBeats: 1, chromaticOffset: 0, velocity: 1 },
+  ];
+  const sectionA = { startBeat: 0, endBeat: 16 };
+  const sectionB = { startBeat: 16, endBeat: 32 };
+  const aBefore = performanceSectionFingerprint(state, sectionA);
+  const bBefore = performanceSectionFingerprint(state, sectionB);
+
+  const edited = clone(state);
+  const editedSampler = edited.tracks.find((track) => track.type === "sampler")!;
+  editedSampler.events = editedSampler.events!.map((event) =>
+    event.id === "hit-b" ? { ...event, velocity: 0.45 } : event
+  );
+  const aAfter = performanceSectionFingerprint(edited, sectionA);
+  const bAfter = performanceSectionFingerprint(edited, sectionB);
+  assert.equal(aAfter, aBefore, "the preceding section is untouched");
+  assert.notEqual(bAfter, bBefore, "the edited section is invalidated");
+
+  const fxChanged = clone(state);
+  fxChanged.fxGraph = {
+    ...fxChanged.fxGraph,
+    nodes: [
+      ...fxChanged.fxGraph.nodes,
+      { id: "test-eq", type: "eq3", label: "New EQ", x: 10, y: 10, bypassed: false, params: {} },
+    ],
+  };
+  assert.notEqual(performanceSectionFingerprint(fxChanged, sectionA), aBefore);
+  assert.notEqual(performanceSectionFingerprint(fxChanged, sectionB), bBefore);
+});
 
 test("performance fingerprint is pre-master and ignores freeze metadata", () => {
   const tracks = createDefaultDawTracks();

@@ -22,6 +22,7 @@ interface SynthStudioProps {
   onUpdateTrack: (patch: Partial<DawTrack>) => void;
   onBeginEdit?: () => void;
   ghostSteps?: SynthStep[];
+  onSeekBeat?: (beat: number) => void;
 }
 
 const SynthStudioInner: React.FC<SynthStudioProps> = ({
@@ -35,6 +36,7 @@ const SynthStudioInner: React.FC<SynthStudioProps> = ({
   onUpdateTrack,
   onBeginEdit,
   ghostSteps,
+  onSeekBeat,
 }) => {
   const [subTab, setSubTab] = useState<"roll" | "osc" | "filter" | "mod">("roll");
   const [baseOctave, setBaseOctave] = useState<number>(() => {
@@ -159,6 +161,7 @@ const SynthStudioInner: React.FC<SynthStudioProps> = ({
                 onAudition={auditionNote}
                 onBeginEdit={onBeginEdit}
                 ghostSteps={ghostSteps}
+                onSeekBeat={onSeekBeat}
               />
             </div>
 

@@ -177,7 +177,8 @@ describe("arrangement UI rendering", () => {
     assert.match(html, /Import MIDI/);
     assert.match(html, /Export MIDI/);
     assert.match(html, /NOVASYNTH/);
-    assert.match(html, /3\/4/);
+    // Meter/length setup folds away by default to keep the timeline compact.
+    assert.match(html, /Setup/);
   });
 
   it("renders a selected sampler track that owns clips without a TDZ crash", () => {

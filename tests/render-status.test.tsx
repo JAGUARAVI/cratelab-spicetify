@@ -173,7 +173,6 @@ test("RenderStatusBar shows rendering progress, section counts, quality and cach
       onRender={() => {}}
       onCancel={() => {}}
       onClearCache={() => {}}
-      onTogglePerformanceMode={() => {}}
       onQualityChange={() => {}}
       onChunkBarsChange={() => {}}
       onToggleAutoRender={() => {}}
@@ -183,7 +182,7 @@ test("RenderStatusBar shows rendering progress, section counts, quality and cach
   assert.match(html, /aria-label="Render and cache status"/);
   assert.match(html, /role="progressbar"/);
   assert.match(html, /aria-valuenow="50"/);
-  assert.match(html, /Rendering 50% · 1\/4 sections ready/);
+  assert.match(html, /Caching 50% · 1\/4 sections ready/);
   assert.match(html, /class="cl-btn cl-btn-primary cl-render-primary"[^>]*disabled=""/);
   assert.match(html, /class="cl-btn cl-btn-ghost-danger cl-render-cancel"/);
   assert.match(html, /Clean cache|Clear cache/);
@@ -192,8 +191,6 @@ test("RenderStatusBar shows rendering progress, section counts, quality and cach
   assert.match(html, /<option value="studio" selected="">Studio<\/option>/);
   assert.match(html, /<option value="2" selected="">2(?:<!-- -->)?[\s\S]{0,30}bars<\/option>/);
   assert.match(html, /<option value="16">16(?:<!-- -->)?[\s\S]{0,30}bars<\/option>/);
-  assert.match(html, /aria-label="Playback mode"/);
-  assert.match(html, /aria-pressed="true"[^>]*>Performance<\/button>/);
   assert.match(html, /class="cl-btn cl-btn-sm cl-render-auto is-active"/);
   assert.match(html, /aria-pressed="true"[^>]*title="Automatically render ahead/);
 });
@@ -215,13 +212,12 @@ test("RenderStatusBar reports idle performance playback, errors and empty cache"
       onRender={() => {}}
       onCancel={() => {}}
       onClearCache={() => {}}
-      onTogglePerformanceMode={() => {}}
       onQualityChange={() => {}}
       onChunkBarsChange={() => {}}
     />
   );
 
-  assert.match(html, /Performance mode · 1\/1 sections cached/);
+  assert.match(html, /Cached playback · 1\/1 sections/);
   assert.match(html, /Last render <strong>Never<\/strong>/);
   assert.match(html, /role="alert">Renderer out of memory/);
   assert.match(html, /Cache <strong>0 B<\/strong>/);

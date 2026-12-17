@@ -316,8 +316,11 @@ test("recent commands are deduped, newest first, capped", () => {
 test("session popover is raised above the arrangement panel", () => {
   const css = fs.readFileSync(path.join(process.cwd(), "src/ui/styles.css"), "utf8");
   const transport = css.match(/\.cl-daw-transport\s*\{([^}]+)\}/)?.[1] || "";
-  assert.match(transport, /position:\s*relative/);
+  assert.match(transport, /position:\s*sticky/);
+  assert.match(transport, /top:\s*0/);
   assert.match(transport, /z-index:\s*30/);
+  const ruler = css.match(/\.cl-ruler-row\s*\{([^}]+)\}/)?.[1] || "";
+  assert.match(ruler, /position:\s*sticky/);
   const popover = css.match(/\.cl-session-popover\s*\{([^}]+)\}/)?.[1] || "";
   assert.match(popover, /z-index:\s*\d+/);
 });

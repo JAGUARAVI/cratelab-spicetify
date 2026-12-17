@@ -1,5 +1,6 @@
 import {
   AutomationLane,
+  AutomationPoint,
   DawTrack,
   FxBus,
   FxGraphState,
@@ -151,4 +152,180 @@ export function staleTrackFreezeIds(
     }
   }
   return stale;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Section-scoped performance fingerprints                                     */
+/* -------------------------------------------------------------------------- */
+
+export interface PerformanceSectionRange {
+  startBeat: number;
+  endBeat: number;
+}
+
+/**
+ * Reverb/delay tails mean a section depends on a little audio *before* its
+ * start. 32 beats covers an 8 s reverb tail even at 240 BPM; delay feedback
+ * that survives longer is intentionally conservative and still invalidates the
+ * downstream sections.
+ */
+const PERFORMANCE_LOOKBEHIND_BEATS = 32;
+
+function finiteBeat(value: number, fallback: number): number {
+  return Number.isFinite(value) ? value : fallback;
+}
+
+function projectedTrackForRange(
+  track: DawTrack,
+  startBeat: number,
+  endBeat: number,
+  barLength: number,
+  barSteps: number
+): DawTrack | null {
+  const minBar = Math.floor(startBeat / barLength);
+  const maxBar = Math.max(minBar, Math.ceil(endBeat / barLength));
+  const activePatternBars = new Set<number>();
+  const patternBarsFor = (steps: number) => {
+    const bars = Math.max(1, Math.ceil(steps / barSteps));
+    for (let bar = minBar; bar <= maxBar; bar++) activePatternBars.add(((bar % bars) + bars) % bars);
+    return bars;
+  };
+
+  if (track.type === "sampler") {
+    const events = (track.events || []).filter(
+      (event) => event.beatStart >= startBeat - 0.0001 && event.beatStart <= endBeat + 0.0001
+    );
+    const clips = (track.clips || []).filter(
+      (clip) => clip.startBeat < endBeat + 0.0001 && clip.endBeat > startBeat - 0.0001
+    );
+    if (events.length === 0 && clips.length === 0) return null;
+    return { ...track, freeze: undefined, events, clips };
+  }
+
+  if (track.type === "drums") {
+    if (!track.drumGrid) return null;
+    const lanes = Object.values(track.drumGrid);
+    const longest = lanes.reduce((max, lane) => Math.max(max, lane?.length || 0), 0);
+    if (longest === 0) return null;
+    const patternBars = patternBarsFor(longest);
+    const patternSteps = patternBars * barSteps;
+    const grid: NonNullable<DawTrack["drumGrid"]> = { ...track.drumGrid };
+    let hasHit = false;
+    for (const [laneId, lane] of Object.entries(track.drumGrid)) {
+      if (!lane) continue;
+      const projected = new Array<boolean>(patternSteps).fill(false);
+      for (let step = 0; step < patternSteps; step++) {
+        const patternBar = Math.floor(step / barSteps) % patternBars;
+        if (!activePatternBars.has(patternBar)) continue;
+        if (lane[step % Math.max(1, lane.length)] === true) {
+          projected[step] = true;
+          hasHit = true;
+        }
+      }
+      grid[laneId as keyof typeof grid] = projected;
+    }
+    if (!hasHit) return null;
+    return { ...track, freeze: undefined, drumGrid: grid };
+  }
+
+  if (track.type === "synth") {
+    const steps = track.synthSteps || [];
+    if (steps.length === 0) return null;
+    let maxStep = 0;
+    for (const step of steps) maxStep = Math.max(maxStep, step.step);
+    const patternBars = patternBarsFor(maxStep + 1);
+    const projected = steps.filter((step) => {
+      const patternBar = Math.floor(step.step / barSteps) % patternBars;
+      return activePatternBars.has(patternBar);
+    });
+    if (projected.length === 0) return null;
+    return { ...track, freeze: undefined, synthSteps: projected };
+  }
+
+  return null;
+}
+
+function projectedAutomation(
+  lanes: AutomationLane[],
+  trackIds: Set<string>,
+  startBeat: number,
+  endBeat: number
+): AutomationLane[] {
+  const result: AutomationLane[] = [];
+  for (const lane of lanes) {
+    if (!trackIds.has(lane.trackId) || !lane.enabled || lane.points.length === 0) continue;
+    const points = [...lane.points].sort((a, b) => a.beat - b.beat);
+    let first = 0;
+    while (first < points.length && points[first].beat < startBeat) first++;
+    let last = first;
+    while (last < points.length && points[last].beat <= endBeat) last++;
+    const keep = new Set<AutomationPoint>();
+    for (const point of points.slice(Math.max(0, first - 1), Math.min(points.length, last + 1))) {
+      keep.add(point);
+    }
+    result.push({ ...lane, points: points.filter((point) => keep.has(point)) });
+  }
+  return result;
+}
+
+/**
+ * Fingerprint for one cached performance range. Unlike the global project
+ * fingerprint this ignores tracks/clips that cannot be heard in the range,
+ * while keeping a generous look-behind window for reverb and delay tails.
+ */
+export function performanceSectionFingerprint(
+  state: RenderFingerprintState,
+  range: PerformanceSectionRange,
+  options: { lookBehindBeats?: number } = {}
+): string {
+  const barLength = Math.max(
+    1,
+    4 * (state.timeSignature.numerator / Math.max(1, state.timeSignature.denominator))
+  );
+  const totalBeats = Math.max(1, state.bars * barLength);
+  const start = Math.max(0, Math.min(totalBeats, finiteBeat(range.startBeat, 0)));
+  const rawEnd = Math.max(start, Math.min(totalBeats, finiteBeat(range.endBeat, totalBeats)));
+  const lookBehind = Math.max(0, Math.min(64, options.lookBehindBeats ?? PERFORMANCE_LOOKBEHIND_BEATS));
+  const dependencyStart = Math.max(0, start - lookBehind);
+  const barSteps = Math.max(1, Math.round(barLength * 4));
+
+  const projectedTracks: DawTrack[] = [];
+  const includedTrackIds = new Set<string>();
+  for (const track of state.tracks) {
+    const projected = projectedTrackForRange(track, dependencyStart, rawEnd, barLength, barSteps);
+    if (!projected) continue;
+    projectedTracks.push(projected);
+    includedTrackIds.add(track.id);
+  }
+
+  const hasContent = projectedTracks.length > 0;
+  const samplerUsed = projectedTracks.some((track) => track.type === "sampler");
+  const strips: MixState["strips"] = {};
+  for (const [trackId, strip] of Object.entries(state.mix?.strips || {})) {
+    if (includedTrackIds.has(trackId)) strips[trackId] = strip;
+  }
+
+  return renderFingerprint({
+    version: 2,
+    kind: "performance-section",
+    bpm: state.bpm,
+    bars: state.bars,
+    timeSignature: state.timeSignature,
+    swing: state.swing,
+    playbackSpeed: state.playbackSpeed,
+    drumKit: state.drumKit,
+    startBeat: start,
+    endBeat: rawEnd,
+    lookBehindBeats: lookBehind,
+    projectSlices: samplerUsed ? state.slices : [],
+    tracks: projectedTracks,
+    fxBuses: hasContent ? state.fxBuses : [],
+    fxGraph: hasContent ? state.fxGraph : { nodes: [], connections: [] },
+    controllers: (state.controllers || []).filter((ctrl) => includedTrackIds.has(ctrl.targetTrackId)),
+    automation: projectedAutomation(state.automation || [], includedTrackIds, dependencyStart, rawEnd),
+    mix: {
+      strips,
+      returns: hasContent ? state.mix?.returns || [] : [],
+    },
+  });
 }

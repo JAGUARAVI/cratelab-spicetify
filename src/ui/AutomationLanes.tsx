@@ -36,6 +36,7 @@ interface AutomationLanesProps {
   currentBeat?: number;
   onChange: (lanes: AutomationLane[]) => void;
   onBeginEdit?: () => void;
+  onSeekBeat?: (beat: number) => void;
 }
 
 const LANE_H = 58;
@@ -48,12 +49,14 @@ const AutomationLanesInner: React.FC<AutomationLanesProps> = ({
   currentBeat,
   onChange,
   onBeginEdit,
+  onSeekBeat,
 }) => {
   const totalBeats = Math.max(1, bars * beatsPerBar);
   const [newTrackId, setNewTrackId] = useState<string>(tracks[0]?.id || "");
   const [newParam, setNewParam] = useState<AutomationParam>("volume");
   const [selected, setSelected] = useState<{ laneId: string; pointId: string } | null>(null);
   const [openEditor, setOpenEditor] = useState(true);
+  const [foldedLanes, setFoldedLanes] = useState<Set<string>>(() => new Set());
   const dragRef = useRef<(() => void) | null>(null);
 
   const lanesForTracks = useMemo(
@@ -105,6 +108,30 @@ const AutomationLanesInner: React.FC<AutomationLanesProps> = ({
   const beatFromClientX = (clientX: number, rect: DOMRect): number => {
     const norm = Math.max(0, Math.min(0.999999, (clientX - rect.left) / rect.width));
     return Math.round(norm * totalBeats * 4) / 4;
+  };
+
+  const beginPlayheadDrag = (e: React.MouseEvent) => {
+    if (!onSeekBeat) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const laneEl = (e.currentTarget as HTMLElement).closest(".cl-auto-lane") as HTMLElement | null;
+    if (!laneEl) return;
+    const rect = laneEl.getBoundingClientRect();
+    const seek = (clientX: number) => {
+      const beat = beatFromClientX(clientX, rect);
+      onSeekBeat(Math.min(totalBeats - 0.25, beat));
+    };
+    seek(e.clientX);
+    const onMove = (me: MouseEvent) => seek(me.clientX);
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      dragRef.current = null;
+    };
+    dragRef.current?.();
+    dragRef.current = onUp;
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
   };
 
   const beginPointDrag = (
@@ -201,6 +228,19 @@ const AutomationLanesInner: React.FC<AutomationLanesProps> = ({
     setSelected(null);
   };
 
+  const toggleLane = (laneId: string) => {
+    setFoldedLanes((prev) => {
+      const next = new Set(prev);
+      if (next.has(laneId)) next.delete(laneId);
+      else next.add(laneId);
+      return next;
+    });
+  };
+
+  const setAllFolded = (folded: boolean) => {
+    setFoldedLanes(folded ? new Set(lanesForTracks.map((l) => l.id)) : new Set());
+  };
+
   const selectedPoint = useMemo(() => {
     if (!selected) return null;
     const lane = lanes.find((l) => l.id === selected.laneId);
@@ -256,6 +296,15 @@ const AutomationLanesInner: React.FC<AutomationLanesProps> = ({
           <button className="cl-btn cl-btn-xs cl-btn-primary" onClick={addLane}>
             + Lane
           </button>
+          {lanesForTracks.length > 0 && (
+            <button
+              className="cl-btn cl-btn-xs"
+              onClick={() => setAllFolded(foldedLanes.size < lanesForTracks.length)}
+              title={foldedLanes.size < lanesForTracks.length ? "Fold every lane to just its header" : "Expand every lane"}
+            >
+              {foldedLanes.size < lanesForTracks.length ? "Fold all" : "Expand all"}
+            </button>
+          )}
           <button className="cl-btn cl-btn-xs" onClick={() => setOpenEditor(false)}>
             Collapse
           </button>
@@ -284,9 +333,19 @@ const AutomationLanesInner: React.FC<AutomationLanesProps> = ({
               points.push(`${x.toFixed(3)},${y.toFixed(3)}`);
             }
             const isSelectedLane = selected?.laneId === lane.id;
+            const isFolded = foldedLanes.has(lane.id);
             return (
-              <div key={lane.id} className={`cl-auto-row ${isSelectedLane ? "selected" : ""} ${lane.enabled ? "" : "disabled"}`}>
+              <div key={lane.id} className={`cl-auto-row ${isSelectedLane ? "selected" : ""} ${isFolded ? "folded" : ""} ${lane.enabled ? "" : "disabled"}`}>
                 <div className="cl-auto-head">
+                  <button
+                    type="button"
+                    className="cl-btn cl-btn-xs cl-auto-collapse"
+                    aria-expanded={!isFolded}
+                    onClick={() => toggleLane(lane.id)}
+                    title={isFolded ? "Expand this automation lane" : "Fold this automation lane"}
+                  >
+                    {isFolded ? "▸" : "▾"}
+                  </button>
                   <span
                     className="cl-track-color"
                     style={{ background: track?.color || "#38bdf8", width: 7, height: 7, borderRadius: 2 }}
@@ -339,6 +398,7 @@ const AutomationLanesInner: React.FC<AutomationLanesProps> = ({
                   </button>
                 </div>
 
+                {!isFolded && (
                 <div
                   className="cl-auto-lane"
                   style={{ height: LANE_H }}
@@ -396,9 +456,23 @@ const AutomationLanesInner: React.FC<AutomationLanesProps> = ({
                   })}
 
                   <PlayheadCursor className="cl-auto-playhead" totalBeats={totalBeats} beat={currentBeat} />
+                  {onSeekBeat ? (
+                    <div
+                      className="cl-auto-playhead-hit"
+                      style={{
+                        left: `${Math.max(
+                          0,
+                          Math.min(100, ((currentBeat ?? readPlayheadBeat(currentBeat)) / totalBeats) * 100)
+                        )}%`,
+                      }}
+                      title="Drag the playhead"
+                      onMouseDown={beginPlayheadDrag}
+                    />
+                  ) : null}
                 </div>
+                )}
 
-                {isSelectedLane && selectedPoint && selectedPoint.lane.id === lane.id && (
+                {!isFolded && isSelectedLane && selectedPoint && selectedPoint.lane.id === lane.id && (
                   <div className="cl-auto-point-editor">
                     <span className="cl-mini-label">Point</span>
                     <span className="cl-auto-readout">

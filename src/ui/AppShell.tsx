@@ -33,6 +33,7 @@ import {
 } from "../audio/RenderCache";
 import {
   performanceRenderFingerprint,
+  performanceSectionFingerprint,
   staleTrackFreezeIds,
   trackFreezeFingerprint,
   type RenderFingerprintState,
@@ -356,6 +357,7 @@ export const AppShell: React.FC = () => {
   const [helpOpen, setHelpOpen] = useState(false);
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
   const controlsCollapsed = prefs.collapsed["controls"] ?? false;
+  const samplePanelCollapsed = prefs.collapsed["sample.panel"] ?? false;
 
   // Real-time Live FX on unrecorded Spotify playback
   const [isLiveFx, setIsLiveFx] = useState(false);
@@ -622,11 +624,15 @@ export const AppShell: React.FC = () => {
         .find(
           (entry) =>
             entry.kind === "performance" &&
-            entry.fingerprint === performanceFingerprint &&
-            entry.sampleRate === renderSampleRate
+            entry.sampleRate === renderSampleRate &&
+            entry.fingerprint ===
+              performanceSectionFingerprint(renderFingerprintState, {
+                startBeat: entry.startBeat,
+                endBeat: entry.endBeat,
+              })
         )
         .sort((a, b) => a.startBeat - b.startBeat || a.endBeat - b.endBeat),
-    [performanceFingerprint, renderSampleRate, renderCacheRevision]
+    [renderFingerprintState, renderSampleRate, renderCacheRevision]
   );
   const fullPerformanceEntry = currentPerformanceEntries.find(
     (entry) => entry.startBeat <= 0.001 && entry.endBeat >= renderTotalBeats - 0.001
@@ -655,7 +661,11 @@ export const AppShell: React.FC = () => {
             entry.kind === "performance" &&
             Math.abs(entry.startBeat - chunk.startBeat) < 0.001 &&
             Math.abs(entry.endBeat - chunk.endBeat) < 0.001 &&
-            (entry.fingerprint !== performanceFingerprint ||
+            (entry.fingerprint !==
+              performanceSectionFingerprint(renderFingerprintState, {
+                startBeat: chunk.startBeat,
+                endBeat: chunk.endBeat,
+              }) ||
               entry.sampleRate !== renderSampleRate)
         );
         return { ...chunk, id, state: stale.length > 0 ? ("stale" as const) : ("empty" as const) };
@@ -663,6 +673,7 @@ export const AppShell: React.FC = () => {
     [
       renderChunkPlan,
       performanceFingerprint,
+      renderFingerprintState,
       renderSampleRate,
       renderCacheRevision,
       renderingRange,
@@ -676,19 +687,12 @@ export const AppShell: React.FC = () => {
     const full = entries.find(
       (entry) => entry.startBeat <= 0.001 && entry.endBeat >= renderTotalBeats - 0.001
     );
-    const segments = full
-      ? [full]
-      : entries.filter((entry) => entry.startBeat >= 0 && entry.endBeat <= renderTotalBeats + 0.001);
+    const segments = (
+      full
+        ? [full]
+        : entries.filter((entry) => entry.startBeat >= 0 && entry.endBeat <= renderTotalBeats + 0.001)
+    ).sort((a, b) => a.startBeat - b.startBeat || a.endBeat - b.endBeat);
     if (segments.length === 0) return null;
-    const requiredPlan = loopRegion.enabled
-      ? planRenderSections(renderTotalBeats, beatsPerBar(timeSignature), renderChunkBars, loopRegion)
-      : renderChunkPlan;
-    if (requiredPlan.length === 0) return null;
-    const covered = (startBeat: number, endBeat: number) =>
-      segments.some(
-        (entry) => entry.startBeat <= startBeat + 0.001 && entry.endBeat >= endBeat - 0.001
-      );
-    if (!requiredPlan.every((chunk) => covered(chunk.startBeat, chunk.endBeat))) return null;
     return {
       fingerprint: performanceFingerprint,
       bpm: projectBpm,
@@ -700,17 +704,7 @@ export const AppShell: React.FC = () => {
         endBeat: entry.endBeat,
       })),
     };
-  }, [
-    currentPerformanceEntries,
-    renderTotalBeats,
-    loopRegion,
-    renderChunkPlan,
-    performanceFingerprint,
-    projectBpm,
-    renderSampleRate,
-    renderChunkBars,
-    timeSignature,
-  ]);
+  }, [currentPerformanceEntries, renderTotalBeats, performanceFingerprint, projectBpm, renderSampleRate]);
   const renderStatus = useMemo<RenderStatusUi>(
     () => ({
       performanceMode: renderPlaybackMode === "performance",
@@ -773,6 +767,7 @@ export const AppShell: React.FC = () => {
   trackFreezeStatesRef.current = trackFreezeStates;
   const renderPlaybackModeRef = useRef(renderPlaybackMode);
   renderPlaybackModeRef.current = renderPlaybackMode;
+  const hybridDescriptorSignatureRef = useRef("");
   const buildPerformanceDescriptorRef = useRef(buildPerformanceDescriptor);
   buildPerformanceDescriptorRef.current = buildPerformanceDescriptor;
 
@@ -3553,7 +3548,7 @@ export const AppShell: React.FC = () => {
   }, [buffer, fxGraph, flashStatus]);
 
   // --- Render cache: invalidation, performance render, track freeze ----------
-  const renderSettingsKey = `${performanceFingerprint}|${renderSampleRate}|${renderChunkBars}`;
+  const renderSettingsKey = `${renderSampleRate}|${renderChunkBars}`;
   renderSettingsKeyRef.current = renderSettingsKey;
   useEffect(() => {
     if (lastRenderSettingsRef.current === "") {
@@ -3572,9 +3567,8 @@ export const AppShell: React.FC = () => {
     lastRenderSettingsChangeAtRef.current =
       typeof performance !== "undefined" ? performance.now() : Date.now();
     setAutoPerformancePending(false);
-    // Any source/mix/quality/chunk change invalidates performance renders. The
-    // old buffers stay alive only for already-playing source nodes; the cache
-    // itself is cleared so a stale render can never be selected again.
+    // Quality or chunk-layout changes change the rendered chunk geometry, so
+    // every performance entry is invalid here.
     const cancelledRender = renderBusyRef.current;
     renderJobRef.current += 1;
     renderBusyRef.current = false;
@@ -3582,16 +3576,55 @@ export const AppShell: React.FC = () => {
     setRenderProgress(0);
     setRenderingRange(null);
     renderCache.invalidate((entry) => entry.kind === "performance");
+    hybridDescriptorSignatureRef.current = "";
     setRenderCacheRevision((v) => v + 1);
     if (cancelledRender) {
-      flashStatus("Project changed — render cancelled and performance cache cleared");
+      flashStatus("Render quality changed — performance cache cleared");
     } else if (renderPlaybackMode === "performance") {
       setRenderPlaybackMode("live");
       dawTransportRef.current?.setPerformancePlayback(null);
-      flashStatus("Project changed — performance cache invalidated, switched to Live");
+      flashStatus("Render quality changed — live synthesis restored");
     }
     renderSettingsAppliedRef.current = renderSettingsKey;
   }, [renderSettingsKey, renderPlaybackMode, flashStatus]);
+
+  // Project edits only invalidate the cached ranges whose audible content
+  // changed. The section fingerprint includes a look-behind window so reverb
+  // and delay tails from edits just before a chunk invalidate the next chunk
+  // too, without touching unrelated song sections.
+  useEffect(() => {
+    const before = renderCache.list("performance").length;
+    const removed = renderCache.invalidate((entry) => {
+      if (entry.kind !== "performance") return false;
+      if (entry.sampleRate !== renderSampleRate) return true;
+      return (
+        entry.fingerprint !==
+        performanceSectionFingerprint(renderFingerprintState, {
+          startBeat: entry.startBeat,
+          endBeat: entry.endBeat,
+        })
+      );
+    });
+    if (removed > 0) {
+      hybridDescriptorSignatureRef.current = "";
+      setRenderCacheRevision((v) => v + 1);
+    }
+    // Even when no cached section changed, the edit may have added content in
+    // an uncached range, so let render-ahead re-evaluate immediately.
+    renderAutoSuppressedKeyRef.current = "";
+    livePlaybackPinnedRef.current = "";
+    renderAheadWindowRef.current = 1;
+    lastRenderSettingsChangeAtRef.current =
+      typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (removed > 0 && before !== renderCache.list("performance").length) {
+      flashStatus(
+        `Cache partially invalidated — ${removed} section${removed === 1 ? "" : "s"} refreshed, the rest kept`
+      );
+    }
+    // `performanceFingerprint` changes on every saveable project edit and
+    // `renderFingerprintState` carries the actual data used above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [performanceFingerprint, renderSampleRate]);
 
   // Keep track-freeze buffers pinned against LRU eviction.
   useEffect(() => {
@@ -3646,7 +3679,8 @@ export const AppShell: React.FC = () => {
       const totalBeats = meterTotalBeats(state.bars, state.timeSignature);
       const sourceBuffer = projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer;
       const fingerprint = renderFingerprintStateRef.current;
-      const fp = performanceRenderFingerprint(fingerprint);
+      const fingerprintForRange = (startBeat: number, endBeat: number) =>
+        performanceSectionFingerprint(fingerprint, { startBeat, endBeat });
       const quality =
         opts.quality === "draft" || opts.quality === "studio"
           ? opts.quality
@@ -3681,10 +3715,14 @@ export const AppShell: React.FC = () => {
             renderCache.find(
               (entry) =>
                 entry.kind === "performance" &&
-                entry.fingerprint === fp &&
                 entry.sampleRate === sampleRate &&
                 entry.startBeat <= section.startBeat + 0.001 &&
-                entry.endBeat >= section.endBeat - 0.001
+                entry.endBeat >= section.endBeat - 0.001 &&
+                entry.fingerprint ===
+                  performanceSectionFingerprint(fingerprint, {
+                    startBeat: entry.startBeat,
+                    endBeat: entry.endBeat,
+                  })
             ).length > 0,
           { bpm, maxSpanSec: 120 }
         );
@@ -3715,10 +3753,14 @@ export const AppShell: React.FC = () => {
           const existing = renderCache.find(
             (entry) =>
               entry.kind === "performance" &&
-              entry.fingerprint === fp &&
               entry.sampleRate === sampleRate &&
               entry.startBeat <= section.startBeat + 0.001 &&
-              entry.endBeat >= section.endBeat - 0.001
+              entry.endBeat >= section.endBeat - 0.001 &&
+              entry.fingerprint ===
+                performanceSectionFingerprint(fingerprint, {
+                  startBeat: entry.startBeat,
+                  endBeat: entry.endBeat,
+                })
           );
           if (existing.length > 0) {
             completed++;
@@ -3747,7 +3789,7 @@ export const AppShell: React.FC = () => {
           if (jobId !== renderJobRef.current) return false;
           renderCache.put({
             kind: "performance",
-            fingerprint: fp,
+            fingerprint: fingerprintForRange(section.startBeat, section.endBeat),
             startBeat: section.startBeat,
             endBeat: section.endBeat,
             bpm,
@@ -3821,6 +3863,7 @@ export const AppShell: React.FC = () => {
       })
     );
     setRenderCacheRevision((v) => v + 1);
+    hybridDescriptorSignatureRef.current = "";
     setRenderPlaybackMode("live");
     dawTransportRef.current?.setPerformancePlayback(null);
     flashStatus("Render cache cleared — live synthesis restored");
@@ -3830,11 +3873,11 @@ export const AppShell: React.FC = () => {
     (mode: "live" | "performance") => {
       if (mode === "live") {
         livePlaybackPinnedRef.current = performanceRenderFingerprint(renderFingerprintStateRef.current);
+        hybridDescriptorSignatureRef.current = "";
         setAutoPerformancePending(false);
-        if (isDawPlaying) handleStopRewind();
         dawTransportRef.current?.setPerformancePlayback(null);
         setRenderPlaybackMode("live");
-        flashStatus("Playback: Live engine");
+        flashStatus("Playback: live synthesis only");
         return true;
       }
       const descriptor = buildPerformanceDescriptor();
@@ -3847,26 +3890,23 @@ export const AppShell: React.FC = () => {
         return false;
       }
       livePlaybackPinnedRef.current = "";
+      hybridDescriptorSignatureRef.current = `${descriptor.fingerprint}:${descriptor.segments
+        .map((segment) => segment.id)
+        .join("|")}`;
       setAutoPerformancePending(false);
-      if (isDawPlaying) handleStopRewind();
       dawTransportRef.current?.setPerformancePlayback(descriptor);
       setRenderPlaybackMode("performance");
-      flashStatus("Playback: cached performance mix");
+      flashStatus("Playback: cached sections, live fallback");
       return true;
     },
     [isDawPlaying, handleStopRewind, buildPerformanceDescriptor, flashStatus]
   );
 
-  const handleTogglePerformanceMode = useCallback(() => {
-    handleSetRenderPlaybackMode(
-      renderPlaybackMode === "performance" ? "live" : "performance"
-    );
-  }, [renderPlaybackMode, handleSetRenderPlaybackMode]);
-
   const handleQualityChange = useCallback(
     (quality: RenderQuality) => {
       livePlaybackPinnedRef.current = "";
       setAutoPerformancePending(false);
+      hybridDescriptorSignatureRef.current = "";
       setRenderQuality(quality);
       if (renderPlaybackMode === "performance") {
         setRenderPlaybackMode("live");
@@ -3880,6 +3920,7 @@ export const AppShell: React.FC = () => {
       livePlaybackPinnedRef.current = "";
       setAutoPerformancePending(false);
       setRenderChunkBars(Math.max(1, Math.min(16, Math.round(bars))));
+      hybridDescriptorSignatureRef.current = "";
       if (renderPlaybackMode === "performance") {
         setRenderPlaybackMode("live");
         dawTransportRef.current?.setPerformancePlayback(null);
@@ -4072,7 +4113,6 @@ export const AppShell: React.FC = () => {
     if (!renderAutoEnabledRef.current) return;
     if (!persistenceReady) return;
     if (renderBusyRef.current) return;
-    if (renderPlaybackModeRef.current === "performance") return;
     const key = renderSettingsKeyRef.current;
     if (!force && renderAutoSuppressedKeyRef.current === key) return;
     if (
@@ -4083,7 +4123,7 @@ export const AppShell: React.FC = () => {
       return;
     }
     const state = dawRef.current;
-    const fp = performanceRenderFingerprint(renderFingerprintStateRef.current);
+    const fpState = renderFingerprintStateRef.current;
     const sampleRate = renderQualityRef.current === "draft" ? 32000 : 48000;
     const totalBeats = meterTotalBeats(state.bars, state.timeSignature);
     const perBar = Math.max(1, beatsPerBar(state.timeSignature));
@@ -4103,10 +4143,14 @@ export const AppShell: React.FC = () => {
       renderCache.find(
         (entry) =>
           entry.kind === "performance" &&
-          entry.fingerprint === fp &&
           entry.sampleRate === sampleRate &&
           entry.startBeat <= section.startBeat + 0.001 &&
-          entry.endBeat >= section.endBeat - 0.001
+          entry.endBeat >= section.endBeat - 0.001 &&
+          entry.fingerprint ===
+            performanceSectionFingerprint(fpState, {
+              startBeat: entry.startBeat,
+              endBeat: entry.endBeat,
+            })
       ).length > 0;
     const transport = dawTransportRef.current;
     const playing = Boolean(transport?.isRunning());
@@ -4157,7 +4201,10 @@ export const AppShell: React.FC = () => {
       if (jobId !== renderJobRef.current) return;
       renderCache.put({
         kind: "performance",
-        fingerprint: fp,
+        fingerprint: performanceSectionFingerprint(fpState, {
+          startBeat: section.startBeat,
+          endBeat: section.endBeat,
+        }),
         startBeat: section.startBeat,
         endBeat: section.endBeat,
         bpm,
@@ -4216,39 +4263,34 @@ export const AppShell: React.FC = () => {
     };
   }, [renderAutoEnabled, persistenceReady]);
 
-  // Once the adaptive cache covers the current loop/project, promote playback
-  // to the cached mix when stopped. If playback is running, defer until it
-  // stops so audio is never cut mid-song.
+  // Hybrid playback: as soon as any section is cached, hand the transport the
+  // available segments. Cached chunks play from the pre-master mix while any
+  // uncached chunks continue through the live engine. New chunks are added to
+  // the descriptor as they finish rendering, even during playback.
   useEffect(() => {
-    if (!renderAutoEnabled || renderBusy || renderPlaybackMode === "performance") return;
-    const fpNow = performanceFingerprint;
-    if (livePlaybackPinnedRef.current === fpNow) {
-      if (autoPerformancePending) setAutoPerformancePending(false);
-      return;
-    }
     const descriptor = buildPerformanceDescriptor();
     if (!descriptor) {
-      if (autoPerformancePending) setAutoPerformancePending(false);
+      if (hybridDescriptorSignatureRef.current !== "") {
+        hybridDescriptorSignatureRef.current = "";
+        dawTransportRef.current?.setPerformancePlayback(null);
+        setRenderPlaybackMode("live");
+      }
       return;
     }
-    if (isDawPlaying) {
-      if (!autoPerformancePending) setAutoPerformancePending(true);
-      return;
-    }
+    const signature = `${descriptor.fingerprint}:${descriptor.segments
+      .map((segment) => segment.id)
+      .join("|")}`;
+    if (hybridDescriptorSignatureRef.current === signature) return;
+    hybridDescriptorSignatureRef.current = signature;
     dawTransportRef.current?.setPerformancePlayback(descriptor);
     setRenderPlaybackMode("performance");
     if (autoPerformancePending) setAutoPerformancePending(false);
-    flashStatus("Auto-rendered cache ready — switched to cached performance playback");
   }, [
     renderAutoEnabled,
-    renderBusy,
-    renderPlaybackMode,
     renderCacheRevision,
     performanceFingerprint,
-    isDawPlaying,
     autoPerformancePending,
     buildPerformanceDescriptor,
-    flashStatus,
   ]);
 
   // Stable handles for the MCP command switch so mix callbacks never force the
@@ -4501,23 +4543,42 @@ export const AppShell: React.FC = () => {
         return;
       }
 
-      // Lazy Chop while previewing (Shift + Space)
-      if (e.code === "Space" && e.shiftKey && audioEngine.isPreviewing()) {
-        const t = audioEngine.getCurrentPlayheadSec();
-        if (t !== null && activeBufferRef.current) {
-          insertSliceAt(t);
-          flashStatus(`Lazy Chopped at ${t.toFixed(2)}s!`);
-        }
-        return;
-      }
-
-      // Transport Space = Play/Pause from Playhead, Shift+Space = Stop & Rewind
-      if (e.code === "Space" && !audioEngine.isPreviewing()) {
+      // Space is contextual: stop an in-flight preview, preview the sample on
+      // the Sampler/Split tabs, and otherwise play/pause the arrangement.
+      // Shift+Space keeps the lazy-chop / stop-and-rewind behaviour.
+      if (e.code === "Space") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
         if (e.shiftKey) {
-          handleStopRewind();
-        } else {
-          handleToggleDawPlay();
+          if (audioEngine.isPreviewing()) {
+            const t = audioEngine.getCurrentPlayheadSec();
+            if (t !== null && activeBufferRef.current) {
+              insertSliceAt(t);
+              flashStatus(`Lazy Chopped at ${t.toFixed(2)}s!`);
+            }
+          } else {
+            handleStopRewind();
+          }
+          return;
         }
+        if (audioEngine.isPreviewing()) {
+          audioEngine.stopPreview();
+          setIsPreviewing(false);
+          flashStatus("Preview stopped");
+          return;
+        }
+        if (activeTab === "sampler" || activeTab === "split") {
+          const source = activeBufferRef.current;
+          if (!source) {
+            flashStatus("Load a sample before previewing");
+            return;
+          }
+          const playing = audioEngine.togglePreview(0, source);
+          setIsPreviewing(playing);
+          flashStatus(playing ? "Previewing — Shift+Space drops a slice marker" : "Preview stopped");
+          return;
+        }
+        handleToggleDawPlay();
         return;
       }
 
@@ -8169,50 +8230,51 @@ export const AppShell: React.FC = () => {
             />
           )}
 
-          {isSpicetifyAvailable() && (
-            <button className="cl-btn" onClick={handleSyncSpotifyTrack} title="Sync current Spotify track BPM & Key">
-              <IconRefresh size={12} /> Sync
-            </button>
-          )}
-
-          <button className="cl-btn" onClick={() => fileInputRef.current?.click()} aria-label="Import an audio file">
-            <IconUpload size={12} /> Import
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="audio/*"
-            style={{ display: "none" }}
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) handleLoadFile(f);
-            }}
-          />
-
           <button className="cl-btn" onClick={handleLoadDemo}>
             Demo Loop
           </button>
 
-          <button
-            className={`cl-btn ${isRecordingJam ? "cl-btn-rec-active" : ""}`}
-            onClick={handleToggleJamRecord}
-            aria-pressed={isRecordingJam}
-            aria-label={isRecordingJam ? "Stop recording and save jam WAV" : "Record a live jam to WAV"}
-            title="Record live keyboard performance through FX graph to WAV"
-          >
-            {isRecordingJam ? (
-              <>
-                <IconStop size={12} /> Save WAV
-              </>
-            ) : (
-              <>
-                <IconRecord size={11} /> Record
-              </>
-            )}
-          </button>
-
+          <details className="cl-capture-more">
+            <summary className="cl-btn" title="More capture tools">More</summary>
+            <div className="cl-capture-more-pop" role="menu" aria-label="More capture tools">
+              {isSpicetifyAvailable() ? (
+                <button className="cl-btn" onClick={handleSyncSpotifyTrack} title="Sync current Spotify track BPM & Key">
+                  <IconRefresh size={12} /> Sync
+                </button>
+              ) : null}
+              <button className="cl-btn" onClick={() => fileInputRef.current?.click()} aria-label="Import an audio file">
+                <IconUpload size={12} /> Import audio
+              </button>
+              <button
+                className={`cl-btn ${isRecordingJam ? "cl-btn-rec-active" : ""}`}
+                onClick={handleToggleJamRecord}
+                aria-pressed={isRecordingJam}
+                aria-label={isRecordingJam ? "Stop recording and save jam WAV" : "Record a live jam to WAV"}
+                title="Record live keyboard performance through FX graph to WAV"
+              >
+                {isRecordingJam ? (
+                  <>
+                    <IconStop size={12} /> Save WAV
+                  </>
+                ) : (
+                  <>
+                    <IconRecord size={11} /> Record jam
+                  </>
+                )}
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="audio/*"
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) handleLoadFile(f);
+                }}
+              />
+            </div>
+          </details>
           <span className="cl-capture-sep" aria-hidden="true" />
-
           <button
             className="cl-btn"
             onClick={() => setPaletteOpen(true)}
@@ -8269,7 +8331,7 @@ export const AppShell: React.FC = () => {
       <div
         className={`cl-control-strip ${controlsCollapsed ? "is-collapsed" : ""}`}
         id="cl-control-strip"
-        hidden={controlsCollapsed}
+        hidden={controlsCollapsed || samplePanelCollapsed}
       >
         <div className="cl-strip-group">
           <span className="cl-strip-label">Slice</span>
@@ -8460,7 +8522,7 @@ export const AppShell: React.FC = () => {
       </div>
 
       {/* Interactive Waveform Display */}
-      <div className="cl-wave-host">
+      <div className="cl-wave-host" hidden={samplePanelCollapsed}>
         <WaveformCanvas
           buffer={activeBuffer}
           slices={slices}
@@ -8567,6 +8629,18 @@ export const AppShell: React.FC = () => {
             onClick={() => setActiveTab("split")}
           >
             <IconSplit size={13} /> Split
+          </button>
+        </div>
+
+        <div className="cl-tabs-actions">
+          <button
+            type="button"
+            className="cl-btn cl-btn-xs"
+            aria-expanded={!samplePanelCollapsed}
+            onClick={() => setCollapsed("sample.panel", !samplePanelCollapsed)}
+            title={samplePanelCollapsed ? "Show the sampler controls and waveform" : "Hide the sampler controls and waveform"}
+          >
+            {samplePanelCollapsed ? "Show sample" : "Hide sample"}
           </button>
         </div>
 
@@ -8697,7 +8771,6 @@ export const AppShell: React.FC = () => {
             }}
             onCancelRender={handleCancelRender}
             onClearRenderCache={handleClearRenderCache}
-            onTogglePerformanceMode={handleTogglePerformanceMode}
             onRenderQualityChange={handleQualityChange}
             onRenderChunkBarsChange={handleChunkBarsChange}
             onToggleAutoRender={handleToggleAutoRender}

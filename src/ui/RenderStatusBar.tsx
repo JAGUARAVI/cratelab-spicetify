@@ -23,7 +23,6 @@ export interface RenderStatusBarProps {
   onRender: (opts?: { mode?: "full" | "sections" }) => void;
   onCancel: () => void;
   onClearCache: () => void;
-  onTogglePerformanceMode: () => void;
   onQualityChange: (q: "draft" | "studio") => void;
   onChunkBarsChange: (n: number) => void;
   onToggleAutoRender?: () => void;
@@ -62,7 +61,6 @@ export const RenderStatusBar: React.FC<RenderStatusBarProps> = ({
   onRender,
   onCancel,
   onClearCache,
-  onTogglePerformanceMode,
   onQualityChange,
   onChunkBarsChange,
   onToggleAutoRender,
@@ -77,46 +75,20 @@ export const RenderStatusBar: React.FC<RenderStatusBarProps> = ({
   const progressPercent = Math.round(progress * 100);
   const cacheBytes = Number.isFinite(status.cacheBytes) ? Math.max(0, status.cacheBytes) : 0;
 
+  const totalChunks = chunks.length;
   const statusText = status.rendering
-    ? `Rendering ${progressPercent}% · ${readyCount}/${chunks.length} sections ready`
-    : status.performanceMode
-      ? `Performance mode · ${readyCount}/${chunks.length} sections cached`
-      : `Live engine · ${readyCount}/${chunks.length} sections cached`;
+    ? `Caching ${progressPercent}% · ${readyCount}/${totalChunks} sections ready`
+    : totalChunks === 0
+      ? "Live engine · no cached sections"
+      : readyCount >= totalChunks
+        ? `Cached playback · ${readyCount}/${totalChunks} sections`
+        : `Hybrid playback · ${readyCount}/${totalChunks} cached · rest live`;
 
   return (
     <section className="cl-render-status" aria-label="Render and cache status">
       <div className="cl-render-row cl-render-main-row">
-        <div className="cl-render-mode">
-          <span className="cl-render-label">Playback</span>
-          <div className="cl-segmented" role="group" aria-label="Playback mode">
-            <button
-              type="button"
-              className={!status.performanceMode ? "active" : ""}
-              aria-pressed={!status.performanceMode}
-              onClick={() => {
-                if (status.performanceMode) onTogglePerformanceMode();
-              }}
-              disabled={disabled}
-              title="Play through the live engine"
-            >
-              Live
-            </button>
-            <button
-              type="button"
-              className={status.performanceMode ? "active" : ""}
-              aria-pressed={status.performanceMode}
-              onClick={() => {
-                if (!status.performanceMode) onTogglePerformanceMode();
-              }}
-              disabled={disabled}
-              title="Play the cached render instead of the live engine"
-            >
-              Performance
-            </button>
-          </div>
-        </div>
-
         <div className="cl-render-actions">
+          <span className="cl-render-label">Cache</span>
           <button
             type="button"
             className="cl-btn cl-btn-primary cl-render-primary"
@@ -166,9 +138,7 @@ export const RenderStatusBar: React.FC<RenderStatusBarProps> = ({
             {statusText}
           </span>
         </div>
-      </div>
 
-      <div className="cl-render-row cl-render-options-row">
         <label className="cl-render-field" htmlFor={qualityId}>
           <span>Quality</span>
           <select
@@ -217,7 +187,7 @@ export const RenderStatusBar: React.FC<RenderStatusBarProps> = ({
             aria-pressed={status.autoRender}
             onClick={onToggleAutoRender}
             disabled={disabled}
-            title="Automatically render ahead of playback with adaptive lookahead (1 → 2 → 4 chunks while rendering faster than playback) and switch to cached playback when ready"
+            title="Automatically render ahead of playback with adaptive lookahead (1 → 2 → 4 chunks while rendering faster than playback)"
           >
             Auto
           </button>

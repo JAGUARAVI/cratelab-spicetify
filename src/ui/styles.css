@@ -22,6 +22,8 @@
 
 .cl-root {
   position: relative;
+  container-type: inline-size;
+  container-name: cratelab;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -378,7 +380,7 @@
 
 .cl-waveform-canvas-box {
   width: 100%;
-  height: 136px;
+  height: var(--cl-wave-h, 136px);
   border-radius: 9px;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.06);
@@ -427,12 +429,17 @@
 .cl-tabs {
   display: flex;
   gap: 4px;
+  flex-wrap: nowrap;
+  max-width: 100%;
+  overflow-x: auto;
 }
 
 .cl-tab {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
+  flex: 0 0 auto;
   background: transparent;
   color: var(--cl-text-muted);
   border: 1px solid transparent;
@@ -1350,7 +1357,8 @@
   gap: 10px;
   /* The Sessions popover escapes this toolbar; keep the whole transport above
      the arrangement panel so the menu is never painted underneath it. */
-  position: relative;
+  position: sticky;
+  top: 0;
   z-index: 30;
   padding: 8px 12px;
   background: var(--cl-glass);
@@ -1788,10 +1796,14 @@
 
 /* --- Interactive Timeline Ruler, Scrubbing Playhead & Loop Region Handles --- */
 .cl-ruler-row {
+  position: sticky;
+  top: calc(var(--cl-daw-transport-h, 0px) + 2px);
+  z-index: 24;
+  background: rgba(10, 11, 16, 0.97);
   display: grid;
   grid-template-columns: 395px 1fr;
   align-items: stretch;
-  height: 28px;
+  height: 34px;
   margin-bottom: 4px;
   border-radius: 7px;
   border: 1px solid var(--cl-border);
@@ -1838,9 +1850,26 @@
   color: var(--cl-text-dim);
 }
 
+.cl-ruler-scrub {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 12px;
+  z-index: 6;
+  cursor: col-resize;
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.045), transparent);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  touch-action: none;
+}
+
+.cl-ruler-scrub:hover {
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.09), transparent);
+}
+
 .cl-loop-brace {
   position: absolute;
-  top: 2px;
+  top: 12px;
   bottom: 2px;
   border-radius: 4px;
   background: rgba(56, 189, 248, 0.22);
@@ -1877,14 +1906,14 @@
   bottom: 0;
   width: 2px;
   background: #ffffff;
-  z-index: 5;
+  z-index: 7;
   pointer-events: none;
 }
 
 .cl-ruler-playhead::before {
   content: "";
   position: absolute;
-  top: 0;
+  top: 1px;
   left: -5px;
   border-left: 6px solid transparent;
   border-right: 6px solid transparent;
@@ -5506,7 +5535,6 @@
   grid-row: 2;
   height: 3px;
 }
-  height: var(--cl-wave-h, 136px);
 
 /* ==================================================================
    UX shell — command palette, shortcuts, tour, help drawer, toasts,
@@ -6843,8 +6871,8 @@
 .cl-render-status {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 9px 11px;
+  gap: 4px;
+  padding: 6px 9px;
   background: var(--cl-glass);
   border: 1px solid var(--cl-border);
   border-radius: var(--cl-radius-md);
@@ -6854,7 +6882,7 @@
 .cl-render-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
   min-width: 0;
 }
@@ -6888,9 +6916,9 @@
 .cl-render-progress-wrap {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  flex: 1 1 190px;
-  min-width: 150px;
+  gap: 2px;
+  flex: 1 1 210px;
+  min-width: 170px;
 }
 
 .cl-render-progress {
@@ -6917,16 +6945,16 @@
 }
 
 .cl-render-options-row {
-  gap: 12px;
-  font-size: 10.5px;
+  gap: 10px;
+  font-size: 10px;
 }
 
 .cl-render-field {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   color: var(--cl-text-muted);
-  font-size: 10.5px;
+  font-size: 10px;
   cursor: pointer;
 }
 
@@ -6943,6 +6971,7 @@
 .cl-render-last-render {
   color: var(--cl-text-dim);
   white-space: nowrap;
+  font-size: 10px;
 }
 
 .cl-render-cache strong,
@@ -6971,7 +7000,7 @@
 .cl-ready-map {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   width: 100%;
   min-width: 0;
 }
@@ -7074,10 +7103,10 @@
 .cl-ready-legend {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 4px 8px;
   flex-wrap: wrap;
   color: var(--cl-text-dim);
-  font-size: 9.5px;
+  font-size: 8.5px;
 }
 
 .cl-ready-legend-item {
@@ -7388,8 +7417,8 @@
 .cl-render-cache-shell {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 8px 0 10px;
+  gap: 3px;
+  margin: 5px 0 6px;
 }
 
 .cl-track-freeze {
@@ -7663,4 +7692,390 @@
   .cl-session-current-state {
     display: none;
   }
+}
+
+/* Collapsible sequencer sections + compact cache panel trigger. */
+.cl-section-collapse {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 21px;
+  height: 21px;
+  padding: 0;
+  border: 1px solid var(--cl-border);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--cl-text-muted);
+  cursor: pointer;
+}
+
+.cl-section-collapse:hover {
+  color: var(--cl-text);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.cl-section-collapse.is-collapsed {
+  opacity: 0.72;
+}
+
+.cl-cache-trigger {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cl-cache-trigger.is-rendering {
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #bae6fd;
+}
+
+.cl-cache-panel {
+  animation: cl-cache-drop 0.14s var(--cl-ease);
+}
+
+@keyframes cl-cache-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Timeline-chart playhead grab targets (automation lanes, piano roll, lanes). */
+.cl-pr-playhead-hit,
+.cl-auto-playhead-hit,
+.cl-lane-playhead-hit {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 14px;
+  transform: translateX(-50%);
+  z-index: 6;
+  cursor: col-resize;
+  touch-action: none;
+  background: transparent;
+}
+
+.cl-pr-playhead-hit::after,
+.cl-auto-playhead-hit::after,
+.cl-lane-playhead-hit::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  width: 5px;
+  height: 8px;
+  transform: translateX(-50%);
+  border-radius: 2px;
+  background: #fb7185;
+  box-shadow: 0 0 0 1px rgba(8, 9, 14, 0.65);
+  opacity: 0.7;
+}
+
+.cl-pr-playhead-hit:hover,
+.cl-auto-playhead-hit:hover,
+.cl-lane-playhead-hit:hover {
+  background: rgba(251, 113, 133, 0.08);
+}
+
+.cl-pr-playhead-hit:hover::after,
+.cl-auto-playhead-hit:hover::after,
+.cl-lane-playhead-hit:hover::after {
+  opacity: 1;
+}
+
+/* Responsive studio shell: preserve every control by letting groups reflow
+   instead of clipping at narrow Spotify panel widths. */
+@media (max-width: 1100px) {
+  .cl-topbar {
+    align-items: stretch;
+  }
+  .cl-brand {
+    flex: 0 0 auto;
+  }
+  .cl-track-pill {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+  .cl-capture-actions {
+    flex: 1 1 100%;
+    justify-content: flex-start;
+  }
+  .cl-control-strip {
+    align-items: flex-start;
+  }
+  .cl-control-strip > .cl-strip-group,
+  .cl-daw-transport > .cl-strip-group {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .cl-tabs-bar {
+    flex-wrap: wrap;
+  }
+  .cl-tabs {
+    max-width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding-bottom: 2px;
+  }
+  .cl-tab {
+    flex: 0 0 auto;
+  }
+}
+
+@media (max-width: 720px) {
+  .cl-root {
+    padding: 9px 10px;
+    gap: 6px;
+  }
+  .cl-control-strip {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+  .cl-strip-group {
+    gap: 4px;
+  }
+  .cl-capture-actions {
+    gap: 4px;
+  }
+  .cl-capture-actions .cl-btn,
+  .cl-control-strip .cl-btn,
+  .cl-daw-transport .cl-btn {
+    font-size: 11px;
+    padding: 4px 7px;
+  }
+  .cl-strip-label {
+    font-size: 9.5px;
+  }
+  .cl-session-current {
+    max-width: 170px;
+  }
+  .cl-session-current-state {
+    display: none;
+  }
+  .cl-daw-sec-hdr {
+    gap: 6px;
+  }
+  .cl-daw-sec-title {
+    font-size: 11px;
+  }
+}
+
+
+/* Container-query layout: the Spotify custom-app panel can be narrow even
+   when the whole desktop window is wide, so media queries alone are not
+   enough. These mirror the responsive shell and add a one-row scrollable
+   control strip for very narrow studio panels. */
+@container cratelab (max-width: 1000px) {
+  .cl-topbar {
+    align-items: stretch;
+  }
+  .cl-brand {
+    flex: 0 0 auto;
+  }
+  .cl-track-pill {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+  .cl-capture-actions {
+    flex: 1 1 100%;
+    justify-content: flex-start;
+  }
+  .cl-control-strip {
+    align-items: flex-start;
+  }
+  .cl-control-strip > .cl-strip-group,
+  .cl-daw-transport > .cl-strip-group {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .cl-tabs-bar {
+    flex-wrap: wrap;
+  }
+  .cl-tabs {
+    max-width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding-bottom: 2px;
+  }
+  .cl-tab {
+    flex: 0 0 auto;
+  }
+}
+
+@container cratelab (max-width: 720px) {
+  .cl-control-strip {
+    flex-wrap: nowrap;
+    align-items: center;
+    overflow-x: auto;
+    padding: 5px 7px;
+    gap: 10px;
+  }
+  .cl-control-strip > .cl-strip-group {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    min-width: max-content;
+  }
+  .cl-capture-actions {
+    flex-wrap: wrap;
+  }
+  .cl-session-current {
+    max-width: 170px;
+  }
+  .cl-session-current-state {
+    display: none;
+  }
+}
+
+
+/* Compact overflow menu for secondary session/track tools. */
+.cl-tools-menu {
+  position: relative;
+  display: inline-block;
+}
+
+.cl-tools-menu > summary {
+  list-style: none;
+}
+
+.cl-tools-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.cl-tools-menu > summary::after {
+  content: "▾";
+  margin-left: 4px;
+  color: var(--cl-text-dim);
+  font-size: 9px;
+}
+
+.cl-tools-pop {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  z-index: 70;
+  width: 240px;
+  padding: 7px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  background: var(--cl-glass-strong);
+  border: 1px solid var(--cl-border-strong);
+  border-radius: var(--cl-radius-md);
+  box-shadow: var(--cl-shadow);
+}
+
+.cl-tools-pop .cl-btn {
+  justify-content: flex-start;
+  font-size: 10.5px;
+  padding: 5px 7px;
+}
+
+@media (max-width: 720px) {
+  .cl-tools-pop {
+    width: min(220px, calc(100vw - 36px));
+  }
+}
+
+
+/* Overflow menu for secondary capture/import actions. */
+.cl-capture-more {
+  position: relative;
+  display: inline-block;
+}
+
+.cl-capture-more > summary {
+  list-style: none;
+}
+
+.cl-capture-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.cl-capture-more > summary::after {
+  content: "▾";
+  margin-left: 4px;
+  color: var(--cl-text-dim);
+  font-size: 9px;
+}
+
+.cl-capture-more-pop {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 5px);
+  z-index: 70;
+  width: 190px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--cl-glass-strong);
+  border: 1px solid var(--cl-border-strong);
+  border-radius: var(--cl-radius-md);
+  box-shadow: var(--cl-shadow);
+}
+
+.cl-capture-more-pop .cl-btn {
+  justify-content: flex-start;
+}
+
+@container cratelab (max-width: 720px) {
+  .cl-topbar {
+    gap: 6px;
+    padding: 7px 8px;
+  }
+  .cl-brand-sub {
+    display: none;
+  }
+  .cl-track-pill {
+    flex: 1 1 250px;
+    padding: 4px 8px;
+    gap: 7px;
+  }
+  .cl-track-meta {
+    min-width: 0;
+  }
+  .cl-capture-actions {
+    gap: 4px;
+  }
+  .cl-capture-actions .cl-btn {
+    font-size: 10.5px;
+    padding: 4px 7px;
+  }
+  .cl-tipbar {
+    padding: 5px 8px;
+  }
+  .cl-tabs-bar {
+    padding: 3px 6px;
+  }
+}
+
+
+.cl-tabs-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+
+.cl-auto-collapse {
+  flex: 0 0 auto;
+}
+
+.cl-auto-row.folded .cl-auto-head {
+  border-bottom: none;
+}
+
+.cl-auto-row.folded {
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.cl-auto-collapse {
+  padding: 1px 5px;
+  min-width: 20px;
+  line-height: 1.2;
 }
