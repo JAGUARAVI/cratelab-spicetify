@@ -7724,6 +7724,18 @@
   white-space: nowrap;
 }
 
+.cl-cache-trigger::after {
+  content: "▾";
+  margin-left: 5px;
+  font-size: 9px;
+  color: var(--cl-text-dim);
+  transition: transform 0.14s var(--cl-ease);
+}
+
+.cl-cache-trigger[aria-expanded="true"]::after {
+  transform: rotate(180deg);
+}
+
 .cl-cache-trigger.is-rendering {
   border-color: rgba(56, 189, 248, 0.55);
   color: #bae6fd;
@@ -8059,6 +8071,8 @@
   align-items: center;
   gap: 6px;
   margin-left: auto;
+  padding-left: 10px;
+  border-left: 1px solid var(--cl-border);
   flex: 0 0 auto;
 }
 
@@ -8102,5 +8116,49 @@
   .cl-daw-transport .cl-select,
   .cl-daw-transport .cl-pos-readout {
     flex: 0 0 auto;
+  }
+}
+
+
+/* Narrow-panel polish: fit the six workspace tabs, keep the sample toggle
+   separate from the tablist, and make the one-row sticky transport's overflow
+   visible instead of silently clipping. */
+@container cratelab (max-width: 720px) {
+  .cl-tab {
+    padding: 4px 8px;
+    font-size: 11px;
+    gap: 4px;
+  }
+  .cl-tab svg {
+    width: 11px;
+    height: 11px;
+  }
+  .cl-tabs {
+    flex: 1 1 auto;
+    min-width: 0;
+    mask-image: linear-gradient(90deg, #000 calc(100% - 12px), transparent);
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 12px), transparent);
+  }
+  .cl-tabs::-webkit-scrollbar {
+    height: 3px;
+  }
+  .cl-tabs-actions {
+    padding-left: 7px;
+    margin-left: 0;
+  }
+  .cl-tabs-actions .cl-btn {
+    padding: 3px 6px;
+    font-size: 10.5px;
+  }
+  .cl-status-text {
+    display: none;
+  }
+  .cl-daw-transport {
+    padding-right: 18px;
+    mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent);
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent);
+  }
+  .cl-tipbar > .cl-btn {
+    display: none;
   }
 }
