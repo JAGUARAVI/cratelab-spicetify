@@ -8697,3 +8697,18 @@
   width: 100%;
   max-width: none;
 }
+
+/* Track-header value editors sit between compact faders; keep them mini. */
+.cl-mixer-sliders .cl-num-edit {
+  width: 34px;
+  flex: 0 0 34px;
+}
+
+.cl-mixer-sliders .cl-num-input {
+  width: 26px;
+  font-size: 9px;
+}
+
+.cl-mixer-sliders .cl-num-suffix {
+  display: none;
+}
