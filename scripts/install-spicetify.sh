@@ -18,6 +18,7 @@ cp -f dist/cratelab/manifest.json "$CUSTOM_APP_DST/manifest.json"
 cp -f dist/cratelab/app/index.html "$CUSTOM_APP_DST/app/index.html"
 cp -f dist/cratelab/app/dev-bundle.js "$CUSTOM_APP_DST/app/dev-bundle.js"
 cp -f dist/cratelab/server/audio-capture-server.mjs "$CUSTOM_APP_DST/server/audio-capture-server.mjs"
+cp -f dist/cratelab/server/session-store.mjs "$CUSTOM_APP_DST/server/session-store.mjs"
 cp -f dist/cratelab/server/cratelab-mcp-server.mjs "$CUSTOM_APP_DST/server/cratelab-mcp-server.mjs"
 chmod +x "$CUSTOM_APP_DST/server/audio-capture-server.mjs" "$CUSTOM_APP_DST/server/cratelab-mcp-server.mjs"
 cp -f dist/extensions/cratelab-ext.js "$EXT_DST"
@@ -26,6 +27,10 @@ cp -f dist/extensions/cratelab-ext.js "$EXT_DST"
 # (prevents stale CustomApp JS/server mismatches after a build).
 cmp -s dist/cratelab/server/cratelab-mcp-server.mjs "$CUSTOM_APP_DST/server/cratelab-mcp-server.mjs" || {
   echo "[CrateLab] ERROR: installed MCP server differs from dist build." >&2
+  exit 1
+}
+cmp -s dist/cratelab/server/session-store.mjs "$CUSTOM_APP_DST/server/session-store.mjs" || {
+  echo "[CrateLab] ERROR: installed session store differs from dist build." >&2
   exit 1
 }
 for needle in export_project_json save_named_session load_project_json select_track update_fx_node; do

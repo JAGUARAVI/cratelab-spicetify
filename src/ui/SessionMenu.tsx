@@ -11,8 +11,9 @@
  * callbacks, which own confirmation and persistence.
  */
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import type { SavedSessionMeta } from "../store/persistence";
+import { BRIDGE_URL } from "../bridge/spotifyBridge";
 
 /** Alias kept for callers that build richer local session view-models. */
 export type SessionMenuEntry = SavedSessionMeta;
@@ -120,6 +121,48 @@ export const SessionMenu: React.FC<SessionMenuProps> = ({
   const groups = groupSessions(safeSessions);
   const totalVersions = safeSessions.length;
   const nameCount = groups.length;
+  const [storageDir, setStorageDir] = useState("");
+  const [storageBusy, setStorageBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`${BRIDGE_URL}/sessions/info`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((info) => {
+        if (!cancelled && info?.ok && typeof info.dir === "string") setStorageDir(info.dir);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleChangeStorageDir = async () => {
+    if (storageBusy) return;
+    const next = window.prompt(
+      "Persistent session storage folder (existing sessions and audio are copied; nothing is deleted):",
+      storageDir || ""
+    );
+    if (!next || !next.trim()) return;
+    setStorageBusy(true);
+    try {
+      const res = await fetch(`${BRIDGE_URL}/sessions/config`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dir: next.trim(), copyExisting: true }),
+      });
+      const payload = await res.json().catch(() => null);
+      if (!res.ok || !payload?.ok) {
+        throw new Error(payload?.error || `HTTP ${res.status}`);
+      }
+      setStorageDir(payload.dir || next.trim());
+      window.alert(`Session storage folder changed to:\n${payload.dir || next.trim()}\n\nExisting sessions were copied, not moved.`);
+    } catch (err: any) {
+      window.alert(`Could not change storage folder: ${err?.message || err}`);
+    } finally {
+      setStorageBusy(false);
+    }
+  };
 
   return (
     <details className="cl-session-menu cl-session-menu--grouped">
@@ -259,6 +302,35 @@ export const SessionMenu: React.FC<SessionMenuProps> = ({
           })}
         </div>
       )}
+      {storageDir ? (
+        <div
+          className="cl-session-storage"
+          style={{
+            marginTop: 8,
+            paddingTop: 8,
+            borderTop: "1px solid rgba(255,255,255,0.08)",
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            flexWrap: "wrap",
+            fontSize: 11,
+            opacity: 0.9,
+          }}
+        >
+          <span title="Sessions and audio are saved on disk, outside Spotify's IndexedDB">
+            Storage: <code>{storageDir}</code>
+          </span>
+          <button
+            type="button"
+            className="cl-btn cl-btn-xs"
+            onClick={() => void handleChangeStorageDir()}
+            disabled={storageBusy}
+            title="Choose another persistent folder for sessions and audio"
+          >
+            {storageBusy ? "Changing…" : "Change folder…"}
+          </button>
+        </div>
+      ) : null}
     </details>
   );
 };

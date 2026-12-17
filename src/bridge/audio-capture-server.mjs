@@ -16,8 +16,12 @@ import path from "node:path";
 import os from "node:os";
 import { spawn, execSync } from "node:child_process";
 import crypto from "node:crypto";
+import { createSessionStore } from "./session-store.mjs";
 
 const PORT = Number(process.env.CRATELAB_PORT || 47891);
+const sessionStore = createSessionStore();
+const ALLOW_ANY_LOCAL_ORIGIN = process.env.CRATELAB_ALLOW_LOCAL_ORIGINS === "1";
+
 const SAMPLE_RATE = 48000;
 const CHANNELS = 2;
 const TAP_SINK_NAME = "cratelab_spotify_tap";
@@ -202,6 +206,35 @@ function readJsonBody(req) {
   });
 }
 
+function readBodyWithLimit(req, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    let done = false;
+    req.on("data", (chunk) => {
+      if (done) return;
+      total += chunk.length;
+      if (total > maxBytes) {
+        done = true;
+        reject(new Error(`Request body exceeds limit (${maxBytes} bytes).`));
+        req.resume();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (done) return;
+      done = true;
+      resolve(Buffer.concat(chunks));
+    });
+    req.on("error", (err) => {
+      if (done) return;
+      done = true;
+      reject(err);
+    });
+  });
+}
+
 const detected = detectCaptureBackend();
 let activeProc = null;
 let pcmChunks = [];
@@ -339,6 +372,28 @@ function originAllowed(origin) {
   }
 }
 
+/**
+ * Session mutations are only accepted from the Spotify custom app, the hub's
+ * own standalone /app page, or non-browser local tools. Other loopback origins
+ * (e.g. headless test servers) cannot touch the production session folder.
+ */
+function sessionMutationOriginAllowed(origin) {
+  if (!origin || origin === "null") return true;
+  if (ALLOW_ANY_LOCAL_ORIGIN) return originAllowed(origin);
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol === "spotify:" || parsed.protocol === "spicetify:") return true;
+    if (parsed.hostname === "xpui.app.spotify.com" || parsed.hostname.endsWith(".spotify.com")) return true;
+    if (isLoopbackHostname(parsed.hostname)) {
+      const originPort = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
+      return originPort === String(PORT);
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   const requestOrigin = req.headers.origin;
   if (!hostHeaderAllowed(req)) {
@@ -360,7 +415,7 @@ const server = http.createServer(async (req, res) => {
   } else {
     res.setHeader("Access-Control-Allow-Origin", "*");
   }
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
 
   if (req.method === "OPTIONS") {
@@ -403,6 +458,10 @@ const server = http.createServer(async (req, res) => {
         uiConnected: sseClients.size > 0,
         uiClientCount: sseClients.size,
         uiSurfaces: Array.from(new Set(sseClients.values())),
+        sessionStorage: {
+          backend: "filesystem",
+          dir: sessionStore.dir,
+        },
       })
     );
     return;
@@ -782,6 +841,164 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // --- Persistent Filesystem Session Storage (outside Spotify profile) ---
+  // Audio is content-addressed by sha256 in <dir>/blobs, session manifests live
+  // in <dir>/sessions. IndexedDB is no longer the source of truth.
+  const isSessionStorageRoute =
+    url.pathname === "/sessions" ||
+    url.pathname.startsWith("/sessions/") ||
+    url.pathname.startsWith("/blobs/");
+  if (isSessionStorageRoute && req.method !== "GET" && !sessionMutationOriginAllowed(requestOrigin)) {
+    res.writeHead(403, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify({
+        ok: false,
+        error: "Session storage can only be modified by CrateLab inside Spotify or the hub's own /app page.",
+      })
+    );
+    return;
+  }
+
+  if (url.pathname === "/sessions/info" && req.method === "GET") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(sessionStore.getInfo()));
+    return;
+  }
+
+  if (url.pathname === "/sessions/config" && req.method === "POST") {
+    try {
+      const body = await readJsonBody(req);
+      const result = sessionStore.setDir(body.dir, { copyExisting: body.copyExisting !== false });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(result));
+    } catch (err) {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: false, error: String(err?.message || err) }));
+    }
+    return;
+  }
+
+  if (url.pathname === "/sessions/normalize-versions" && req.method === "POST") {
+    try {
+      const changed = sessionStore.normalizeVersionMetadata();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, changed }));
+    } catch (err) {
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: false, error: String(err?.message || err) }));
+    }
+    return;
+  }
+
+  if (url.pathname === "/sessions" && req.method === "GET") {
+    try {
+      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.end(JSON.stringify({ ok: true, ...sessionStore.getInfo(), sessions: sessionStore.listSessions() }));
+    } catch (err) {
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: false, error: String(err?.message || err) }));
+    }
+    return;
+  }
+
+  if (url.pathname.startsWith("/sessions/")) {
+    let sessionId = "";
+    try {
+      sessionId = decodeURIComponent(url.pathname.slice("/sessions/".length));
+    } catch {}
+    if (!sessionId || sessionId.includes("/")) {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: false, error: "Invalid session id." }));
+      return;
+    }
+
+    if (req.method === "GET") {
+      try {
+        const manifest = sessionStore.getSessionManifest(sessionId);
+        if (!manifest) {
+          res.writeHead(404, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: "Session not found." }));
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+        res.end(JSON.stringify(manifest));
+      } catch (err) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: String(err?.message || err) }));
+      }
+      return;
+    }
+
+    if (req.method === "PUT") {
+      try {
+        const raw = await readBodyWithLimit(req, 64 * 1024 * 1024);
+        const body = raw.length ? JSON.parse(raw.toString("utf8")) : {};
+        const result = sessionStore.putSession(sessionId, body);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(result));
+      } catch (err) {
+        if (err?.code === "MISSING_BLOBS") {
+          res.writeHead(409, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, code: err.code, error: err.message, missing: err.missing || [] }));
+        } else {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: String(err?.message || err) }));
+        }
+      }
+      return;
+    }
+
+    if (req.method === "DELETE") {
+      try {
+        const result = sessionStore.deleteSession(sessionId);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(result));
+      } catch (err) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: String(err?.message || err) }));
+      }
+      return;
+    }
+  }
+
+  if (url.pathname.startsWith("/blobs/")) {
+    const sha = url.pathname.slice("/blobs/".length).toLowerCase();
+    if (!/^[a-f0-9]{64}$/.test(sha)) {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: false, error: "Blob id must be a sha256 hex digest." }));
+      return;
+    }
+
+    if (req.method === "PUT") {
+      try {
+        const buf = await readBodyWithLimit(req, 512 * 1024 * 1024);
+        const result = sessionStore.putBlob(sha, buf);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(result));
+      } catch (err) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: String(err?.message || err) }));
+      }
+      return;
+    }
+
+    if (req.method === "GET") {
+      const buf = sessionStore.getBlob(sha);
+      if (!buf) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: "Blob not found." }));
+        return;
+      }
+      res.writeHead(200, {
+        "Content-Type": "application/octet-stream",
+        "Content-Length": buf.length,
+        "Cache-Control": "private, max-age=31536000, immutable",
+      });
+      res.end(buf);
+      return;
+    }
+  }
+
   res.writeHead(404);
   res.end("Not Found");
 });
@@ -798,4 +1015,5 @@ server.listen(PORT, "127.0.0.1", () => {
   console.log(`[CrateLab Hub] Listening on http://127.0.0.1:${PORT}`);
   console.log(`[CrateLab Hub] Audio Capture: ${detected.backend} (${detected.source || "none"})`);
   console.log(`[CrateLab Hub] Live FX: Isolated null-sink insert routing enabled (zero feedback)`);
+  console.log(`[CrateLab Hub] Persistent sessions: ${sessionStore.dir}`);
 });

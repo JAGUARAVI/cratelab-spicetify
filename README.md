@@ -44,7 +44,7 @@ restored.*
 | **Mix** | Channel strips with EQ3, compressor, parallel mix, sidechain ducking and sends; master limiter, mono check, dim and LUFS/true-peak metering; A/B snapshots; multiple FX buses and send returns |
 | **Design** | Fusion-style node graph with 18 DSP nodes, eight studio chains, scopes, LFO/pump MOD controllers and per-track routing |
 | **Deliver** | Master bounce, range bounce with pre-roll, per-track and per-bus stems, 16/24-bit WAV, peak/LUFS normalisation and ZIP fallback |
-| **Perform** | Pre-master performance render cache with TCP-style adaptive render-ahead (1 → 2 → 4 chunks based on render-vs-playback throughput), Play-time caching, per-chunk ready map, live/performance playback switching, draft/studio quality, per-track freeze with live fader/pan/FX routing, and named-session versions with dated history and legacy IndexedDB recovery |
+| **Perform** | Pre-master performance render cache with TCP-style adaptive render-ahead (1 → 2 → 4 chunks based on render-vs-playback throughput), Play-time caching, per-chunk ready map, live/performance playback switching, draft/studio quality, per-track freeze with live fader/pan/FX routing, and named-session versions with dated history, and filesystem-persisted sessions/audio in `~/CrateLabSessions` (survives Spotify updates/IndexedDB wipes) |
 | **Automate** | 92-tool MCP server, project validation, runtime census, sample-library tools, MIDI, automation, mixer, stems, render/freeze controls and a bundled producer skill |
 
 ## Screenshots
@@ -80,6 +80,21 @@ local hub into your Spicetify config, enables the background service and runs
 Open CrateLab from Spotify's left sidebar. The standalone popout is available at
 `http://127.0.0.1:47891/app` after the hub starts.
 
+### Persistent session storage
+
+Named sessions, autosave and all embedded audio are written to disk by the local
+hub, **not** to Spotify's IndexedDB:
+
+- Default folder: `~/CrateLabSessions` (`sessions/*.json` + content-addressed,
+  deduplicated `blobs/*.bin`). Writes are atomic; existing blobs/sessions are
+  never deleted automatically.
+- Specify a different folder with `CRATELAB_SESSION_DIR=/path` in the hub
+  environment/service, via `POST /sessions/config` (`{"dir":"/path"}`), or with
+  the **Change folder…** button in CrateLab's Sessions menu. Existing sessions
+  are copied (not moved) when changing folders.
+- On first launch, any legacy IndexedDB-only sessions are imported read-only into
+  the filesystem store; IndexedDB is no longer written to.
+
 ### Agent control
 
 The bundled MCP server exposes the studio over stdio:
@@ -110,6 +125,7 @@ flowchart LR
   UI --> Audio[Web Audio engine]
   UI --> Library[IndexedDB sample library]
   UI --> Hub[Local CrateLab Hub]
+  Hub --> Sessions[Filesystem sessions ~/CrateLabSessions]
   Hub --> Capture[PipeWire capture]
   Hub --> Isolation[AI stem isolation]
   Agent[MCP client] --> MCP[MCP server]
@@ -124,7 +140,7 @@ flowchart LR
 | Sample library | `src/library/` | Built-in packs, IndexedDB assets, search, previews, imports and pack manager |
 | Arrangement | `src/arrangement/`, `src/automation/`, `src/midi/` | Meter, markers, templates, automation lanes and Standard MIDI File I/O |
 | Multi-sample | `src/samples/` | Asset registry, clips, scheduling, migration and shared clip voices |
-| Local hub | `src/bridge/` | Loopback command routing, audio capture, live FX and render delivery |
+| Local hub | `src/bridge/` | Loopback command routing, persistent filesystem session/audio store, audio capture, live FX and render delivery |
 | MCP | `src/mcp/` | Tool schemas, validation, resources, prompts and agent guidance |
 
 ## Development

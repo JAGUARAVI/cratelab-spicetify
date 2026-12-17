@@ -96,6 +96,10 @@ async function run() {
     path.join(distServerDir, "audio-capture-server.mjs")
   );
   fs.copyFileSync(
+    path.join(rootDir, "src", "bridge", "session-store.mjs"),
+    path.join(distServerDir, "session-store.mjs")
+  );
+  fs.copyFileSync(
     path.join(rootDir, "src", "mcp", "cratelab-mcp-server.mjs"),
     path.join(distServerDir, "cratelab-mcp-server.mjs")
   );

@@ -24,6 +24,7 @@ fs.mkdirSync(profilePath, { recursive: true });
 const html = `<!doctype html><html><head><meta charset="utf-8"><title>CrateLab UI test</title></head>
 <body>
 <div id="root"></div>
+<script>window.__CRATELAB_SESSION_API__ = "http://127.0.0.1:1";</script>
 <script>
   window.__errors = [];
   window.addEventListener("error", (e) => window.__errors.push(String(e.error || e.message)));

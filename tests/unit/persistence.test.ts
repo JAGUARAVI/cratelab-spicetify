@@ -17,6 +17,8 @@ import {
   saveSessionRecord,
   saveUserFxChain,
   sessionVersionGroup,
+  getSessionStorageApiBaseUrl,
+  setSessionStorageApiBaseUrl,
   FullDawSession,
   SavedSessionMeta,
 } from "../../src/store/persistence";
@@ -183,11 +185,17 @@ test("corrupt FX-chain storage degrades to an empty list", () => {
   assert.deepEqual(loadUserFxChains(), []);
 });
 
-test("IndexedDB-unavailable builds fail softly instead of throwing", async () => {
-  const session = sessionFixture();
-  assert.equal(await saveSessionRecord(session), false);
-  assert.equal(await loadSessionRecord(AUTOSAVE_SESSION_ID), null);
-  assert.deepEqual(await listSavedSessions(), []);
+test("storage-unavailable builds fail softly instead of throwing", async () => {
+  const previousBase = getSessionStorageApiBaseUrl();
+  setSessionStorageApiBaseUrl("http://127.0.0.1:1");
+  try {
+    const session = sessionFixture();
+    assert.equal(await saveSessionRecord(session), false);
+    assert.equal(await loadSessionRecord(AUTOSAVE_SESSION_ID), null);
+    assert.deepEqual(await listSavedSessions(), []);
+  } finally {
+    setSessionStorageApiBaseUrl(previousBase);
+  }
 });
 
 test("full session JSON export/import is lossless for arrangement fields", () => {

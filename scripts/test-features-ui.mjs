@@ -3,6 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import net from "node:net";
 
 const root = process.cwd();
 const bundlePath = path.join(root, "dist", "dev", "dev-bundle.js");
@@ -12,6 +13,7 @@ fs.mkdirSync(profilePath, { recursive: true });
 
 const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body,#root{margin:0;padding:0;width:100%;height:100%;background:#0b0c10;color:#e8eaf0;overflow:auto;}</style></head>
 <body><div id="root"></div>
+<script>window.__CRATELAB_SESSION_API__ = __SESSION_API__;</script>
 <script>
   window.__errors = [];
   window.addEventListener("error", (e) => window.__errors.push(String(e.error || e.message)));
@@ -325,6 +327,51 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body,
   })();
 </script></body></html>`;
 
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.on("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const a = srv.address();
+      const port = typeof a === "object" && a ? a.port : 0;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+const sessionStoreDir = fs.mkdtempSync(path.join(os.tmpdir(), "cratelab-features-store-"));
+const hubPort = await freePort();
+const hubUrl = `http://127.0.0.1:${hubPort}`;
+const testHub = spawn(process.execPath, [path.join(root, "src", "bridge", "audio-capture-server.mjs")], {
+  env: {
+    ...process.env,
+    CRATELAB_PORT: String(hubPort),
+    CRATELAB_SESSION_DIR: sessionStoreDir,
+    CRATELAB_CONFIG_PATH: path.join(sessionStoreDir, "test-config.json"),
+    CRATELAB_ALLOW_LOCAL_ORIGINS: "1",
+  },
+  stdio: "ignore",
+});
+{
+  const deadline = Date.now() + 10000;
+  let ready = false;
+  while (Date.now() < deadline) {
+    try {
+      const r = await fetch(`${hubUrl}/health`);
+      if (r.ok) { ready = true; break; }
+    } catch {}
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  if (!ready) {
+    try { testHub.kill("SIGKILL"); } catch {}
+    throw new Error("Test session hub did not start");
+  }
+}
+function cleanupTestHub() {
+  try { testHub.kill("SIGKILL"); } catch {}
+  try { fs.rmSync(sessionStoreDir, { recursive: true, force: true }); } catch {}
+}
+
 let resolveResult;
 let settled = false;
 const resultPromise = new Promise((resolve) => (resolveResult = resolve));
@@ -344,12 +391,13 @@ const server = http.createServer((req, res) => {
     return;
   }
   res.setHeader("Content-Type", "text/html");
-  res.end(html);
+  res.end(html.replace("__SESSION_API__", JSON.stringify(hubUrl)));
 });
 const firefox = ["firefox", "/usr/bin/firefox", "/snap/bin/firefox"].find((c) => { try { execFileSync(c, ["--version"], { stdio: "ignore", timeout: 10000 }); return true; } catch { return false; } });
 if (!firefox) {
   console.warn("[features-ui] Firefox not found — skipping feature UI test.");
   server.close();
+  cleanupTestHub();
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
   process.exit(0);
 }
@@ -366,6 +414,7 @@ const raw = await resultPromise;
 clearTimeout(timer);
 try { proc.kill(); } catch {}
 server.close();
+cleanupTestHub();
 try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
 const data = JSON.parse(raw);
 for (const r of data.results) console.log(`${r.ok ? "✔" : "✖"} ${r.name}${r.detail ? " — " + r.detail : ""}`);

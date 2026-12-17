@@ -300,7 +300,7 @@ test("error detection is conservative", () => {
   assert.equal(looksLikeError('Saved session "Night Drive"'), false);
   assert.equal(looksLikeError("Failed to decode audio file: x"), true);
   assert.equal(looksLikeError("Bridge offline — run npm run bridge"), true);
-  assert.equal(looksLikeError("Could not read that session from IndexedDB"), true);
+  assert.equal(looksLikeError("Could not read that session from persistent storage"), true);
   assert.equal(looksLikeError("Captured buffer was empty"), true);
 });
 

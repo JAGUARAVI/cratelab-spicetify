@@ -15,7 +15,7 @@ export const AGENT_CAPABILITIES: Record<string, Capability> = {
   },
   libraryFullBrowser: {
     available: true,
-    detail: "Full sample-library browser with packs, search, preview, imports and IndexedDB persistence.",
+    detail: "Full sample-library browser with packs, search, preview, imports and IndexedDB persistence (named sessions + audio use the persistent filesystem store).",
   },
   multiSampleClips: {
     available: true,

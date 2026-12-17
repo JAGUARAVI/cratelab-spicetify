@@ -284,150 +284,296 @@ export function normalizeSessionVersions<T extends SessionVersionRecord>(
   return result;
 }
 
-/** One-time migration of legacy session metadata in IndexedDB (audio preserved). */
-export async function migrateSessionVersionMetadata(): Promise<number> {
-  let db: IDBDatabase | null = null;
-  try {
-    db = await openSessionDb();
-    const all = await new Promise<FullDawSession[]>((resolve, reject) => {
-      const tx = db!.transaction(IDB_STORE, "readonly");
-      const req = tx.objectStore(IDB_STORE).getAll();
-      req.onsuccess = () => resolve((req.result as FullDawSession[]) || []);
-      req.onerror = () => reject(req.error);
-    });
-    const normalized = normalizeSessionVersions(all as Array<SessionVersionRecord & FullDawSession>);
-    const byId = new Map(normalized.map((record) => [record.id, record]));
-    let changed = 0;
-    const tx = db.transaction(IDB_STORE, "readwrite");
-    for (const record of all) {
-      if (record.id === AUTOSAVE_SESSION_ID) continue;
-      const next = byId.get(record.id);
-      if (!next) continue;
-      if (
-        record.version === next.version &&
-        record.versionGroup === next.versionGroup &&
-        record.previousVersionId === next.previousVersionId
-      ) {
-        continue;
-      }
-      const updated: FullDawSession = { ...record, version: next.version, versionGroup: next.versionGroup };
-      if (next.previousVersionId) updated.previousVersionId = next.previousVersionId;
-      else delete updated.previousVersionId;
-      tx.objectStore(IDB_STORE).put(updated);
-      lastSavedAtById.set(record.id, record.savedAt || Date.now());
-      changed++;
-    }
-    await new Promise<void>((resolve, reject) => {
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error);
-    });
-    return changed;
-  } catch {
-    return 0;
-  } finally {
-    try {
-      db?.close();
-    } catch {}
-  }
-}
-
 export const AUTOSAVE_SESSION_ID = "__autosave__";
-const IDB_NAME = "cratelab_studio_db_v1";
-const IDB_STORE = "sessions";
+const DEFAULT_SESSION_API_URL = "http://127.0.0.1:47891";
+const LEGACY_IDB_MIGRATED_KEY = "cratelab_legacy_idb_exported_v1";
 
-// Per-session high-water mark so an older autosave that finishes late cannot
-// overwrite a newer record of the same session.
-const lastSavedAtById = new Map<string, number>();
-
-function openSessionDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(IDB_NAME, 1);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(IDB_STORE)) {
-        db.createObjectStore(IDB_STORE, { keyPath: "id" });
-      }
-    };
-    req.onsuccess = () => {
-      const db = req.result;
-      // Close promptly if another tab needs to upgrade, instead of blocking it.
-      db.onversionchange = () => db.close();
-      resolve(db);
-    };
-    req.onerror = () => reject(req.error);
-  });
+/**
+ * Base URL of the local CrateLab Hub that owns the filesystem session store.
+ * Production always uses the loopback hub (port 47891); tests can point this
+ * at an ephemeral local server.
+ */
+const runtimeSessionApiUrl =
+  typeof window !== "undefined" && typeof (window as any).__CRATELAB_SESSION_API__ === "string"
+    ? String((window as any).__CRATELAB_SESSION_API__)
+    : "";
+let sessionApiBaseUrl = (runtimeSessionApiUrl || DEFAULT_SESSION_API_URL).replace(/\/+$/, "");
+export function setSessionStorageApiBaseUrl(url: string): void {
+  const clean = String(url || "").replace(/\/+$/, "");
+  sessionApiBaseUrl = clean || DEFAULT_SESSION_API_URL;
+}
+export function getSessionStorageApiBaseUrl(): string {
+  return sessionApiBaseUrl;
 }
 
-export async function saveSessionRecord(session: FullDawSession): Promise<boolean> {
-  const savedAt = session.savedAt || Date.now();
-  if ((lastSavedAtById.get(session.id) || 0) > savedAt) {
-    // A newer snapshot already landed; dropping this stale write keeps
-    // IndexedDB's audio recovery in sync with the newer arrangement.
-    return false;
-  }
-  let db: IDBDatabase | null = null;
-  try {
-    db = await openSessionDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db!.transaction(IDB_STORE, "readwrite");
-      // Spreading the session keeps `version`, `versionGroup` and
-      // `previousVersionId` intact; only `savedAt` is normalized here.
-      tx.objectStore(IDB_STORE).put({ ...session, savedAt });
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error);
-    });
-    lastSavedAtById.set(session.id, savedAt);
-    return true;
-  } catch {
-    // IndexedDB unavailable or quota exceeded — caller decides whether to warn.
-    return false;
-  } finally {
-    try {
-      db?.close();
-    } catch {}
-  }
+export interface SessionStorageInfo {
+  ok: boolean;
+  backend?: string;
+  dir?: string;
+  defaultDir?: string;
+  envOverride?: boolean;
+  configPath?: string;
+  sessions?: number;
+  blobs?: number;
+  error?: string;
 }
 
-export async function loadSessionRecord(id: string): Promise<FullDawSession | null> {
+export async function getSessionStorageInfo(): Promise<SessionStorageInfo | null> {
   try {
-    const db = await openSessionDb();
-    const res = await new Promise<FullDawSession | null>((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE, "readonly");
-      const req = tx.objectStore(IDB_STORE).get(id);
-      req.onsuccess = () => resolve((req.result as FullDawSession) || null);
-      req.onerror = () => reject(req.error);
-    });
-    db.close();
-    return res;
+    const res = await fetch(`${sessionApiBaseUrl}/sessions/info`, { cache: "no-store" });
+    if (!res.ok) return null;
+    return (await res.json()) as SessionStorageInfo;
   } catch {
     return null;
   }
 }
 
+/** Changes the persistent session directory (copies existing data by default). */
+export async function setSessionStorageDir(
+  dir: string,
+  opts: { copyExisting?: boolean } = {}
+): Promise<SessionStorageInfo> {
+  const res = await fetch(`${sessionApiBaseUrl}/sessions/config`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ dir, copyExisting: opts.copyExisting !== false }),
+  });
+  const payload = (await res.json().catch(() => null)) as SessionStorageInfo | null;
+  if (!res.ok || !payload?.ok) {
+    throw new Error(payload?.error || `Could not change session storage directory (HTTP ${res.status}).`);
+  }
+  return payload;
+}
+
+// Per-session high-water mark so an older autosave that finishes late cannot
+// overwrite a newer record of the same session.
+const lastSavedAtById = new Map<string, number>();
+
+interface BlobRef {
+  sha256: string;
+  bytes: number;
+}
+
+interface SessionManifest {
+  formatVersion: number;
+  id: string;
+  savedAt: number;
+  session: Record<string, unknown>;
+  assetAudio: Record<string, BlobRef>;
+  audioWav: BlobRef | null;
+}
+
+// WAV buffers are cached per AudioBuffer in AppShell, so the same ArrayBuffer
+// object is re-used on every autosave. Caching its digest makes subsequent
+// autosaves skip hashing/re-uploading all 100+ audio assets.
+const bufferRefCache = new WeakMap<ArrayBuffer, BlobRef>();
+const bufferByHash = new Map<string, ArrayBuffer>();
+
+function toExactArrayBuffer(value: unknown): ArrayBuffer | null {
+  if (value instanceof ArrayBuffer) return value;
+  if (ArrayBuffer.isView(value)) {
+    return value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength) as ArrayBuffer;
+  }
+  return null;
+}
+
+async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) throw new Error("SHA-256 hashing is unavailable in this environment.");
+  const digest = await subtle.digest("SHA-256", buffer);
+  const bytes = new Uint8Array(digest);
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, "0");
+  return out;
+}
+
+async function refForBuffer(value: unknown): Promise<BlobRef> {
+  const buffer = toExactArrayBuffer(value);
+  if (!buffer) throw new Error("Expected an ArrayBuffer for audio data.");
+  const cached = bufferRefCache.get(buffer);
+  if (cached && cached.bytes === buffer.byteLength) {
+    bufferByHash.set(cached.sha256, buffer);
+    return cached;
+  }
+  const ref: BlobRef = { sha256: await sha256Hex(buffer), bytes: buffer.byteLength };
+  bufferRefCache.set(buffer, ref);
+  bufferByHash.set(ref.sha256, buffer);
+  return ref;
+}
+
+async function mapPool<T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<void>
+): Promise<void> {
+  let next = 0;
+  const runners = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
+    while (true) {
+      const index = next++;
+      if (index >= items.length) return;
+      await worker(items[index], index);
+    }
+  });
+  await Promise.all(runners);
+}
+
+async function buildSessionManifest(session: FullDawSession): Promise<SessionManifest | null> {
+  const savedAt =
+    typeof session.savedAt === "number" && Number.isFinite(session.savedAt) && session.savedAt > 0
+      ? session.savedAt
+      : Date.now();
+  const { assetAudio = {}, audioWav, ...metaRest } = session;
+  const assetEntries = Object.entries(assetAudio || {}).filter(([, value]) => value != null);
+  try {
+    const [refs, audioRef] = await Promise.all([
+      Promise.all(assetEntries.map(async ([assetId, value]) => [assetId, await refForBuffer(value)] as const)),
+      audioWav ? refForBuffer(audioWav) : Promise.resolve(null),
+    ]);
+    const assetRefs: Record<string, BlobRef> = {};
+    for (const [assetId, ref] of refs) assetRefs[assetId] = ref;
+    return {
+      formatVersion: 1,
+      id: session.id,
+      savedAt,
+      session: { ...(metaRest as Record<string, unknown>), id: session.id, savedAt },
+      assetAudio: assetRefs,
+      audioWav: audioRef,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function uploadMissingBlobs(missing: BlobRef[]): Promise<void> {
+  const unique = new Map<string, BlobRef>();
+  for (const ref of missing || []) {
+    if (ref && typeof ref.sha256 === "string" && !unique.has(ref.sha256)) unique.set(ref.sha256, ref);
+  }
+  const list = Array.from(unique.values());
+  await mapPool(list, 4, async (ref) => {
+    const buffer = bufferByHash.get(ref.sha256);
+    if (!buffer) throw new Error(`Audio blob ${ref.sha256.slice(0, 12)}… is not available to upload.`);
+    const res = await fetch(`${sessionApiBaseUrl}/blobs/${ref.sha256}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: buffer,
+    });
+    if (!res.ok) {
+      const payload = await res.json().catch(() => null);
+      throw new Error(payload?.error || `Blob upload failed (HTTP ${res.status}).`);
+    }
+  });
+}
+
+/**
+ * Saves a session to the persistent filesystem store via the local hub.
+ * Audio is uploaded once per content hash and deduplicated across sessions.
+ */
+export async function saveSessionRecord(session: FullDawSession): Promise<boolean> {
+  const savedAt = session.savedAt || Date.now();
+  if ((lastSavedAtById.get(session.id) || 0) > savedAt) {
+    // A newer snapshot already landed; dropping this stale write keeps the
+    // persistent store in sync with the newest arrangement.
+    return false;
+  }
+  const manifest = await buildSessionManifest(session);
+  if (!manifest) return false;
+  try {
+    const url = `${sessionApiBaseUrl}/sessions/${encodeURIComponent(session.id)}`;
+    const putManifest = () =>
+      fetch(url, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(manifest),
+      });
+    let res = await putManifest();
+    let payload: any = await res.json().catch(() => null);
+    if (res.status === 409 && payload?.code === "MISSING_BLOBS") {
+      await uploadMissingBlobs(Array.isArray(payload.missing) ? payload.missing : []);
+      res = await putManifest();
+      payload = await res.json().catch(() => null);
+    }
+    if (!res.ok || !payload?.ok) return false;
+    if (payload.stale || payload.saved === false) return false;
+    lastSavedAtById.set(session.id, savedAt);
+    return true;
+  } catch {
+    // Hub offline / unreachable — caller surfaces the failure.
+    return false;
+  }
+}
+
+async function fetchBlob(ref: BlobRef): Promise<ArrayBuffer> {
+  if (!ref || typeof ref.sha256 !== "string") throw new Error("Invalid blob reference.");
+  const res = await fetch(`${sessionApiBaseUrl}/blobs/${ref.sha256}`, { cache: "no-store" });
+  if (!res.ok) throw new Error(`Audio blob ${ref.sha256.slice(0, 12)}… could not be loaded (HTTP ${res.status}).`);
+  const buffer = await res.arrayBuffer();
+  if (Number.isFinite(ref.bytes) && ref.bytes >= 0 && buffer.byteLength !== ref.bytes) {
+    throw new Error(`Audio blob ${ref.sha256.slice(0, 12)}… is truncated (${buffer.byteLength}/${ref.bytes} bytes).`);
+  }
+  bufferRefCache.set(buffer, { sha256: ref.sha256, bytes: buffer.byteLength });
+  bufferByHash.set(ref.sha256, buffer);
+  return buffer;
+}
+
+export async function loadSessionRecord(id: string): Promise<FullDawSession | null> {
+  try {
+    const res = await fetch(`${sessionApiBaseUrl}/sessions/${encodeURIComponent(id)}`, {
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const manifest = (await res.json()) as SessionManifest | null;
+    if (!manifest || !manifest.session) return null;
+    const assetAudio: Record<string, ArrayBuffer> = {};
+    const entries = Object.entries(manifest.assetAudio || {});
+    await mapPool(entries, 6, async ([assetId, ref]) => {
+      assetAudio[assetId] = await fetchBlob(ref);
+    });
+    let audioWav: ArrayBuffer | null = null;
+    if (manifest.audioWav) audioWav = await fetchBlob(manifest.audioWav);
+    const meta = manifest.session as unknown as FullDawSession;
+    return {
+      ...meta,
+      id: manifest.id || meta.id,
+      savedAt:
+        typeof manifest.savedAt === "number" && Number.isFinite(manifest.savedAt)
+          ? manifest.savedAt
+          : meta.savedAt,
+      assetAudio,
+      audioWav,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchRawStoredSessions(): Promise<Array<Record<string, any>>> {
+  try {
+    const res = await fetch(`${sessionApiBaseUrl}/sessions`, { cache: "no-store" });
+    if (!res.ok) return [];
+    const payload = await res.json();
+    return Array.isArray(payload?.sessions) ? payload.sessions : [];
+  } catch {
+    return [];
+  }
+}
+
 export async function listSavedSessions(): Promise<SavedSessionMeta[]> {
   try {
-    const db = await openSessionDb();
-    const all = await new Promise<FullDawSession[]>((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE, "readonly");
-      const req = tx.objectStore(IDB_STORE).getAll();
-      req.onsuccess = () => resolve((req.result as FullDawSession[]) || []);
-      req.onerror = () => reject(req.error);
-    });
-    db.close();
-    type NormalizedSession = FullDawSession & SessionVersionRecord & {
+    const raw = await fetchRawStoredSessions();
+    if (raw.length === 0) return [];
+    type NormalizedSession = SavedSessionMeta & SessionVersionRecord & {
       version: number;
       versionGroup: string;
     };
     const normalized = new Map<string, NormalizedSession>(
-      normalizeSessionVersions(all as Array<SessionVersionRecord & FullDawSession>).map((record) => [
+      normalizeSessionVersions(raw as Array<SessionVersionRecord & SavedSessionMeta>).map((record) => [
         record.id,
         record as NormalizedSession,
       ])
     );
-    return all
-      .filter((s) => s.id !== AUTOSAVE_SESSION_ID)
+    return raw
+      .filter((s) => s && s.id !== AUTOSAVE_SESSION_ID)
       .map((s) => normalized.get(s.id))
       .filter((s): s is NormalizedSession => Boolean(s))
       .sort(
@@ -440,11 +586,11 @@ export async function listSavedSessions(): Promise<SavedSessionMeta[]> {
         id: s.id,
         name: s.name,
         savedAt: s.savedAt,
-        trackName: s.track?.name || "Untitled",
+        trackName: s.trackName || "Untitled",
         // Session metadata is the project tempo, not the sampled track's source BPM.
-        bpm: s.projectBpm ?? s.track?.bpm ?? 94,
+        bpm: s.bpm ?? 94,
         bars: s.bars || 4,
-        hasAudio: Boolean(s.audioWav && s.audioWav.byteLength > 44),
+        hasAudio: Boolean(s.hasAudio),
         version: s.version,
         versionGroup: s.versionGroup,
         ...(s.previousVersionId ? { previousVersionId: s.previousVersionId } : {}),
@@ -456,16 +602,138 @@ export async function listSavedSessions(): Promise<SavedSessionMeta[]> {
 
 export async function deleteSessionRecord(id: string): Promise<void> {
   try {
-    const db = await openSessionDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE, "readwrite");
-      tx.objectStore(IDB_STORE).delete(id);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    lastSavedAtById.delete(id);
-    db.close();
+    await fetch(`${sessionApiBaseUrl}/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
   } catch {}
+  lastSavedAtById.delete(id);
+}
+
+// ---------------------------------------------------------------------------
+// One-time read-only import of legacy IndexedDB sessions into the filesystem
+// store. We never write to IndexedDB again; the old database is left intact as
+// a cold backup until the user decides to remove it.
+// ---------------------------------------------------------------------------
+
+function openLegacySessionDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === "undefined") return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open("cratelab_studio_db_v1", 1);
+      req.onupgradeneeded = () => {
+        try {
+          const db = req.result;
+          if (!db.objectStoreNames.contains("sessions")) {
+            db.createObjectStore("sessions", { keyPath: "id" });
+          }
+        } catch {}
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+function idbGetAllKeys(db: IDBDatabase): Promise<string[]> {
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction("sessions", "readonly");
+      const store = tx.objectStore("sessions");
+      if (typeof (store as any).getAllKeys === "function") {
+        const req = (store as any).getAllKeys();
+        req.onsuccess = () => resolve((req.result as string[]) || []);
+        req.onerror = () => resolve([]);
+      } else {
+        const req = store.getAll();
+        req.onsuccess = () =>
+          resolve(((req.result as FullDawSession[]) || []).map((s) => s.id).filter(Boolean));
+        req.onerror = () => resolve([]);
+      }
+    } catch {
+      resolve([]);
+    }
+  });
+}
+
+function idbGetRecord(db: IDBDatabase, id: string): Promise<FullDawSession | null> {
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction("sessions", "readonly");
+      const req = tx.objectStore("sessions").get(id);
+      req.onsuccess = () => resolve((req.result as FullDawSession) || null);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+/**
+ * Imports any IndexedDB-only sessions into the filesystem store. Existing disk
+ * sessions are never overwritten. Returns the number of records imported.
+ */
+export async function migrateLegacyIndexedDbSessions(): Promise<number> {
+  try {
+    if (typeof localStorage !== "undefined" && localStorage.getItem(LEGACY_IDB_MIGRATED_KEY) === "1") {
+      return 0;
+    }
+  } catch {}
+  const db = await openLegacySessionDb();
+  if (!db) return 0;
+  let imported = 0;
+  let complete = true;
+  try {
+    const keys = await idbGetAllKeys(db);
+    if (keys.length === 0) {
+      complete = true;
+    } else {
+      const disk = await fetchRawStoredSessions();
+      const diskIds = new Set(disk.map((s) => s.id));
+      for (const id of keys) {
+        if (diskIds.has(id)) continue;
+        const record = await idbGetRecord(db, id);
+        if (!record) continue;
+        const saved = await saveSessionRecord(record);
+        if (saved) imported++;
+        else complete = false;
+      }
+    }
+  } catch {
+    complete = false;
+  } finally {
+    try { db.close(); } catch {}
+  }
+  if (complete) {
+    try {
+      localStorage.setItem(LEGACY_IDB_MIGRATED_KEY, "1");
+    } catch {}
+  }
+  return imported;
+}
+
+/**
+ * Normalizes legacy same-name session metadata into explicit version stacks in
+ * the persistent store. Also performs the one-time read-only legacy IDB import
+ * so older saved sessions survive the storage migration.
+ */
+export async function migrateSessionVersionMetadata(): Promise<number> {
+  let migrated = 0;
+  try {
+    migrated = await migrateLegacyIndexedDbSessions();
+  } catch {}
+  let normalized = 0;
+  try {
+    const res = await fetch(`${sessionApiBaseUrl}/sessions/normalize-versions`, { method: "POST" });
+    if (res.ok) {
+      const payload = await res.json().catch(() => null);
+      normalized = Number(payload?.changed) || 0;
+    }
+  } catch {}
+  // `migrateLegacyIndexedDbSessions` runs first; normalization includes any
+  // freshly imported legacy records, so count sessions rather than operations.
+  void migrated;
+  return normalized;
 }
 
 /**
