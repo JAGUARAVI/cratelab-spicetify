@@ -1258,6 +1258,79 @@ async function testParallelClipBoundary(source: AudioBuffer) {
     );
   });
 
+  await run("drawn dynamics automation follows a tempo map", async () => {
+    const frames = Math.round(SR * 2);
+    const ctx = new OfflineAudioContext(2, frames, SR);
+    await ensureDynamicsWorklet(ctx);
+    const engine = new NodeGraphEngine(ctx);
+    // 1 s per beat for beat 0..1, then 0.25 s per beat: beat 2 lands at 1.25 s
+    // instead of the 1.0 s a constant-120 BPM interpretation would use.
+    const beatToSeconds = (beat: number) =>
+      beat <= 1 ? beat : 1 + (beat - 1) * 0.25;
+    engine.compile(
+      {
+        nodes: [
+          { id: "in", type: "input", label: "In", x: 0, y: 0, bypassed: false, params: {} },
+          {
+            id: "lim",
+            type: "limiter",
+            label: "Limiter",
+            x: 100,
+            y: 0,
+            bypassed: false,
+            params: { ...createDefaultParams("limiter"), ceiling: -1, lookahead: 4, release: 0.02 },
+          },
+          { id: "out", type: "output", label: "Out", x: 200, y: 0, bypassed: false, params: { volume: 1, limiter: false } },
+        ],
+        connections: [
+          { id: "c1", fromNodeId: "in", fromPort: 0, toNodeId: "lim", toPort: 0 },
+          { id: "c2", fromNodeId: "lim", fromPort: 0, toNodeId: "out", toPort: 0 },
+        ],
+        paramAutomation: [
+          {
+            id: "lane-ceiling",
+            nodeId: "lim",
+            param: "ceiling",
+            enabled: true,
+            points: [
+              { id: "p0", beat: 0, value: -1, curve: "linear" },
+              { id: "p1", beat: 2, value: -18, curve: "hold" },
+            ],
+          },
+        ],
+      },
+      120,
+      { beatToSeconds }
+    );
+    engine.output.connect(ctx.destination);
+    const buf = ctx.createBuffer(2, frames, SR);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      for (let i = 0; i < frames; i++) data[i] = 0.9 * Math.sin((2 * Math.PI * 440 * i) / SR);
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(engine.input);
+    src.start(0);
+    const out = await ctx.startRendering();
+    engine.dispose();
+    const windowPeak = (fromSec: number, toSec: number) => {
+      const data = out.getChannelData(0);
+      const from = Math.floor(fromSec * SR);
+      const to = Math.min(data.length, Math.floor(toSec * SR));
+      let peak = 0;
+      for (let i = from; i < to; i++) peak = Math.max(peak, Math.abs(data[i]));
+      return peak;
+    };
+    const beforeMappedPoint = windowPeak(1.1, 1.22);
+    const afterMappedPoint = windowPeak(1.35, 1.6);
+    record(
+      "drawn dynamics automation follows a tempo map",
+      beforeMappedPoint > 0.6 && afterMappedPoint < 0.2 && afterMappedPoint < beforeMappedPoint * 0.5,
+      `at1.1s=${beforeMappedPoint.toFixed(3)} at1.5s=${afterMappedPoint.toFixed(3)}`
+    );
+  });
+
   await run("arrangement bounce runs the mastering chain deterministically", async () => {
     const graph = {
       nodes: [

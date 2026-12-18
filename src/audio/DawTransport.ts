@@ -2136,6 +2136,7 @@ export async function bounceArrangementToWav(
   const perBarSteps = stepsPerBar(sig);
   const totalBeats = Math.max(1, meterTotalBeats(state.bars, sig));
   const schedule = createTempoSchedule(state.tempoMap, bpm, totalBeats);
+  const beatToSeconds = (beat: number) => scheduleSecondsAt(schedule, beat);
   const loopDuration = scheduleDurationSeconds(schedule);
   const tailSec = 4.0;
   const swing = Math.max(0, Math.min(0.65, state.swing || 0));
@@ -2161,7 +2162,7 @@ export async function bounceArrangementToWav(
   // Compile main FX graph, then attach the shared master chain (20 Hz DC
   // blocker -> brickwall limiter) exactly as live playback does.
   const fxEngine = new NodeGraphEngine(offline);
-  fxEngine.compile(fxGraph, state.bpm);
+  fxEngine.compile(fxGraph, state.bpm, { beatToSeconds });
   const { dcBlocker: masterHighpass } = buildMasterChain(offline, fxEngine.output);
 
   if (options?.includeMetronome) {
@@ -2183,7 +2184,7 @@ export async function bounceArrangementToWav(
       // muted bus is silent here exactly like it is during live playback.
       // Skipping the engine used to drop those tracks into the main FX chain.
       const eng = new NodeGraphEngine(offline);
-      eng.compile(b.graph, state.bpm);
+      eng.compile(b.graph, state.bpm, { beatToSeconds });
       const bg = offline.createGain();
       bg.gain.value = b.muted ? 0 : Math.max(0, Math.min(1.4, b.volume ?? 1));
       eng.output.connect(bg).connect(masterHighpass);

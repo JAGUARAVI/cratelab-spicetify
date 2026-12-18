@@ -88,14 +88,14 @@ function dynamicsAutomationForNode(
   graph: FxGraphState,
   nodeType: NodeType,
   nodeId: string,
-  bpm: number,
-  startBeat: number
+  startBeat: number,
+  beatToSeconds: (beat: number) => number
 ): DynamicsAutomationLane[] {
   const lanes = (graph.paramAutomation || []).filter(
     (lane) => lane.nodeId === nodeId && lane.enabled && lane.points.length > 0
   );
   if (lanes.length === 0) return [];
-  const secPerBeat = 60 / Math.max(40, Math.min(260, bpm || 120));
+  const startSeconds = beatToSeconds(startBeat);
   const out: DynamicsAutomationLane[] = [];
   for (const lane of lanes) {
     const spec = findParamSpec(nodeType, lane.param);
@@ -108,7 +108,7 @@ function dynamicsAutomationForNode(
       .sort((a, b) => a.beat - b.beat)
       .filter((point) => point.beat > startBeat)
       .map((point) => ({
-        time: Math.max(0, point.beat - startBeat) * secPerBeat,
+        time: Math.max(0, beatToSeconds(point.beat) - startSeconds),
         value: Math.max(min, Math.min(max, point.value)),
         curve: point.curve,
       }));
@@ -1819,8 +1819,15 @@ export class NodeGraphEngine {
     this.appliedParams.set(nodeId, copyParams(params));
   }
 
-  compile(graph: FxGraphState, bpm: number, options: { startBeat?: number } = {}) {
+  compile(
+    graph: FxGraphState,
+    bpm: number,
+    options: { startBeat?: number; beatToSeconds?: (beat: number) => number } = {}
+  ) {
     const startBeat = Number.isFinite(options.startBeat) ? Number(options.startBeat) : 0;
+    const safeBpm = Math.max(40, Math.min(260, bpm || 120));
+    const beatToSeconds =
+      options.beatToSeconds ?? ((beat: number) => Math.max(0, beat) * (60 / safeBpm));
     const sig = graphStructureSignature(graph);
     // Same topology: update changed parameters in place so dragging a node or
     // turning a knob never tears down/recreates the DSP graph (and its native
@@ -1857,7 +1864,7 @@ export class NodeGraphEngine {
     for (const nodeData of graph.nodes) {
       const inst = createDspNode(this.ctx, nodeData, bpm, {
         dynamicsAutomation: offline
-          ? dynamicsAutomationForNode(graph, nodeData.type, nodeData.id, bpm, startBeat)
+          ? dynamicsAutomationForNode(graph, nodeData.type, nodeData.id, startBeat, beatToSeconds)
           : undefined,
       });
       this.instances.set(nodeData.id, inst);
@@ -1921,7 +1928,7 @@ export class NodeGraphEngine {
     // applies the same lanes from the transport tick (see AppShell) because the
     // graph can be recompiled mid-song.
     if (isOfflineContext(this.ctx)) {
-      this.scheduleParamAutomation(graph, bpm, startBeat);
+      this.scheduleParamAutomation(graph, bpm, startBeat, beatToSeconds);
     }
   }
 
@@ -1930,10 +1937,18 @@ export class NodeGraphEngine {
    * live transport can apply the same evaluator; `compile` calls it for
    * OfflineAudioContexts.
    */
-  scheduleParamAutomation(graph: FxGraphState, bpm: number, startBeat = 0) {
+  scheduleParamAutomation(
+    graph: FxGraphState,
+    bpm: number,
+    startBeat = 0,
+    beatToSeconds?: (beat: number) => number
+  ) {
     const lanes = graph.paramAutomation || [];
     if (lanes.length === 0) return;
-    const secPerBeat = 60 / Math.max(40, Math.min(260, bpm || 120));
+    const safeBpm = Math.max(40, Math.min(260, bpm || 120));
+    const toSeconds =
+      beatToSeconds ?? ((beat: number) => Math.max(0, beat) * (60 / safeBpm));
+    const startSeconds = toSeconds(startBeat);
     for (const lane of lanes) {
       if (!lane.enabled || lane.points.length === 0) continue;
       const inst = this.instances.get(lane.nodeId);
@@ -1955,7 +1970,7 @@ export class NodeGraphEngine {
         ...sorted
           .filter((point) => point.beat > startBeat)
           .map((point) => ({
-            time: Math.max(0, point.beat - startBeat) * secPerBeat,
+            time: Math.max(0, toSeconds(point.beat) - startSeconds),
             value: Math.max(min, Math.min(max, point.value)),
             curve: point.curve,
           })),

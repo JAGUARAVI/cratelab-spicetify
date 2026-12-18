@@ -1553,8 +1553,9 @@ async function renderArrangementAudioSingle(
   }
 
   const fxEngine = new NodeGraphEngine(offline);
+  const beatToSeconds = (beat: number) => scheduleSecondsAt(schedule, beat);
   if (needsMainFx) {
-    fxEngine.compile(fxGraph, bpm, { startBeat: renderStartBeat });
+    fxEngine.compile(fxGraph, bpm, { startBeat: renderStartBeat, beatToSeconds });
     fxEngine.output.connect(masterIn);
   }
 
@@ -1563,7 +1564,7 @@ async function renderArrangementAudioSingle(
     for (const b of state.fxBuses || []) {
       if (!usedBusIds.has(b.id)) continue;
       const eng = new NodeGraphEngine(offline);
-      eng.compile(b.graph, bpm, { startBeat: renderStartBeat });
+      eng.compile(b.graph, bpm, { startBeat: renderStartBeat, beatToSeconds });
       const bg = offline.createGain();
       bg.gain.value = b.muted ? 0 : Math.max(0, Math.min(1.4, b.volume ?? 1));
       eng.output.connect(bg).connect(masterIn);

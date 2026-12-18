@@ -73,8 +73,9 @@ a beat-based lane in the Node Inspector. The live transport evaluates the lane
 and pushes effective values through the normal node update path. Offline
 renders schedule native `AudioParam` automation for Web Audio nodes and pass a
 context-relative timeline to the dynamics worklet. Bounces that start mid-song
-prepend the interpolated value at the render start, so the drawn curve is
-followed from the first frame.
+prepend the interpolated value at the render start, and lane times are mapped
+through the active tempo map, so a drawn curve follows both a range bounce and
+a variable-BPM tempo map from the first frame.
 
 `paramAutomation` is optional in `FxGraphState`; older sessions load with no
 lanes and no change in sound.
@@ -106,7 +107,7 @@ lanes and no change in sound.
 - `tests/render-harness.ts` — real `OfflineAudioContext`: convolution reproduces
   the bundled IR, each creative worklet renders audio, deterministic granular
   output, automation moves wet mix, arrangement bounce routes a real IR bus,
-  dynamics automation applies in a bounce.
+  dynamics automation applies in a bounce and follows a variable tempo map.
 - `scripts/test-creative-browser.mjs` — headless Chrome live vs offline
   sample-for-sample parity for bitcrusher, granular and spectral.
 
