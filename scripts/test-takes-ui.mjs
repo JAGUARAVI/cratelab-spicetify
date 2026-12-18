@@ -183,13 +183,16 @@ const html = `<!doctype html><html><head><meta charset="utf-8">
       check("dragging in comp mode creates a comp segment",
         qa(".cl-take-comp-segment").length > compBefore,
         "segments=" + qa(".cl-take-comp-segment").length);
-      await waitFor(
-        () => /Comp: \\d+ segment/.test(q(".cl-status-text")?.textContent || ""),
+      const compStatus = await waitFor(
+        () => {
+          const text = q(".cl-status-text")?.textContent || "";
+          return /Comp: \\d+ segment/.test(text) ? text : null;
+        },
         5000
-      ).catch(() => {});
+      ).catch(() => "");
       check("comp edit reports the resolved segment count",
-        /Comp: \\d+ segment/.test(q(".cl-status-text")?.textContent || ""),
-        q(".cl-status-text")?.textContent || "");
+        /Comp: \\d+ segment/.test(compStatus),
+        compStatus || q(".cl-status-text")?.textContent || "");
 
       const ripple = clickText(".cl-arrangement-tools button", /^Ripple/);
       await waitFor(() => /ON/.test(ripple.textContent || ""), 4000);
