@@ -19,7 +19,7 @@
   LGPL) and fails closed with `FEATURE_UNAVAILABLE`.
 - New agent tools: `analyze_sample`, `get_sample_analysis`,
   `get_smart_collections`, `find_duplicate_samples`, `find_similar_samples`,
-  `export_analysis_midi`, `export_audio` (101 tools total).
+  `export_analysis_midi`, `export_audio` (111 tools total).
 - Tests: 40 new Node checks (analysis accuracy, MIDI, export formats, FLAC
   reference round-trip, dither, true peak, loudness, containers, presets) and a
   headless-browser analysis/export UI test.

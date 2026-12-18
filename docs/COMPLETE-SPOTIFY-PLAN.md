@@ -30,14 +30,14 @@ Worktree `sampler`, branch `feature/complete-sampler`.
   real UI. See `docs/GRANULAR.md`, `docs/SAMPLE-TOOLS.md`,
   `docs/SAMPLER-MAPPING.md`.
 
-### C2 — Patterns, scenes and routing
+### C2 — Patterns, scenes and routing — implemented
 Worktree `patterns-routing`, branch `feature/complete-patterns-routing`.
 - Rescue/port patterns/scenes/clip launcher from the preserved WIP branch.
 - Rescue/port group buses, VCAs, routing matrix, multi-out, parallel chains,
   solo/mute propagation and delay compensation.
 - Ensure old projects load, patterns and routes persist, live/offline parity.
 
-### C3 — Composition and automation recording
+### C3 — Composition and automation recording — implemented
 Worktree `composition-automation`, branch `feature/complete-composition-automation`.
 - Chord track/generator/detection, arp, strum, note repeat, probability,
   ratchet/flam, humanize, per-note swing, advanced quantize, groove templates.
@@ -45,7 +45,7 @@ Worktree `composition-automation`, branch `feature/complete-composition-automati
   macro knobs, parameter links and modulation matrix.
 - Integrate with the new tempo map and patterns.
 
-### C4 — Dynamics, metering and creative FX
+### C4 — Dynamics, metering and creative FX — implemented
 Worktree `dynamics-fx`, branch `feature/complete-dynamics-fx`.
 Status: complete on the branch — see `docs/DYNAMICS.md` and
 `docs/CREATIVE-FX.md`; verified with typecheck/build/unit/browser render,
@@ -57,7 +57,7 @@ creative live/offline parity, licence audit and benchmark gates.
   pitch correction, spectral/granular FX.
 - Node graph, mixer, automation, presets and offline render tests.
 
-### C5 — Instruments, MIDI and controllers
+### C5 — Instruments, MIDI and controllers — implemented
 Worktree `instruments-midi`, branch `feature/complete-instruments-midi`.
 - Rescue/port instrument engine/content WIP: wavetable, granular, FM, real
   licensed multisampled keys/bass/pads/strings/brass/guitar/world content.
@@ -65,7 +65,7 @@ Worktree `instruments-midi`, branch `feature/complete-instruments-midi`.
   clock/external sync where Web MIDI permits.
 - Instrument browser, preset management, macro mapping.
 
-### C6 — Sample intelligence and delivery
+### C6 — Sample intelligence and delivery — implemented
 Worktree `analysis-export`, branch `feature/complete-analysis-export`.
 - BPM/beat-grid/key detection for arbitrary samples, audio-to-MIDI,
   slice-to-MIDI, similarity/tagging/duplicates, auto-collections.
@@ -74,14 +74,14 @@ Worktree `analysis-export`, branch `feature/complete-analysis-export`.
   naming. No native ffmpeg requirement.
 - UI/analysis panel/export dialog, fixture accuracy tests.
 
-### C7 — Take lanes, comping and arrangement depth
+### C7 — Take lanes, comping and arrangement depth — implemented
 Worktree `takes-comping`, branch `feature/complete-takes-comping`.
 - Track folders, take lanes, comping, crossfades, clip envelopes, region gain,
   ripple editing for captured/recorded audio and sample clips.
 - Audio capture/import into editable takes where browser recording permits.
 - Persistence/undo, live/offline parity.
 
-### C8 — Notation, video, multichannel and pro extras
+### C8 — Notation, video, multichannel and pro extras — implemented
 Worktree `pro-extras`, branch `feature/complete-pro-extras`.
 - Rescue/port pro-extras WIP: score/notation view/editor with MIDI round-trip,
   video import/sync, multichannel/ambisonic WAV export, local loop library.
@@ -98,8 +98,14 @@ Worktree `pro-extras`, branch `feature/complete-pro-extras`.
 - Build/test only in worktrees.
 - Commit to each branch with detailed reports.
 
-## Integration
+## Integration — complete
 
-Merge in order C1, C2, C4, C5, C3, C6, C7, C8. Resolve shared-file conflicts,
-run full typecheck/build/test/render/UI/UX/QA, then install/reload only when the
-user permits.
+All workstreams are merged on `feature/complete-integration` and verified with
+typecheck, build, unit/integration/library/multisample/instrument tests,
+browser render, creative live/offline parity, autotune, UI, UX, QA, strict
+licence audit and benchmark budgets. Documented limitations: MP3 export is not
+bundled (no licence-compatible browser encoder), audio clips are not auto-warped
+to the tempo map, dedicated sampled bass/pad libraries are content dependencies,
+Dolby Atmos certification/encoding is unavailable, and neural Auto-Tune remains
+research-only behind a default-off flag. Install/reload only when the user
+permits.

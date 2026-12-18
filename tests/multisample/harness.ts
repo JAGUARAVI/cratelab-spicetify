@@ -495,8 +495,8 @@ function main() {
     controllers: [],
   };
   const migrated = migrateProjectSession(legacy);
-  check("v3 project migrates to schema 4 with a legacy-main asset", () => {
-    assert.equal(migrated.session.schemaVersion, 4);
+  check("v3 project migrates to the current schema with a legacy-main asset", () => {
+    assert.equal(migrated.session.schemaVersion, 5);
     assert.ok(migrated.legacyAudio);
     assert.deepEqual(
       migrated.assets.map((a) => a.assetId),

@@ -153,7 +153,7 @@ sync.
 
 ## Agent/MCP surface
 
-The 104-tool MCP server adds:
+The 111-tool MCP server adds:
 
 - `get_score`, `export_score`
 - `get_video_state`, `set_video_sync`, `export_video_audio`

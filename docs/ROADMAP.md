@@ -16,18 +16,26 @@ deliver and agent control inside Spotify Desktop.
 - 126-asset original sample library with a full browser and imports.
 - Command palette, onboarding, help, shortcuts, tips, templates and
   accessibility options.
-- 104-tool MCP server, project validation, benchmark and licence audit.
+- 111-tool MCP server, project validation, benchmark and licence audit.
 - Pre-master performance render cache, ready map, track freeze and versioned
   named sessions with legacy IndexedDB migration.
 - Score/notation editor with MIDI + MusicXML round-trip, frame-accurate local
   video sync and audio-for-video delivery, multichannel/surround and open AmbiX
   ambisonic WAV export, local loop library and Web MIDI controller presets.
+- Sampler mapping/granular mode, non-destructive WSOLA/phase-vocoder tools,
+  patterns/scenes, group buses/VCAs/routing matrix and PDC, composition/groove
+  tools, automation recording/clips/macros/modulation, dynamics and creative FX,
+  wavetable/granular/FM instruments with real CC0 content, MIDI CC learn/MPE/
+  clock, sample intelligence and collection tools, WAV/FLAC/Opus/AAC delivery,
+  take lanes/comping/folders/crossfades and variable-BPM tempo maps.
 
 ## Next
 
 - Windows and macOS capture backends.
-- Optional FLAC/MP3 delivery with a bundled encoder.
-- Audio warp and time-stretch that is phase-vocoder safe.
+- Optional MP3 delivery only if a licence-compatible in-browser encoder is
+  vendored (LAME is LGPL and is not currently bundled).
+- Automatic audio warp of clips to the global tempo map (offline time-stretch
+  tools and tempo-aware beat events already ship).
 - A plugin bridge for WAM/VST-style instruments.
 - Mobile and tablet layouts.
 - AI stem remixing and bassline generation inside the DAW.

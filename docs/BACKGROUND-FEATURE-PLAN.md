@@ -1,16 +1,18 @@
 # Background feature plan — Spotify-native CrateLab
 
-Status: background roadmap. The custom Rust audio backend, native plugin host,
-driver-level I/O and native desktop bridge are **not** part of this plan. CrateLab
-stays a Spicetify/Spotify Web Audio product.
+Status: delivered in the complete-roadmap integration (C1–C8; see
+`docs/COMPLETE-SPOTIFY-PLAN.md`). The custom Rust audio backend, native plugin
+host, driver-level I/O and native desktop bridge are **not** part of this plan.
+CrateLab stays a Spicetify/Spotify Web Audio product.
 
-## Current focus
+## Completion status
 
-1. Auto-Tune DSP and UI (active workstreams A1–A4).
-2. Neural/research Auto-Tune (phase two, after A1–A4 integrate).
-3. Granular sampler/FX and advanced sample manipulation.
-4. More MIDI instruments and expressive instrument engines.
-5. Composition, pattern and routing improvements that fit the Web Audio engine.
+1. Auto-Tune DSP/UI, neural research harness, tempo map and persistent cache: shipped.
+2. Granular sampler/FX, sample tools, multisample mapping: shipped.
+3. Instruments, MIDI/MPE/controller presets: shipped (sampled bass/pad packs remain content dependencies).
+4. Composition, patterns/scenes, routing/VCAs/PDC, automation/modulation: shipped.
+5. Dynamics/creative FX, sample intelligence, delivery formats, takes/comping, notation/video/multichannel/loops: shipped.
+6. Remaining documented limits: MP3 encoder licensing, automatic audio clip warping, Atmos certification (out of scope).
 
 ## Spotify-native roadmap
 
