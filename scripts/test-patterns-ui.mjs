@@ -62,6 +62,28 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body,
       check("patterns workspace mounts", !!q('[data-testid="patterns-workspace"]'));
       check("pattern rack and scene launcher present", !!q(".cl-pattern-rack") && !!q(".cl-scene-launcher"));
 
+      // Layout regression: the rack used to span both grid rows while the
+      // full-width scene launcher was auto-placed into an implicit third row.
+      // That collapsed the first rows to 0px and painted the launcher on top of
+      // the rack. Assert the three panels occupy distinct vertical bands.
+      const layout = (() => {
+        const rack = q(".cl-pattern-rack").getBoundingClientRect();
+        const clips = q(".cl-pattern-clips").getBoundingClientRect();
+        const scene = q(".cl-scene-launcher").getBoundingClientRect();
+        const overlaps = (a, b) =>
+          !(a.bottom <= b.top + 1 || b.bottom <= a.top + 1) &&
+          !(a.right <= b.left + 1 || b.right <= a.left + 1);
+        return { rack, clips, scene, overlap: overlaps(rack, scene) || overlaps(clips, scene) };
+      })();
+      check(
+        "pattern panels do not overlap",
+        !layout.overlap && layout.rack.height > 80 && layout.clips.height > 80 && layout.scene.height > 100,
+        "rack=" + Math.round(layout.rack.height) +
+          " clips=" + Math.round(layout.clips.height) +
+          " scene=" + Math.round(layout.scene.height) +
+          " overlap=" + layout.overlap
+      );
+
       clickText("button", /^\\+ From Track$/);
       await waitFor(() => qa(".cl-pattern-row").length > 0, 5000);
       check("from-track creates a named pattern", qa(".cl-pattern-row").length === 1, "rows=" + qa(".cl-pattern-row").length);
