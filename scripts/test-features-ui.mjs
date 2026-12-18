@@ -195,6 +195,65 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body,
         check("lane block resize changes length", resBlock.style.width !== widthBefore, widthBefore + " -> " + resBlock.style.width);
       }
 
+      // Composition: chord track generation, pad perform and undo/redo.
+      const chordSection = await waitFor(() => q(".cl-chord-section"), 8000);
+      const generateChords = qa(".cl-chord-section button").find((b) => /^Generate$/.test((b.textContent || "").trim()));
+      check(
+        "chord track panel renders with pad perform",
+        !!chordSection && !!generateChords && qa(".cl-chord-pad").length >= 7,
+        "pads=" + qa(".cl-chord-pad").length
+      );
+      if (generateChords && !generateChords.disabled) {
+        generateChords.click();
+        await waitFor(() => qa(".cl-chord-chip").length >= 4, 8000).catch(() => {});
+      }
+      check("Generate writes chord events to the chord lane", qa(".cl-chord-chip").length >= 4,
+        "chords=" + qa(".cl-chord-chip").length);
+      const firstChordPad = qa(".cl-chord-pad")[0];
+      if (firstChordPad) firstChordPad.click();
+      check("chord pad perform buttons are interactive", !!firstChordPad && !firstChordPad.disabled);
+
+      const chordsAfterGenerate = qa(".cl-chord-chip").length;
+      const undoBtn = q('button[aria-label="Undo"]');
+      const redoBtn = q('button[aria-label="Redo"]');
+      if (undoBtn && chordsAfterGenerate > 0) undoBtn.click();
+      await waitFor(() => qa(".cl-chord-chip").length === 0, 5000).catch(() => {});
+      const chordsAfterUndo = qa(".cl-chord-chip").length;
+      if (redoBtn && !redoBtn.disabled) redoBtn.click();
+      await waitFor(() => qa(".cl-chord-chip").length === chordsAfterGenerate, 5000).catch(() => {});
+      const chordsAfterRedo = qa(".cl-chord-chip").length;
+      check(
+        "generated chords undo and redo cleanly",
+        chordsAfterGenerate > 0 && chordsAfterUndo === 0 && chordsAfterRedo === chordsAfterGenerate,
+        "after=" + chordsAfterGenerate + " undo=" + chordsAfterUndo + " redo=" + chordsAfterRedo
+      );
+
+      // Automation modes, clips and macro knobs are real, interactive controls.
+      const autoPanel = await waitFor(() => q(".cl-auto-mod"), 8000);
+      const modeSelect = qa(".cl-auto-mod select").find((sel) =>
+        [...sel.options].some((o) => o.value === "latch")
+      );
+      check(
+        "automation mode selector exposes read/write/latch/touch/trim",
+        !!autoPanel && !!modeSelect &&
+          ["read", "write", "latch", "touch", "trim"].every((m) => [...modeSelect.options].some((o) => o.value === m)),
+        modeSelect ? [...modeSelect.options].map((o) => o.value).join(",") : "missing"
+      );
+      if (modeSelect) {
+        nativeSet(modeSelect, "touch");
+        await waitFor(() => modeSelect.value === "touch", 3000).catch(() => {});
+        nativeSet(modeSelect, "read");
+      }
+      const macroButton = qa(".cl-auto-mod button").find((b) => /^\\+ Macro$/.test((b.textContent || "").trim()));
+      if (macroButton) macroButton.click();
+      await waitFor(() => qa(".cl-macro-card").length > 0, 4000).catch(() => {});
+      check("macro knob cards can be created", qa(".cl-macro-card").length > 0, "macros=" + qa(".cl-macro-card").length);
+      const clipButton = qa(".cl-auto-mod button").find((b) => /^\\+ Clip at/.test((b.textContent || "").trim()));
+      if (clipButton) clipButton.click();
+      await waitFor(() => qa(".cl-auto-clip-card").length > 0, 4000).catch(() => {});
+      check("automation clips can be created and edited", qa(".cl-auto-clip-card").length > 0,
+        "clips=" + qa(".cl-auto-clip-card").length);
+
       // Cache panel is collapsed by default; open it from the transport toolbar.
       const cacheTrigger = qa(".cl-daw-transport button").find((b) => /^Cache /.test((b.textContent || "").trim()));
       if (cacheTrigger && !q("#cl-cache-panel")) cacheTrigger.click();
@@ -499,7 +558,7 @@ if (!fs.existsSync(bundlePath)) {
 }
 const proc = spawn(firefox, ["--headless", "--no-remote", "--profile", profilePath, url], { stdio: "ignore" });
 proc.on("error", () => {});
-const timer = setTimeout(() => { if (!settled) { settled = true; resolveResult(JSON.stringify({ ok: false, results: [{ name: "timeout", ok: false, detail: "timeout" }], errors: [] })); } }, 90000);
+const timer = setTimeout(() => { if (!settled) { settled = true; resolveResult(JSON.stringify({ ok: false, results: [{ name: "timeout", ok: false, detail: "timeout" }], errors: [] })); } }, 180000);
 const raw = await resultPromise;
 clearTimeout(timer);
 try { proc.kill(); } catch {}

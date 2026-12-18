@@ -1,5 +1,7 @@
 import {
+  AutomationClip,
   AutomationLane,
+  AutomationMode,
   ChannelStrip,
   DawTrack,
   DawTrackType,
@@ -9,8 +11,11 @@ import {
   LauncherPerformance,
   LauncherState,
   LoopRegion,
+  MacroKnob,
   MixState,
   ModController,
+  ModRoute,
+  ParameterLink,
   Slice,
   TempoMap,
   TimeSignature,
@@ -58,7 +63,13 @@ import { projectAssets } from "../samples/assetRegistry";
 import { clipsInFlightAt, clipsStartingInWindow, eventDeltaBeats, resolveClipPlay } from "../samples/clipScheduler";
 import { renderCache, type RenderCacheEntry } from "./RenderCache";
 import { LEGACY_ASSET_ID, SampleClip } from "../samples/clipModel";
-import { evalModController, resolveTrackParams, TrackParamValues } from "../automation/automation";
+import {
+  evalModController,
+  resolveTrackParams,
+  TrackParamValues,
+  type ModulationContext,
+} from "../automation/automation";
+import { drumHitAt, expandSynthNote } from "../composition/performance";
 import {
   buildEffectiveAutomation,
   hitGain,
@@ -301,6 +312,16 @@ export interface ArrangementState {
   activeFxBusId?: string;
   /** Drawn breakpoint automation for this project. */
   automation?: AutomationLane[];
+  /** Automation write/latch/touch/trim mode (informational for playback). */
+  automationMode?: AutomationMode;
+  /** Self-contained repeating automation blocks. */
+  automationClips?: AutomationClip[];
+  /** Macro knobs and their parameter targets. */
+  macros?: MacroKnob[];
+  /** Modulation-matrix routes. */
+  modRoutes?: ModRoute[];
+  /** One-way parameter links. */
+  parameterLinks?: ParameterLink[];
   /** Project meter (default 4/4, matching legacy projects). */
   timeSignature?: TimeSignature;
   /** Bars of metronome clicked before playback starts (0..2). */
@@ -468,13 +489,23 @@ const staticParamsCache = new WeakMap<
   { volume: number; pan: number; send: number; params: TrackParamValues }
 >();
 
+function modulationActive(modulation?: ModulationContext): boolean {
+  return Boolean(
+    (modulation?.clips && modulation.clips.length > 0) ||
+      (modulation?.macros && modulation.macros.length > 0) ||
+      (modulation?.routes && modulation.routes.length > 0) ||
+      (modulation?.links && modulation.links.length > 0)
+  );
+}
+
 function resolveParamsCached(
   track: DawTrack,
   beat: number,
   controllers: ModController[],
-  lanes: AutomationLane[]
+  lanes: AutomationLane[],
+  modulation?: ModulationContext
 ): TrackParamValues {
-  if (controllers.length === 0 && lanes.length === 0) {
+  if (controllers.length === 0 && lanes.length === 0 && !modulationActive(modulation)) {
     const sendBase = track.fxSendLevel ?? 1;
     const cached = staticParamsCache.get(track);
     if (
@@ -494,7 +525,18 @@ function resolveParamsCached(
     });
     return params;
   }
-  return resolveTrackParams(track, beat, controllers, lanes);
+  return resolveTrackParams(track, beat, controllers, lanes, modulation);
+}
+
+/** Shared modulation snapshot for a project state (clips/macros/routes/links). */
+function modulationFor(st: ArrangementState): ModulationContext {
+  return {
+    clips: st.automationClips,
+    macros: st.macros,
+    routes: st.modRoutes,
+    links: st.parameterLinks,
+    tracks: st.tracks,
+  };
 }
 
 function mapElapsedWithBounds(
@@ -1243,7 +1285,8 @@ export class DawTransport {
       track,
       clip.startBeat,
       this.getTrackControllers(st.controllers, track.id),
-      this.getTrackLanes(st.automation, track.id)
+      this.getTrackLanes(st.automation, track.id),
+      modulationFor(st)
     );
     const trackBus = this.getLiveTrackBus(
       ctx,
@@ -2200,7 +2243,8 @@ export class DawTransport {
         track,
         start,
         this.getTrackControllers(st.controllers, track.id),
-        laneIndex.byTrack.get(track.id) || EMPTY_LANES
+        laneIndex.byTrack.get(track.id) || EMPTY_LANES,
+        modulationFor(st)
       );
       const trackBus = this.getLiveTrackBus(
         ctx,
@@ -2530,20 +2574,23 @@ export class DawTransport {
     const patternSourcesByTrack = patternSchedule.sourcesByTrack;
     const lanes = patternSchedule.lanes;
     const laneIndex = this.getLaneIndex(lanes);
+    const modulation = modulationFor(st);
+    const hasModulation = modulationActive(modulation);
 
     // 0. Continuous drawn automation: update each automated track's live bus at
     // the current playhead so volume/pan/send sweeps are smooth even between
     // notes. (Filter cutoff is applied at note-on, identically in the bounce.)
-    if (!cachedNow && laneIndex.any) {
+    if (!cachedNow && (laneIndex.any || hasModulation)) {
       for (const track of activeTracks) {
-        const trackLanes = laneIndex.byTrack.get(track.id);
-        if (!trackLanes) continue;
+        const trackLanes = laneIndex.byTrack.get(track.id) || EMPTY_LANES;
+        if (trackLanes.length === 0 && !hasModulation) continue;
         const routing = this.resolveBus(track, st, masterDest, fxDest);
         const params = resolveParamsCached(
           track,
           curSongBeat,
           this.getTrackControllers(st.controllers, track.id),
-          trackLanes
+          trackLanes,
+          modulation
         );
         this.getLiveTrackBus(
           ctx,
@@ -2565,7 +2612,8 @@ export class DawTransport {
           track,
           curSongBeat,
           this.getTrackControllers(st.controllers, track.id),
-          laneIndex.byTrack.get(track.id) || EMPTY_LANES
+          laneIndex.byTrack.get(track.id) || EMPTY_LANES,
+          modulation
         );
         this.getLiveTrackBus(
           ctx,
@@ -2707,7 +2755,7 @@ export class DawTransport {
           const slice = trackSlices[ev.sliceIndex];
           if (!slice || (ev.gain ?? 1) <= 0.001 || ev.velocity <= 0.001) continue;
           const when = elapsedTimeAtBeat(winStart + delta);
-          const params = resolveParamsCached(track, b, trackCtrls, trackLanes);
+          const params = resolveParamsCached(track, b, trackCtrls, trackLanes, modulation);
           const trackBus = this.getLiveTrackBus(
             ctx,
             track,
@@ -2985,7 +3033,7 @@ export class DawTransport {
           (barIdx % prep.pattern.patternBars) * perBarSteps + stepInBarNow;
         const hits = prep.pattern.hits[patternStep];
         if (!hits || hits.length === 0) continue;
-        const paramsAtStep = resolveParamsCached(track, songBeat, prep.ctrls, prep.lanes);
+        const paramsAtStep = resolveParamsCached(track, songBeat, prep.ctrls, prep.lanes, modulation);
         const laneMap = routingPlan.laneConnectionsByTrack.get(track.id);
         const needsTrackBus = hits.some((lane) => !(laneMap?.get(lane)?.length));
         // A multi-out lane bypasses the instrument fader, so a zeroed track
@@ -3007,7 +3055,20 @@ export class DawTransport {
           if (!laneBus && paramsAtStep.volume <= 0.005) continue;
           const dest = laneBus ?? trackBus;
           if (!dest) continue;
-          triggerDrumVoice(ctx, dest, lane, stepTime, 0.9);
+          const hit = drumHitAt(track, lane, patternStep, Math.round(songBeat * 4));
+          if (!hit) continue;
+          const offsetBeats = hit.offsetSteps * 0.25;
+          const offsetSec =
+            offsetBeats >= 0
+              ? scheduleSecondsBetween(schedule, songBeat, songBeat + offsetBeats)
+              : -scheduleSecondsBetween(schedule, songBeat + offsetBeats, songBeat);
+          triggerDrumVoice(
+            ctx,
+            dest,
+            lane,
+            Math.max(ctx.currentTime, stepTime + offsetSec),
+            hit.velocity
+          );
         }
       }
 
@@ -3021,7 +3082,7 @@ export class DawTransport {
         const patStep = (barIdx * perBarSteps + stepInBarNow) % prep.pattern.patLen;
         const hits = prep.pattern.hits[patStep];
         if (!hits || hits.length === 0) continue;
-        const paramsAtStep = resolveParamsCached(track, songBeat, prep.ctrls, prep.lanes);
+        const paramsAtStep = resolveParamsCached(track, songBeat, prep.ctrls, prep.lanes, modulation);
         if (paramsAtStep.volume <= 0.005) continue;
         const routing = this.resolveBus(track, st, masterDest, fxDest);
         const trackBus = this.getLiveTrackBus(
@@ -3042,49 +3103,57 @@ export class DawTransport {
             ? { ...track.synthPatch, filterCutoff: cutoff }
             : track.synthPatch;
         for (const note of hits) {
-          const lengthBeats = (note.lengthSteps || 2.5) * 0.25;
-          const durSec = Math.max(
-            0.08,
-            scheduleSecondsBetween(schedule, songBeat, songBeat + lengthBeats)
-          );
-          if (track.instrument && track.instrument.enabled !== false) {
-            try {
-              triggerInstrumentNote(
+          for (const hit of expandSynthNote(note, track.id, Math.round(songBeat * 4))) {
+            const offsetBeats = hit.offsetSteps * 0.25;
+            const hitBeat = Math.max(0, songBeat + offsetBeats);
+            const offsetSec =
+              offsetBeats >= 0
+                ? scheduleSecondsBetween(schedule, songBeat, songBeat + offsetBeats)
+                : -scheduleSecondsBetween(schedule, songBeat + offsetBeats, songBeat);
+            const durSec = Math.max(
+              0.08,
+              scheduleSecondsBetween(schedule, hitBeat, hitBeat + hit.lengthSteps * 0.25)
+            );
+            const hitTime = Math.max(ctx.currentTime, stepTime + offsetSec);
+            if (track.instrument && track.instrument.enabled !== false) {
+              try {
+                triggerInstrumentNote(
+                  ctx,
+                  trackBus,
+                  track.instrument,
+                  {
+                    midi: hit.midi,
+                    velocity: hit.velocity,
+                    durationSec: durSec,
+                    startTime: hitTime,
+                    trackKey: track.id,
+                  },
+                  { params: { filterCutoff: cutoff } }
+                );
+              } catch (error) {
+                // A note fired before its samples finished decoding: start the
+                // real load and let the UI show the loading state. Any other
+                // instrument failure is a genuine error and must surface.
+                if (error instanceof InstrumentError && error.code === "content-not-loaded") {
+                  void prepareInstrumentTracks(ctx, [track], { throwOnError: false });
+                } else {
+                  throw error;
+                }
+              }
+            } else {
+              triggerSynthVoice(
                 ctx,
                 trackBus,
-                track.instrument,
-                {
-                  midi: note.midi,
-                  velocity: note.velocity,
-                  durationSec: durSec,
-                  startTime: stepTime,
-                  trackKey: track.id,
-                },
-                { params: { filterCutoff: cutoff } }
+                hit.midi,
+                voice,
+                durSec,
+                hitTime,
+                hit.velocity,
+                modPatch,
+                track.id,
+                pitchModFromStep(note)
               );
-            } catch (error) {
-              // A note fired before its samples finished decoding: start the
-              // real load and let the UI show the loading state. Any other
-              // instrument failure is a genuine error and must surface.
-              if (error instanceof InstrumentError && error.code === "content-not-loaded") {
-                void prepareInstrumentTracks(ctx, [track], { throwOnError: false });
-              } else {
-                throw error;
-              }
             }
-          } else {
-            triggerSynthVoice(
-              ctx,
-              trackBus,
-              note.midi,
-              voice,
-              durSec,
-              stepTime,
-              note.velocity,
-              modPatch,
-              track.id,
-              pitchModFromStep(note)
-            );
           }
         }
       }
@@ -3197,6 +3266,7 @@ export async function bounceArrangementToWav(
 
   const activeTracks = getActiveTracks(state.tracks);
   const defaultFxBusId = state.fxBuses?.[0]?.id || "fx-1";
+  const modulation = modulationFor(state);
 
   // Pattern sources: performance mode replays the recorded launcher pass;
   // otherwise each track's arrangement pattern clips play. Pattern automation
@@ -3228,7 +3298,20 @@ export async function bounceArrangementToWav(
     const hasVolumeLane = effectiveLanes.some(
       (l) => l.enabled && l.trackId === track.id && l.param === "volume" && l.points.length > 0
     );
-    if (track.volume <= 0.005 && !hasVolumeLane) continue;
+    const modulationControlsVolume =
+      (state.automationClips || []).some(
+        (clip) => clip.enabled && clip.trackId === track.id && clip.param === "volume"
+      ) ||
+      (state.macros || []).some((macro) =>
+        macro.targets.some((target) => target.trackId === track.id && target.param === "volume")
+      ) ||
+      (state.modRoutes || []).some(
+        (route) => route.enabled && route.targetTrackId === track.id && route.targetParam === "volume"
+      ) ||
+      (state.parameterLinks || []).some(
+        (link) => link.enabled && link.targetTrackId === track.id && link.targetParam === "volume"
+      );
+    if (track.volume <= 0.005 && !hasVolumeLane && !modulationControlsVolume) continue;
     const mutedBars = new Set(track.mutedBars || []);
     const busId =
       track.fxBusId && track.fxBusId !== "dry"
@@ -3270,12 +3353,50 @@ export async function bounceArrangementToWav(
     // Automate volume/pan/send across the whole song. 32 samples per beat is
     // smooth enough for long fades while staying trivial to render, and uses the
     // exact same resolver as live playback so the bounce matches what was heard.
-    if (trackCtrls.length > 0 || trackLanes.length > 0) {
-      const autoVolume = trackLanes.some((l) => l.param === "volume") || trackCtrls.some((c) => c.targetParam === "volume" && c.depth > 0.005);
-      const autoPan = trackLanes.some((l) => l.param === "pan") || trackCtrls.some((c) => c.targetParam === "pan" && c.depth > 0.005);
-      const autoSend = trackLanes.some((l) => l.param === "send");
+    if (
+      trackCtrls.length > 0 ||
+      trackLanes.length > 0 ||
+      modulationActive(modulation)
+    ) {
+      const activeModRoute = (param: "volume" | "pan" | "filterCutoff" | "send") =>
+        (state.modRoutes || []).some(
+          (route) => route.enabled && route.targetTrackId === track.id && route.targetParam === param
+        );
+      const linkedParam = (param: "volume" | "pan" | "filterCutoff" | "send") =>
+        (state.parameterLinks || []).some(
+          (link) => link.enabled && link.targetTrackId === track.id && link.targetParam === param
+        );
+      const macroParam = (param: "volume" | "pan" | "filterCutoff" | "send") =>
+        (state.macros || []).some((macro) =>
+          macro.targets.some((target) => target.trackId === track.id && target.param === param)
+        );
+      const clipParam = (param: "volume" | "pan" | "filterCutoff" | "send") =>
+        (state.automationClips || []).some(
+          (clip) => clip.enabled && clip.trackId === track.id && clip.param === param
+        );
+      const autoVolume =
+        trackLanes.some((l) => l.param === "volume") ||
+        trackCtrls.some((c) => c.targetParam === "volume" && c.depth > 0.005) ||
+        clipParam("volume") ||
+        macroParam("volume") ||
+        activeModRoute("volume") ||
+        linkedParam("volume");
+      const autoPan =
+        trackLanes.some((l) => l.param === "pan") ||
+        trackCtrls.some((c) => c.targetParam === "pan" && c.depth > 0.005) ||
+        clipParam("pan") ||
+        macroParam("pan") ||
+        activeModRoute("pan") ||
+        linkedParam("pan");
+      const autoSend =
+        trackLanes.some((l) => l.param === "send") ||
+        clipParam("send") ||
+        macroParam("send") ||
+        activeModRoute("send") ||
+        linkedParam("send");
       const exact =
         trackCtrls.length === 0 &&
+        !modulationActive(modulation) &&
         trackLanes.every((l) => l.points.every((pt) => pt.curve === "linear"));
       const writeParam = (
         param: AudioParam,
@@ -3299,7 +3420,7 @@ export async function bounceArrangementToWav(
       const lastDry = { value: NaN };
       const lastWet = { value: NaN };
       const writeAt = (beat: number, t: number, first: boolean) => {
-        const params = resolveParamsCached(track, beat, trackCtrls, trackLanes);
+        const params = resolveParamsCached(track, beat, trackCtrls, trackLanes, modulation);
         writeParam(trackGain.gain, Math.max(0.0001, params.volume), t, first, lastVol, autoVolume);
         writeParam(routed.panner.pan, params.pan, t, first, lastPan, autoPan);
         if (routed.dryGain) writeParam(routed.dryGain.gain, 1 - params.send, t, first, lastDry, autoSend);
@@ -3565,7 +3686,16 @@ export async function bounceArrangementToWav(
           const arr = track.drumGrid[lane.id];
           if (!arr || arr.length === 0 || mutedSet.has(lane.id)) continue;
           if (arr[patternStep % arr.length]) {
-            triggerDrumVoice(offline, trackGain, lane.id, t, 0.9);
+            const hit = drumHitAt(track, lane.id, patternStep, s);
+            if (!hit) continue;
+            const offsetBeat = hit.offsetSteps * 0.25;
+            triggerDrumVoice(
+              offline,
+              trackGain,
+              lane.id,
+              Math.max(0, t + scheduleSecondsBetween(schedule, beat, beat + offsetBeat)),
+              hit.velocity
+            );
           }
         }
       }
@@ -3581,7 +3711,7 @@ export async function bounceArrangementToWav(
         const patStep = (barIdx * perBarSteps + stepInBarNow) % patLen;
         const swingOffset = isSwungStep(beat, sig) ? swingOffsetSeconds(schedule, beat, swing) : 0;
         const t = scheduleSecondsAt(schedule, beat) + swingOffset;
-        const params = resolveParamsCached(track, beat, trackCtrls, trackLanes);
+        const params = resolveParamsCached(track, beat, trackCtrls, trackLanes, modulation);
         const baseCutoff = track.synthPatch?.filterCutoff ?? 1200;
         const cutoff =
           params.filterCutoffHz ??
@@ -3592,38 +3722,45 @@ export async function bounceArrangementToWav(
             : track.synthPatch;
         for (const note of track.synthSteps) {
           if (note.step % patLen === patStep) {
-            const lengthBeats = (note.lengthSteps || 2.5) * 0.25;
-            const durSec = Math.max(
-              0.08,
-              scheduleSecondsBetween(schedule, beat, beat + lengthBeats)
-            );
-            if (track.instrument && track.instrument.enabled !== false) {
-              triggerInstrumentNote(
-                offline,
-                trackGain,
-                track.instrument,
-                {
-                  midi: note.midi,
-                  velocity: note.velocity,
-                  durationSec: durSec,
-                  startTime: t,
-                  trackKey: `bounce:${track.id}`,
-                },
-                { params: { filterCutoff: cutoff } }
+            for (const hit of expandSynthNote(note, track.id, s)) {
+              const offsetBeat = hit.offsetSteps * 0.25;
+              const hitBeat = Math.max(0, beat + offsetBeat);
+              const durSec = Math.max(
+                0.08,
+                scheduleSecondsBetween(schedule, hitBeat, hitBeat + hit.lengthSteps * 0.25)
               );
-            } else {
-              triggerSynthVoice(
-                offline,
-                trackGain,
-                note.midi,
-                voice,
-                durSec,
-                t,
-                note.velocity,
-                modPatch,
-                `bounce:${track.id}`,
-                pitchModFromStep(note)
+              const hitTime = Math.max(
+                0,
+                t + scheduleSecondsBetween(schedule, beat, beat + offsetBeat)
               );
+              if (track.instrument && track.instrument.enabled !== false) {
+                triggerInstrumentNote(
+                  offline,
+                  trackGain,
+                  track.instrument,
+                  {
+                    midi: hit.midi,
+                    velocity: hit.velocity,
+                    durationSec: durSec,
+                    startTime: hitTime,
+                    trackKey: `bounce:${track.id}`,
+                  },
+                  { params: { filterCutoff: cutoff } }
+                );
+              } else {
+                triggerSynthVoice(
+                  offline,
+                  trackGain,
+                  hit.midi,
+                  voice,
+                  durSec,
+                  hitTime,
+                  hit.velocity,
+                  modPatch,
+                  `bounce:${track.id}`,
+                  pitchModFromStep(note)
+                );
+              }
             }
           }
         }

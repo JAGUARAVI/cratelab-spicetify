@@ -8,8 +8,14 @@
  *  - Sample Library: list_sample_packs, search_samples, get_sample_info, load_sample, get_library_stats
  *  - Sampling & Slicing: capture_spotify_audio, load_demo_sample, auto_slice, edit_slice, batch_edit_slices, trigger_slice, play_sequence
  *  - Full Multi-Track DAW: set_arrangement, set_drum_pattern, set_synth_pattern, bounce_beat_wav
- *  - Arrangement / MIDI / Automation: import_midi, export_midi, set_automation, add_marker,
- *    remove_marker, set_time_signature, set_count_in, set_clip_fades, apply_template
+ *  - Arrangement / MIDI / Automation: import_midi, export_midi, set_automation,
+ *    set_automation_mode, set_automation_clip, create_macro, set_macro, remove_macro,
+ *    set_mod_route, remove_mod_route, link_parameter, remove_parameter_link,
+ *    add_marker, remove_marker, set_time_signature, set_count_in, set_clip_fades, apply_template
+ *  - Composition & Groove: get_chord_track, set_chord_track, generate_chords, detect_chords,
+ *    save_chord_set, arpeggiate, strum_notes, note_repeat, quantize_notes, humanize_notes,
+ *    set_note_expression, fit_notes_to_scale, extract_groove, apply_groove, list_grooves,
+ *    set_drum_dynamics
  *  - Mix Console & Mastering: set_channel_strip, set_master_strip, set_send_return, get_mix_report, A/B snapshots
  *  - Delivery: bounce_master, bounce_selection, export_stems (track/bus stems, WAV 16/24-bit)
  *  - Fusion Node FX & Live FX: apply_fx_preset, add_fx_node, update_fx_node, remove_fx_node, connect_fx_nodes, toggle_live_fx
@@ -1881,6 +1887,163 @@ const TOOLS = [
       required: ["param"],
     },
   },
+// --- Automation recording, clips, macros, links and modulation matrix ---
+{
+    name: "set_automation_mode",
+    description:
+      "Set the automation record mode: read (never writes), write (replaces from the first touch), latch (keeps writing the last value after release), touch (writes while held, restores the previous curve), trim (shifts the existing envelope by a normalized offset). Mode affects live control moves on mixer faders, pans, sends and synth filter cutoff.",
+    inputSchema: {
+      type: "object",
+      required: ["mode"],
+      properties: {
+        mode: { type: "string", enum: ["read", "write", "latch", "touch", "trim"] },
+      },
+    },
+  },
+{
+    name: "set_automation_clip",
+    description:
+      "Create/replace a self-contained automation clip. Points use local beats 0..lengthBeats and the clip repeats `repeats` times from `startBeat`. Values are raw parameter units (volume 0-1.4, pan -1..1, cutoff Hz 40-18000, send 0-1). clear:true removes the clip (by id or by track/param). Undoable.",
+    inputSchema: {
+      type: "object",
+      required: ["param"],
+      properties: {
+        id: { type: "string" },
+        trackId: { type: "string" },
+        param: { type: "string", enum: ["volume", "pan", "filterCutoff", "send"] },
+        startBeat: { type: "number", minimum: 0 },
+        lengthBeats: { type: "number", minimum: 0.25 },
+        repeats: { type: "integer", minimum: 1, maximum: 64 },
+        enabled: { type: "boolean" },
+        points: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["beat", "value"],
+            properties: {
+              beat: { type: "number", minimum: 0 },
+              value: { type: "number" },
+              curve: { type: "string", enum: ["linear", "ease", "hold"] },
+            },
+          },
+        },
+        clear: { type: "boolean" },
+      },
+    },
+  },
+{
+    name: "create_macro",
+    description: "Create a macro knob that can drive per-track parameter ranges. Add targets with set_macro. Undoable.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        value: { type: "number", minimum: 0, maximum: 1 },
+      },
+    },
+  },
+{
+    name: "set_macro",
+    description:
+      "Update a macro by id or name: value 0..1, name, and/or targets [{trackId,param,min,max,curve:'linear'|'log'}]. Macro values override the static base parameter unless a drawn lane/clip is active. Undoable.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        name: { type: "string" },
+        value: { type: "number", minimum: 0, maximum: 1 },
+        targets: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["trackId", "param", "min", "max"],
+            properties: {
+              trackId: { type: "string" },
+              param: { type: "string", enum: ["volume", "pan", "filterCutoff", "send"] },
+              min: { type: "number" },
+              max: { type: "number" },
+              curve: { type: "string", enum: ["linear", "log"] },
+            },
+          },
+        },
+      },
+    },
+  },
+{
+    name: "remove_macro",
+    description: "Remove a macro knob (by id or name) and every modulation route fed by it. Undoable.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        name: { type: "string" },
+      },
+    },
+  },
+{
+    name: "set_mod_route",
+    description:
+      "Create/replace a modulation-matrix route from an LFO or macro into a track parameter. Modes: add (bipolar offset), multiply, replace (crossfade). Applied live and in every offline render. Undoable.",
+    inputSchema: {
+      type: "object",
+      required: ["targetParam"],
+      properties: {
+        id: { type: "string" },
+        targetTrackId: { type: "string" },
+        targetParam: { type: "string", enum: ["volume", "pan", "filterCutoff", "send"] },
+        amount: { type: "number", minimum: 0, maximum: 1 },
+        mode: { type: "string", enum: ["add", "multiply", "replace"] },
+        source: {
+          type: "object",
+          properties: {
+            type: { type: "string", enum: ["lfo", "macro"] },
+            macroId: { type: "string" },
+            wave: { type: "string", enum: ["sine", "triangle", "saw", "square", "pump"] },
+            rateBeats: { type: "number", minimum: 0.25, maximum: 64 },
+            phase: { type: "number", minimum: 0, maximum: 1 },
+          },
+        },
+        macroId: { type: "string" },
+        wave: { type: "string", enum: ["sine", "triangle", "saw", "square", "pump"] },
+        rateBeats: { type: "number", minimum: 0.25, maximum: 64 },
+      },
+    },
+  },
+{
+    name: "remove_mod_route",
+    description: "Remove a modulation-matrix route by id. Undoable.",
+    inputSchema: {
+      type: "object",
+      required: ["id"],
+      properties: { id: { type: "string" } },
+    },
+  },
+{
+    name: "link_parameter",
+    description:
+      "Make one track parameter follow another (one-way, normalized, no recursive chains). amount is bipolar -1..1. Applied live and offline. Undoable.",
+    inputSchema: {
+      type: "object",
+      required: ["sourceParam", "targetParam"],
+      properties: {
+        id: { type: "string" },
+        sourceTrackId: { type: "string" },
+        sourceParam: { type: "string", enum: ["volume", "pan", "filterCutoff", "send"] },
+        targetTrackId: { type: "string" },
+        targetParam: { type: "string", enum: ["volume", "pan", "filterCutoff", "send"] },
+        amount: { type: "number", minimum: -1, maximum: 1 },
+      },
+    },
+  },
+{
+    name: "remove_parameter_link",
+    description: "Remove a parameter link by id. Undoable.",
+    inputSchema: {
+      type: "object",
+      required: ["id"],
+      properties: { id: { type: "string" } },
+    },
+  },
 {
     name: "add_marker",
     description:
@@ -1968,6 +2131,293 @@ const TOOLS = [
       required: ["tab"],
       properties: {
         tab: { type: "string", enum: ["sampler", "library", "sequencer", "mixer", "fusion", "split"] },
+      },
+    },
+  },
+// --- Composition: chord track, groove editing, note transforms ---
+{
+    name: "get_chord_track",
+    description:
+      "Read the project chord track: key, scale, chord events, pad-perform pads, progression presets and saved chord sets.",
+    inputSchema: { type: "object", properties: {} },
+  },
+{
+    name: "set_chord_track",
+    description:
+      "Set the chord track key/scale, enable state, pad mode, chord sets or explicit chord events. A chord event is {beat, durationBeats, chord:'Cmaj7'} or {root, quality, inversion, octave}. Undoable.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        key: { type: ["number", "string"] },
+        scale: {
+          type: "string",
+          enum: ["chromatic", "major", "minor", "dorian", "phrygian", "lydian", "mixolydian", "harmonicMinor", "pentatonic", "minorPent", "blues"],
+        },
+        enabled: { type: "boolean" },
+        padMode: { type: "string", enum: ["set", "degrees"] },
+        activeSetId: { type: "string" },
+        clear: { type: "boolean" },
+        events: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              beat: { type: "number", minimum: 0 },
+              durationBeats: { type: "number", minimum: 0.25 },
+              chord: { type: "string" },
+              root: { type: "integer", minimum: 0, maximum: 11 },
+              quality: { type: "string", enum: ["maj", "min", "dim", "aug", "sus2", "sus4", "power", "maj7", "min7", "dom7", "m7b5", "dim7", "minMaj7", "maj6", "min6", "dom9", "maj9", "min9", "add9"] },
+              inversion: { type: "integer", minimum: 0, maximum: 3 },
+              octave: { type: "integer", minimum: 0, maximum: 7 },
+            },
+          },
+        },
+      },
+    },
+  },
+{
+    name: "generate_chords",
+    description:
+      "Deterministically generate a chord progression on a synth track (defaults to the selected/first synth, creates one if needed). Uses scale degrees or a progression preset (pop-1564, pop-6415, jazz-251, jazz-turnaround, pop-pachelbel, minor-iVIiiv, minor-andalusian, minor-neosoul, blues-12, modal-dorian), a rhythm (hold/pulse/stab/arpUp/arpDown), voice leading and seeded inversions. Same args => identical notes. Undoable.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        trackId: { type: "string" },
+        key: { type: ["number", "string"] },
+        scale: { type: "string" },
+        progression: { type: "string" },
+        presetId: { type: "string" },
+        degrees: { type: "array", items: { type: "integer", minimum: -7, maximum: 14 } },
+        seventh: { type: "boolean" },
+        barsPerChord: { type: "integer", minimum: 1, maximum: 16 },
+        bars: { type: "integer", minimum: 1, maximum: 128 },
+        startBeat: { type: "number", minimum: 0 },
+        octave: { type: "integer", minimum: 0, maximum: 7 },
+        inversionStrategy: { type: "string", enum: ["root", "voiceLead", "seeded"] },
+        seed: { type: ["number", "string"] },
+        rhythm: { type: "string", enum: ["hold", "pulse", "stab", "arpUp", "arpDown"] },
+        pulseSteps: { type: "integer", minimum: 1, maximum: 16 },
+        gateSteps: { type: "integer", minimum: 1, maximum: 64 },
+        velocity: { type: "number", minimum: 0.05, maximum: 1 },
+        bass: { type: "boolean" },
+        replace: { type: "boolean" },
+        writeSteps: { type: "boolean" },
+      },
+    },
+  },
+{
+    name: "detect_chords",
+    description:
+      "Detect chords from sounding notes on a synth track (per-bar windows) and write them to the chord track. Returns detected chord symbols. Undoable.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        trackId: { type: "string" },
+        startBeat: { type: "number", minimum: 0 },
+        endBeat: { type: "number", minimum: 0 },
+        windowBeats: { type: "number", minimum: 0.25, maximum: 16 },
+        minConfidence: { type: "number", minimum: 0, maximum: 1 },
+        octave: { type: "integer", minimum: 0, maximum: 7 },
+        append: { type: "boolean" },
+      },
+    },
+  },
+{
+    name: "save_chord_set",
+    description: "Save the current chord-track progression as a reusable chord set (pad perform can play it).",
+    inputSchema: {
+      type: "object",
+      properties: { name: { type: "string" } },
+    },
+  },
+{
+    name: "arpeggiate",
+    description:
+      "Expand held notes in a range into an arpeggio (up/down/updown/downup/asPlayed/random) with rate, octaves and gate. Deterministic per seed. Undoable.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        trackId: { type: "string" },
+        pattern: { type: "string", enum: ["up", "down", "updown", "downup", "asPlayed", "random"] },
+        rateSteps: { type: "integer", minimum: 1, maximum: 16 },
+        octaves: { type: "integer", minimum: 1, maximum: 4 },
+        gate: { type: "number", minimum: 0.1, maximum: 1 },
+        velocity: { type: "number", minimum: 0.05, maximum: 1 },
+        startBeat: { type: "number", minimum: 0 },
+        endBeat: { type: "number", minimum: 0 },
+        seed: { type: ["number", "string"] },
+      },
+    },
+  },
+{
+    name: "strum_notes",
+    description:
+      "Strum simultaneous chord notes by delaying each note within the step (up/down/random) with optional velocity spread. Undoable.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        trackId: { type: "string" },
+        spreadSteps: { type: "number", minimum: 0, maximum: 1 },
+        order: { type: "string", enum: ["up", "down", "random"] },
+        velocitySpread: { type: "number", minimum: 0, maximum: 1 },
+        startBeat: { type: "number", minimum: 0 },
+        endBeat: { type: "number", minimum: 0 },
+        seed: { type: ["number", "string"] },
+      },
+    },
+  },
+{
+    name: "note_repeat",
+    description: "Repeat notes at a fixed division with velocity decay (note-repeat rolls). Undoable.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        trackId: { type: "string" },
+        divisionSteps: { type: "integer", minimum: 1, maximum: 16 },
+        repeats: { type: "integer", minimum: 1, maximum: 32 },
+        velocityDecay: { type: "number", minimum: 0, maximum: 0.95 },
+        startBeat: { type: "number", minimum: 0 },
+        endBeat: { type: "number", minimum: 0 },
+      },
+    },
+  },
+{
+    name: "quantize_notes",
+    description:
+      "Quantize notes in a range with grid (1/16 steps), variable strength (0-1) and optional swing that delays odd 16ths. Undoable.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        trackId: { type: "string" },
+        grid: { type: "number", minimum: 0.25, maximum: 16 },
+        strength: { type: "number", minimum: 0, maximum: 1 },
+        swing: { type: "number", minimum: 0, maximum: 0.65 },
+        startBeat: { type: "number", minimum: 0 },
+        endBeat: { type: "number", minimum: 0 },
+      },
+    },
+  },
+{
+    name: "humanize_notes",
+    description:
+      "Apply deterministic timing and velocity humanization (seeded) to notes in a range. Same seed => identical result. Undoable.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        trackId: { type: "string" },
+        timingSteps: { type: "number", minimum: 0, maximum: 0.5 },
+        velocity: { type: "number", minimum: 0, maximum: 1 },
+        seed: { type: ["number", "string"] },
+        startBeat: { type: "number", minimum: 0 },
+        endBeat: { type: "number", minimum: 0 },
+      },
+    },
+  },
+{
+    name: "set_note_expression",
+    description:
+      "Set per-note performance expression in a range: probability (deterministic per song position, identical live/offline), ratchet (1-8 retriggers), flam (0-0.75 steps) or baked per-note swing (0-0.65). Undoable.",
+    inputSchema: {
+      type: "object",
+      required: ["field"],
+      properties: {
+        trackId: { type: "string" },
+        field: { type: "string", enum: ["probability", "ratchet", "flam", "swing"] },
+        probability: { type: "number", minimum: 0, maximum: 1 },
+        ratchet: { type: "integer", minimum: 1, maximum: 8 },
+        flam: { type: "number", minimum: 0, maximum: 0.75 },
+        swing: { type: "number", minimum: 0, maximum: 0.65 },
+        startBeat: { type: "number", minimum: 0 },
+        endBeat: { type: "number", minimum: 0 },
+      },
+    },
+  },
+{
+    name: "fit_notes_to_scale",
+    description: "Snap note pitches in a range to a key/scale (nearest, up or down). Undoable.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        trackId: { type: "string" },
+        root: { type: "integer", minimum: 0, maximum: 11 },
+        scale: { type: "string" },
+        fitMode: { type: "string", enum: ["nearest", "up", "down"] },
+        startBeat: { type: "number", minimum: 0 },
+        endBeat: { type: "number", minimum: 0 },
+      },
+    },
+  },
+{
+    name: "extract_groove",
+    description:
+      "Extract a groove template (per-16th timing deviations + velocities) from a synth track or drum grid and save it to the project. Undoable.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        trackId: { type: "string" },
+        kind: { type: "string", enum: ["synth", "drums"] },
+        sizeCells: { type: "integer", minimum: 1, maximum: 64 },
+        name: { type: "string" },
+        save: { type: "boolean" },
+        fromBeat: { type: "number", minimum: 0 },
+        toBeat: { type: "number", minimum: 0 },
+      },
+    },
+  },
+{
+    name: "apply_groove",
+    description:
+      "Apply a groove template (built-in preset id from list_grooves, saved template id, or inline {cells}) to a synth track or drum grid with timing/velocity strength. Undoable.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        trackId: { type: "string" },
+        kind: { type: "string", enum: ["synth", "drums"] },
+        templateId: { type: "string" },
+        template: {
+          type: "object",
+          properties: {
+            id: { type: "string" },
+            name: { type: "string" },
+            sizeCells: { type: "integer", minimum: 1, maximum: 64 },
+            cells: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  offsetSteps: { type: "number", minimum: -0.5, maximum: 0.5 },
+                  velocity: { type: "number", minimum: 0.05, maximum: 1 },
+                  hits: { type: "integer", minimum: 0 },
+                },
+              },
+            },
+          },
+        },
+        strength: { type: "number", minimum: 0, maximum: 1 },
+        timingAmount: { type: "number", minimum: 0, maximum: 1 },
+        velocityAmount: { type: "number", minimum: 0, maximum: 1 },
+      },
+    },
+  },
+{
+    name: "list_grooves",
+    description: "List built-in groove presets (straight, MPC 54/58/62, triplet, boom-bap, trap) and project-saved groove templates.",
+    inputSchema: { type: "object", properties: {} },
+  },
+{
+    name: "set_drum_dynamics",
+    description:
+      "Set per-step drum velocity, probability or micro-timing for one lane. Pass arrays (one value per step) or a number plus step. Applied live and in every offline render. Undoable.",
+    inputSchema: {
+      type: "object",
+      required: ["lane"],
+      properties: {
+        trackId: { type: "string" },
+        lane: { type: "string", enum: ["kick", "sub808", "snare", "hatClosed", "hatOpen", "perc"] },
+        step: { type: "integer", minimum: 0 },
+        velocity: { type: ["number", "array"], items: { type: "number" } },
+        probability: { type: ["number", "array"], items: { type: "number" } },
+        offsetSteps: { type: ["number", "array"], items: { type: "number" } },
       },
     },
   },
@@ -2275,7 +2725,7 @@ async function handleRequest(req) {
       },
       serverInfo: SERVER_INFO,
       instructions:
-        "CrateLab MCP Rules: (1) ALWAYS pass explicit seekSeconds to play_spotify_track and capture_spotify_audio — Spotify resumes from the last pause/end timestamp if omitted. (2) Run isolate_stems(mode:'vocals') on any non-acapella sample so original drums never clash. (3) In set_arrangement events, ALWAYS use 'beatStart' (NOT 'startBeat'). (4) Lock BPM to varispeed phrase length and transpose 808/synth keys by 12*log2(playbackSpeed). (5) The hub routes each command to a single UI surface (Spotify Desktop preferred), so you do not need to close standalone windows. (6) Sampler tracks are multi-sample: use create_test_sample / assign_sample_to_track / add_sample_clip / list_track_samples. `legacy-main` is the main captured sample, so existing projects keep working. (7) Prefer the licensed built-in library (list_sample_packs / search_samples / load_sample). (8) MIDI: import_midi(filePath|dataBase64) maps GM percussion to drums and melodic tracks to NovaSynth; export_midi(outputPath) writes a format-1 file with tempo/meter/markers. (9) set_automation creates drawn envelopes (volume/pan/filterCutoff/send) that play live and in bounce_beat_wav. (10) Call get_capabilities and validate_project before planning or delivering; unavailable features fail closed with code=FEATURE_UNAVAILABLE. (11) Read resource cratelab://agent-guide for full workflow & pitfalls. (12) Sampler mappings: get_sampler_mapping / set_sampler_mapping / import_sampler_mapping / export_sampler_mapping edit velocity layers, round robin, key zones, crossfade loops, filter/LFO and pads; trigger_pad performs chord sets through the live mapping. (13) Performance: on heavy arrangements call render_performance_mix; cached sections are used automatically while uncached sections continue live, so no playback-mode switch is required. Cached playback is pre-master, so the live master strip still applies; freeze_track caches a track's source+channel strip pre-routing, keeping faders/pans/bus FX live. Use get_render_status to check per-chunk readiness and clear_render_cache to reclaim bytes; any edit invalidates the affected cache.",
+        "CrateLab MCP Rules: (1) ALWAYS pass explicit seekSeconds to play_spotify_track and capture_spotify_audio — Spotify resumes from the last pause/end timestamp if omitted. (2) Run isolate_stems(mode:'vocals') on any non-acapella sample so original drums never clash. (3) In set_arrangement events, ALWAYS use 'beatStart' (NOT 'startBeat'). (4) Lock BPM to varispeed phrase length and transpose 808/synth keys by 12*log2(playbackSpeed). (5) The hub routes each command to a single UI surface (Spotify Desktop preferred), so you do not need to close standalone windows. (6) Sampler tracks are multi-sample: use create_test_sample / assign_sample_to_track / add_sample_clip / list_track_samples. `legacy-main` is the main captured sample, so existing projects keep working. (7) Prefer the licensed built-in library (list_sample_packs / search_samples / load_sample). (8) MIDI: import_midi(filePath|dataBase64) maps GM percussion to drums and melodic tracks to NovaSynth; export_midi(outputPath) writes a format-1 file with tempo/meter/markers. (9) set_automation creates drawn envelopes (volume/pan/filterCutoff/send) that play live and in bounce_beat_wav. (10) Call get_capabilities and validate_project before planning or delivering; unavailable features fail closed with code=FEATURE_UNAVAILABLE. (11) Read resource cratelab://agent-guide for full workflow & pitfalls. (12) Sampler mappings: get_sampler_mapping / set_sampler_mapping / import_sampler_mapping / export_sampler_mapping edit velocity layers, round robin, key zones, crossfade loops, filter/LFO and pads; trigger_pad performs chord sets through the live mapping. (13) Performance: on heavy arrangements call render_performance_mix; cached sections are used automatically while uncached sections continue live, so no playback-mode switch is required. Cached playback is pre-master, so the live master strip still applies; freeze_track caches a track's source+channel strip pre-routing, keeping faders/pans/bus FX live. Use get_render_status to check per-chunk readiness and clear_render_cache to reclaim bytes; any edit invalidates the affected cache. (14) Composition: generate_chords writes deterministic, voice-led progressions to a synth track; extract_groove/apply_groove move real timing/velocity tables between tracks; probability is resolved deterministically per song step so bounced WAVs match live playback; all composition and automation edits are undoable. (15) Automation: set_automation_mode enables write/latch/touch/trim recording of live fader, pan, send and filter moves; automation clips repeat local-beat envelopes; macros, parameter links and the modulation matrix resolve identically live and in offline renders.",
     });
   }
 
@@ -2412,9 +2862,11 @@ async function handleRequest(req) {
         "20. Performance & render cache: on a heavy arrangement run `render_performance_mix({mode:'full'|'sections', quality:'draft'|'studio', chunkBars, wait})`; cached sections are used automatically while uncached sections render live. Cached playback is pre-master and the live master strip still applies. `set_playback_mode` remains available for compatibility, but no manual mode switch is required. `get_render_status` shows live-vs-performance playback, render progress, per-beat-chunk cache readiness, quality, cache bytes, errors and frozen tracks. `freeze_track({trackId})` caches that track's source + channel strip pre-routing, so faders, pans and bus FX stay live; `unfreeze_track({trackId})` returns it to live synthesis. `clear_render_cache` stops cached playback and reclaims bytes. Any edit invalidates the affected cache.",
         "21. Tempo map: `get_tempo_map` / `set_tempo_map({bpm, points:[{beat,bpm,curve:'step'|'linear'}], clear})` control the global variable-BPM map (one point at beat 0 = fixed tempo). Note timing stays beat-based; sampler/drum/synth events, metronome, swing and note gates follow the map, and MIDI export writes tempo events at map points. Audio clips are NOT automatically time-stretched in this phase: their playback rate never changes, so changing tempo does not warp the source audio (clip beat bounds gate how much audio is used).",
         "22. Patterns & scenes: `create_pattern({trackId, fromTrack})` snapshots the current track into a named pattern; `add_pattern_clip` places it on the arrangement with loop/gain/velocity/transpose overrides; `set_pattern_automation` draws pattern-local envelopes that override track automation while the clip plays. `create_scene`/`update_scene` fill a launcher grid (`slot.trackId = patternId`), `set_launcher_quantize` controls launch timing, `set_follow_action` transitions after N bars, and `launch_scene`/`launch_scene_slot`/`stop_clip`/`stop_all_clips` schedule at the quantum. `set_performance_mode({enabled:true})` makes only launched slots sound. `capture_scene` snapshots the playhead. All pattern/scene data persists in named sessions and project JSON, and pattern automation is rendered identically in bounces.",
-"15. Dynamics/mastering: add `dyneq`, `multiband`, `transient`, `deesser`, `gate`, `limiter` or `mastering` with `add_fx_node`, or use `apply_fx_preset` (`mastering_suite`, `drum_bus_punch`, `vocal_ride`). Enable the master TP limiter with `set_master_strip({truePeakLimiter:true, ceilingDb:-1, limiterLookaheadMs:4})`, then call `get_dynamics_report({render:true})` for true peak, phase, M/S, dynamic range, bands and per-node gain reduction.",
-        "16. Creative FX: `convolution` (real bundled IRs: royal-ballroom, pantheon-cathedral, conner-plate, hg-spring-tank), `amp` (real 4x12 Vintage-30 cab IR), `tape`, `console`, `bitcrusher`, `vocoder`, `pitchcorrect`, `granular` and `spectral`. Presets: `tape_cathedral`, `vocal_android`, `glitch_cloud`. `convolution`/`amp` load real measured IRs offline; `bitcrusher`/`vocoder`/`pitchcorrect`/`granular`/`spectral` run AudioWorklet DSP with identical live and offline output. `get_dynamics_report` returns dynamics/mastering stats; the selected pitch-correction node reports detected/target Hz, note and applied cents in the Node FX inspector.",
-        "17. No silent bypass: without AudioWorklet support, dynamics nodes, creative worklet nodes and the TP limiter fail with a typed error and a real message (`DYNAMICS_WORKLET_UNAVAILABLE` or creative-worklet error); the previous chain stays audible and no dry passthrough is substituted.",
+        "23. Dynamics/mastering: add `dyneq`, `multiband`, `transient`, `deesser`, `gate`, `limiter` or `mastering` with `add_fx_node`, or use `apply_fx_preset` (`mastering_suite`, `drum_bus_punch`, `vocal_ride`). Enable the master TP limiter with `set_master_strip({truePeakLimiter:true, ceilingDb:-1, limiterLookaheadMs:4})`, then call `get_dynamics_report({render:true})` for true peak, phase, M/S, dynamic range, bands and per-node gain reduction.",
+        "24. Creative FX: `convolution` (real bundled IRs: royal-ballroom, pantheon-cathedral, conner-plate, hg-spring-tank), `amp` (real 4x12 Vintage-30 cab IR), `tape`, `console`, `bitcrusher`, `vocoder`, `pitchcorrect`, `granular` and `spectral`. Presets: `tape_cathedral`, `vocal_android`, `glitch_cloud`. `convolution`/`amp` load real measured IRs offline; `bitcrusher`/`vocoder`/`pitchcorrect`/`granular`/`spectral` run AudioWorklet DSP with identical live and offline output. `get_dynamics_report` returns dynamics/mastering stats; the selected pitch-correction node reports detected/target Hz, note and applied cents in the Node FX inspector.",
+        "25. No silent bypass: without AudioWorklet support, dynamics nodes, creative worklet nodes and the TP limiter fail with a typed error and a real message (`DYNAMICS_WORKLET_UNAVAILABLE` or creative-worklet error); the previous chain stays audible and no dry passthrough is substituted.",
+        "26. Composition: `get_chord_track` / `set_chord_track` manage the project chord track (key, scale, events as symbols or root/quality, reusable chord sets, pad perform). `generate_chords` writes a deterministic, voice-led progression from a preset or scale degrees to a synth track; `detect_chords` reads sustained notes back into chord events. Note tools: `arpeggiate`, `strum_notes`, `note_repeat`, `quantize_notes` (strength + swing), `humanize_notes` (seeded), `set_note_expression` (probability/ratchet/flam/swing) and `fit_notes_to_scale`. Grooves: `list_grooves`, `extract_groove`, `apply_groove` (synth notes or drum grids). `set_drum_dynamics` controls per-step velocity, probability and micro-timing. All expression is deterministic per absolute song step so bounced WAVs match live playback.",
+        "27. Automation modes, clips, macros and modulation: `set_automation_mode` selects read/write/latch/touch/trim recording for live fader/pan/send/filter moves. `set_automation_clip` creates repeating local-beat automation blocks (override drawn lanes inside their range). `create_macro`/`set_macro`/`remove_macro` map one knob to track parameter ranges (linear/log); `set_mod_route` routes an LFO or macro into a parameter with add/multiply/replace; `link_parameter` makes one parameter follow another. `get_automation` returns all of these, and `validate_project` checks track references and ranges.",
       ].join("\n");
       return reply(id, {
         contents: [{ uri, mimeType: "text/markdown", text: guideText }],

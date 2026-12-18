@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { audioEngine } from "../audio/AudioEngine";
-import type { DawTrack, SynthStep } from "../types";
+import type { ChordTrackState, DawTrack, GrooveTemplate, SynthStep } from "../types";
 import { defaultTrackInstrument } from "../instruments/resolve";
 import { prepareInstrumentState } from "../instruments/engine";
 import { formatInstrumentError } from "../instruments/errors";
@@ -20,6 +20,9 @@ interface InstrumentTrackPanelProps {
   onBeginEdit?: () => void;
   ghostSteps?: SynthStep[];
   onSeekBeat?: (beat: number) => void;
+  chordTrack?: ChordTrackState;
+  grooves?: GrooveTemplate[];
+  onSaveGroove?: (template: GrooveTemplate) => void;
 }
 
 /**
@@ -38,6 +41,9 @@ const InstrumentTrackPanel: React.FC<InstrumentTrackPanelProps> = ({
   onBeginEdit,
   ghostSteps,
   onSeekBeat,
+  chordTrack,
+  grooves,
+  onSaveGroove,
 }) => {
   const hasInstrument = Boolean(track.instrument && track.instrument.enabled !== false);
   const [mode, setMode] = useState<"synth" | "instrument">(hasInstrument ? "instrument" : "synth");
@@ -186,6 +192,9 @@ const InstrumentTrackPanel: React.FC<InstrumentTrackPanelProps> = ({
           onBeginEdit={onBeginEdit}
           ghostSteps={ghostSteps}
           onSeekBeat={onSeekBeat}
+          chordTrack={chordTrack}
+          grooves={grooves}
+          onSaveGroove={onSaveGroove}
         />
       )}
     </div>

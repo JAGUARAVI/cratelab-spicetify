@@ -52,7 +52,20 @@ All notable changes to CrateLab are documented here. The project follows
   resample, TPDF/noise-shaped dither and a command stack with undo/redo. Render
   as a new project asset without mutating the source. See
   `docs/SAMPLE-TOOLS.md`.
-- Variable-BPM tempo maps: global step/ramp tempo points drive the live
+- Composition and groove workstream: a project chord track with key/scale,
+  reusable chord sets, pad-performance modes, deterministic voice-led chord
+  generation, chord detection from synth notes, chord-aware piano-roll
+  highlighting/ruler/stamping, a piano-roll Compose bar (arpeggiator, strum,
+  note repeat, probability, ratchet/flam, per-note swing, strength quantize with
+  swing, seeded humanize, scale fit), groove templates (extracted per-16th
+  timing/velocity tables with MPC/triplet/boom-bap/trap presets), per-step drum
+  dynamics (velocity/probability/micro-timing) and MCP composition tools.
+  Composition timing follows the variable-BPM tempo map. See
+  `docs/COMPOSITION-AUTOMATION.md`.
+- Automation recording (write/latch/touch/trim/read), repeating automation
+  clips with inline point editing, macro knobs, one-way parameter links and the
+  LFO/macro modulation matrix, resolved identically live and offline, persisted
+  in sessions/project JSON/undo and exposed through MCP.- Variable-BPM tempo maps: global step/ramp tempo points drive the live
   transport and offline renders (playhead, seek, loops, count-in, metronome,
   swing, sampler/drum/synth events and note gates), persist through sessions,
   project JSON, undo/redo and MCP (`get_tempo_map` / `set_tempo_map`), export

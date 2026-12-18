@@ -21,6 +21,7 @@ import {
 import { computeRoutingPlan } from "../src/audio/routing";
 import { encodeWavPcm, renderSliceToWav } from "../src/audio/WavExporter";
 import { extractSidechainHits } from "../src/audio/mixUtils";
+import { expandSynthNote } from "../src/composition/performance";
 import { createPattern, makePatternClip } from "../src/patterns/model";
 import { DawTrack, FxGraphState, LauncherScene, MixState, Slice } from "../src/types";
 import { createEmptyMapping, createSamplerZone, createRoundRobinState } from "../src/sampler/mappingModel";
@@ -708,6 +709,8 @@ async function main() {
   await testPatternMultiOutRender();
   await testLauncherPerformanceRender();
   await testSamplerMappingWorkbench();
+  await testCompositionRenderParity(source);
+  await testAutomationModulationRender(source);
 
   await fetch("/result", {
     method: "POST",
@@ -2558,6 +2561,209 @@ async function testCreativeOfflineMix() {
       "arrangement bounce routes a real IR convolution bus",
       ok,
       `wet=${wetLevel.toFixed(5)} dry=${dryLevel.toFixed(5)} tail=${tail.toFixed(5)}`
+    );
+  });
+}
+
+async function testCompositionRenderParity(source: AudioBuffer) {
+  await run("composition expression renders deterministically and matches its hit plan", async () => {
+    const graph = { nodes: [], connections: [] } as any;
+    const notes = [
+      { step: 0, midi: 60, velocity: 0.9, lengthSteps: 4, ratchet: 4, probability: 1, offsetSteps: 0.1 },
+      { step: 8, midi: 64, velocity: 0.8, lengthSteps: 2, flam: 0.25 },
+      { step: 16, midi: 67, velocity: 0.8, lengthSteps: 2, probability: 0 },
+    ];
+    const tracks = [
+      baseTrack({ id: "expression", type: "synth", synthVoice: "pluck", volume: 0.85, synthSteps: notes }),
+    ];
+    const mix = ensureMixState(undefined, tracks);
+    const st = arrangement(tracks, mix, 2);
+
+    // The shared expansion core is what both live and offline playback call.
+    let plan = 0;
+    let planAgain = 0;
+    const patLen = 32;
+    for (let s = 0; s < 64; s++) {
+      for (const note of notes) {
+        if (note.step % patLen !== s % patLen) continue;
+        plan += expandSynthNote(note, "expression", s).length;
+        planAgain += expandSynthNote(note, "expression", s).length;
+      }
+    }
+    // 4 ratchet hits + 2 flam hits per bar; the probability-0 note never plays.
+    const expectedPlan = (4 + 2) * 2;
+
+    const first = await renderArrangementAudio(source, graph, st, { applyMaster: false });
+    const second = await renderArrangementAudio(source, graph, st, { applyMaster: false });
+    let identical = first.buffer.length === second.buffer.length;
+    let maxDiff = 0;
+    if (identical) {
+      for (let ch = 0; ch < first.buffer.numberOfChannels; ch++) {
+        const a = first.buffer.getChannelData(ch);
+        const b = second.buffer.getChannelData(ch);
+        for (let i = 0; i < a.length; i++) {
+          const diff = Math.abs(a[i] - b[i]);
+          if (diff > maxDiff) maxDiff = diff;
+        }
+      }
+    }
+    const ok =
+      identical &&
+      maxDiff === 0 &&
+      plan === expectedPlan &&
+      planAgain === plan &&
+      rmsOf(first.buffer) > 0.0005;
+    record(
+      "composition expression renders deterministically and matches its hit plan",
+      ok,
+      `plan=${plan}/${expectedPlan} identical=${identical} maxDiff=${maxDiff} rms=${rmsOf(first.buffer).toFixed(4)}`
+    );
+  });
+
+  await run("groove micro-timing and drum velocity reach the rendered audio", async () => {
+    const graph = { nodes: [], connections: [] } as any;
+
+    const onsetOf = (buffer: AudioBuffer): number => {
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < data.length; i++) if (Math.abs(data[i]) > 0.002) return i;
+      return -1;
+    };
+
+    const straightTrack = baseTrack({
+      id: "timing",
+      type: "synth",
+      synthVoice: "moog808",
+      volume: 0.8,
+      synthSteps: [{ step: 0, midi: 48, velocity: 0.9, lengthSteps: 1 }],
+    });
+    const lateTrack = baseTrack({
+      ...straightTrack,
+      synthSteps: [{ step: 0, midi: 48, velocity: 0.9, lengthSteps: 1, offsetSteps: 0.4 }],
+    });
+    const straight = await renderArrangementAudio(
+      source,
+      graph,
+      arrangement([straightTrack], ensureMixState(undefined, [straightTrack]), 1),
+      { applyMaster: false }
+    );
+    const late = await renderArrangementAudio(
+      source,
+      graph,
+      arrangement([lateTrack], ensureMixState(undefined, [lateTrack]), 1),
+      { applyMaster: false }
+    );
+    const straightOnset = onsetOf(straight.buffer);
+    const lateOnset = onsetOf(late.buffer);
+    const expectedDelay = Math.round(0.4 * 0.25 * SEC_PER_BEAT * SR);
+
+    const onlyKick = emptyGrid();
+    onlyKick.kick[0] = true;
+    onlyKick.kick[4] = true;
+    onlyKick.kick[8] = true;
+    onlyKick.kick[12] = true;
+    const quietKick = baseTrack({
+      id: "dyn",
+      type: "drums",
+      volume: 0.9,
+      drumGrid: onlyKick,
+      drumDynamics: { kick: { velocity: new Array(16).fill(0.2) } },
+    });
+    const loudKick = baseTrack({
+      ...quietKick,
+      drumDynamics: { kick: { velocity: new Array(16).fill(1) } },
+    });
+    const quiet = await renderArrangementAudio(
+      source,
+      graph,
+      arrangement([quietKick], ensureMixState(undefined, [quietKick]), 1),
+      { applyMaster: false }
+    );
+    const loud = await renderArrangementAudio(
+      source,
+      graph,
+      arrangement([loudKick], ensureMixState(undefined, [loudKick]), 1),
+      { applyMaster: false }
+    );
+    const quietRms = rmsOf(quiet.buffer, 0, 0.4);
+    const loudRms = rmsOf(loud.buffer, 0, 0.4);
+
+    const ok =
+      straightOnset >= 0 &&
+      lateOnset > straightOnset &&
+      Math.abs(lateOnset - straightOnset - expectedDelay) < 900 &&
+      loudRms > quietRms * 1.35;
+    record(
+      "groove micro-timing and drum velocity reach the rendered audio",
+      ok,
+      `onset ${straightOnset}->${lateOnset} expected +${expectedDelay}; kick rms ${quietRms.toFixed(
+        4
+      )}->${loudRms.toFixed(4)}`
+    );
+  });
+}
+
+async function testAutomationModulationRender(source: AudioBuffer) {
+  await run("automation clips and macros change the rendered level", async () => {
+    const graph = { nodes: [], connections: [] } as any;
+    const tracks = [
+      baseTrack({
+        id: "automated",
+        type: "synth",
+        synthVoice: "junoPad",
+        volume: 0.8,
+        synthSteps: [{ step: 0, midi: 60, velocity: 0.9, lengthSteps: 16 }],
+      }),
+    ];
+    const mix = ensureMixState(undefined, tracks);
+    const base = arrangement(tracks, mix, 2);
+    const plain = await renderArrangementAudio(source, graph, base, { applyMaster: false });
+    const clipped = await renderArrangementAudio(
+      source,
+      graph,
+      {
+        ...base,
+        automationClips: [
+          {
+            id: "duck",
+            trackId: "automated",
+            param: "volume",
+            startBeat: 0,
+            lengthBeats: 4,
+            repeats: 1,
+            enabled: true,
+            points: [
+              { id: "a", beat: 0, value: 0.05, curve: "linear" },
+              { id: "b", beat: 4, value: 0.05, curve: "linear" },
+            ],
+          },
+        ],
+      },
+      { applyMaster: false }
+    );
+    const macro = await renderArrangementAudio(
+      source,
+      graph,
+      {
+        ...base,
+        macros: [
+          {
+            id: "m",
+            name: "Duck",
+            value: 0,
+            targets: [{ trackId: "automated", param: "volume", min: 0.02, max: 0.8 }],
+          },
+        ],
+      },
+      { applyMaster: false }
+    );
+    const plainRms = rmsOf(plain.buffer, 0.2, 0.6);
+    const clipRms = rmsOf(clipped.buffer, 0.2, 0.6);
+    const macroRms = rmsOf(macro.buffer, 0.2, 0.6);
+    const ok = plainRms > 0.0005 && clipRms < plainRms * 0.3 && macroRms < plainRms * 0.2;
+    record(
+      "automation clips and macros change the rendered level",
+      ok,
+      `rms plain=${plainRms.toFixed(4)} clip=${clipRms.toFixed(4)} macro=${macroRms.toFixed(4)}`
     );
   });
 }

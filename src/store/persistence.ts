@@ -1,14 +1,21 @@
 import type { ProjectAsset } from "../samples/assetContract";
 import {
+  AutomationClip,
   AutomationLane,
+  AutomationMode,
+  ChordTrackState,
   DawTrack,
   FxBus,
   FxGraphState,
+  GrooveTemplate,
   LoopRegion,
+  MacroKnob,
   Marker,
   MixState,
   LauncherState,
   ModController,
+  ModRoute,
+  ParameterLink,
   ProjectMarker,
   SamplerProject,
   Slice,
@@ -81,6 +88,20 @@ export interface FullDawSession {
   assetAudio?: Record<string, ArrayBuffer>;
   /** Drawn breakpoint automation (added in schema 4). */
   automation?: AutomationLane[];
+  /** Automation record mode (read/write/latch/touch/trim). */
+  automationMode?: AutomationMode;
+  /** Self-contained repeating automation blocks. */
+  automationClips?: AutomationClip[];
+  /** Macro knobs and their parameter targets. */
+  macros?: MacroKnob[];
+  /** Modulation-matrix routes (LFO/macro → parameter). */
+  modRoutes?: ModRoute[];
+  /** One-way parameter links. */
+  parameterLinks?: ParameterLink[];
+  /** Chord track + reusable chord sets. */
+  chordTrack?: ChordTrackState;
+  /** User-extracted groove templates. */
+  grooveTemplates?: GrooveTemplate[];
   /** Arrangement markers/sections (added in schema 4). */
   markers?: Marker[];
   /** Project meter (added in schema 4, defaults to 4/4). */

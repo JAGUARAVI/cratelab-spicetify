@@ -1,11 +1,15 @@
 import {
+  AutomationClip,
   AutomationLane,
+  ChordTrackState,
   DawTrack,
   FxBus,
   LauncherState,
   LoopRegion,
   MixRouting,
-  ModController,
+  MacroKnob,  ModController,
+  ModRoute,
+  ParameterLink,
   ProjectMarker,
   QuantizeGrid,
   Slice,
@@ -24,6 +28,11 @@ export interface ProjectValidationInput {
   routing?: MixRouting;
   controllers: ModController[];
   automation?: AutomationLane[];
+  automationClips?: AutomationClip[];
+  macros?: MacroKnob[];
+  modRoutes?: ModRoute[];
+  parameterLinks?: ParameterLink[];
+  chordTrack?: ChordTrackState;
   markers?: ProjectMarker[];
   loopRegion?: LoopRegion;
   quantize?: QuantizeGrid;
@@ -225,6 +234,30 @@ export function validateProjectState(input: ProjectValidationInput): ProjectVali
             trackId: track.id,
           });
         }
+        if (track.drumDynamics) {
+          for (const [lane, dynamics] of Object.entries(track.drumDynamics)) {
+            if (!dynamics) continue;
+            const laneLength = track.drumGrid?.[lane as keyof typeof track.drumGrid]?.length || 0;
+            for (const [field, values] of Object.entries(dynamics)) {
+              if (!values || !Array.isArray(values)) continue;
+              if (laneLength > 0 && values.length !== laneLength) {
+                warnings.push({
+                  code: "DRUM_DYNAMICS_LENGTH_MISMATCH",
+                  message: `Drum track '${track.name}' ${lane}.${field} has ${values.length} steps (lane has ${laneLength})`,
+                  trackId: track.id,
+                });
+              }
+              const bad = values.some((value) => !Number.isFinite(value));
+              if (bad) {
+                errors.push({
+                  code: "DRUM_DYNAMICS_NOT_FINITE",
+                  message: `Drum track '${track.name}' ${lane}.${field} contains a non-finite value`,
+                  trackId: track.id,
+                });
+              }
+            }
+          }
+        }
       }
     }
 
@@ -282,6 +315,47 @@ export function validateProjectState(input: ProjectValidationInput): ProjectVali
         }
         if (note.slideCurve !== undefined && !["linear", "exp", "ease", "late"].includes(note.slideCurve)) {
           warnings.push({ code: "SLIDE_CURVE_INVALID", message: `Synth track '${track.name}' has unknown slideCurve '${note.slideCurve}'`, trackId: track.id });
+          break;
+        }
+        if (
+          note.probability !== undefined &&
+          (!Number.isFinite(note.probability) || note.probability < 0 || note.probability > 1)
+        ) {
+          errors.push({
+            code: "NOTE_PROBABILITY_OUT_OF_RANGE",
+            message: `Synth track '${track.name}' has note probability ${note.probability} outside 0..1`,
+            trackId: track.id,
+          });
+          break;
+        }
+        if (
+          note.ratchet !== undefined &&
+          (!Number.isInteger(note.ratchet) || note.ratchet < 1 || note.ratchet > 8)
+        ) {
+          errors.push({
+            code: "NOTE_RATCHET_OUT_OF_RANGE",
+            message: `Synth track '${track.name}' has ratchet ${note.ratchet} outside 1..8`,
+            trackId: track.id,
+          });
+          break;
+        }
+        if (note.flam !== undefined && (!Number.isFinite(note.flam) || note.flam < 0 || note.flam > 0.75)) {
+          errors.push({
+            code: "NOTE_FLAM_OUT_OF_RANGE",
+            message: `Synth track '${track.name}' has flam ${note.flam} outside 0..0.75`,
+            trackId: track.id,
+          });
+          break;
+        }
+        if (
+          note.offsetSteps !== undefined &&
+          (!Number.isFinite(note.offsetSteps) || note.offsetSteps < -4 || note.offsetSteps > 4)
+        ) {
+          errors.push({
+            code: "NOTE_OFFSET_OUT_OF_RANGE",
+            message: `Synth track '${track.name}' has micro-timing offset ${note.offsetSteps} outside -4..4`,
+            trackId: track.id,
+          });
           break;
         }
         if (note.pitchCurve !== undefined && (!Array.isArray(note.pitchCurve) || note.pitchCurve.length < 2 || note.pitchCurve.length > 32 || note.pitchCurve.some((v) => !Number.isFinite(v)))) {
@@ -419,6 +493,109 @@ export function validateProjectState(input: ProjectValidationInput): ProjectVali
     }
     if (!["volume", "pan", "filterCutoff"].includes(c.targetParam)) {
       errors.push({ code: "CONTROLLER_PARAM_INVALID", message: `Controller '${c.name}' targets '${c.targetParam}'` });
+    }
+  }
+
+  for (const clip of input.automationClips || []) {
+    if (!ids.has(clip.trackId)) {
+      errors.push({
+        code: "AUTOMATION_CLIP_TRACK_MISSING",
+        message: `Automation clip '${clip.id}' targets missing track '${clip.trackId}'`,
+        trackId: clip.trackId,
+      });
+      continue;
+    }
+    if (!(clip.lengthBeats > 0) || clip.repeats < 1 || clip.repeats > 64) {
+      errors.push({
+        code: "AUTOMATION_CLIP_RANGE",
+        message: `Automation clip '${clip.id}' has invalid length/repeats`,
+        trackId: clip.trackId,
+      });
+    }
+    for (const point of clip.points) {
+      if (!Number.isFinite(point.beat) || point.beat < 0 || point.beat > clip.lengthBeats + 1e-6) {
+        errors.push({
+          code: "AUTOMATION_CLIP_POINT_RANGE",
+          message: `Automation clip '${clip.id}' has a point outside its local 0..${clip.lengthBeats} range`,
+          trackId: clip.trackId,
+        });
+        break;
+      }
+    }
+  }
+
+  const macroIds = new Set((input.macros || []).map((macro) => macro.id));
+  for (const macro of input.macros || []) {
+    if (!(macro.value >= 0 && macro.value <= 1)) {
+      errors.push({
+        code: "MACRO_VALUE_RANGE",
+        message: `Macro '${macro.name}' value ${macro.value} is outside 0..1`,
+      });
+    }
+    for (const target of macro.targets) {
+      if (!ids.has(target.trackId)) {
+        errors.push({
+          code: "MACRO_TARGET_TRACK_MISSING",
+          message: `Macro '${macro.name}' targets missing track '${target.trackId}'`,
+          trackId: target.trackId,
+        });
+      }
+      if (!(target.max >= target.min)) {
+        warnings.push({
+          code: "MACRO_TARGET_RANGE",
+          message: `Macro '${macro.name}' target ${target.param} max ${target.max} is below min ${target.min}`,
+          trackId: target.trackId,
+        });
+      }
+    }
+  }
+
+  for (const route of input.modRoutes || []) {
+    if (!ids.has(route.targetTrackId)) {
+      errors.push({
+        code: "MOD_ROUTE_TARGET_MISSING",
+        message: `Modulation route '${route.id}' targets missing track '${route.targetTrackId}'`,
+        trackId: route.targetTrackId,
+      });
+    }
+    if (route.source.type === "macro" && !macroIds.has(route.source.macroId || "")) {
+      errors.push({
+        code: "MOD_ROUTE_MACRO_MISSING",
+        message: `Modulation route '${route.id}' references missing macro '${route.source.macroId}'`,
+      });
+    }
+  }
+
+  for (const link of input.parameterLinks || []) {
+    if (!ids.has(link.sourceTrackId) || !ids.has(link.targetTrackId)) {
+      errors.push({
+        code: "PARAMETER_LINK_TRACK_MISSING",
+        message: `Parameter link '${link.id}' references a missing track`,
+      });
+    }
+    if (!(link.amount >= -1 && link.amount <= 1)) {
+      errors.push({
+        code: "PARAMETER_LINK_AMOUNT",
+        message: `Parameter link '${link.id}' amount ${link.amount} is outside -1..1`,
+      });
+    }
+  }
+
+  if (input.chordTrack) {
+    let previousBeat = -Infinity;
+    for (const event of input.chordTrack.events) {
+      if (!Number.isFinite(event.beat) || event.beat < 0 || event.beat > totalBeats) {
+        warnings.push({
+          code: "CHORD_OUTSIDE_SONG",
+          message: `Chord at beat ${event.beat} is outside 0..${totalBeats}`,
+        });
+        break;
+      }
+      if (event.beat < previousBeat - 1e-6) {
+        warnings.push({ code: "CHORD_UNSORTED", message: "Chord track events are not sorted by beat" });
+        break;
+      }
+      previousBeat = event.beat;
     }
   }
 

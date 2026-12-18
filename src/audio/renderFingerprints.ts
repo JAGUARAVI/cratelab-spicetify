@@ -1,12 +1,15 @@
 import {
+  AutomationClip,
   AutomationLane,
   AutomationPoint,
   DawTrack,
   FxBus,
   FxGraphState,
   MixRouting,
-  MixState,
+  MacroKnob,  MixState,
   ModController,
+  ModRoute,
+  ParameterLink,
   Slice,
   TempoMap,
   TimeSignature,
@@ -30,6 +33,11 @@ export interface RenderFingerprintState {
   mix: MixState;
   controllers: ModController[];
   automation: AutomationLane[];
+  /** Automation blocks, macros, links and matrix routes also change audio. */
+  automationClips?: AutomationClip[];
+  macros?: MacroKnob[];
+  modRoutes?: ModRoute[];
+  parameterLinks?: ParameterLink[];
   drumKit: string;
 }
 
@@ -112,6 +120,10 @@ export function performanceRenderFingerprint(state: RenderFingerprintState): str
     fxGraph: state.fxGraph,
     controllers: state.controllers,
     automation: state.automation,
+    automationClips: state.automationClips || [],
+    macros: state.macros || [],
+    modRoutes: state.modRoutes || [],
+    parameterLinks: state.parameterLinks || [],
     mix: {
       strips: state.mix.strips,
       returns: state.mix.returns,
@@ -175,6 +187,14 @@ export function trackFreezeFingerprint(
         }
       : null,
     automation: state.automation.filter((lane) => lane.trackId === track.id),
+    automationClips: (state.automationClips || []).filter((clip) => clip.trackId === track.id),
+    macros: (state.macros || []).filter((macro) =>
+      macro.targets.some((target) => target.trackId === track.id)
+    ),
+    modRoutes: (state.modRoutes || []).filter((route) => route.targetTrackId === track.id),
+    parameterLinks: (state.parameterLinks || []).filter(
+      (link) => link.sourceTrackId === track.id || link.targetTrackId === track.id
+    ),
     controllers: state.controllers.filter((ctrl) => ctrl.targetTrackId === track.id),
     sidechainSource: sidechainTrack
       ? {

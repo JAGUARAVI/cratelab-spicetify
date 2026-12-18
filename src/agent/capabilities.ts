@@ -113,9 +113,48 @@ export const AGENT_CAPABILITIES: Record<string, Capability> = {
     detail:
       "Named per-track pattern libraries, pattern arrangement clips with per-clip overrides/automation, scene launcher with quantized launch/stop and follow actions, performance mode and scene capture.",
   },
+  chordTrack: {
+    available: true,
+    detail: "Chord track with key/scale, reusable chord sets, pad perform and live chord audition.",
+  },
+  chordGeneration: {
+    available: true,
+    detail: "Deterministic chord progression generation from scale-degree presets with voice leading, rhythm patterns and seeded inversions.",
+  },
+  chordDetection: {
+    available: true,
+    detail: "Detects chords from sounding synth notes and writes them to the chord track.",
+  },
+  grooveTemplates: {
+    available: true,
+    detail: "Groove extraction from synth notes/drum grids, built-in MPC/triplet/boom-bap templates and apply with timing/velocity strength.",
+  },
+  noteTransforms: {
+    available: true,
+    detail: "Arpeggiator, strum, note repeat, probability, ratchet/flam, per-note swing, deterministic humanize, strength quantize and scale fitting.",
+  },
+  drumDynamics: {
+    available: true,
+    detail: "Per-step drum velocity, probability and micro-timing that play live and in every offline render.",
+  },
+  automationRecording: {
+    available: true,
+    detail: "Write/latch/touch/trim automation recording into drawn envelopes, with read mode as a strict no-op.",
+  },
+  automationClips: {
+    available: true,
+    detail: "Self-contained repeating automation blocks with local beat points and repeat counts.",
+  },
+  macroControls: {
+    available: true,
+    detail: "Macro knobs mapped to per-track parameter ranges with linear or logarithmic curves.",
+  },
+  modulationMatrix: {
+    available: true,
+    detail: "LFO/macro routes into any track parameter plus one-way parameter links, resolved live and offline.",  },
   projectValidation: {
     available: true,
-    detail: "Structural project checks (slice indices, buses, bars, patterns).",
+    detail: "Structural project checks (slice indices, buses, bars, patterns, note expression, automation ranges).",
   },
   runtimeStats: {
     available: true,

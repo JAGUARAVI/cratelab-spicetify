@@ -2,16 +2,23 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import { createPortal } from "react-dom";
 import { DRUM_LANES, drumSampleNames, getCustomDrumKitNames } from "../audio/DrumSynth";
 import {
+  AutomationClip,
   AutomationLane,
+  AutomationMode,
+  ChordTrackState,
   DawTrack,
   DawTrackType,
   DrumLaneId,
   FxBus,
+  GrooveTemplate,
   LoopRegion,
+  MacroKnob,
   Marker,
   ModController,
   ModControllerParam,
   ModControllerWave,
+  ModRoute,
+  ParameterLink,
   QuantizeGrid,
   SequencerEvent,
   Slice,
@@ -42,6 +49,9 @@ import InstrumentTrackPanel from "./InstrumentTrackPanel";
 import { beatsPerBar, stepsPerBar } from "../arrangement/meter";
 import { SectionStrip, ArrangementSettings } from "./ArrangementExtras";
 import { AutomationLanes } from "./AutomationLanes";
+import { AutomationModulationPanel } from "./AutomationModulationPanel";
+import { ChordTrackPanel } from "./ChordTrackPanel";
+import { GROOVE_PRESETS } from "../composition/groove";
 import { TempoLane } from "./TempoLane";
 import { normalizeTempoMap, tempoAtBeat } from "../arrangement/tempoMap";
 import { EditableNumber } from "./EditableNumber";
@@ -89,8 +99,42 @@ interface DawSequencerProps {
   timeSignature: TimeSignature;
   markers: Marker[];
   automation: AutomationLane[];
+  automationMode?: AutomationMode;
+  automationClips?: AutomationClip[];
+  macros?: MacroKnob[];
+  modRoutes?: ModRoute[];
+  parameterLinks?: ParameterLink[];
+  chordTrack?: ChordTrackState;
+  grooveTemplates?: GrooveTemplate[];
   countInBars: number;
   onUpdateAutomation: (lanes: AutomationLane[]) => void;
+  onChangeAutomationMode?: (mode: AutomationMode) => void;
+  onChangeAutomationClips?: (clips: AutomationClip[]) => void;
+  onChangeMacros?: (macros: MacroKnob[]) => void;
+  onChangeModRoutes?: (routes: ModRoute[]) => void;
+  onChangeParameterLinks?: (links: ParameterLink[]) => void;
+  onUpdateChordTrack?: (patch: Partial<ChordTrackState>) => void;
+  onGenerateChords?: (options: {
+    presetId: string;
+    barsPerChord: number;
+    rhythm: "hold" | "pulse" | "stab" | "arpUp" | "arpDown";
+    octave: number;
+    bars: number;
+    seed: string;
+    replace: boolean;
+  }) => void;
+  onDetectChords?: () => void;
+  onSaveChordSet?: () => void;
+  onAuditionChordNote?: (midi: number) => void;
+  onStampChordPad?: (notes: number[], beat: number) => void;
+  onSaveGroove?: (template: GrooveTemplate) => void;
+  onSetDrumDynamics?: (
+    trackId: string,
+    lane: DrumLaneId,
+    patch: { step?: number; velocity?: number; probability?: number; offsetSteps?: number }
+  ) => void;
+  onApplyGrooveToTrack?: (trackId: string, templateId: string, strength: number) => void;
+  onExtractGrooveFromTrack?: (trackId: string) => void;
   onUpdateMarkers: (markers: Marker[]) => void;
   onAddMarker: (kind: Marker["kind"]) => void;
   onChangeTimeSignature: (sig: TimeSignature) => void;
@@ -298,6 +342,9 @@ const LiveSynthStudio: React.FC<{
   onSeekBeat?: (beat: number) => void;
   currentBeat?: number;
   currentStep16?: number;
+  chordTrack?: ChordTrackState;
+  grooves?: GrooveTemplate[];
+  onSaveGroove?: (template: GrooveTemplate) => void;
 }> = (props) => {
   const { perBar, currentBeat, currentStep16, ...rest } = props;
   const live = usePlayhead();
@@ -332,6 +379,9 @@ const LiveInstrumentTrackPanel: React.FC<{
   onSeekBeat?: (beat: number) => void;
   currentBeat?: number;
   currentStep16?: number;
+  chordTrack?: ChordTrackState;
+  grooves?: GrooveTemplate[];
+  onSaveGroove?: (template: GrooveTemplate) => void;
 }> = (props) => {
   const { perBar, currentBeat, currentStep16, ...rest } = props;
   const live = usePlayhead();
@@ -464,8 +514,30 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   timeSignature,
   markers,
   automation,
+  automationMode = "read",
+  automationClips = [],
+  macros = [],
+  modRoutes = [],
+  parameterLinks = [],
+  chordTrack,
+  grooveTemplates = [],
   countInBars,
   onUpdateAutomation,
+  onChangeAutomationMode = () => {},
+  onChangeAutomationClips = () => {},
+  onChangeMacros = () => {},
+  onChangeModRoutes = () => {},
+  onChangeParameterLinks = () => {},
+  onUpdateChordTrack = () => {},
+  onGenerateChords = () => {},
+  onDetectChords = () => {},
+  onSaveChordSet = () => {},
+  onAuditionChordNote = () => {},
+  onStampChordPad = () => {},
+  onSaveGroove = () => {},
+  onSetDrumDynamics = () => {},
+  onApplyGrooveToTrack = () => {},
+  onExtractGrooveFromTrack = () => {},
   onUpdateMarkers,
   onAddMarker,
   onChangeTimeSignature,
@@ -641,6 +713,45 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   const [clipboardClips, setClipboardClips] = useState<SequencerEvent[]>([]);
   const [curveEditorId, setCurveEditorId] = useState<string | null>(null);
   const [drumEditBar, setDrumEditBar] = useState(0);
+  const [dynLane, setDynLane] = useState<DrumLaneId>("kick");
+  const [dynField, setDynField] = useState<"velocity" | "probability" | "offsetSteps">("velocity");
+  const [drumGrooveId, setDrumGrooveId] = useState(GROOVE_PRESETS[0].id);
+  const [drumGrooveStrength, setDrumGrooveStrength] = useState(1);
+  const dynPaintRef = useRef<HTMLDivElement | null>(null);
+
+  /** Pointer painting for the per-step drum dynamics lane. */
+  const beginDynamicsPaint = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!selectedTrack || selectedTrack.type !== "drums") return;
+    const el = dynPaintRef.current;
+    if (!el) return;
+    e.preventDefault();
+    el.setPointerCapture?.(e.pointerId);
+    const update = (clientX: number, clientY: number) => {
+      const rect = el.getBoundingClientRect();
+      const relX = Math.max(0, Math.min(0.999999, (clientX - rect.left) / Math.max(1, rect.width)));
+      const relY = Math.max(0, Math.min(1, (clientY - rect.top) / Math.max(1, rect.height)));
+      const slot = Math.floor(relX * barSteps);
+      const step = drumStepOffset + slot;
+      if (dynField === "offsetSteps") {
+        const value = Math.max(-1, Math.min(1, (0.5 - relY) * 2));
+        onSetDrumDynamics(selectedTrack.id, dynLane, { step, offsetSteps: Number(value.toFixed(3)) });
+      } else if (dynField === "probability") {
+        const value = Math.max(0, Math.min(1, 1 - relY));
+        onSetDrumDynamics(selectedTrack.id, dynLane, { step, probability: Number(value.toFixed(3)) });
+      } else {
+        const value = Math.max(0.05, Math.min(1, 0.05 + (1 - relY) * 0.95));
+        onSetDrumDynamics(selectedTrack.id, dynLane, { step, velocity: Number(value.toFixed(3)) });
+      }
+    };
+    update(e.clientX, e.clientY);
+    const onMove = (me: PointerEvent) => update(me.clientX, me.clientY);
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
   const [autotuneOpen, setAutotuneOpen] = useState(false);
   const [autotuneSettings, setAutotuneSettings] = useState<AutotuneMidiSnapSettings>(() =>
     sanitizeAutotuneMidiSettings({
@@ -2118,6 +2229,41 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
         )}
       </div>
 
+      <ChordTrackPanel
+        chordTrack={chordTrack}
+        bars={bars}
+        beatsPerBar={perBar}
+        currentBeat={currentBeat ?? 0}
+        hasSynthTrack={tracks.some((t) => t.type === "synth")}
+        onUpdate={onUpdateChordTrack}
+        onGenerate={onGenerateChords}
+        onDetect={onDetectChords}
+        onSaveSet={onSaveChordSet}
+        onAuditionNote={onAuditionChordNote}
+        onStampPad={onStampChordPad}
+        onSeekBeat={onSeekBeat}
+      />
+
+      {/* Automation record modes, clips, macros, links and matrix */}
+      <AutomationModulationPanel
+        tracks={tracks}
+        selectedTrackId={selectedTrackId}
+        automationMode={automationMode}
+        automationLanes={automation}
+        automationClips={automationClips}
+        macros={macros}
+        modRoutes={modRoutes}
+        parameterLinks={parameterLinks}
+        currentBeat={currentBeat ?? 0}
+        totalBeats={totalBeats}
+        onChangeMode={onChangeAutomationMode}
+        onChangeClips={onChangeAutomationClips}
+        onChangeMacros={onChangeMacros}
+        onChangeRoutes={onChangeModRoutes}
+        onChangeLinks={onChangeParameterLinks}
+        onBeginEdit={onBeginArrangementEdit}
+      />
+
       {/* Drawn Automation Lanes (per track/parameter breakpoint envelopes) */}
       <AutomationLanes
         tracks={tracks}
@@ -2831,6 +2977,139 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
               );
             })}
           </div>
+
+          <div className="cl-drum-dyn" role="region" aria-label="Drum step dynamics">
+            <div className="cl-drum-dyn-head">
+              <span className="cl-drum-dyn-title">Step Dynamics</span>
+              <select
+                className="cl-select cl-select-xs"
+                value={dynLane}
+                aria-label="Dynamics lane"
+                onChange={(e) => setDynLane(e.target.value as DrumLaneId)}
+              >
+                {DRUM_LANES.map((lane) => (
+                  <option key={lane.id} value={lane.id}>
+                    {lane.label}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="cl-select cl-select-xs"
+                value={dynField}
+                aria-label="Dynamics field"
+                onChange={(e) =>
+                  setDynField(e.target.value as "velocity" | "probability" | "offsetSteps")
+                }
+              >
+                <option value="velocity">Velocity</option>
+                <option value="probability">Probability</option>
+                <option value="offsetSteps">Micro-timing</option>
+              </select>
+              <span className="cl-drum-dyn-hint">
+                {dynField === "offsetSteps"
+                  ? "drag above centre to push late, below to pull early"
+                  : "drag a step to paint the lane"}
+              </span>
+              <select
+                className="cl-select cl-select-xs"
+                value={drumGrooveId}
+                aria-label="Drum groove"
+                onChange={(e) => setDrumGrooveId(e.target.value)}
+              >
+                {GROOVE_PRESETS.map((groove) => (
+                  <option key={groove.id} value={groove.id}>
+                    {groove.name}
+                  </option>
+                ))}
+              </select>
+              <label className="cl-drum-dyn-hint">
+                {Math.round(drumGrooveStrength * 100)}%
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={drumGrooveStrength}
+                  aria-label="Drum groove strength"
+                  onChange={(e) => setDrumGrooveStrength(Number(e.target.value))}
+                />
+              </label>
+              <button
+                type="button"
+                className="cl-btn cl-btn-xs"
+                onClick={() => onApplyGrooveToTrack(selectedTrack.id, drumGrooveId, drumGrooveStrength)}
+                title="Apply the groove's timing/velocity to this drum grid"
+              >
+                Apply Groove
+              </button>
+              <button
+                type="button"
+                className="cl-btn cl-btn-xs"
+                onClick={() => onExtractGrooveFromTrack(selectedTrack.id)}
+                title="Extract this grid's timing/velocity as a reusable groove"
+              >
+                Extract
+              </button>
+            </div>
+            <div
+              className="cl-drum-dyn-lane"
+              ref={dynPaintRef}
+              onPointerDown={beginDynamicsPaint}
+              title="Drag to edit the selected field for each step in this bar"
+            >
+              {Array.from({ length: barSteps }, (_, slot) => {
+                const actualStep = drumStepOffset + slot;
+                const laneSteps = selectedTrack.drumGrid?.[dynLane] || [];
+                const on = Boolean(laneSteps[actualStep % Math.max(1, laneSteps.length)]);
+                const dyn = selectedTrack.drumDynamics?.[dynLane];
+                const dynVelocity = dyn?.velocity;
+                const dynProbability = dyn?.probability;
+                const dynOffsets = dyn?.offsetSteps;
+                const value =
+                  dynField === "velocity"
+                    ? dynVelocity && dynVelocity.length > 0
+                      ? dynVelocity[actualStep % dynVelocity.length]
+                      : 0.9
+                    : dynField === "probability"
+                      ? dynProbability && dynProbability.length > 0
+                        ? dynProbability[actualStep % dynProbability.length]
+                        : 1
+                      : dynOffsets && dynOffsets.length > 0
+                        ? dynOffsets[actualStep % dynOffsets.length]
+                        : 0;
+                const height =
+                  dynField === "offsetSteps"
+                    ? Math.abs(value) * 50
+                    : Math.max(2, value * 100);
+                return (
+                  <div
+                    key={slot}
+                    className={`cl-drum-dyn-slot ${on ? "on" : ""} ${actualStep % 4 === 0 ? "head" : ""}`}
+                    data-step={slot}
+                  >
+                    {dynField === "offsetSteps" && <span className="cl-drum-dyn-centre" />}
+                    <span
+                      className={`cl-drum-dyn-bar ${value < 0 ? "negative" : ""}`}
+                      style={
+                        dynField === "offsetSteps"
+                          ? {
+                              height: `${height}%`,
+                              bottom: value >= 0 ? "50%" : undefined,
+                              top: value < 0 ? "50%" : undefined,
+                            }
+                          : { height: `${height}%` }
+                      }
+                    />
+                    <span className="cl-drum-dyn-value">
+                      {dynField === "offsetSteps"
+                        ? value.toFixed(2)
+                        : Math.round(Number(value) * 100)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
       )}
 
@@ -2849,6 +3128,9 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
             onBeginEdit={onBeginArrangementEdit}
             ghostSteps={ghostSteps}
             onSeekBeat={onSeekBeat}
+            chordTrack={chordTrack}
+            grooves={grooveTemplates}
+            onSaveGroove={onSaveGroove}
           />
         </div>
       )}

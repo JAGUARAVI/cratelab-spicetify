@@ -32,8 +32,13 @@ import { NodeGraphEngine } from "./NodeGraphEngine";
 import { ensureCreativeWorklets, graphNeedsCreativeWorklets } from "./creative/worklets";
 import { pitchModFromStep, resetSynthGlideState } from "./ProSynthEngine";
 import { encodeWavForFormat } from "./WavExporter";
-import { extractSidechainHits, getSynthPatternSteps } from "./mixUtils";
-import { resolveTrackParams } from "../automation/automation";
+import {
+  extractSidechainHits,
+  getActiveTracks,
+  getSynthPatternSteps,
+  routeTrackOutputSplit,
+} from "./mixUtils";
+import { resolveTrackParams, type ModulationContext } from "../automation/automation";
 import {
   createDynamicsNode,
   DynamicsWorkletUnavailableError,
@@ -43,6 +48,7 @@ import {
   updateDynamicsNode,
 } from "./dynamics/worklet";
 import type { DynamicsMeters } from "./dynamics/kernels";
+import { drumHitAt, expandSynthNote } from "../composition/performance";
 import { projectAssets } from "../samples/assetRegistry";
 import { resolveClipPlay } from "../samples/clipScheduler";
 import { triggerClipVoice } from "./ClipVoice";
@@ -2129,6 +2135,20 @@ async function renderArrangementAudioSingle(
     return hits;
   };
 
+  const modulation: ModulationContext = {
+    clips: state.automationClips,
+    macros: state.macros,
+    routes: state.modRoutes,
+    links: state.parameterLinks,
+    tracks: state.tracks,
+  };
+  const hasModulation = Boolean(
+    (modulation.clips && modulation.clips.length > 0) ||
+      (modulation.macros && modulation.macros.length > 0) ||
+      (modulation.routes && modulation.routes.length > 0) ||
+      (modulation.links && modulation.links.length > 0)
+  );
+
   for (const track of renderTracks) {
     // A zeroed instrument fader silences the main output but must not kill
     // multi-out lanes, which deliberately bypass the instrument fader.
@@ -2179,23 +2199,43 @@ async function renderArrangementAudioSingle(
     const trackCtrls = ctrlsByTrack.get(track.id) || EMPTY_CONTROLLERS;
     const trackLanes = lanesByTrack.get(track.id) || EMPTY_LANES;
     const staticTrackParams =
-      trackCtrls.length === 0 && trackLanes.length === 0
+      trackCtrls.length === 0 && trackLanes.length === 0 && !hasModulation
         ? resolveTrackParams(track, 0, EMPTY_CONTROLLERS, EMPTY_LANES)
         : null;
-    if (!preRouting && routed && (trackCtrls.length > 0 || trackLanes.length > 0)) {
+    if (!preRouting && routed && (trackCtrls.length > 0 || trackLanes.length > 0 || hasModulation)) {
       const hasLane = (param: AutomationLane["param"]) =>
         trackLanes.some((l) => l.param === param);
       const hasCtrl = (param: ModController["targetParam"]) =>
         trackCtrls.some((c) => c.targetParam === param && c.depth > 0.005);
-      const autoVolume = hasLane("volume") || hasCtrl("volume");
-      const autoPan = hasLane("pan") || hasCtrl("pan");
-      const autoSend = hasLane("send");
+      const hasClip = (param: AutomationLane["param"]) =>
+        (state.automationClips || []).some(
+          (clip) => clip.enabled && clip.trackId === track.id && clip.param === param
+        );
+      const hasMacro = (param: AutomationLane["param"]) =>
+        (state.macros || []).some((macro) =>
+          macro.targets.some((target) => target.trackId === track.id && target.param === param)
+        );
+      const hasRoute = (param: AutomationLane["param"]) =>
+        (state.modRoutes || []).some(
+          (route) => route.enabled && route.targetTrackId === track.id && route.targetParam === param
+        );
+      const hasLink = (param: AutomationLane["param"]) =>
+        (state.parameterLinks || []).some(
+          (link) => link.enabled && link.targetTrackId === track.id && link.targetParam === param
+        );
+      const autoVolume =
+        hasLane("volume") || hasCtrl("volume") || hasClip("volume") || hasMacro("volume") || hasRoute("volume") || hasLink("volume");
+      const autoPan =
+        hasLane("pan") || hasCtrl("pan") || hasClip("pan") || hasMacro("pan") || hasRoute("pan") || hasLink("pan");
+      const autoSend =
+        hasLane("send") || hasClip("send") || hasMacro("send") || hasRoute("send") || hasLink("send");
       // Purely linear envelopes + no LFO controllers are piecewise-linear in
       // beat, so writing the breakpoints with linear ramps is exact and avoids
       // thousands of redundant samples. Controllers/eased curves keep the dense
       // resolver sampling (with unchanged-value writes skipped).
       const exactBreakpoints =
         trackCtrls.length === 0 &&
+        !hasModulation &&
         trackLanes.every((l) => l.points.every((pt) => pt.curve === "linear"));
       const writeParam = (
         param: AudioParam,
@@ -2221,7 +2261,7 @@ async function renderArrangementAudioSingle(
       const lastRev = { value: NaN };
       const lastDly = { value: NaN };
       const writeAtBeat = (beat: number, t: number, first: boolean) => {
-        const params = resolveTrackParams(track, beat, trackCtrls, trackLanes);
+        const params = resolveTrackParams(track, beat, trackCtrls, trackLanes, modulation);
         const volume = Math.max(0.0001, Math.min(1.5, params.volume * vcaGain));
         writeParam(routed.fader.gain, volume, t, first, lastVol, autoVolume);
         writeParam(
@@ -2518,12 +2558,15 @@ async function renderArrangementAudioSingle(
           const arr = track.drumGrid[lane.id];
           if (!arr || arr.length === 0 || mutedSet.has(lane.id)) continue;
           if (arr[s % arr.length]) {
+            const hit = drumHitAt(track, lane.id, s % arr.length, s);
+            if (!hit) continue;
+            const offsetBeat = hit.offsetSteps * 0.25;
             triggerDrumVoice(
               offline,
               laneGraphs.get(lane.id)?.input ?? chain.input,
               lane.id,
-              t,
-              0.9
+              Math.max(0, t + scheduleSecondsBetween(schedule, beat, beat + offsetBeat)),
+              hit.velocity
             );
           }
         }
@@ -2541,7 +2584,7 @@ async function renderArrangementAudioSingle(
         const swingOffset = swingOffsetSeconds(schedule, beat, swing);
         const t = renderSecondsAt(beat) + swingOffset;
         const params =
-          staticTrackParams ?? resolveTrackParams(track, beat, trackCtrls, trackLanes);
+          staticTrackParams ?? resolveTrackParams(track, beat, trackCtrls, trackLanes, modulation);
         const baseCutoff = track.synthPatch?.filterCutoff ?? 1200;
         const cutoff =
           params.filterCutoffHz ??
@@ -2552,23 +2595,26 @@ async function renderArrangementAudioSingle(
             : track.synthPatch;
         for (const note of track.synthSteps) {
           if (note.step === patStep) {
-            const lengthBeats = (note.lengthSteps || 2.5) * 0.25;
-            const durSec = Math.max(
-              0.08,
-              scheduleSecondsBetween(schedule, beat, beat + lengthBeats)
-            );
-            triggerSynthVoice(
-              offline,
-              chain.input,
-              note.midi,
-              voice,
-              durSec,
-              t,
-              note.velocity,
-              modPatch,
-              `render:${track.id}`,
-              pitchModFromStep(note)
-            );
+            for (const hit of expandSynthNote(note, track.id, s)) {
+              const offsetBeat = hit.offsetSteps * 0.25;
+              const hitBeat = Math.max(0, beat + offsetBeat);
+              const durSec = Math.max(
+                0.08,
+                scheduleSecondsBetween(schedule, hitBeat, hitBeat + hit.lengthSteps * 0.25)
+              );
+              triggerSynthVoice(
+                offline,
+                chain.input,
+                hit.midi,
+                voice,
+                durSec,
+                Math.max(0, t + scheduleSecondsBetween(schedule, beat, beat + offsetBeat)),
+                hit.velocity,
+                modPatch,
+                `render:${track.id}`,
+                pitchModFromStep(note)
+              );
+            }
           }
         }
       }
