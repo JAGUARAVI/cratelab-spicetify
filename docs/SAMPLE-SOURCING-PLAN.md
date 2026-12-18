@@ -37,6 +37,11 @@ applicable), and the target DAWgify asset id.
   `detuned-lead-f3`, `synth-brass-c3`.
 - Synthetic FX where the effect is electronic by definition: risers,
   downlifters, sub drops, glitches, sparkles, tape stop, synthetic drones.
+- `core.fx.heartbeat`: kept as a synthetic sub-rhythm effect (product decision;
+  a real body recording is less usable as a musical pulse).
+- `core.instruments.sine-bell-c6`: a pure sine bell is inherently synthetic.
+- `core.fx.shutter-click`: blocked pending a direct, verifiable CC0/CC BY field
+  recording; the generated click stays in the pack until then.
 
 ## Replace with real recordings
 

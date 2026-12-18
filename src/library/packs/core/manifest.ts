@@ -5,15 +5,18 @@ import { CORE_ASSET_DEFS, CORE_AUDIO } from "./generated";
 /**
  * The built-in, legally clean DAWgify Core pack.
  *
- * Every WAV is original content synthesized by
- * `scripts/generate-library-audio.py` (see `src/library/packs/LICENSES.md`).
- * No third-party recordings, commercial packs or Spotify captures are bundled.
- * Audio is imported as data URLs at build time, so the library works offline
- * inside Spotify with no asset server.
+ * Assets are either original synthesis from `scripts/generate-library-audio.py`
+ * or accepted real recordings whose licence permits commercial use and raw-file
+ * redistribution (CC0/public-domain, or CC BY with attribution). Per-asset
+ * provenance comes from `generated.ts`; see `src/library/packs/LICENSES.md` and
+ * `NOTICE.md`. Audio is imported as data URLs at build time, so the library
+ * works offline inside Spotify with no asset server.
  */
 
 export const CORE_AUTHOR = "DAWgify";
 export const CORE_SOURCE = "Procedurally synthesized by DAWgify (scripts/generate-library-audio.py)";
+export const CORE_MIXED_LICENSE_NOTE =
+  "Mixed licences: original DAWgify synthesis plus licensed real recordings. See LICENSES.md.";
 
 type CorePackKind = "drums" | "instruments" | "loops" | "fx" | "vocals";
 
@@ -30,35 +33,35 @@ const PACK_META: Record<
     id: "dawgify-core-drums",
     name: "DAWgify Core — Drum Kits",
     description:
-      "Six original drum kits (TR-808 Trap, TR-909 House, MPC60 Boom-Bap, Acoustic Room, Lo-Fi Tape, Stadium 808) with six lanes each: kick, 808 sub, snare, closed hat, open hat and perc.",
+      "Six drum kits (TR-808 Trap, TR-909 House, MPC60 Boom-Bap, Acoustic Room, Lo-Fi Tape, Stadium 808) with six lanes each. Acoustic Room, MPC60 Boom-Bap and Lo-Fi Tape use real CC0 drum recordings; the 808/909 electronic kits and every sub lane are synthesized.",
     tags: ["drums", "kits", "808", "909", "boom-bap", "lofi", "acoustic"],
   },
   instruments: {
     id: "dawgify-core-instruments",
     name: "DAWgify Core — Instruments",
     description:
-      "42 melodic and bass one-shots: sub/reese/upright/FM/acid basses, Rhodes, Wurlitzer, Juno pads, bells, plucks, marimba, kalimba, brass, guitars and synth leads.",
+      "42 melodic and bass one-shots: sub/reese/upright/FM/acid basses, Rhodes, Wurlitzer, Juno pads, bells, plucks, marimba, kalimba, brass, guitars and synth leads. Real recordings replace acoustic, electromechanical and plucked instruments; pure synth voices stay synthesized.",
     tags: ["one-shots", "bass", "keys", "pads", "plucks", "brass", "melodic"],
   },
   loops: {
     id: "dawgify-core-loops",
     name: "DAWgify Core — Loops",
     description:
-      "Twelve original tempo-tagged loops: boom-bap, trap, house and lo-fi drums, Rhodes/Juno/Wurlitzer chord loops, sub and acid bass loops, a pluck melody, vocal chops and an ambient pad.",
+      "Twelve tempo-tagged loops: boom-bap, trap, house and lo-fi drums, Rhodes/Juno/Wurlitzer chord loops, sub and acid bass loops, a pluck melody, vocal chops and an ambient pad. Performed material uses accepted real recordings where the source is acoustic or electromechanical.",
     tags: ["loops", "drums", "chords", "bass", "melodic", "vocal"],
   },
   fx: {
     id: "dawgify-core-fx",
     name: "DAWgify Core — FX",
     description:
-      "Eighteen synthesized transition and texture effects: risers, downlifters, impacts, sub drops, reverse cymbal, tape stop, vinyl crackle, whooshes, glitches, drones and sparkles.",
+      "Eighteen transition and texture effects: risers, downlifters, impacts, sub drops, reverse cymbal, tape stop, vinyl crackle, whooshes, glitches, drones and sparkles. Inherently synthetic effects stay synthesized; natural foley and vinyl textures use real recordings.",
     tags: ["fx", "riser", "impact", "transition", "texture", "foley"],
   },
   vocals: {
     id: "dawgify-core-vocals",
     name: "DAWgify Core — Vocal Chops",
     description:
-      "Twelve original formant-synthesized vocal chops: oohs, aahs, hums, hooks, stacked harmonies and two short riffs.",
+      "Twelve vocal chops: oohs, aahs, hums, hooks, stacked harmonies and two short riffs, built from real sung recordings with their source and licence recorded per asset.",
     tags: ["vocals", "chops", "hooks", "harmony", "soul"],
   },
 };
@@ -144,9 +147,12 @@ for (const def of CORE_ASSET_DEFS) {
     key: def.key,
     rootNote: def.rootNote,
     tags: def.tags,
-    license: "original",
-    author: CORE_AUTHOR,
-    source: CORE_SOURCE,
+    license: def.license ?? "original",
+    author: def.author ?? CORE_AUTHOR,
+    source: def.source ?? CORE_SOURCE,
+    sourceUrl: def.sourceUrl,
+    attribution: def.attribution,
+    licenseUrl: def.licenseUrl,
     description: def.description,
     waveformPeaks: def.waveformPeaks,
     drumLane: def.drumLane as DrumLaneId | undefined,
@@ -164,6 +170,10 @@ for (const kit of CORE_KITS) {
   for (const lane of DRUM_LANE_IDS) {
     kitLanes[lane] = laneAssetId(kit.kitId, lane);
   }
+  const kitIsMixed = Object.values(kitLanes).some((assetId) => {
+    const laneAsset = CORE_ASSETS_BY_PACK.drums.find((asset) => asset.id === assetId);
+    return laneAsset ? laneAsset.license !== "original" : false;
+  });
   CORE_ASSETS_BY_PACK.drums.push({
     id: `core.kits.${kit.kitId}`,
     packId: PACK_META.drums.id,
@@ -171,9 +181,9 @@ for (const kit of CORE_KITS) {
     type: "drumkit",
     file: `kits/${kit.kitId}`,
     tags: [...kit.tags, "kit", "drumkit"],
-    license: "original",
+    license: kitIsMixed ? "mixed" : "original",
     author: CORE_AUTHOR,
-    source: CORE_SOURCE,
+    source: kitIsMixed ? CORE_MIXED_LICENSE_NOTE : CORE_SOURCE,
     description: `${kit.description} Six lanes: kick, 808 sub, snare, closed hat, open hat and perc.`,
     kitLanes,
   });
@@ -191,6 +201,7 @@ function audioForPack(kind: CorePackKind): Record<string, string> {
 export const CORE_PACKS: SamplePack[] = (Object.keys(PACK_META) as CorePackKind[]).map((kind) => {
   const meta = PACK_META[kind];
   const assets = CORE_ASSETS_BY_PACK[kind];
+  const isMixed = assets.some((asset) => asset.license !== "original");
   return {
     id: meta.id,
     name: meta.name,
@@ -198,7 +209,7 @@ export const CORE_PACKS: SamplePack[] = (Object.keys(PACK_META) as CorePackKind[
     schemaVersion: 1,
     description: meta.description,
     author: CORE_AUTHOR,
-    license: "original",
+    license: isMixed ? "mixed" : "original",
     tags: meta.tags,
     builtin: true,
     createdAt: 1797379200000, // 2026-12-16: stable build timestamp for sorting

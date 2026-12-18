@@ -13,7 +13,8 @@ deliver and agent control inside Spotify Desktop.
   metering and A/B snapshots.
 - Fusion node FX, multiple FX buses and MOD controllers.
 - WAV master, range and stem delivery.
-- 126-asset original sample library with a full browser and imports.
+- 126-asset sample library (original synthesis plus accepted CC0/CC BY real
+  recordings) with a full browser and imports.
 - Command palette, onboarding, help, shortcuts, tips, templates and
   accessibility options.
 - 111-tool MCP server, project validation, benchmark and licence audit.

@@ -209,11 +209,13 @@ the licence audit, MCP parity and the browser render path.
 
 - The Les Fleurs demo is a fan derivative and is not cleared for commercial
   distribution.
-- Built-in audio is original DAWgify synthesis. User imports stay local and
+- Built-in audio is original synthesis plus licensed real recordings
+  (CC0/public-domain, or CC BY with attribution). User imports stay local and
   are never redistributed.
 
 ## Licence
 
-The source code and original built-in sample audio are released under the
-[MIT licence](LICENSE). Third-party components and the demo recording are
-described in [NOTICE.md](NOTICE.md). The demo audio is not MIT-licensed.
+The source code and original synthesized sample audio are released under the
+[MIT licence](LICENSE). Third-party recordings keep their own CC0/CC BY
+licences and are credited in [NOTICE.md](NOTICE.md); they are not relicensed by
+MIT. The demo audio is not MIT-licensed.

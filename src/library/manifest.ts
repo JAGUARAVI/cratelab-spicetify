@@ -68,6 +68,12 @@ export function typeLabel(type: AssetType | "all"): string {
 
 export function licenseLabel(license: AssetLicense): string {
   switch (license) {
+    case "CC-BY-3.0":
+      return "CC BY 3.0";
+    case "CC-BY-4.0":
+      return "CC BY 4.0";
+    case "mixed":
+      return "Mixed licences";
     case "CC0-1.0":
       return "CC0 1.0";
     case "public-domain":

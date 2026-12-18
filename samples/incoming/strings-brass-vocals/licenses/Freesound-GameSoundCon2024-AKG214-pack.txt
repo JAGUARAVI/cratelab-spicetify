@@ -1,0 +1,185 @@
+Freesound - GameSoundCon2024 Walla XY-AKG214-96k by ShangusBurger
+Log in to Freesound
+Username:
+Password:
+Log in
+Problems logging in?
+Don't have an account? Join now
+Problems logging in?
+Enter your email or username below and we'll send you a link to help you login into your account.
+Send me a link
+Back to log in
+Almost there!
+We've sent a verification link by email
+Didn't receive the email? Check your Spam folder, it may have been caught by a filter. If you still don't see it, you can
+resend the verification email
+.
+Default title
+Yes
+Cancel
+Sounds
+Tags
+Forum
+Map
+Sounds
+Packs
+Collections
+Forum
+Map
+Tags
+Random sound
+Charts
+Donate
+Help
+Log in
+Join
+Pack:
+GameSoundCon2024 Walla XY-AKG214-96k
+Pack sound's overall rating (16)
+ShangusBurger
+November 6th, 2024
+Follow
+See all the packs here:
+GameSoundCon2024 Walla BIN-AmbeoVR
+GameSoundCon2024 Walla FUMA-AmbeoVR
+GameSoundCon2024 Walla MS-MKH435-Spirit
+GameSoundCon2024 Walla SpacedOmni-MK012
+GameSoundCon2024 Walla XY-AKG214-96k
+Voice Director, Recording Engineer, Sound Editor:
+Shane Vincent
+Additional Equipment Provided By:
+Jack Weiss
+Voice Talent:
+Alexander Connelly - Composer, Sound Designer
+Ali Cheff
+Bryan Gordon - Sound Designer
+Chris Casillas - Video Game Composer
+Daisy Guevara - Voice Actor
+Daniel Sanchez - Voice Actor
+Goldie Perry - Voice Actor
+Henry Rubin - Sound Designer
+Jack Weiss
+Jake Hall - Voice Actor
+James Krasner - Sound Designer
+Jasmine Yates - Voice actor
+Jessica Mao - Composer
+Jimin Park
+John Gapp - Sound Designer
+Josh Taylor - Composer, Actor
+Kevin Senzaki - Sound Designer
+Lilith-Isa Samer - Sound & Media Designer
+Maeria Paez - Sag-Aftra VO Talent
+Manuel F. Calderón Martínez - Composer/Sound Designer
+Marcus Rothenberg - Voice Talent
+Maura LoveJones - SAG AFTRA VOICE OVER TALENT
+Maxwell Yi - Audio Engineer / Music Producer
+Molly Monahan
+Om Wani - Games composer, sound designer, and rock singer
+Samuel Grove - Actor
+Samuel Moss - Sound Designer
+Santi Soza - Sound Designer
+Shireen Ghosh - Composer, sound designer
+Stephen C Shapiro - Sound Designer
+Stephen O'Bent - Assistant Professor of Music, DigiPen Institute of Technology
+Stephen Pettinelli - Composer / Sound Design
+Thinzar Win - Composer
+Virginia “Like the State” Lee - Actor
+...and more
+This sound was recorded during the hour-long "Walla Recording Session" at
+GameSoundCon 2024
+for the sole purpose of being published online for free under CC0.
+The recording session took place 30 October, 2024, during an active conference at the Mariott Convention Center, Academy 4 in Burbank, California, USA. As such, there may be noise bleed and excess reverb from the room.
+This library has had minor edits, including the removal of major bleed, clicks, and clipping using iZotope 10, however will still include minor recording flaws.
+Files are named and tagged with metadata formatted for
+UCS 8.2.1
+, using Reaper and the
+UCS Renaming Tool by Aaron Cendan
+Microphone: Stereo AKG214
+Configuration: XY
+Recording Device: Zoom H8 Handy Recorder
+crowd
+group
+laugh
+choir
+f
+f-natural
+singing
+vowels
+surprise
+gasp
+Latest sounds in this pack
+WHSTMisc_Crowd Whistling With Pitch Movement_ShaneVincent_GSC24_XY-AKG214-96k.wav
+ShangusBurger
+42
+November 6th, 2024
+Medium sized crowd whistling with no shared pitch, tem…
+CRWDSing_Uh Vowel Sung Near F 02_ShaneVincent_GSC24_XY-AKG214-96k.wav
+ShangusBurger
+54
+November 6th, 2024
+Medium-sized crowd singing the vowel "ʌ" generally on …
+CRWDSing_Uh Vowel Sung Near F 01_ShaneVincent_GSC24_XY-AKG214-96k.wav
+ShangusBurger
+25
+November 6th, 2024
+Medium-sized crowd singing the vowel "ʌ" generally on …
+CRWDSing_Eh Vowel Sung Near F 02_ShaneVincent_GSC24_XY-AKG214-96k.wav
+ShangusBurger
+28
+November 6th, 2024
+Medium-sized crowd singing the vowel "ɛ" generally on …
+CRWDSing_Eh Vowel Sung Near F 01_ShaneVincent_GSC24_XY-AKG214-96k.wav
+ShangusBurger
+24
+November 6th, 2024
+Medium-sized crowd singing the vowel "ɛ" generally on …
+CRWDSing_Ahh Vowel Sung Near F 02_ShaneVincent_GSC24_XY-AKG214-96k.wav
+ShangusBurger
+57
+November 6th, 2024
+Medium-sized crowd singing the vowel "ä" generally on …
+CRWDSing_Ahh Vowel Sung Near F 01_ShaneVincent_GSC24_XY-AKG214-96k.wav
+ShangusBurger
+61
+November 6th, 2024
+Medium-sized crowd singing the vowel "ä" generally on …
+WHSTHmn_Crowd Whistling Near E 03_ShaneVincent_GSC24_XY-AKG214-96k.wav
+ShangusBurger
+28
+November 6th, 2024
+Medium sized crowd whistling near an E, some variation…
+WHSTHmn_Crowd Whistling Near E 02_ShaneVincent_GSC24_XY-AKG214-96k.wav
+ShangusBurger
+20
+November 6th, 2024
+Medium sized crowd whistling near an E, some variation…
+WHSTHmn_Crowd Whistling Near E 01_ShaneVincent_GSC24_XY-AKG214-96k.wav
+ShangusBurger
+20
+November 6th, 2024
+Medium sized crowd whistling near an E, some variation…
+WHSTHmn_Crowd Whistling Colonel Bogey March, Attempt_ShaneVincent_GSC24_XY-AKG214-96k.wav
+ShangusBurger
+16
+November 6th, 2024
+Medium sized crowd attempting to whistle Colonel Bogey…
+TOONPop_Crowd, Tongue Clicks_ShaneVincent_GSC24_XY-AKG214-96k.wav
+ShangusBurger
+27
+November 6th, 2024
+large crowd making high-pitched tongue clicks
+See all…
+See all sounds in this pack
+Login to download
+Share url:
+About Freesound
+Terms of use
+Privacy
+Cookies
+Developers
+Help
+Donations
+Blog
+Freesound Labs
+Get your t-shirt!
+© 2026 Universitat Pompeu Fabra

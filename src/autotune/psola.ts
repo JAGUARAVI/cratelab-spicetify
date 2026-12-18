@@ -870,8 +870,12 @@ export function psolaPitchCorrect(
   const limit = Math.max(0.999, dryPeak);
   if (mixedPeak > limit + 1e-6) {
     const scale = limit / mixedPeak;
+    // Only the corrected region may be scaled. Scaling the whole buffer would
+    // alter samples outside a selected slice, which must pass through dry.
     for (const channel of out) {
-      for (let s = 0; s < channel.length; s++) channel[s] *= scale;
+      for (let s = 0; s < channel.length; s++) {
+        if (stats.mask[s] > 0) channel[s] *= scale;
+      }
     }
   }
 

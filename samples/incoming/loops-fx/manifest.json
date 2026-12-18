@@ -1,0 +1,3173 @@
+{
+  "schema": "dawgify.sample-sourcing/1",
+  "workstream": "loops-fx",
+  "generatedAt": "2026-12-19",
+  "target": "DAWgify Core loops + organic FX",
+  "policy": {
+    "allowedLicenses": [
+      "CC0-1.0",
+      "Public Domain",
+      "CC-BY-3.0",
+      "CC-BY-4.0"
+    ],
+    "requirements": [
+      "commercial use",
+      "raw-file redistribution in open-source repo / bundled app",
+      "recorded attribution"
+    ],
+    "rejected": [
+      "CC-NC",
+      "CC-ND",
+      "CC-BY-SA-only",
+      "music-only EULAs forbidding sample redistribution",
+      "Spotify / demo captures"
+    ]
+  },
+  "summary": {
+    "ready": 17,
+    "keepSynthetic": 12,
+    "blocked": 1,
+    "totalAudioBytes": 16738794
+  },
+  "assets": [
+    {
+      "assetId": "core.loops.drum-loop-boombap-90",
+      "name": "Boom-Bap Drums 90",
+      "pack": "loops",
+      "type": "loop",
+      "status": "READY",
+      "file": "audio/drum-loop-boombap-90.wav",
+      "format": {
+        "sampleRate": 48000,
+        "bitDepth": 24,
+        "channels": 2,
+        "durationSec": 5.333333,
+        "sizeBytes": 1536102,
+        "codec": "PCM WAV"
+      },
+      "peakDbfs": -3.35,
+      "rmsDbfs": -18.83,
+      "sha256": "d136f9f94fa35c5617535bb6d3f25f8e9315bd058128a3399cb0fffcda923f4d",
+      "musical": {
+        "bpm": 90,
+        "meter": "4/4",
+        "bars": 2,
+        "barLengthSec": 2.666667,
+        "key": null,
+        "rootNote": null,
+        "oneShot": false
+      },
+      "loopPoints": {
+        "startSample": 0,
+        "endSample": 256000,
+        "startSec": 0.0,
+        "endSec": 5.333333,
+        "seamless": true
+      },
+      "construction": "Sequenced from real acoustic drum-kit one-shots (kick, snare, cross-stick, closed/open hats) recorded with six mic positions; close + overhead + room mics summed. Groove programmed by DAWgify.",
+      "processing": [
+        "mic sum: kickmic/snaremic close + oh + room",
+        "small per-hit peak/attack normalisation",
+        "5 ms lead-in so the loop point never lands on a transient",
+        "short tails wrapped at the loop point for a seamless repeat",
+        "sox: highpass 35 Hz, lowpass 11 kHz",
+        "filter chain run on a 3x tiled copy, middle repeat kept (no filter start-up transient)",
+        "soft-clip limiter (tanh) to -17 LUFS, peak 0.68, true peak kept under -1 dBTP"
+      ],
+      "sourceIds": [
+        "virtuosity-drums"
+      ],
+      "attribution": "Virtuosity Drums by Versilian Studios & Karoryfer Samples (CC0 1.0)",
+      "components": [
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_closed_vl1_rr1.flac",
+          "sha256": "3090c69322ec1d5e62b9441df6b8acadabadc1f994d8b19583b44f7c78afd9f4",
+          "bytes": 33381,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_closed_vl1_rr2.flac",
+          "sha256": "99f362a160d5eea34635b8cf8f29c6907b600859f57fe7c3b29841dfac6e46bf",
+          "bytes": 25357,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_closed_vl1_rr3.flac",
+          "sha256": "99ce1e4a2eaddc87d0d71195c2f981e2affd0e465d345ff32d0187a48da4e2a8",
+          "bytes": 29293,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_closed_vl2_rr1.flac",
+          "sha256": "59062d1277876cf57a3bcd81ad35d0c189d37532d87ce8a2e1f7eb491762b2b0",
+          "bytes": 31055,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_closed_vl2_rr2.flac",
+          "sha256": "d9eca3d40ceeed49b6dbdb1d499b492a9aa91c0fc84e9dc4567b8fd8af237f0d",
+          "bytes": 29220,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_closed_vl2_rr3.flac",
+          "sha256": "85f5ca3b748a72d9d15977bcd3f39177c3535f93dedbff7dd28ad1a4720896f6",
+          "bytes": 35095,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_open_vl2_rr2.flac",
+          "sha256": "19d231efdc31d05cce68cc5b95f613e7301b90840e29b0ffbfe234199e05c29e",
+          "bytes": 322374,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_open_vl2_rr3.flac",
+          "sha256": "72ee07653d01fad3834ebcac7102ff9ea9131663863eb2382717d67f48cddc1e",
+          "bytes": 359709,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/kick/kickmic_kick_snoff_vl2_rr2.flac",
+          "sha256": "94d8a8ed4fa15b15c7d627b859751b9d3d0865c860b4c8a0d3bb5f0f868dcd9e",
+          "bytes": 88184,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/kick/kickmic_kick_snoff_vl3_rr1.flac",
+          "sha256": "4f5ce76c313c39f3f3af340deee3c5d2058632b6d1c6c1aab561d3f2433f30d4",
+          "bytes": 97631,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/kick/kickmic_kick_snoff_vl3_rr2.flac",
+          "sha256": "a8150dac10dff5f34a581e2359dd98dc245571aaaeed23c3228e8b02516574e5",
+          "bytes": 95182,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/kick/kickmic_kick_snoff_vl4_rr1.flac",
+          "sha256": "27b2a5a46b0c361f5712c76f577076270edbb019c9c9df5b4de2d25e853ed52d",
+          "bytes": 140891,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/kick/kickmic_kick_snoff_vl4_rr2.flac",
+          "sha256": "69b113f5c7ceb4e7479490dab30f3af14b4210a04de92e139a96fab8710d3033",
+          "bytes": 134265,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_closed_vl1_rr1.flac",
+          "sha256": "8e23666927c51d04c0e70085f746778fbac0f76638bde06ff54d88c70031c0dc",
+          "bytes": 79433,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_closed_vl1_rr2.flac",
+          "sha256": "c8a05ec78f11f7ac4bdc00bbbdb6df445e45106f0adb4eb882ac42fdb0606234",
+          "bytes": 60762,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_closed_vl1_rr3.flac",
+          "sha256": "bf5bd60af5ce8f90b66994a46fa878dc0b447f66f5f2dd297b950970cd87d7eb",
+          "bytes": 69966,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_closed_vl2_rr1.flac",
+          "sha256": "466a0dac394ae52abea418ca62c27614986159cd6c7127cb25b4991a9cb614df",
+          "bytes": 73755,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_closed_vl2_rr2.flac",
+          "sha256": "57dff040657690e62a8847919118db5d98ba1ef5bed5230f9510cbf944a40b72",
+          "bytes": 69306,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_closed_vl2_rr3.flac",
+          "sha256": "06ceaa4a7375307520ce9dd59c68c5e44c01dc7d3fcb85111213db079123d182",
+          "bytes": 83231,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_open_vl2_rr2.flac",
+          "sha256": "73cb8823ceb31e7ddbab0a8830b58a02af9e11ad78087712f8ac3b7578cfac45",
+          "bytes": 787826,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_open_vl2_rr3.flac",
+          "sha256": "ae63abe552d268e45d2ffa6b1081c18a7f0dfca9c068d3a2c1ff083a80cf4966",
+          "bytes": 876441,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/kick/oh_kick_snoff_vl2_rr2.flac",
+          "sha256": "baa99bdb6da7f6582cd8f65547b648d13ffa2036a9a117a41405b0fb5bd91607",
+          "bytes": 194136,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/kick/oh_kick_snoff_vl3_rr1.flac",
+          "sha256": "d1b6c9af7a6e0e7ded503cc889c0ffdc19ab015b2d2588ed80304dd13b84b90a",
+          "bytes": 211589,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/kick/oh_kick_snoff_vl3_rr2.flac",
+          "sha256": "69e4d4c8ccaccddd47aebe2fc2add4a1b60ca2b7161adf2c943aa0166c8b49be",
+          "bytes": 208095,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/kick/oh_kick_snoff_vl4_rr1.flac",
+          "sha256": "f4cfd1cf04ed8ff09853dfe4550f30ca1b63b3b4fb84ccd0d91fced07b69581d",
+          "bytes": 313491,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/kick/oh_kick_snoff_vl4_rr2.flac",
+          "sha256": "b29f8f684c676c27c139fb8eceacb6d85683c5dcef7a2a002a1f78665afa926d",
+          "bytes": 299344,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/snare/oh_snare_center_vl32.flac",
+          "sha256": "a11dd921b45416ab511a59953ceb70d12a5c2afd416eec2278063d725a3d0fd0",
+          "bytes": 235214,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/snare/oh_snare_center_vl34.flac",
+          "sha256": "0a3773a798213f91045429db16f5b435e080df3c92a14364abfbf956684a6b08",
+          "bytes": 228017,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/snare/oh_snare_center_vl36.flac",
+          "sha256": "7464b0a2e2ccfb4782831b04d3e63349974dbf563fd4bb37efce4d33a1f00d19",
+          "bytes": 223974,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/snare/oh_snare_crossstick_vl16.flac",
+          "sha256": "0e3683ae61ff6bb8c138c236cd2e3b07fcbe53c39f47a84e895e208b3566a91f",
+          "bytes": 269396,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_closed_vl1_rr1.flac",
+          "sha256": "9069bc1222d3b8fbe852e0eeb00abb154c0cae0a92142f2cdb23c407e1f86de9",
+          "bytes": 91812,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_closed_vl1_rr2.flac",
+          "sha256": "7b4169f0183ba766a597c25ec22a47f620485467a441a824093bdd3346d57a0f",
+          "bytes": 70542,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_closed_vl1_rr3.flac",
+          "sha256": "9d906dd10d8e4281f9f91e83ab38cf62316d7a3c15c3d90f1c5515812cda0e87",
+          "bytes": 80927,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_closed_vl2_rr1.flac",
+          "sha256": "32dd22c972dfaccdcb31bd37fa203fa9dbb2d517463b4f67c1b16de611610697",
+          "bytes": 85362,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_closed_vl2_rr2.flac",
+          "sha256": "764c7d5660c95ae8213faf949a67513c7cddc345aca4af076e788fb1ab470884",
+          "bytes": 80319,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_closed_vl2_rr3.flac",
+          "sha256": "067bf98ffd95316b5f7eae273045a18c8f3b2204be7dd199b5a29c8246dcb8b3",
+          "bytes": 96025,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_open_vl2_rr2.flac",
+          "sha256": "6ca68f95b09f0d15a18dfb391e745e4c71993d6b64624d76cffc648bc0cc2bb3",
+          "bytes": 867309,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_open_vl2_rr3.flac",
+          "sha256": "c3b3c129807e51be17141451cd97cf765aeb18c166ae7e0811e8ffccd585a7ff",
+          "bytes": 966309,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/kick/room_kick_snoff_vl2_rr2.flac",
+          "sha256": "937b18efaa2e117ada77d6ce65ffb4b52a14ed2e5b7da018ec211ae6cece8064",
+          "bytes": 220002,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/kick/room_kick_snoff_vl3_rr1.flac",
+          "sha256": "ab2d798ee9a26ac48ccfbaa29f9b854acc9d9228076c49fa6f74ae838c73b2ad",
+          "bytes": 239613,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/kick/room_kick_snoff_vl3_rr2.flac",
+          "sha256": "47d2fe6e05e2e23777d2fb2c1a38cf221846f7130a06e97e54bb479dc14939d9",
+          "bytes": 235868,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/kick/room_kick_snoff_vl4_rr1.flac",
+          "sha256": "31826439f3bcfddd88c12ddf3519dec1f8b629de5820b5a06b2fcb525b00926c",
+          "bytes": 354716,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/kick/room_kick_snoff_vl4_rr2.flac",
+          "sha256": "e1e77655d5c9f19b013f1a067e277a130510e0af67877e5a2c1717ddbca2ff75",
+          "bytes": 338160,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/snare/room_snare_center_vl32.flac",
+          "sha256": "b8aa780d2e0a4fe127774f070ddea5cc811cc3119bb5b6acbe6943a5da5a8441",
+          "bytes": 262329,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/snare/room_snare_center_vl34.flac",
+          "sha256": "c65c8983a32b09d79bb672d4c8ecb98b4254e9521a1fdb60ae3e5c1b46f2ff00",
+          "bytes": 254287,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/snare/room_snare_center_vl36.flac",
+          "sha256": "3f1866c88a3020e8cb1689c77d02efc9a4b1f587f53746d14aa6753e5538430b",
+          "bytes": 249837,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/snare/room_snare_crossstick_vl16.flac",
+          "sha256": "3e5dc1e7645071dd5de4e52d21f38646bdee4f42503f1bb912780b8934e1baa3",
+          "bytes": 303116,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/snaremic/snare/snaremic_snare_center_vl32.flac",
+          "sha256": "f33ca11f2dda160abb341af53de01633f5221491ab075ffa663aca3e924e915a",
+          "bytes": 106059,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/snaremic/snare/snaremic_snare_center_vl34.flac",
+          "sha256": "4961361d422d72355281762bb8bc5504dec346de7809e19f12945f49832b5e48",
+          "bytes": 103141,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/snaremic/snare/snaremic_snare_center_vl36.flac",
+          "sha256": "81140a7b678b4141b5c4e3e857b6ee18fa7933f6f659db01d8deeb9d36eac729",
+          "bytes": 101557,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/snaremic/snare/snaremic_snare_crossstick_vl16.flac",
+          "sha256": "2211228b897b87dd133e3bc88295b1ea7b31ba03b9a7db3a66a477d999775e2d",
+          "bytes": 116223,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        }
+      ],
+      "tags": [
+        "boom-bap",
+        "hip-hop",
+        "acoustic-drums",
+        "swing"
+      ],
+      "description": "Real acoustic boom-bap kit: swung kick/snare with cross-stick and roomy hats. Two bars at 90 BPM."
+    },
+    {
+      "assetId": "core.loops.drum-loop-trap-140",
+      "name": "Trap Drums 140",
+      "pack": "loops",
+      "type": "loop",
+      "status": "READY",
+      "file": "audio/drum-loop-trap-140.wav",
+      "format": {
+        "sampleRate": 48000,
+        "bitDepth": 24,
+        "channels": 2,
+        "durationSec": 3.428562,
+        "sizeBytes": 987528,
+        "codec": "PCM WAV"
+      },
+      "peakDbfs": -3.68,
+      "rmsDbfs": -19.03,
+      "sha256": "f7768cb3a9c3a8ff598d99994e7e467a68a6433c1893776c493292d2cc0d0829",
+      "musical": {
+        "bpm": 140,
+        "meter": "4/4",
+        "bars": 2,
+        "barLengthSec": 1.714286,
+        "key": null,
+        "rootNote": null,
+        "oneShot": false
+      },
+      "loopPoints": {
+        "startSample": 0,
+        "endSample": 164571,
+        "startSec": 0.0,
+        "endSec": 3.428562,
+        "seamless": true
+      },
+      "construction": "Sequenced from real acoustic drum-kit one-shots; half-time kick/snare with 16th hats and a 32nd hat roll. Close + overhead + room mics summed.",
+      "processing": [
+        "mic sum: kickmic/snaremic close + oh + room",
+        "attack normalisation per hit",
+        "5 ms lead-in; short tails wrapped at the loop point",
+        "sox: highpass 28 Hz, lowpass 15 kHz",
+        "3x tiled filtering (middle repeat kept)",
+        "soft-clip limiter (tanh) to -17 LUFS, peak 0.68, true peak kept under -1 dBTP"
+      ],
+      "sourceIds": [
+        "virtuosity-drums"
+      ],
+      "attribution": "Virtuosity Drums by Versilian Studios & Karoryfer Samples (CC0 1.0)",
+      "components": [
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_closed_vl1_rr1.flac",
+          "sha256": "3090c69322ec1d5e62b9441df6b8acadabadc1f994d8b19583b44f7c78afd9f4",
+          "bytes": 33381,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_closed_vl1_rr2.flac",
+          "sha256": "99f362a160d5eea34635b8cf8f29c6907b600859f57fe7c3b29841dfac6e46bf",
+          "bytes": 25357,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_closed_vl1_rr3.flac",
+          "sha256": "99ce1e4a2eaddc87d0d71195c2f981e2affd0e465d345ff32d0187a48da4e2a8",
+          "bytes": 29293,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_closed_vl1_rr4.flac",
+          "sha256": "4ec38767b9e25b8d3b388bfcc43f02cfe0c04ea05e38ef283a5aecc02915f265",
+          "bytes": 27732,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_closed_vl2_rr1.flac",
+          "sha256": "59062d1277876cf57a3bcd81ad35d0c189d37532d87ce8a2e1f7eb491762b2b0",
+          "bytes": 31055,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_closed_vl2_rr2.flac",
+          "sha256": "d9eca3d40ceeed49b6dbdb1d499b492a9aa91c0fc84e9dc4567b8fd8af237f0d",
+          "bytes": 29220,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_open_vl2_rr2.flac",
+          "sha256": "19d231efdc31d05cce68cc5b95f613e7301b90840e29b0ffbfe234199e05c29e",
+          "bytes": 322374,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_open_vl2_rr3.flac",
+          "sha256": "72ee07653d01fad3834ebcac7102ff9ea9131663863eb2382717d67f48cddc1e",
+          "bytes": 359709,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/kick/kickmic_kick_snoff_vl3_rr1.flac",
+          "sha256": "4f5ce76c313c39f3f3af340deee3c5d2058632b6d1c6c1aab561d3f2433f30d4",
+          "bytes": 97631,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/kick/kickmic_kick_snoff_vl4_rr1.flac",
+          "sha256": "27b2a5a46b0c361f5712c76f577076270edbb019c9c9df5b4de2d25e853ed52d",
+          "bytes": 140891,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_closed_vl1_rr1.flac",
+          "sha256": "8e23666927c51d04c0e70085f746778fbac0f76638bde06ff54d88c70031c0dc",
+          "bytes": 79433,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_closed_vl1_rr2.flac",
+          "sha256": "c8a05ec78f11f7ac4bdc00bbbdb6df445e45106f0adb4eb882ac42fdb0606234",
+          "bytes": 60762,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_closed_vl1_rr3.flac",
+          "sha256": "bf5bd60af5ce8f90b66994a46fa878dc0b447f66f5f2dd297b950970cd87d7eb",
+          "bytes": 69966,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_closed_vl1_rr4.flac",
+          "sha256": "93b1fada5a5f8835022fb7525bcbead74d885758af58daf1113a6c23fb702a27",
+          "bytes": 66375,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_closed_vl2_rr1.flac",
+          "sha256": "466a0dac394ae52abea418ca62c27614986159cd6c7127cb25b4991a9cb614df",
+          "bytes": 73755,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_closed_vl2_rr2.flac",
+          "sha256": "57dff040657690e62a8847919118db5d98ba1ef5bed5230f9510cbf944a40b72",
+          "bytes": 69306,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_open_vl2_rr2.flac",
+          "sha256": "73cb8823ceb31e7ddbab0a8830b58a02af9e11ad78087712f8ac3b7578cfac45",
+          "bytes": 787826,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_open_vl2_rr3.flac",
+          "sha256": "ae63abe552d268e45d2ffa6b1081c18a7f0dfca9c068d3a2c1ff083a80cf4966",
+          "bytes": 876441,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/kick/oh_kick_snoff_vl3_rr1.flac",
+          "sha256": "d1b6c9af7a6e0e7ded503cc889c0ffdc19ab015b2d2588ed80304dd13b84b90a",
+          "bytes": 211589,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/kick/oh_kick_snoff_vl4_rr1.flac",
+          "sha256": "f4cfd1cf04ed8ff09853dfe4550f30ca1b63b3b4fb84ccd0d91fced07b69581d",
+          "bytes": 313491,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/snare/oh_snare_center_vl36.flac",
+          "sha256": "7464b0a2e2ccfb4782831b04d3e63349974dbf563fd4bb37efce4d33a1f00d19",
+          "bytes": 223974,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/snare/oh_snare_stickshot1_vl8.flac",
+          "sha256": "692a6773c884ee20734e535b0619b042a4a2d8558bbc367f638a432d042de172",
+          "bytes": 244455,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_closed_vl1_rr1.flac",
+          "sha256": "9069bc1222d3b8fbe852e0eeb00abb154c0cae0a92142f2cdb23c407e1f86de9",
+          "bytes": 91812,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_closed_vl1_rr2.flac",
+          "sha256": "7b4169f0183ba766a597c25ec22a47f620485467a441a824093bdd3346d57a0f",
+          "bytes": 70542,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_closed_vl1_rr3.flac",
+          "sha256": "9d906dd10d8e4281f9f91e83ab38cf62316d7a3c15c3d90f1c5515812cda0e87",
+          "bytes": 80927,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_closed_vl1_rr4.flac",
+          "sha256": "f2de818bbdaa50075038331ea0b6ca8e71bb1cd0a156185b4ad7209f287421a0",
+          "bytes": 76824,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_closed_vl2_rr1.flac",
+          "sha256": "32dd22c972dfaccdcb31bd37fa203fa9dbb2d517463b4f67c1b16de611610697",
+          "bytes": 85362,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_closed_vl2_rr2.flac",
+          "sha256": "764c7d5660c95ae8213faf949a67513c7cddc345aca4af076e788fb1ab470884",
+          "bytes": 80319,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_open_vl2_rr2.flac",
+          "sha256": "6ca68f95b09f0d15a18dfb391e745e4c71993d6b64624d76cffc648bc0cc2bb3",
+          "bytes": 867309,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_open_vl2_rr3.flac",
+          "sha256": "c3b3c129807e51be17141451cd97cf765aeb18c166ae7e0811e8ffccd585a7ff",
+          "bytes": 966309,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/kick/room_kick_snoff_vl3_rr1.flac",
+          "sha256": "ab2d798ee9a26ac48ccfbaa29f9b854acc9d9228076c49fa6f74ae838c73b2ad",
+          "bytes": 239613,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/kick/room_kick_snoff_vl4_rr1.flac",
+          "sha256": "31826439f3bcfddd88c12ddf3519dec1f8b629de5820b5a06b2fcb525b00926c",
+          "bytes": 354716,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/snare/room_snare_center_vl36.flac",
+          "sha256": "3f1866c88a3020e8cb1689c77d02efc9a4b1f587f53746d14aa6753e5538430b",
+          "bytes": 249837,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/snare/room_snare_stickshot1_vl8.flac",
+          "sha256": "0c8ecfa9c1fb6e6556fef2020d4c84accf463da5ac67b223dad103e26196b525",
+          "bytes": 271717,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/snaremic/snare/snaremic_snare_center_vl36.flac",
+          "sha256": "81140a7b678b4141b5c4e3e857b6ee18fa7933f6f659db01d8deeb9d36eac729",
+          "bytes": 101557,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/snaremic/snare/snaremic_snare_stickshot1_vl8.flac",
+          "sha256": "e9c1e8b370d1e77b334af53931a8879f83dde92ac452322de29aa58f9a4c21eb",
+          "bytes": 107383,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        }
+      ],
+      "tags": [
+        "trap",
+        "half-time",
+        "acoustic-drums",
+        "hats"
+      ],
+      "description": "Half-time trap groove played on a real kit: sparse kicks, tight snare and 16th hats with a roll. Two bars at 140 BPM."
+    },
+    {
+      "assetId": "core.loops.drum-loop-house-124",
+      "name": "House Drums 124",
+      "pack": "loops",
+      "type": "loop",
+      "status": "READY",
+      "file": "audio/drum-loop-house-124.wav",
+      "format": {
+        "sampleRate": 48000,
+        "bitDepth": 24,
+        "channels": 2,
+        "durationSec": 3.870958,
+        "sizeBytes": 1114938,
+        "codec": "PCM WAV"
+      },
+      "peakDbfs": -3.35,
+      "rmsDbfs": -18.9,
+      "sha256": "02035a602a54050cb3dc209ee406bf2b17e31589da0bd00a6682a8abc4ef1b3b",
+      "musical": {
+        "bpm": 124,
+        "meter": "4/4",
+        "bars": 2,
+        "barLengthSec": 1.935484,
+        "key": null,
+        "rootNote": null,
+        "oneShot": false
+      },
+      "loopPoints": {
+        "startSample": 0,
+        "endSample": 185806,
+        "startSec": 0.0,
+        "endSec": 3.870958,
+        "seamless": true
+      },
+      "construction": "Four-on-the-floor programmed from real acoustic kick, snare + stick-shot layer and open/closed hats; close + overhead + room mics summed.",
+      "processing": [
+        "mic sum: kickmic/snaremic close + oh + room",
+        "attack normalisation per hit",
+        "5 ms lead-in; short tails wrapped at the loop point",
+        "sox: highpass 30 Hz, lowpass 16 kHz",
+        "3x tiled filtering (middle repeat kept)",
+        "soft-clip limiter (tanh) to -17 LUFS, peak 0.68, true peak kept under -1 dBTP"
+      ],
+      "sourceIds": [
+        "virtuosity-drums"
+      ],
+      "attribution": "Virtuosity Drums by Versilian Studios & Karoryfer Samples (CC0 1.0)",
+      "components": [
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_closed_vl1_rr1.flac",
+          "sha256": "3090c69322ec1d5e62b9441df6b8acadabadc1f994d8b19583b44f7c78afd9f4",
+          "bytes": 33381,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_closed_vl1_rr2.flac",
+          "sha256": "99f362a160d5eea34635b8cf8f29c6907b600859f57fe7c3b29841dfac6e46bf",
+          "bytes": 25357,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_closed_vl1_rr3.flac",
+          "sha256": "99ce1e4a2eaddc87d0d71195c2f981e2affd0e465d345ff32d0187a48da4e2a8",
+          "bytes": 29293,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_open_vl2_rr2.flac",
+          "sha256": "19d231efdc31d05cce68cc5b95f613e7301b90840e29b0ffbfe234199e05c29e",
+          "bytes": 322374,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_open_vl3_rr1.flac",
+          "sha256": "c4c5454d5eb9ed9218927984219ae15031844d533f147fefa2ac519fae84e4d7",
+          "bytes": 435480,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/kick/kickmic_kick_snoff_vl4_rr1.flac",
+          "sha256": "27b2a5a46b0c361f5712c76f577076270edbb019c9c9df5b4de2d25e853ed52d",
+          "bytes": 140891,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/kick/kickmic_kick_snoff_vl4_rr2.flac",
+          "sha256": "69b113f5c7ceb4e7479490dab30f3af14b4210a04de92e139a96fab8710d3033",
+          "bytes": 134265,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_closed_vl1_rr1.flac",
+          "sha256": "8e23666927c51d04c0e70085f746778fbac0f76638bde06ff54d88c70031c0dc",
+          "bytes": 79433,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_closed_vl1_rr2.flac",
+          "sha256": "c8a05ec78f11f7ac4bdc00bbbdb6df445e45106f0adb4eb882ac42fdb0606234",
+          "bytes": 60762,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_closed_vl1_rr3.flac",
+          "sha256": "bf5bd60af5ce8f90b66994a46fa878dc0b447f66f5f2dd297b950970cd87d7eb",
+          "bytes": 69966,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_open_vl2_rr2.flac",
+          "sha256": "73cb8823ceb31e7ddbab0a8830b58a02af9e11ad78087712f8ac3b7578cfac45",
+          "bytes": 787826,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_open_vl3_rr1.flac",
+          "sha256": "046d72bfece4891ba114e090961cde55c7a42e9805a5a2a1b8f5f57e76a190fc",
+          "bytes": 1050271,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/kick/oh_kick_snoff_vl4_rr1.flac",
+          "sha256": "f4cfd1cf04ed8ff09853dfe4550f30ca1b63b3b4fb84ccd0d91fced07b69581d",
+          "bytes": 313491,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/kick/oh_kick_snoff_vl4_rr2.flac",
+          "sha256": "b29f8f684c676c27c139fb8eceacb6d85683c5dcef7a2a002a1f78665afa926d",
+          "bytes": 299344,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/snare/oh_snare_center_vl34.flac",
+          "sha256": "0a3773a798213f91045429db16f5b435e080df3c92a14364abfbf956684a6b08",
+          "bytes": 228017,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/snare/oh_snare_stickshot1_vl8.flac",
+          "sha256": "692a6773c884ee20734e535b0619b042a4a2d8558bbc367f638a432d042de172",
+          "bytes": 244455,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_closed_vl1_rr1.flac",
+          "sha256": "9069bc1222d3b8fbe852e0eeb00abb154c0cae0a92142f2cdb23c407e1f86de9",
+          "bytes": 91812,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_closed_vl1_rr2.flac",
+          "sha256": "7b4169f0183ba766a597c25ec22a47f620485467a441a824093bdd3346d57a0f",
+          "bytes": 70542,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_closed_vl1_rr3.flac",
+          "sha256": "9d906dd10d8e4281f9f91e83ab38cf62316d7a3c15c3d90f1c5515812cda0e87",
+          "bytes": 80927,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_open_vl2_rr2.flac",
+          "sha256": "6ca68f95b09f0d15a18dfb391e745e4c71993d6b64624d76cffc648bc0cc2bb3",
+          "bytes": 867309,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_open_vl3_rr1.flac",
+          "sha256": "6a00b6edf6508b0962ea3ca18739477451eeea8e090f3bdda87d61b1fe05aa85",
+          "bytes": 1166258,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/kick/room_kick_snoff_vl4_rr1.flac",
+          "sha256": "31826439f3bcfddd88c12ddf3519dec1f8b629de5820b5a06b2fcb525b00926c",
+          "bytes": 354716,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/kick/room_kick_snoff_vl4_rr2.flac",
+          "sha256": "e1e77655d5c9f19b013f1a067e277a130510e0af67877e5a2c1717ddbca2ff75",
+          "bytes": 338160,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/snare/room_snare_center_vl34.flac",
+          "sha256": "c65c8983a32b09d79bb672d4c8ecb98b4254e9521a1fdb60ae3e5c1b46f2ff00",
+          "bytes": 254287,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/snare/room_snare_stickshot1_vl8.flac",
+          "sha256": "0c8ecfa9c1fb6e6556fef2020d4c84accf463da5ac67b223dad103e26196b525",
+          "bytes": 271717,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/snaremic/snare/snaremic_snare_center_vl34.flac",
+          "sha256": "4961361d422d72355281762bb8bc5504dec346de7809e19f12945f49832b5e48",
+          "bytes": 103141,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/snaremic/snare/snaremic_snare_stickshot1_vl8.flac",
+          "sha256": "e9c1e8b370d1e77b334af53931a8879f83dde92ac452322de29aa58f9a4c21eb",
+          "bytes": 107383,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        }
+      ],
+      "tags": [
+        "house",
+        "four-on-the-floor",
+        "acoustic-drums",
+        "club"
+      ],
+      "description": "Real-kit house pulse: four-on-the-floor kick, layered snare/clap on 2 and 4, open hats on the offbeats. Two bars at 124 BPM."
+    },
+    {
+      "assetId": "core.loops.drum-loop-lofi-84",
+      "name": "Lo-Fi Drums 84",
+      "pack": "loops",
+      "type": "loop",
+      "status": "READY",
+      "file": "audio/drum-loop-lofi-84.wav",
+      "format": {
+        "sampleRate": 48000,
+        "bitDepth": 24,
+        "channels": 2,
+        "durationSec": 5.714292,
+        "sizeBytes": 1645818,
+        "codec": "PCM WAV"
+      },
+      "peakDbfs": -3.35,
+      "rmsDbfs": -19.3,
+      "sha256": "9cc5f20e872a6987143351dc76a042221ac655210139fee0b5caf93495cb8def",
+      "musical": {
+        "bpm": 84,
+        "meter": "4/4",
+        "bars": 2,
+        "barLengthSec": 2.857143,
+        "key": null,
+        "rootNote": null,
+        "oneShot": false
+      },
+      "loopPoints": {
+        "startSample": 0,
+        "endSample": 274286,
+        "startSec": 0.0,
+        "endSec": 5.714292,
+        "seamless": true
+      },
+      "construction": "Real acoustic kit one-shots arranged as a lazy lo-fi groove, then tape-processed (band-limiting, saturation and a slow wow applied by variable-rate resampling).",
+      "processing": [
+        "mic sum: kickmic/snaremic close + oh + room",
+        "attack normalisation per hit",
+        "5 ms lead-in; short tails wrapped at the loop point",
+        "sox: highpass 75 Hz, lowpass 4.4 kHz",
+        "tape wow/flutter: variable-rate resampling (0.35 % at 0.6 Hz + 0.12 % at 5.3 Hz)",
+        "3x tiled processing (middle repeat kept)",
+        "soft-clip limiter (tanh) to -17 LUFS, peak 0.68, true peak kept under -1 dBTP"
+      ],
+      "sourceIds": [
+        "virtuosity-drums"
+      ],
+      "attribution": "Virtuosity Drums by Versilian Studios & Karoryfer Samples (CC0 1.0)",
+      "components": [
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_closed_vl1_rr1.flac",
+          "sha256": "3090c69322ec1d5e62b9441df6b8acadabadc1f994d8b19583b44f7c78afd9f4",
+          "bytes": 33381,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_closed_vl1_rr2.flac",
+          "sha256": "99f362a160d5eea34635b8cf8f29c6907b600859f57fe7c3b29841dfac6e46bf",
+          "bytes": 25357,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_closed_vl1_rr3.flac",
+          "sha256": "99ce1e4a2eaddc87d0d71195c2f981e2affd0e465d345ff32d0187a48da4e2a8",
+          "bytes": 29293,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/hh/kickmic_hh_open_vl1_rr1.flac",
+          "sha256": "f5512ae946eaeda90c53cf5113574a1f1f497356cfce5e47a942ea4b04ee06d6",
+          "bytes": 376824,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/kick/kickmic_kick_snoff_vl2_rr1.flac",
+          "sha256": "fde168d5cb5e9b1149dbe5b8a47e89b81ce160f1b178db8cff088b72304f45ff",
+          "bytes": 90094,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/kick/kickmic_kick_snoff_vl3_rr1.flac",
+          "sha256": "4f5ce76c313c39f3f3af340deee3c5d2058632b6d1c6c1aab561d3f2433f30d4",
+          "bytes": 97631,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/kickmic/kick/kickmic_kick_snoff_vl4_rr1.flac",
+          "sha256": "27b2a5a46b0c361f5712c76f577076270edbb019c9c9df5b4de2d25e853ed52d",
+          "bytes": 140891,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_closed_vl1_rr1.flac",
+          "sha256": "8e23666927c51d04c0e70085f746778fbac0f76638bde06ff54d88c70031c0dc",
+          "bytes": 79433,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_closed_vl1_rr2.flac",
+          "sha256": "c8a05ec78f11f7ac4bdc00bbbdb6df445e45106f0adb4eb882ac42fdb0606234",
+          "bytes": 60762,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_closed_vl1_rr3.flac",
+          "sha256": "bf5bd60af5ce8f90b66994a46fa878dc0b447f66f5f2dd297b950970cd87d7eb",
+          "bytes": 69966,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/hh/oh_hh_open_vl1_rr1.flac",
+          "sha256": "bce174c48b9ab905bb48e36ecd5023f6f507d5210d220c7f2a00c21dca670121",
+          "bytes": 911893,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/kick/oh_kick_snoff_vl2_rr1.flac",
+          "sha256": "e75079f63c12633facdcd1a56a361fcc5b35c86c4cce715c30f364b6e283a413",
+          "bytes": 198857,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/kick/oh_kick_snoff_vl3_rr1.flac",
+          "sha256": "d1b6c9af7a6e0e7ded503cc889c0ffdc19ab015b2d2588ed80304dd13b84b90a",
+          "bytes": 211589,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/kick/oh_kick_snoff_vl4_rr1.flac",
+          "sha256": "f4cfd1cf04ed8ff09853dfe4550f30ca1b63b3b4fb84ccd0d91fced07b69581d",
+          "bytes": 313491,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/snare/oh_snare_center_vl31.flac",
+          "sha256": "18a96343893d0b54596d2f536bfd5086f8f8883c2aad7f73dd2b5ce83c7c769c",
+          "bytes": 222623,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/snare/oh_snare_center_vl32.flac",
+          "sha256": "a11dd921b45416ab511a59953ceb70d12a5c2afd416eec2278063d725a3d0fd0",
+          "bytes": 235214,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/snare/oh_snare_center_vl34.flac",
+          "sha256": "0a3773a798213f91045429db16f5b435e080df3c92a14364abfbf956684a6b08",
+          "bytes": 228017,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/snare/oh_snare_crossstick_vl16.flac",
+          "sha256": "0e3683ae61ff6bb8c138c236cd2e3b07fcbe53c39f47a84e895e208b3566a91f",
+          "bytes": 269396,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_closed_vl1_rr1.flac",
+          "sha256": "9069bc1222d3b8fbe852e0eeb00abb154c0cae0a92142f2cdb23c407e1f86de9",
+          "bytes": 91812,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_closed_vl1_rr2.flac",
+          "sha256": "7b4169f0183ba766a597c25ec22a47f620485467a441a824093bdd3346d57a0f",
+          "bytes": 70542,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_closed_vl1_rr3.flac",
+          "sha256": "9d906dd10d8e4281f9f91e83ab38cf62316d7a3c15c3d90f1c5515812cda0e87",
+          "bytes": 80927,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/hh/room_hh_open_vl1_rr1.flac",
+          "sha256": "1f44b5b61fa8cb09fa60a0b743b03035fbfccfe8b500a346f1adfd780fb2b1c8",
+          "bytes": 1016043,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/kick/room_kick_snoff_vl2_rr1.flac",
+          "sha256": "73976057d1c0411dfa83ab09155752788cbb453f67b5b202776e52d335370301",
+          "bytes": 225589,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/kick/room_kick_snoff_vl3_rr1.flac",
+          "sha256": "ab2d798ee9a26ac48ccfbaa29f9b854acc9d9228076c49fa6f74ae838c73b2ad",
+          "bytes": 239613,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/kick/room_kick_snoff_vl4_rr1.flac",
+          "sha256": "31826439f3bcfddd88c12ddf3519dec1f8b629de5820b5a06b2fcb525b00926c",
+          "bytes": 354716,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/snare/room_snare_center_vl31.flac",
+          "sha256": "06781adba1008b1d808d219ebbc0baa9936f517bcabf332e8751dcd07c3e80b1",
+          "bytes": 247064,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/snare/room_snare_center_vl32.flac",
+          "sha256": "b8aa780d2e0a4fe127774f070ddea5cc811cc3119bb5b6acbe6943a5da5a8441",
+          "bytes": 262329,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/snare/room_snare_center_vl34.flac",
+          "sha256": "c65c8983a32b09d79bb672d4c8ecb98b4254e9521a1fdb60ae3e5c1b46f2ff00",
+          "bytes": 254287,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/snare/room_snare_crossstick_vl16.flac",
+          "sha256": "3e5dc1e7645071dd5de4e52d21f38646bdee4f42503f1bb912780b8934e1baa3",
+          "bytes": 303116,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/snaremic/snare/snaremic_snare_center_vl31.flac",
+          "sha256": "047cfaff61ca9268aca82abcd5a5c8a9733003720fef41744a9e5dbc4dfdc92c",
+          "bytes": 100793,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/snaremic/snare/snaremic_snare_center_vl32.flac",
+          "sha256": "f33ca11f2dda160abb341af53de01633f5221491ab075ffa663aca3e924e915a",
+          "bytes": 106059,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/snaremic/snare/snaremic_snare_center_vl34.flac",
+          "sha256": "4961361d422d72355281762bb8bc5504dec346de7809e19f12945f49832b5e48",
+          "bytes": 103141,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/snaremic/snare/snaremic_snare_crossstick_vl16.flac",
+          "sha256": "2211228b897b87dd133e3bc88295b1ea7b31ba03b9a7db3a66a477d999775e2d",
+          "bytes": 116223,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 1,
+            "bits": 24
+          }
+        }
+      ],
+      "tags": [
+        "lofi",
+        "tape",
+        "boom-bap",
+        "dusty"
+      ],
+      "description": "Dusty cassette take on a real kit: band-limited, saturated and slightly wowed. Two bars at 84 BPM."
+    },
+    {
+      "assetId": "core.loops.chord-loop-rhodes-fmin-90",
+      "name": "Rhodes Fm9 90",
+      "pack": "loops",
+      "type": "loop",
+      "status": "READY",
+      "file": "audio/chord-loop-rhodes-fmin-90.wav",
+      "format": {
+        "sampleRate": 48000,
+        "bitDepth": 24,
+        "channels": 2,
+        "durationSec": 5.333333,
+        "sizeBytes": 1536102,
+        "codec": "PCM WAV"
+      },
+      "peakDbfs": -5.23,
+      "rmsDbfs": -20.02,
+      "sha256": "231cbec30ed38fee4ea817623fb66673ced6870f04ae98f16ade3cfacba6341f",
+      "musical": {
+        "bpm": 90,
+        "meter": "4/4",
+        "bars": 2,
+        "barLengthSec": 2.666667,
+        "key": "F minor",
+        "rootNote": "F",
+        "oneShot": false
+      },
+      "loopPoints": {
+        "startSample": 0,
+        "endSample": 256000,
+        "startSec": 0.0,
+        "endSec": 5.333333,
+        "seamless": true
+      },
+      "construction": "Fm9 (bar 1) to Dbmaj9 (bar 2) voiced on a sampled 1977 Rhodes Mark I Stage 73. Notes taken from the nearest sampled key and transposed by at most +3 semitones; bars 1 and 2 each get a soft mid-bar re-attack.",
+      "processing": [
+        "per-note resampling to pitch (max +3 st transposition)",
+        "8-12 ms chord spread, velocity variation between chord layers",
+        "350 ms tail crossfade at the loop point (seamless)",
+        "sox: highpass 30 Hz, lowpass 12.5 kHz",
+        "3x tiled filtering (middle repeat kept)",
+        "static gain to -18 LUFS / -1 dBTP ceiling"
+      ],
+      "sourceIds": [
+        "jrhodes3c"
+      ],
+      "attribution": "Rhodes samples from jRhodes3c by Jeffrey Learman (CC BY 4.0), https://github.com/sfzinstruments/jlearman.jRhodes3d",
+      "components": [
+        {
+          "path": "rh/jlearman.jRhodes3c-master/jRhodes3c-looped-flac-sfz/As_050__D3_369-stereo.flac",
+          "sha256": "f5f1357d6114c07c3a6fc4324466cbed7aadea873d88d7ee002fac19375b1797",
+          "bytes": 155030,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 16
+          }
+        },
+        {
+          "path": "rh/jlearman.jRhodes3c-master/jRhodes3c-looped-flac-sfz/As_050__D3_439-stereo.flac",
+          "sha256": "cfe89176fa46d3fc3aef34b941ffa474acb5381c8ec6cfd05fbf29d0f0e91e57",
+          "bytes": 97611,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 16
+          }
+        },
+        {
+          "path": "rh/jlearman.jRhodes3c-master/jRhodes3c-looped-flac-sfz/As_055__G3_371-stereo.flac",
+          "sha256": "3d140bb64d010e8875bd94e330432e87bc062f21d93fa0d31325c76ca69d3a72",
+          "bytes": 189745,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 16
+          }
+        },
+        {
+          "path": "rh/jlearman.jRhodes3c-master/jRhodes3c-looped-flac-sfz/As_055__G3_441-stereo.flac",
+          "sha256": "8c35b93116dd8f23961e2464251f9c1cb214c2cad357cd14f9965c6feded19af",
+          "bytes": 101110,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 16
+          }
+        },
+        {
+          "path": "rh/jlearman.jRhodes3c-master/jRhodes3c-looped-flac-sfz/As_059__B3_373-stereo.flac",
+          "sha256": "3246b4851081530b8df1dd90d02c252a52b690ea26f352b21817becb0863ca0b",
+          "bytes": 184646,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 16
+          }
+        },
+        {
+          "path": "rh/jlearman.jRhodes3c-master/jRhodes3c-looped-flac-sfz/As_059__B3_443-stereo.flac",
+          "sha256": "eb9b41b527346f09187d4a8c95b300712b4d0247c76fcdaaab179bb3f5ea12fb",
+          "bytes": 145044,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 16
+          }
+        },
+        {
+          "path": "rh/jlearman.jRhodes3c-master/jRhodes3c-looped-flac-sfz/As_062__D4_375-stereo.flac",
+          "sha256": "79a278d064bf947f52119e7c73ef6eed55e68fa4de9a8ccfe62557c6513eeab0",
+          "bytes": 213347,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 16
+          }
+        },
+        {
+          "path": "rh/jlearman.jRhodes3c-master/jRhodes3c-looped-flac-sfz/As_062__D4_445-stereo.flac",
+          "sha256": "ca6667780b20bcb60c10da552505918172d9c992cdc44b560ff23c3c581a33ca",
+          "bytes": 182464,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 16
+          }
+        },
+        {
+          "path": "rh/jlearman.jRhodes3c-master/jRhodes3c-looped-flac-sfz/As_065__F4_377-stereo.flac",
+          "sha256": "ce54ffaa494f923af62cbeceef31f1f0344d10cd4be0da3de141a82a76de6d0e",
+          "bytes": 236283,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 16
+          }
+        },
+        {
+          "path": "rh/jlearman.jRhodes3c-master/jRhodes3c-looped-flac-sfz/As_065__F4_447-stereo.flac",
+          "sha256": "9d16d5b5638e286ab0fcf7125a4a47f8d471df6956e5732a1427a7ec6ccc544f",
+          "bytes": 277593,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 16
+          }
+        }
+      ],
+      "tags": [
+        "rhodes",
+        "chords",
+        "neo-soul",
+        "fm9"
+      ],
+      "description": "Rhodes Fm9 to Dbmaj9 chord loop with a lazy mid-bar re-attack. Two bars at 90 BPM, key F minor."
+    },
+    {
+      "assetId": "core.loops.chord-loop-wurli-dmin-84",
+      "name": "Wurli Dm9 84",
+      "pack": "loops",
+      "type": "loop",
+      "status": "READY",
+      "file": "audio/chord-loop-wurli-dmin-84.wav",
+      "format": {
+        "sampleRate": 48000,
+        "bitDepth": 24,
+        "channels": 2,
+        "durationSec": 5.714292,
+        "sizeBytes": 1645818,
+        "codec": "PCM WAV"
+      },
+      "peakDbfs": -4.11,
+      "rmsDbfs": -20.02,
+      "sha256": "4220a0f9bb58dd212665a72a5df1692e7e3663d0a391416e3b57c980e36b57c6",
+      "musical": {
+        "bpm": 84,
+        "meter": "4/4",
+        "bars": 2,
+        "barLengthSec": 2.857143,
+        "key": "D minor",
+        "rootNote": "D",
+        "oneShot": false
+      },
+      "loopPoints": {
+        "startSample": 0,
+        "endSample": 274286,
+        "startSec": 0.0,
+        "endSec": 5.714292,
+        "seamless": true
+      },
+      "construction": "Dm9 (bar 1) to Gm9 (bar 2) played on sampled Wurlitzer EP200 notes. Sparse source note map filled by octave/few-semitone transposition (documented per note, max +12 st octave).",
+      "processing": [
+        "per-note resampling to pitch",
+        "10 ms chord spread, alternating f/mp layers",
+        "300 ms tail crossfade at the loop point (seamless)",
+        "sox: highpass 35 Hz, lowpass 10.5 kHz",
+        "3x tiled filtering (middle repeat kept)",
+        "static gain to -18 LUFS / -1 dBTP ceiling"
+      ],
+      "sourceIds": [
+        "gregsullivan-epianos"
+      ],
+      "attribution": "Wurlitzer EP200 samples by Greg Sullivan, SFZ mapping by kinwie (CC BY 3.0), http://www.sullivang.net/",
+      "components": [
+        {
+          "path": "eg/GregSullivan.E-Pianos-master/Wurlitzer EP200/Samples/ab2pp.flac",
+          "sha256": "2cbc0c21583b69e2cc6eab80d64f5743af7deb47f6861febcf6a4c2a6953f91a",
+          "bytes": 66420,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 1,
+            "bits": 16
+          }
+        },
+        {
+          "path": "eg/GregSullivan.E-Pianos-master/Wurlitzer EP200/Samples/ab3f.flac",
+          "sha256": "0abe94b5e160be20501e99a0816d14d384d5c414e02a29af4c95cf47b9cd0d89",
+          "bytes": 60967,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 1,
+            "bits": 16
+          }
+        },
+        {
+          "path": "eg/GregSullivan.E-Pianos-master/Wurlitzer EP200/Samples/ab3mp.flac",
+          "sha256": "874fd338ca6c0a0b51ff48dbcd6b1d627c598dcea1a1ae7190e0194fd144cb5f",
+          "bytes": 56479,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 1,
+            "bits": 16
+          }
+        },
+        {
+          "path": "eg/GregSullivan.E-Pianos-master/Wurlitzer EP200/Samples/b2f.flac",
+          "sha256": "f108bef2502572820e5e0875e55af7269acecb935bd45c5dc5fb461fbb712586",
+          "bytes": 76172,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 1,
+            "bits": 16
+          }
+        },
+        {
+          "path": "eg/GregSullivan.E-Pianos-master/Wurlitzer EP200/Samples/db4f.flac",
+          "sha256": "ee85bf0a9ae66b56e523cca6823f0246fb83d841c4aa84b0ffa0fd8b294f705c",
+          "bytes": 64401,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 1,
+            "bits": 16
+          }
+        },
+        {
+          "path": "eg/GregSullivan.E-Pianos-master/Wurlitzer EP200/Samples/db4mp.flac",
+          "sha256": "fcf29c1dc18cf813ebb67252bdcfe899001895161c0658c534e533c013fe1765",
+          "bytes": 47182,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 1,
+            "bits": 16
+          }
+        },
+        {
+          "path": "eg/GregSullivan.E-Pianos-master/Wurlitzer EP200/Samples/e4ff.flac",
+          "sha256": "91c1f2a3d019521b21e8f3bb5fa5226f5312707124cb18c06a0630a74ddefbc3",
+          "bytes": 74051,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 1,
+            "bits": 16
+          }
+        },
+        {
+          "path": "eg/GregSullivan.E-Pianos-master/Wurlitzer EP200/Samples/eb3mp.flac",
+          "sha256": "c0004e303ebd64d44390bff88c2b220afbea08319c79a68dd82e3072c09544cb",
+          "bytes": 45305,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 1,
+            "bits": 16
+          }
+        },
+        {
+          "path": "eg/GregSullivan.E-Pianos-master/Wurlitzer EP200/Samples/f2f.flac",
+          "sha256": "0f0dfdc26e048c1fc9d9a2d28e563e75d3ddfe969ba38f2442add1c3141e56b4",
+          "bytes": 89272,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 1,
+            "bits": 16
+          }
+        }
+      ],
+      "tags": [
+        "wurlitzer",
+        "chords",
+        "soul",
+        "dm9"
+      ],
+      "description": "Wurlitzer Dm9 to Gm9 chord loop with soft off-beat re-attacks. Two bars at 84 BPM, key D minor."
+    },
+    {
+      "assetId": "core.loops.melody-loop-pluck-amin-92",
+      "name": "Pluck Melody Am 92",
+      "pack": "loops",
+      "type": "loop",
+      "status": "READY",
+      "file": "audio/melody-loop-pluck-amin-92.wav",
+      "format": {
+        "sampleRate": 48000,
+        "bitDepth": 24,
+        "channels": 2,
+        "durationSec": 5.217396,
+        "sizeBytes": 1502712,
+        "codec": "PCM WAV"
+      },
+      "peakDbfs": -5.43,
+      "rmsDbfs": -22.57,
+      "sha256": "49ebf6a02658acc353ffd28ba6d2f7c6764ea27c56cfb0b8ec235e95e0ee1bf3",
+      "musical": {
+        "bpm": 92,
+        "meter": "4/4",
+        "bars": 2,
+        "barLengthSec": 2.608696,
+        "key": "A minor",
+        "rootNote": "A",
+        "oneShot": false
+      },
+      "loopPoints": {
+        "startSample": 0,
+        "endSample": 250435,
+        "startSec": 0.0,
+        "endSec": 5.217396,
+        "seamless": true
+      },
+      "construction": "Plucked melody played on the sampled VSCO 2 concert harp (A minor pentatonic figure) with an A2 anchor on each downbeat. Written arrangement, real harp samples.",
+      "processing": [
+        "harp samples at native pitch (no transposition)",
+        "per-note pan ±15 %, natural decay",
+        "250 ms tail crossfade at the loop point (seamless)",
+        "sox: highpass 45 Hz, lowpass 15 kHz",
+        "3x tiled filtering (middle repeat kept)",
+        "static gain to -20 LUFS / -1 dBTP ceiling"
+      ],
+      "sourceIds": [
+        "vsco2-ce"
+      ],
+      "attribution": "VSCO 2 Community Edition by Versilian Studios (CC0 1.0)",
+      "components": [
+        {
+          "path": "vsco/VSCO-2-CE-master/Strings/Harp/KSHarp_A2_mf.wav",
+          "sha256": "1df9f4d138ca3931fcb458bcdf01304cadf2e5f4eef67bbc17b0e42c0e60fce6",
+          "bytes": 2007670,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 16
+          }
+        },
+        {
+          "path": "vsco/VSCO-2-CE-master/Strings/Harp/KSHarp_A4_mf.wav",
+          "sha256": "3665f3975cad4a33f46784aa4f896f4b4319ba2b7831e892d975bc38c9f09f23",
+          "bytes": 2143618,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 16
+          }
+        },
+        {
+          "path": "vsco/VSCO-2-CE-master/Strings/Harp/KSHarp_A6_mf.wav",
+          "sha256": "4605355d22fae6f58190bf0d033d2ebdd745d63e2e43204d6f41ad27e4f09af0",
+          "bytes": 636870,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 16
+          }
+        },
+        {
+          "path": "vsco/VSCO-2-CE-master/Strings/Harp/KSHarp_C5_mf.wav",
+          "sha256": "7c8b862f6fd3f1442ed87537af976d84bda8c05a5b4900e8907d570b5202a517",
+          "bytes": 1237142,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 16
+          }
+        },
+        {
+          "path": "vsco/VSCO-2-CE-master/Strings/Harp/KSHarp_E5_mf.wav",
+          "sha256": "95dd9ddb0bd15bee7687906e00f25aafcaa43020cc9501f0e8b6cabf0e9a53ec",
+          "bytes": 1171586,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 16
+          }
+        },
+        {
+          "path": "vsco/VSCO-2-CE-master/Strings/Harp/KSHarp_G5_mf.wav",
+          "sha256": "f2004dfc617997fbabc6f849add2af06f4f859361c44a8fca0f993dc7f999540",
+          "bytes": 1049778,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 16
+          }
+        }
+      ],
+      "tags": [
+        "harp",
+        "pluck",
+        "melody",
+        "amin"
+      ],
+      "description": "Harp pluck melody in A minor with a low A2 anchor on each bar. Two bars at 92 BPM."
+    },
+    {
+      "assetId": "core.loops.vocal-chop-loop-95",
+      "name": "Vocal Chop Loop 95",
+      "pack": "loops",
+      "type": "loop",
+      "status": "READY",
+      "file": "audio/vocal-chop-loop-95.wav",
+      "format": {
+        "sampleRate": 48000,
+        "bitDepth": 24,
+        "channels": 2,
+        "durationSec": 5.052625,
+        "sizeBytes": 1455258,
+        "codec": "PCM WAV"
+      },
+      "peakDbfs": -1.17,
+      "rmsDbfs": -22.84,
+      "sha256": "a667505ab76d16478fca5cef68de82d5a67c500101178e2e030bc060ad0c10b6",
+      "musical": {
+        "bpm": 95,
+        "meter": "4/4",
+        "bars": 2,
+        "barLengthSec": 2.526316,
+        "key": "C minor",
+        "rootNote": "C",
+        "oneShot": false
+      },
+      "loopPoints": {
+        "startSample": 0,
+        "endSample": 242526,
+        "startSec": 0.0,
+        "endSec": 5.052625,
+        "seamless": true
+      },
+      "construction": "Real female vocal slices (\"Ah\", \"Oh Oh Oh Oh\", \"Yeah Yeah\") cut from the CC0 Soulful House Vocals pack, re-pitched to C minor by measuring each slice's f0 and resampling, then sequenced as a 2-bar chop pattern with short doubled stabs.",
+      "processing": [
+        "f0 detection per slice, resampling to C4/Eb4/G4/Bb4/C5",
+        "6 ms fade-in / 70 ms fade-out per chop",
+        "±20 % pan per chop; a few octave-down doubles",
+        "sox: highpass 150 Hz, lowpass 13 kHz, compand, reverb 6",
+        "3x tiled filtering (middle repeat kept)",
+        "static gain to -18 LUFS / -1 dBTP ceiling"
+      ],
+      "sourceIds": [
+        "producerspace-vocals"
+      ],
+      "attribution": "Vocal samples from Producer Space — Soulful House Vocals (CC0 1.0)",
+      "components": [
+        {
+          "path": "src/shv_cmin_ah.wav",
+          "sha256": "df30308823cc7132a3eb0305751688a928c52709a59b21919b3f6644c79eadd6",
+          "bytes": 252464,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "src/shv_cmin_ohx4.wav",
+          "sha256": "3019b2d12396f0d37a27087a8444b60a3bd2fa32a161b23bc79ac0a3eac6d8b5",
+          "bytes": 504792,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "src/shv_cmin_yeahyeah.wav",
+          "sha256": "931aab14b86db87765c89e9bfd9a86888b0557d37bbd9cf9cb8d3b128eed63ce",
+          "bytes": 504792,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 24
+          }
+        }
+      ],
+      "tags": [
+        "vocal",
+        "chop",
+        "hook",
+        "cmin"
+      ],
+      "description": "Chopped female vocal hook in C minor: rhythmic \"ah/oh/yeah\" slices with doubled stabs. Two bars at 95 BPM."
+    },
+    {
+      "assetId": "core.loops.pad-loop-dusk-80",
+      "name": "Dusk Pad 80",
+      "pack": "loops",
+      "type": "loop",
+      "status": "READY",
+      "file": "audio/pad-loop-dusk-80.wav",
+      "format": {
+        "sampleRate": 48000,
+        "bitDepth": 24,
+        "channels": 2,
+        "durationSec": 6.0,
+        "sizeBytes": 1728102,
+        "codec": "PCM WAV"
+      },
+      "peakDbfs": -8.71,
+      "rmsDbfs": -23.43,
+      "sha256": "acee6bc4d954fbd10872c7979a9751c5d663f2cf072cf0d4d0a60c0367983c1f",
+      "musical": {
+        "bpm": 80,
+        "meter": "4/4",
+        "bars": 2,
+        "barLengthSec": 3.0,
+        "key": "A minor",
+        "rootNote": "A",
+        "oneShot": false
+      },
+      "loopPoints": {
+        "startSample": 0,
+        "endSample": 288000,
+        "startSec": 0.0,
+        "endSec": 6.0,
+        "seamless": true
+      },
+      "construction": "Am9 string-ensemble pad built from VSCO 2 violin, viola and cello section sustains (two takes per note, panned wide). Real ensemble recordings, no synthesis.",
+      "processing": [
+        "section sustains, 350 ms attack / 900 ms release",
+        "two takes per note panned wide for width",
+        "1.2 s tail crossfade at the loop point (seamless)",
+        "sox: highpass 40 Hz, lowpass 8.2 kHz, reverb 10",
+        "3x tiled filtering (middle repeat kept)",
+        "static gain to -20 LUFS / -1 dBTP ceiling"
+      ],
+      "sourceIds": [
+        "vsco2-ce"
+      ],
+      "attribution": "VSCO 2 Community Edition by Versilian Studios (CC0 1.0)",
+      "components": [
+        {
+          "path": "vsco/VSCO-2-CE-master/Strings/Cello Section/susvib/susvib_A2_v1_1.wav",
+          "sha256": "c97a003184fdcb153d6b6c0bae8d82a90592a1b04b06bd7caaeda8b9776d5284",
+          "bytes": 2336738,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vsco/VSCO-2-CE-master/Strings/Cello Section/susvib/susvib_E3_v1_1.wav",
+          "sha256": "d2f961e30bf64021cf4acbd88e0e7a1fd1840943ae78c62a711bcce3d109216e",
+          "bytes": 2456672,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vsco/VSCO-2-CE-master/Strings/Cello Section/susvib/susvib_G3_v1_1.wav",
+          "sha256": "8d658346b8d2054fd534b3222b5d7a23196d22a83a68c3a04ffb76b21853a3db",
+          "bytes": 2431598,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vsco/VSCO-2-CE-master/Strings/Viola Section/susvib/ViolaEns_susvib_B4_v1_1.wav",
+          "sha256": "abb1fe57a4a3175e1e243ceba0c0c0052ec5af5c3061e4f446266b9c832d6d02",
+          "bytes": 2203118,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vsco/VSCO-2-CE-master/Strings/Viola Section/susvib/ViolaEns_susvib_B4_v2_1.wav",
+          "sha256": "cac7c5f73d9f7974156ef52c7b5202428271d8fcf9ceb11936e694c199be2f31",
+          "bytes": 2893766,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vsco/VSCO-2-CE-master/Strings/Viola Section/susvib/ViolaEns_susvib_C4_v1_1.wav",
+          "sha256": "144ec7666be1b3b4da50937db4b1fc3675ca34bc2e871264707d83b8a0d526e6",
+          "bytes": 2289656,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vsco/VSCO-2-CE-master/Strings/Viola Section/susvib/ViolaEns_susvib_C4_v2_1.wav",
+          "sha256": "81e1ef9109a1434974092c0165ffee44918b2553fd4afeeee42b91b8007ad263",
+          "bytes": 2954936,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vsco/VSCO-2-CE-master/Strings/Violin Section/susVib/VlnEns_susVib_A3_v1.wav",
+          "sha256": "72817a53dfd2eb61eca94658c14e1cab6017629ca2f27bab8e394c6675bfaad7",
+          "bytes": 1890316,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 16
+          }
+        },
+        {
+          "path": "vsco/VSCO-2-CE-master/Strings/Violin Section/susVib/VlnEns_susVib_A3_v2.wav",
+          "sha256": "3fc4a9e22037643fce11e755da72c61c664893f83e637c24a7b5c2d3824ab986",
+          "bytes": 1671704,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 16
+          }
+        },
+        {
+          "path": "vsco/VSCO-2-CE-master/Strings/Violin Section/susVib/VlnEns_susVib_E4_v1.wav",
+          "sha256": "787fb4bcfb47d5c88ee1573c8db15f32d345386301be4a8eea6a825847413ae2",
+          "bytes": 2315540,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 16
+          }
+        },
+        {
+          "path": "vsco/VSCO-2-CE-master/Strings/Violin Section/susVib/VlnEns_susVib_E4_v2.wav",
+          "sha256": "030c09a631ebbc7304fc0b47bb5c346cd646e7451d9fdc531870f2534c60d9e9",
+          "bytes": 1702620,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 16
+          }
+        }
+      ],
+      "tags": [
+        "strings",
+        "pad",
+        "ambient",
+        "amin"
+      ],
+      "description": "String-section Am9 pad with slow swell and wide ensemble image. Two bars at 80 BPM, key A minor."
+    },
+    {
+      "assetId": "core.fx.vinyl-crackle",
+      "name": "Vinyl Crackle",
+      "pack": "fx",
+      "type": "fx",
+      "status": "READY",
+      "file": "audio/vinyl-crackle.wav",
+      "format": {
+        "sampleRate": 48000,
+        "bitDepth": 24,
+        "channels": 1,
+        "durationSec": 4.0,
+        "sizeBytes": 576102,
+        "codec": "PCM WAV"
+      },
+      "peakDbfs": -1.0,
+      "rmsDbfs": -31.73,
+      "sha256": "7ad3402c972ac1c28b62517efd96777d3ac3750a783aadfc6b5ba353edea5395",
+      "musical": {
+        "bpm": null,
+        "meter": null,
+        "bars": null,
+        "barLengthSec": null,
+        "key": null,
+        "rootNote": null,
+        "oneShot": false
+      },
+      "loopPoints": {
+        "startSample": 0,
+        "endSample": 192000,
+        "startSec": 0.0,
+        "endSec": 4.0,
+        "seamless": true
+      },
+      "construction": "Four-second excerpt of a real vinyl surface-noise recording, chosen for dense, even crackle; looped with a 100 ms equal-gain crossfade.",
+      "processing": [
+        "48 kHz conversion, highpass 25 Hz",
+        "100 ms seam crossfade (seamless texture loop)",
+        "3x tiled filtering (middle repeat kept)",
+        "static gain to -28 dBFS RMS, -1 dBTP ceiling"
+      ],
+      "sourceIds": [
+        "freesound-719879"
+      ],
+      "attribution": "Vinyl crackle by TheSurfboardingGiraffe (CC0 1.0), Freesound #719879",
+      "components": [
+        {
+          "path": "src/vinyl_crackle_freesound719879.flac",
+          "sha256": "b832930d4ab0ad20d4115a175f6bafa76221ae746035db4d3219637ce9d7c415",
+          "bytes": 9813954,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 1,
+            "bits": 16
+          }
+        }
+      ],
+      "tags": [
+        "vinyl",
+        "crackle",
+        "texture",
+        "lofi"
+      ],
+      "description": "Real vinyl crackle bed from a record-surface recording. Seamless 4 s loop."
+    },
+    {
+      "assetId": "core.fx.vinyl-pop",
+      "name": "Vinyl Pop",
+      "pack": "fx",
+      "type": "fx",
+      "status": "READY",
+      "file": "audio/vinyl-pop.wav",
+      "format": {
+        "sampleRate": 48000,
+        "bitDepth": 24,
+        "channels": 1,
+        "durationSec": 0.5,
+        "sizeBytes": 72102,
+        "codec": "PCM WAV"
+      },
+      "peakDbfs": -1.0,
+      "rmsDbfs": -34.29,
+      "sha256": "b7ffc7c375b7c5c99da4107540d6c3671e23a86f19a8ed9d5e5bfad9321f56ba",
+      "musical": {
+        "bpm": null,
+        "meter": null,
+        "bars": null,
+        "barLengthSec": null,
+        "key": null,
+        "rootNote": null,
+        "oneShot": true
+      },
+      "loopPoints": null,
+      "construction": "A single isolated click/pop extracted from the same real vinyl surface-noise recording, kept with 60 ms of natural lead-in and its decay.",
+      "processing": [
+        "highpass 30 Hz",
+        "short fades",
+        "static gain to -24 dBFS RMS, -1 dBTP ceiling"
+      ],
+      "sourceIds": [
+        "freesound-719879"
+      ],
+      "attribution": "Vinyl crackle by TheSurfboardingGiraffe (CC0 1.0), Freesound #719879",
+      "components": [
+        {
+          "path": "src/vinyl_crackle_freesound719879.flac",
+          "sha256": "b832930d4ab0ad20d4115a175f6bafa76221ae746035db4d3219637ce9d7c415",
+          "bytes": 9813954,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 1,
+            "bits": 16
+          }
+        }
+      ],
+      "tags": [
+        "vinyl",
+        "pop",
+        "click",
+        "foley"
+      ],
+      "description": "One real vinyl pop/click with natural decay."
+    },
+    {
+      "assetId": "core.fx.reverse-cymbal",
+      "name": "Reverse Cymbal",
+      "pack": "fx",
+      "type": "fx",
+      "status": "READY",
+      "file": "audio/reverse-cymbal.wav",
+      "format": {
+        "sampleRate": 48000,
+        "bitDepth": 24,
+        "channels": 2,
+        "durationSec": 1.5,
+        "sizeBytes": 432102,
+        "codec": "PCM WAV"
+      },
+      "peakDbfs": -5.22,
+      "rmsDbfs": -22.0,
+      "sha256": "9990fa7bb4d8ecd31fcc2f7cbb6b61bf320bc36320b558ae77b7882d3c1035bd",
+      "musical": {
+        "bpm": null,
+        "meter": null,
+        "bars": null,
+        "barLengthSec": null,
+        "key": null,
+        "rootNote": null,
+        "oneShot": true
+      },
+      "loopPoints": null,
+      "construction": "A real crash-cymbal hit (overhead + room mics) trimmed to 1.5 s and played backwards; fades shaped for a swell into the next downbeat.",
+      "processing": [
+        "oh + room mic sum",
+        "highpass 120 Hz",
+        "time reversal",
+        "40 ms fade-in / 20 ms fade-out",
+        "static gain to -22 dBFS RMS, -1 dBTP ceiling"
+      ],
+      "sourceIds": [
+        "virtuosity-drums"
+      ],
+      "attribution": "Virtuosity Drums by Versilian Studios & Karoryfer Samples (CC0 1.0)",
+      "components": [
+        {
+          "path": "vz/virtuosity_drums-master/Samples/oh/crash/oh_crash_crash_vl3_rr1.flac",
+          "sha256": "28ac4dc5c130175555ef54009f9186e418a664c544c1f996058b5acd3b85ccb9",
+          "bytes": 1628049,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "vz/virtuosity_drums-master/Samples/room/crash/room_crash_crash_vl3_rr1.flac",
+          "sha256": "dac4d63573007d3df56b0073f4efe1e59862cad50c42d3fed6afc419144d5a48",
+          "bytes": 1809699,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        }
+      ],
+      "tags": [
+        "cymbal",
+        "reverse",
+        "swell",
+        "transition"
+      ],
+      "description": "Reversed real crash cymbal swell, 1.5 s."
+    },
+    {
+      "assetId": "core.fx.impact-boom",
+      "name": "Impact Boom",
+      "pack": "fx",
+      "type": "fx",
+      "status": "READY",
+      "file": "audio/impact-boom.wav",
+      "format": {
+        "sampleRate": 48000,
+        "bitDepth": 24,
+        "channels": 2,
+        "durationSec": 1.8,
+        "sizeBytes": 518502,
+        "codec": "PCM WAV"
+      },
+      "peakDbfs": -1.0,
+      "rmsDbfs": -21.74,
+      "sha256": "12df411a117f70026022c9b8e4cba551632111449ced4d94e22316643478638a",
+      "musical": {
+        "bpm": null,
+        "meter": null,
+        "bars": null,
+        "barLengthSec": null,
+        "key": null,
+        "rootNote": null,
+        "oneShot": true
+      },
+      "loopPoints": null,
+      "construction": "Layered real bass-drum hits (two velocities, one shifted 12 ms) plus a real anvil strike pitched down 2 semitones and low-passed, soft-saturated for weight.",
+      "processing": [
+        "bass drum + anvil layering",
+        "anvil resampled -2 st",
+        "1-pole lowpass 7 kHz on the anvil",
+        "highpass 24 Hz",
+        "tanh saturation",
+        "fades",
+        "gain to -14 LUFS / -1 dBTP ceiling"
+      ],
+      "sourceIds": [
+        "vsco2-ce"
+      ],
+      "attribution": "VSCO 2 Community Edition by Versilian Studios (CC0 1.0)",
+      "components": [
+        {
+          "path": "vsco/VSCO-2-CE-master/Percussion/BDrumNewhit_v7_rr1_Sum.wav",
+          "sha256": "7024054e68261d2cca0ee58fdf9d6f23b54370792d04aa2c1ccf41acc090bd2b",
+          "bytes": 1105152,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 16
+          }
+        },
+        {
+          "path": "vsco/VSCO-2-CE-master/Percussion/BDrumNewhit_v3_rr1_Sum.wav",
+          "sha256": "a2d8829e8b2b59e8afb12fa396b01758827059339c2a84ad066d17b36c82d1ff",
+          "bytes": 367124,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 16
+          }
+        },
+        {
+          "path": "vsco/VSCO-2-CE-master/Percussion/Anvil_Hit1_v2_Sum.wav",
+          "sha256": "dfef593c86cb8ce18ee38b249dffc07f7c5ebb176ec827530bb3f80ce5aaec7d",
+          "bytes": 267524,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 16
+          }
+        }
+      ],
+      "tags": [
+        "impact",
+        "boom",
+        "hit",
+        "transition"
+      ],
+      "description": "Big impact built from a real bass drum and anvil hit, 1.8 s."
+    },
+    {
+      "assetId": "core.fx.whoosh",
+      "name": "Whoosh",
+      "pack": "fx",
+      "type": "fx",
+      "status": "READY",
+      "file": "audio/whoosh.wav",
+      "format": {
+        "sampleRate": 48000,
+        "bitDepth": 24,
+        "channels": 2,
+        "durationSec": 1.2,
+        "sizeBytes": 345702,
+        "codec": "PCM WAV"
+      },
+      "peakDbfs": -3.11,
+      "rmsDbfs": -22.0,
+      "sha256": "cea5171c9f21717eadbcc01615721358723343ef7b445d4202efe0b25a6a242d",
+      "musical": {
+        "bpm": null,
+        "meter": null,
+        "bars": null,
+        "barLengthSec": null,
+        "key": null,
+        "rootNote": null,
+        "oneShot": true
+      },
+      "loopPoints": null,
+      "construction": "Real dry-leaf rustle (broadband air) sped up 1.55x, arched with a band-pass sweep that opens to 12 kHz, plus a real bamboo-stick air stroke for the leading edge.",
+      "processing": [
+        "rustle 1.55x (sox tempo), 900 Hz-12.9 kHz time-varying lowpass, highpass 300 Hz, arched envelope",
+        "bamboo stroke 0.55x, highpass 250 Hz, arch, layered at -5 dB",
+        "3 ms inter-channel delay for width",
+        "sox: highpass 220 Hz, lowpass 10 kHz",
+        "static gain to -22 dBFS RMS, -1 dBTP ceiling"
+      ],
+      "sourceIds": [
+        "oga-qubodup-rustle",
+        "oga-qubodup-swishes"
+      ],
+      "attribution": "Leaf-rustle recording by qubodup / Iwan Gabovitch (CC0 1.0); Bamboo-stick swishes by qubodup / Iwan Gabovitch (CC0 1.0)",
+      "components": [
+        {
+          "path": "src/rustle/rustle/rustle07.flac",
+          "sha256": "1abaaabe7c2be91e6b111c5fafd1666d7c7f2b4869e03c3779d9c9616a08cbf8",
+          "bytes": 984085,
+          "format": {
+            "sampleRate": 96000,
+            "channels": 2,
+            "bits": 24
+          }
+        },
+        {
+          "path": "src/swosh/swosh-35.flac",
+          "sha256": "fdbd40ca549625bc89289d190ed938a21d379c2b081af902276bd233d8dcd9f2",
+          "bytes": 196578,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 24
+          }
+        }
+      ],
+      "tags": [
+        "whoosh",
+        "air",
+        "transition",
+        "swish"
+      ],
+      "description": "Airy transition whoosh built from a real leaf rustle and a bamboo-stick air stroke, 1.2 s."
+    },
+    {
+      "assetId": "core.fx.air-sweep",
+      "name": "Air Sweep",
+      "pack": "fx",
+      "type": "fx",
+      "status": "READY",
+      "file": "audio/air-sweep.wav",
+      "format": {
+        "sampleRate": 48000,
+        "bitDepth": 24,
+        "channels": 2,
+        "durationSec": 1.6,
+        "sizeBytes": 460902,
+        "codec": "PCM WAV"
+      },
+      "peakDbfs": -9.96,
+      "rmsDbfs": -24.0,
+      "sha256": "80cf0540502bfb7b6b818c35138423cbfbf5b1f115bf32f35ecb008582457d25",
+      "musical": {
+        "bpm": null,
+        "meter": null,
+        "bars": null,
+        "barLengthSec": null,
+        "key": null,
+        "rootNote": null,
+        "oneShot": true
+      },
+      "loopPoints": null,
+      "construction": "A real park wind gust with a time-varying low-pass opening from 250 Hz to ~9 kHz and closing again; no synthetic noise.",
+      "processing": [
+        "gust selection by RMS",
+        "time-varying 1-pole lowpass sweep",
+        "highpass 120 Hz",
+        "arched gain envelope",
+        "fades",
+        "static gain to -24 dBFS RMS, -1 dBTP ceiling"
+      ],
+      "sourceIds": [
+        "oga-thimras-park"
+      ],
+      "attribution": "Park wind ambience by Thimras (CC0 1.0)",
+      "components": [
+        {
+          "path": "src/park_ambience_wind.wav",
+          "sha256": "5c381856745b4706e7eba55eb9271a61a530e90c05df8126adb2db89ecfa6c5a",
+          "bytes": 73960096,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 24
+          }
+        }
+      ],
+      "tags": [
+        "air",
+        "sweep",
+        "wind",
+        "texture"
+      ],
+      "description": "Filtered real wind gust that opens and closes like an air sweep, 1.6 s."
+    },
+    {
+      "assetId": "core.fx.dark-drone",
+      "name": "Dark Drone (Room Texture)",
+      "pack": "fx",
+      "type": "fx",
+      "status": "READY",
+      "file": "audio/room-texture-drone.wav",
+      "format": {
+        "sampleRate": 48000,
+        "bitDepth": 24,
+        "channels": 2,
+        "durationSec": 2.8,
+        "sizeBytes": 806502,
+        "codec": "PCM WAV"
+      },
+      "peakDbfs": -13.69,
+      "rmsDbfs": -24.0,
+      "sha256": "d5e069cecae99a4cf20f3c4f68a9636a06ab07b8edf380d8f7f8577d658e4a41",
+      "musical": {
+        "bpm": null,
+        "meter": null,
+        "bars": null,
+        "barLengthSec": null,
+        "key": null,
+        "rootNote": null,
+        "oneShot": false
+      },
+      "loopPoints": {
+        "startSample": 0,
+        "endSample": 134400,
+        "startSec": 0.0,
+        "endSec": 2.8,
+        "seamless": true
+      },
+      "construction": "A steady 2.8 s excerpt of a real quiet-library room recording (ventilation hum + distant keyboard), low-passed and gently limited to tame clicks; used as a dark room-texture drone.",
+      "processing": [
+        "segment chosen to minimise transient content",
+        "lowpass 3.2 kHz, highpass 45 Hz",
+        "600 ms seam crossfade (seamless)",
+        "tanh soft-knee limiting of stray clicks",
+        "slow 0.15 depth LFO swell",
+        "sox: highpass 35 Hz, lowpass 3.6 kHz",
+        "3x tiled filtering (middle repeat kept)",
+        "static gain to -24 dBFS RMS, -1 dBTP ceiling"
+      ],
+      "sourceIds": [
+        "commons-elmar-tudelft"
+      ],
+      "attribution": "Room ambience recorded by el_mar (CC BY 3.0), Wikimedia Commons",
+      "components": [
+        {
+          "path": "src/commons_room_tu_delft_quiet.ogg",
+          "sha256": "047c704947a9a9d96486b0d32b13665edf8e781b9d12c886df042daf3f0cff91",
+          "bytes": 15278610,
+          "format": {
+            "sampleRate": 48000,
+            "channels": 2,
+            "bits": 0
+          }
+        }
+      ],
+      "tags": [
+        "room",
+        "texture",
+        "drone",
+        "ambience"
+      ],
+      "description": "Real room-tone drone (quiet library ventilation) usable as a dark bed. Seamless 2.8 s loop."
+    },
+    {
+      "assetId": "core.fx.metal-hit",
+      "name": "Metal Hit",
+      "pack": "fx",
+      "type": "fx",
+      "status": "READY",
+      "file": "audio/metal-hit.wav",
+      "format": {
+        "sampleRate": 48000,
+        "bitDepth": 24,
+        "channels": 2,
+        "durationSec": 1.3,
+        "sizeBytes": 374502,
+        "codec": "PCM WAV"
+      },
+      "peakDbfs": -1.0,
+      "rmsDbfs": -22.78,
+      "sha256": "edf25bd1b7161f5cfdda534f286475f3b8dacb63098c04f5adf7e52a528307bb",
+      "musical": {
+        "bpm": null,
+        "meter": null,
+        "bars": null,
+        "barLengthSec": null,
+        "key": null,
+        "rootNote": null,
+        "oneShot": true
+      },
+      "loopPoints": null,
+      "construction": "A real anvil strike (VSCO 2 percussion), trimmed and high-passed; no layering or synthesis.",
+      "processing": [
+        "highpass 60 Hz (build) / 70 Hz (master)",
+        "1.3 s trim with 200 ms fade-out",
+        "static gain to -22 dBFS RMS, -1 dBTP ceiling"
+      ],
+      "sourceIds": [
+        "vsco2-ce"
+      ],
+      "attribution": "VSCO 2 Community Edition by Versilian Studios (CC0 1.0)",
+      "components": [
+        {
+          "path": "vsco/VSCO-2-CE-master/Percussion/Anvil_Hit1_v2_Sum.wav",
+          "sha256": "dfef593c86cb8ce18ee38b249dffc07f7c5ebb176ec827530bb3f80ce5aaec7d",
+          "bytes": 267524,
+          "format": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bits": 16
+          }
+        }
+      ],
+      "tags": [
+        "metal",
+        "anvil",
+        "impact",
+        "foley"
+      ],
+      "description": "Real anvil strike with natural ring, 1.3 s."
+    }
+  ],
+  "keepSynthetic": [
+    {
+      "status": "KEEP_SYNTHETIC",
+      "assetId": "core.loops.chord-loop-juno-cmaj-100",
+      "reason": "Juno-style polysynth pad chord loop is inherently synthetic; the plan keeps synth pads as synthesis."
+    },
+    {
+      "status": "KEEP_SYNTHETIC",
+      "assetId": "core.loops.bass-loop-sub-fmin-90",
+      "reason": "Sub-bass loop is by definition a synth sine/sub tone; kept synthetic per plan."
+    },
+    {
+      "status": "KEEP_SYNTHETIC",
+      "assetId": "core.loops.bass-loop-acid-gmin-124",
+      "reason": "Acid bass (303-style) is inherently electronic; kept synthetic per plan."
+    },
+    {
+      "status": "KEEP_SYNTHETIC",
+      "assetId": "core.fx.riser-noise",
+      "reason": "Noise riser is a synthetic transition effect; kept synthetic per plan."
+    },
+    {
+      "status": "KEEP_SYNTHETIC",
+      "assetId": "core.fx.riser-tonal",
+      "reason": "Tonal riser is a synthetic transition effect; kept synthetic per plan."
+    },
+    {
+      "status": "KEEP_SYNTHETIC",
+      "assetId": "core.fx.downlifter",
+      "reason": "Downlifter is a synthetic transition effect; kept synthetic per plan."
+    },
+    {
+      "status": "KEEP_SYNTHETIC",
+      "assetId": "core.fx.sub-drop",
+      "reason": "Sub drop is a synthetic electronic effect; kept synthetic per plan."
+    },
+    {
+      "status": "KEEP_SYNTHETIC",
+      "assetId": "core.fx.tape-stop",
+      "reason": "Tape-stop is a synthetic pitch/level effect; kept synthetic per plan."
+    },
+    {
+      "status": "KEEP_SYNTHETIC",
+      "assetId": "core.fx.glitch-stutter",
+      "reason": "Glitch stutter is a synthetic digital effect; kept synthetic per plan."
+    },
+    {
+      "status": "KEEP_SYNTHETIC",
+      "assetId": "core.fx.laser-zap",
+      "reason": "Laser zap is a synthetic SFX; kept synthetic per plan."
+    },
+    {
+      "status": "KEEP_SYNTHETIC",
+      "assetId": "core.fx.sparkle",
+      "reason": "Sparkle is a synthetic high-frequency effect; kept synthetic per plan."
+    },
+    {
+      "status": "KEEP_SYNTHETIC",
+      "assetId": "core.fx.heartbeat",
+      "reason": "Synthetic heartbeat is the intended effect and no cleared body-sound recording was sourced; kept synthetic."
+    }
+  ],
+  "blocked": [
+    {
+      "status": "BLOCKED",
+      "assetId": "core.fx.shutter-click",
+      "reason": "No lossless, verifiable CC0/PD camera-shutter recording was found in the cleared sources. The only candidate (OpenGameArt 'camera' by themightyglider, CC0) is an OGG re-arrangement whose stated original (archive.org/details/CameraShutter) no longer exists, so provenance and quality are insufficient. Needs a direct field recording with an explicit CC0/CC-BY grant."
+    }
+  ],
+  "sources": {
+    "virtuosity-drums": {
+      "title": "Virtuosity Drums (contemporary jazz drum kit, 6 mic positions)",
+      "author": "Versilian Studios & Karoryfer Samples (drummer: Austin McMahon; recorded at Virtuosity Musical Instruments, Boston)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "sourceUrl": "https://github.com/sfzinstruments/virtuosity_drums",
+      "downloaded": "2026-12-19, codeload zip of master branch",
+      "commercialUse": true,
+      "redistribution": "Permitted: CC0 1.0 waiver of all rights, including redistribution of raw samples and commercial use.",
+      "evidence": [
+        "licenses/evidence/github-virtuosity-drums-LICENSE.txt",
+        "licenses/evidence/github-virtuosity-drums-README.md",
+        "licenses/CC0-1.0.txt"
+      ],
+      "attribution": "Virtuosity Drums by Versilian Studios & Karoryfer Samples (CC0 1.0)"
+    },
+    "vsco2-ce": {
+      "title": "VSCO 2 Community Edition (orchestral sample library)",
+      "author": "Sam Gossner & Simon Dalzell (Versilian Studios); sample cutting Elan Hickler / Soundemote",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "sourceUrl": "https://github.com/sgossner/VSCO-2-CE",
+      "downloaded": "2026-12-19, codeload zip of master branch",
+      "commercialUse": true,
+      "redistribution": "Permitted: CC0 1.0 waiver of all rights, including redistribution of raw samples and commercial use.",
+      "evidence": [
+        "licenses/evidence/github-vsco2ce-LICENSE.txt",
+        "licenses/evidence/github-vsco2ce-README.md",
+        "licenses/CC0-1.0.txt"
+      ],
+      "attribution": "VSCO 2 Community Edition by Versilian Studios (CC0 1.0)"
+    },
+    "jrhodes3c": {
+      "title": "jRhodes3c — 1977 Rhodes Mark I Stage 73 (looped, shortened set)",
+      "author": "Jeffrey Learman",
+      "license": "CC-BY-4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+      "sourceUrl": "https://github.com/sfzinstruments/jlearman.jRhodes3c",
+      "downloaded": "2026-12-19, codeload zip of master branch",
+      "commercialUse": true,
+      "redistribution": "Permitted with attribution: the sample set licence explicitly allows distributing the samples in an application or sample set under CC BY 4.0.",
+      "evidence": [
+        "licenses/evidence/github-jrhodes3c-LICENSE.txt",
+        "licenses/evidence/github-jrhodes3c-README.md",
+        "licenses/CC-BY-4.0.txt"
+      ],
+      "attribution": "Rhodes samples from jRhodes3c by Jeffrey Learman (CC BY 4.0), https://github.com/sfzinstruments/jlearman.jRhodes3d"
+    },
+    "gregsullivan-epianos": {
+      "title": "Greg Sullivan's E-Pianos — Wurlitzer EP200 (v1.1)",
+      "author": "Greg Sullivan (samples); SFZ mapping by kinwie",
+      "license": "CC-BY-3.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
+      "sourceUrl": "https://github.com/sfzinstruments/GregSullivan.E-Pianos",
+      "downloaded": "2026-12-19, codeload zip of master branch",
+      "commercialUse": true,
+      "redistribution": "Permitted with attribution: repository distributed under CC BY 3.0 (author permission with request for attribution).",
+      "evidence": [
+        "licenses/evidence/github-gregsullivan-epianos-LICENSE.txt",
+        "licenses/evidence/github-gregsullivan-epianos-README.md",
+        "licenses/CC-BY-3.0.txt"
+      ],
+      "attribution": "Wurlitzer EP200 samples by Greg Sullivan, SFZ mapping by kinwie (CC BY 3.0), http://www.sullivang.net/"
+    },
+    "producerspace-vocals": {
+      "title": "Producer Space — Soulful House Vocals (from the complete CC0 sample library)",
+      "author": "Producer Space (Creative Nevada Limited)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "sourceUrl": "https://archive.org/details/producer-space-cc0-sample-library",
+      "altUrl": "https://producerspace.com/license",
+      "downloaded": "2026-12-19, individual 24-bit WAV files from the Internet Archive mirror",
+      "commercialUse": true,
+      "redistribution": "Permitted: released under CC0 1.0 (\"free for any use, including commercial releases, with no attribution required\").",
+      "evidence": [
+        "licenses/evidence/archiveorg-producer-space-metadata.json",
+        "licenses/evidence/producerspace-license.html",
+        "licenses/CC0-1.0.txt"
+      ],
+      "attribution": "Vocal samples from Producer Space — Soulful House Vocals (CC0 1.0)"
+    },
+    "oga-qubodup-swishes": {
+      "title": "Swish - bamboo stick weapon swhoshes",
+      "author": "qubodup (Iwan Gabovitch)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "sourceUrl": "https://opengameart.org/content/swish-bamboo-stick-weapon-swhoshes",
+      "downloaded": "2026-12-19, swoshes.7z (43 FLAC strokes)",
+      "commercialUse": true,
+      "redistribution": "Permitted: CC0 1.0 waiver of all rights.",
+      "evidence": [
+        "licenses/evidence/oga-swish-bamboo.html",
+        "licenses/CC0-1.0.txt"
+      ],
+      "attribution": "Bamboo-stick swishes by qubodup / Iwan Gabovitch (CC0 1.0)"
+    },
+    "oga-qubodup-rustle": {
+      "title": "20 rustles (dry leaves) — 24-bit/96 kHz stereo",
+      "author": "qubodup (Iwan Gabovitch)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "sourceUrl": "https://opengameart.org/content/20-rustles-dry-leaves",
+      "downloaded": "2026-12-19, qubodup-rustle.7z",
+      "commercialUse": true,
+      "redistribution": "Permitted: CC0 1.0 waiver of all rights.",
+      "evidence": [
+        "licenses/CC0-1.0.txt",
+        "licenses/evidence/oga-20-rustles-dry-leaves.html"
+      ],
+      "attribution": "Leaf-rustle recording by qubodup / Iwan Gabovitch (CC0 1.0)",
+      "evidenceNote": "OGA page snapshot saved after audit; live page confirms CC0 1.0."
+    },
+    "oga-thimras-park": {
+      "title": "Park ambiences (wind, river, birds)",
+      "author": "Thimras",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "sourceUrl": "https://opengameart.org/content/park-ambiences",
+      "downloaded": "2026-12-19, park_ambience_wind.wav (48 kHz stereo)",
+      "commercialUse": true,
+      "redistribution": "Permitted: CC0 1.0 waiver of all rights.",
+      "evidence": [
+        "licenses/evidence/oga-park-ambiences.html",
+        "licenses/CC0-1.0.txt"
+      ],
+      "attribution": "Park wind ambience by Thimras (CC0 1.0)"
+    },
+    "freesound-719879": {
+      "title": "Old Vinyl Record Film Optical White Background Noise (Freesound #719879, 5:00)",
+      "author": "TheSurfboardingGiraffe",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "sourceUrl": "https://freesound.org/s/719879/",
+      "altUrl": "https://archive.org/details/old-vinyl-record-film-optical-white-background-noise",
+      "downloaded": "2026-12-19, lossless FLAC mirror on Internet Archive (item declares CC0 and credits the Freesound recording)",
+      "commercialUse": true,
+      "redistribution": "Permitted: Freesound page shows Creative Commons 0 (publicdomain/zero/1.0); CC0 allows redistribution and commercial use.",
+      "evidence": [
+        "licenses/evidence/freesound-719879.html",
+        "licenses/evidence/archiveorg-vinyl-crackle-metadata.json",
+        "licenses/CC0-1.0.txt"
+      ],
+      "attribution": "Vinyl crackle by TheSurfboardingGiraffe (CC0 1.0), Freesound #719879"
+    },
+    "commons-elmar-tudelft": {
+      "title": "20121112 TU Delft Library, quiet study room - general ambience",
+      "author": "el_mar",
+      "license": "CC-BY-3.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:20121112_TU_Delft_Library,_quiet_study_room_-_general_ambience_-_SoundCloud_-_el_mar.ogg",
+      "downloaded": "2026-12-19, original OGG (48 kHz stereo, 258 s)",
+      "commercialUse": true,
+      "redistribution": "Permitted with attribution: Wikimedia Commons file page declares CC BY 3.0 (author el_mar); derivative works and commercial use allowed.",
+      "evidence": [
+        "licenses/evidence/commons-tu-delft-file-info.json",
+        "licenses/CC-BY-3.0.txt"
+      ],
+      "attribution": "Room ambience recorded by el_mar (CC BY 3.0), Wikimedia Commons"
+    }
+  }
+}

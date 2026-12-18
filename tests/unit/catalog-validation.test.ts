@@ -54,13 +54,18 @@ test("built-in catalogue is internally consistent and licensed", () => {
   const assets = CORE_PACKS.flatMap((pack) => pack.assets);
   assert.ok(assets.length >= 120);
   assert.equal(new Set(assets.map((a) => a.id)).size, assets.length, "asset ids must be unique");
+  const allowed = new Set(["original", "CC0-1.0", "public-domain", "CC-BY-3.0", "CC-BY-4.0", "mixed"]);
   for (const asset of assets) {
     assert.ok(asset.name, `${asset.id} has a name`);
-    assert.equal(asset.license, "original", `${asset.id} is original`);
+    assert.ok(allowed.has(asset.license), `${asset.id} has a supported licence`);
     assert.ok(asset.source, `${asset.id} has a source`);
     assert.ok(asset.author, `${asset.id} has an author`);
     assert.ok(Array.isArray(asset.tags) && asset.tags.length > 0, `${asset.id} has tags`);
     assert.ok(asset.packId, `${asset.id} is attached to a pack`);
+    if (asset.license === "CC-BY-3.0" || asset.license === "CC-BY-4.0") {
+      assert.ok(asset.attribution, `${asset.id} has CC-BY attribution`);
+      assert.ok(asset.licenseUrl, `${asset.id} has a CC-BY licence URL`);
+    }
   }
   assert.equal(CORE_PACKS.length, 5);
   assert.equal(assets.filter((a) => a.type === "drumkit").length, 6);
@@ -69,7 +74,7 @@ test("built-in catalogue is internally consistent and licensed", () => {
 test("pack summaries expose counts, audio and licence metadata", () => {
   const drums = CORE_PACKS.find((p) => p.id === "dawgify-core-drums");
   assert.ok(drums);
-  assert.equal(drums!.license, "original");
+  assert.ok(["original", "mixed"].includes(drums!.license));
   assert.equal(drums!.author, "DAWgify");
   assert.equal(drums!.assets.length, 42); // 6 kits + 36 one-shots
   assert.equal(Object.keys(drums!.audio || {}).length, 36);

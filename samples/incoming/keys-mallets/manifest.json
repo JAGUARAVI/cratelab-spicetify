@@ -1,0 +1,1872 @@
+{
+  "workstream": "keys-mallets",
+  "generatedAt": "2026-12-19",
+  "repository": "/mnt/shared/Production/Project0",
+  "purpose": "Real, licence-clear replacements for DAWgify Core keys, mallet, plucked and guitar one-shots.",
+  "counts": {
+    "replaced": 18,
+    "accepted": 18,
+    "pending": 0,
+    "keepSynthetic": 0,
+    "blocked": 0
+  },
+  "licencePolicy": {
+    "allowed": [
+      "CC0-1.0",
+      "Public Domain",
+      "CC-BY-3.0",
+      "CC-BY-4.0"
+    ],
+    "requirements": [
+      "explicit commercial use",
+      "raw-file redistribution permission",
+      "attribution recorded for CC-BY"
+    ],
+    "excluded": [
+      "CC-NC",
+      "CC-ND",
+      "CC-SA-only",
+      "EULA-limited music packs",
+      "Spotify/demo captures",
+      "unverified provenance"
+    ]
+  },
+  "outputFormat": {
+    "container": "WAV",
+    "codec": "PCM",
+    "sampleRate": 48000,
+    "channels": 1,
+    "bitsPerSample": 24,
+    "peakTargetDbfs": -1.0,
+    "clipping": false
+  },
+  "validation": {
+    "ffprobe": "every file is pcm_s24le, 48 kHz, mono, 24-bit and non-silent (peak -1.0 dBFS, RMS above -60 dBFS)",
+    "clipping": false,
+    "nan": false,
+    "fileCount": 18,
+    "tuning": "all 18 re-measured with harmonic median; no output exceeds 10 cents residual after corrections"
+  },
+  "lossyPreviewAssets": [
+    "core.instruments.vintage-organ-g3",
+    "core.instruments.celesta-a4",
+    "core.instruments.music-box-c5",
+    "core.instruments.koto-a3",
+    "core.instruments.clean-chord-g",
+    "core.instruments.muted-pluck-e2",
+    "core.instruments.slide-a3"
+  ],
+  "items": [
+    {
+      "assetId": "core.instruments.upright-c2",
+      "status": "REPLACED",
+      "outputFile": "audio/bass/upright-c2.wav",
+      "target": {
+        "note": "C2",
+        "rootMidi": 36
+      },
+      "source": {
+        "collection": "VSCO 2 Community Edition (VSCO 2 CE)",
+        "sourceFile": "Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_C1_v3_rr1.wav",
+        "directUrl": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/Strings/Solo%20Contrabass/Pizz/BKCtbss_Pizz_C1_v3_rr1.wav",
+        "pageUrl": "https://github.com/sgossner/VSCO-2-CE",
+        "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+        "license": "CC0-1.0",
+        "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "licenseEvidenceFile": "licenses/VSCO-2-CE-LICENSE.txt",
+        "commercialUse": true,
+        "redistribution": true,
+        "redistributionEvidence": "CC0 1.0 public-domain dedication permits commercial use, modification and redistribution of the raw files; legal code at licenses/CC0-1.0.txt; source licence snapshot at licenses/VSCO-2-CE-LICENSE.txt.",
+        "sourceFormat": {
+          "codec": "pcm_s16le",
+          "sampleRate": 44100,
+          "channels": 2,
+          "bitsPerSample": 16,
+          "durationSec": 2.2692,
+          "bitRate": 1411566
+        },
+        "sourceSha256": "706d82ca773408bb6cd6f22466d5d017c1d36a9055f3a6b6af864407b26c5a0d",
+        "quality": "lossless"
+      },
+      "attributionText": "VSCO 2 Community Edition \u2014 recorded by Sam Gossner and Simon Dalzell, sample cutting by Elan Hickler. CC0 1.0 (attribution courtesy only).",
+      "sourcePitch": {
+        "note": "C2",
+        "midi": 36,
+        "measuredHz": 65.9
+      },
+      "transpositionSemitones": 0,
+      "processing": [
+        "decode source to mono 48 kHz float",
+        "2nd-order Butterworth high-pass at 25 Hz",
+        "onset trim at -55 dBFS with 6 ms pre-roll; tail trim at -68 dBFS",
+        "3 ms fade-in, 20 ms fade-out",
+        "peak-normalise to -1.0 dBFS (no limiting, no clipping)",
+        "write 24-bit PCM WAV, 48 kHz, mono"
+      ],
+      "output": {
+        "sha256": "07906d58d3051e981243a150a12423cd49341d62597421243ae89a4e7326c2b4",
+        "bytes": 288102,
+        "format": {
+          "codec": "pcm_s24le",
+          "sampleRate": 48000,
+          "channels": 1,
+          "bitsPerSample": 24,
+          "durationSec": 2.0
+        },
+        "peakDbfs": -1.0,
+        "rmsDbfs": -18.495,
+        "dcOffset": 9.768e-06,
+        "validated": true
+      },
+      "note": "Pizzicato double bass, natural C2 register; no transposition.",
+      "outputTuning": {
+        "measuredHz": 65.425,
+        "targetHz": 65.41,
+        "residualCents": 0.48,
+        "method": "Harmonic median: strongest spectral peak near each of harmonics 1-6 of the target, parabolic peak interpolation, f0 = peak/k, median of retained harmonics.",
+        "partials": [
+          [
+            1,
+            64.1,
+            0.992,
+            64.1
+          ],
+          [
+            2,
+            130.85,
+            0.943,
+            65.43
+          ],
+          [
+            3,
+            196.43,
+            0.252,
+            65.48
+          ],
+          [
+            4,
+            261.36,
+            0.223,
+            65.34
+          ],
+          [
+            5,
+            327.33,
+            0.382,
+            65.47
+          ],
+          [
+            6,
+            392.54,
+            0.066,
+            65.42
+          ]
+        ],
+        "note": "Residual tuning of the delivered one-shot. Assets with |residual| > 10 cents were pitch-corrected; the remainder are documented natural residuals."
+      },
+      "auditStatus": "ACCEPTED",
+      "changedInAudit": false
+    },
+    {
+      "assetId": "core.instruments.rhodes-c3",
+      "status": "REPLACED",
+      "outputFile": "audio/keys/rhodes-c3.wav",
+      "target": {
+        "note": "C3",
+        "rootMidi": 48
+      },
+      "source": {
+        "collection": "jRhodes3d (1977 Rhodes Mark I Stage 73)",
+        "sourceFile": "jRhodes3d-mono/A_050__D3_4.flac",
+        "directUrl": "https://raw.githubusercontent.com/sfzinstruments/jlearman.jRhodes3d/master/jRhodes3d-mono/A_050__D3_4.flac",
+        "pageUrl": "https://github.com/sfzinstruments/jlearman.jRhodes3d",
+        "author": "Jeffrey Learman",
+        "license": "CC-BY-4.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+        "licenseEvidenceFile": "licenses/jRhodes3d-LICENSE.txt",
+        "commercialUse": true,
+        "redistribution": true,
+        "redistributionEvidence": "CC-BY-4.0 permits commercial use, adaptation and redistribution of the raw files with attribution; legal code at licenses/CC-BY-4.0.txt; upstream licence snapshot at licenses/jRhodes3d-LICENSE.txt.",
+        "sourceFormat": {
+          "codec": "flac",
+          "sampleRate": 44100,
+          "channels": 1,
+          "bitsPerSample": 16,
+          "durationSec": 17.8007,
+          "bitRate": 216874
+        },
+        "sourceSha256": "f3ded88aae3f357e4d2f5471ea382fef2eb5cc96ab1a8b2b9080974b1cf66b02",
+        "quality": "lossless"
+      },
+      "attributionText": "jRhodes3d \u2014 1977 Rhodes Mark I Stage 73 samples by Jeffrey Learman, https://github.com/sfzinstruments/jlearman.jRhodes3d, licensed CC BY 4.0.",
+      "sourcePitch": {
+        "note": "D3",
+        "midi": 50,
+        "measuredHz": 147.95
+      },
+      "transpositionSemitones": -2,
+      "processing": [
+        "decode source to mono 48 kHz float",
+        "2nd-order Butterworth high-pass at 25 Hz",
+        "Rubber Band 3 formant-preserving pitch shift -2.00 semitones (source D3 -> target C3)",
+        "onset trim at -55 dBFS with 6 ms pre-roll; tail trim at -68 dBFS",
+        "3 ms fade-in, 20 ms fade-out",
+        "peak-normalise to -1.0 dBFS (no limiting, no clipping)",
+        "write 24-bit PCM WAV, 48 kHz, mono"
+      ],
+      "output": {
+        "sha256": "e1496cdc9d089c7bc19a0e56198d90dff7fbf2b49ce7f1b44def002c35899d36",
+        "bytes": 360102,
+        "format": {
+          "codec": "pcm_s24le",
+          "sampleRate": 48000,
+          "channels": 1,
+          "bitsPerSample": 24,
+          "durationSec": 2.5
+        },
+        "peakDbfs": -1.0,
+        "rmsDbfs": -11.062,
+        "dcOffset": 4.285e-05,
+        "validated": true
+      },
+      "note": "Source D3 transposed -2 semitones to C3 with Rubber Band 3 formant-preserving pitch shift.",
+      "outputTuning": {
+        "measuredHz": 131.358,
+        "targetHz": 130.81,
+        "residualCents": 7.21,
+        "method": "Harmonic median: strongest spectral peak near each of harmonics 1-6 of the target, parabolic peak interpolation, f0 = peak/k, median of retained harmonics.",
+        "partials": [
+          [
+            1,
+            131.36,
+            1.0,
+            131.36
+          ],
+          [
+            2,
+            262.72,
+            0.749,
+            131.36
+          ],
+          [
+            3,
+            394.07,
+            0.507,
+            131.36
+          ],
+          [
+            5,
+            656.8,
+            0.116,
+            131.36
+          ]
+        ],
+        "note": "Residual tuning of the delivered one-shot. Assets with |residual| > 10 cents were pitch-corrected; the remainder are documented natural residuals."
+      },
+      "auditStatus": "ACCEPTED",
+      "changedInAudit": false
+    },
+    {
+      "assetId": "core.instruments.wurlitzer-e3",
+      "status": "REPLACED",
+      "outputFile": "audio/keys/wurlitzer-e3.wav",
+      "target": {
+        "note": "E3",
+        "rootMidi": 52
+      },
+      "source": {
+        "collection": "Greg Sullivan's E-Pianos (Wurlitzer EP200)",
+        "sourceFile": "Wurlitzer EP200/Samples/e3f.flac",
+        "directUrl": "https://raw.githubusercontent.com/sfzinstruments/GregSullivan.E-Pianos/master/Wurlitzer%20EP200/Samples/e3f.flac",
+        "pageUrl": "https://github.com/sfzinstruments/GregSullivan.E-Pianos",
+        "author": "Greg Sullivan; SFZ mapping by kinwie",
+        "license": "CC-BY-3.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
+        "licenseEvidenceFile": "licenses/GregSullivan-E-Pianos-README.md",
+        "commercialUse": true,
+        "redistribution": true,
+        "redistributionEvidence": "CC BY 3.0 Unported permits commercial use, adaptation and redistribution of the raw files with attribution. README grant: licenses/GregSullivan-E-Pianos-README.md; full legal code and upstream licence: licenses/GregSullivan-E-Pianos-LICENSE.txt; legal text: licenses/CC-BY-3.0.txt.",
+        "sourceFormat": {
+          "codec": "flac",
+          "sampleRate": 44100,
+          "channels": 1,
+          "bitsPerSample": 16,
+          "durationSec": 2.3648,
+          "bitRate": 190361
+        },
+        "sourceSha256": "ff6cabe344d017ab2f00dfcb62e2017b3f5a6256c6c3694c47ce6bd04be01be0",
+        "quality": "lossless",
+        "additionalEvidenceFiles": [
+          "licenses/GregSullivan-E-Pianos-LICENSE.txt",
+          "licenses/CC-BY-3.0.txt"
+        ],
+        "licenseEvidenceNote": "README states the CC BY 3.0 Unported grant and attribution request; LICENSE contains the full legal code."
+      },
+      "attributionText": "Wurlitzer EP200 samples by Greg Sullivan (http://www.sullivang.net/), SFZ mapping by kinwie; Greg Sullivan's E-Pianos, CC BY 3.0.",
+      "sourcePitch": {
+        "note": "E3",
+        "midi": 52,
+        "measuredHz": 165.53
+      },
+      "transpositionSemitones": 0,
+      "processing": [
+        "decode source to mono 48 kHz float",
+        "2nd-order Butterworth high-pass at 25 Hz",
+        "onset trim at -55 dBFS with 6 ms pre-roll; tail trim at -68 dBFS",
+        "3 ms fade-in, 20 ms fade-out",
+        "peak-normalise to -1.0 dBFS (no limiting, no clipping)",
+        "write 24-bit PCM WAV, 48 kHz, mono"
+      ],
+      "output": {
+        "sha256": "9279c58dbebb9b29db718e34e814dc8f4dfa440e0a39c76d38de1a9688df3ff0",
+        "bytes": 331300,
+        "format": {
+          "codec": "pcm_s24le",
+          "sampleRate": 48000,
+          "channels": 1,
+          "bitsPerSample": 24,
+          "durationSec": 2.3
+        },
+        "peakDbfs": -1.0,
+        "rmsDbfs": -14.327,
+        "dcOffset": -8.312e-06,
+        "validated": true
+      },
+      "note": "Exact E3, no transposition. Medium-forte layer (e3f).",
+      "outputTuning": {
+        "measuredHz": 165.247,
+        "targetHz": 164.81,
+        "residualCents": 4.55,
+        "method": "Harmonic median: strongest spectral peak near each of harmonics 1-6 of the target, parabolic peak interpolation, f0 = peak/k, median of retained harmonics.",
+        "partials": [
+          [
+            1,
+            165.26,
+            1.0,
+            165.26
+          ],
+          [
+            2,
+            330.5,
+            0.473,
+            165.25
+          ],
+          [
+            3,
+            495.74,
+            0.562,
+            165.25
+          ],
+          [
+            5,
+            826.13,
+            0.122,
+            165.23
+          ]
+        ],
+        "note": "Residual tuning of the delivered one-shot. Assets with |residual| > 10 cents were pitch-corrected; the remainder are documented natural residuals."
+      },
+      "auditStatus": "ACCEPTED",
+      "changedInAudit": true
+    },
+    {
+      "assetId": "core.instruments.vintage-organ-g3",
+      "status": "REPLACED",
+      "outputFile": "audio/keys/vintage-organ-g3.wav",
+      "target": {
+        "note": "G3",
+        "rootMidi": 55
+      },
+      "source": {
+        "collection": "Freesound \u2014 hammondman, tonewheel organ samples",
+        "sourceFile": "g3.wav (sound 333759), HQ preview encode",
+        "directUrl": "https://cdn.freesound.org/previews/333/333759_3222989-hq.mp3",
+        "pageUrl": "https://freesound.org/s/333759/",
+        "author": "hammondman (Freesound)",
+        "license": "CC0-1.0",
+        "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "licenseEvidenceFile": "licenses/freesound-333759-hammond-g3.html",
+        "commercialUse": true,
+        "redistribution": true,
+        "redistributionEvidence": "CC0 1.0 public-domain dedication permits commercial use, modification and redistribution of the raw files; legal code at licenses/CC0-1.0.txt; source licence snapshot at licenses/freesound-333759-hammond-g3.html.",
+        "sourceFormat": {
+          "codec": "mp3",
+          "sampleRate": 32000,
+          "channels": 1,
+          "bitsPerSample": 0,
+          "durationSec": 1.6938,
+          "bitRate": 142830
+        },
+        "sourceSha256": "5be967c373a4807ec69242ad69bfedc1d77b7085d935a8aea7a26d5f5db3e91a",
+        "quality": "lossy-preview",
+        "originalDownloadGate": {
+          "url": "https://freesound.org/people/hammondman/sounds/333759/download/",
+          "httpStatus": 302,
+          "location": "/home/login/?next=/people/hammondman/sounds/333759/",
+          "checked": "2026-12-19",
+          "result": "gated \u2014 no logged-in account, so the public HQ preview encode was used"
+        }
+      },
+      "attributionText": "Hammond tonewheel organ note G3 by Freesound user hammondman (sound 333759), CC0 1.0.",
+      "sourcePitch": {
+        "note": "G3",
+        "midi": 55,
+        "measuredHz": 196.29
+      },
+      "transpositionSemitones": 0,
+      "processing": [
+        "decode source to mono 48 kHz float",
+        "2nd-order Butterworth high-pass at 25 Hz",
+        "onset trim at -55 dBFS with 6 ms pre-roll; tail trim at -68 dBFS",
+        "3 ms fade-in, 20 ms fade-out",
+        "peak-normalise to -1.0 dBFS (no limiting, no clipping)",
+        "write 24-bit PCM WAV, 48 kHz, mono"
+      ],
+      "output": {
+        "sha256": "d137ae7f9498f2c49bc2252a7d33ea74e0fe4eefb2b7aaa1a8b6a508f8000ae1",
+        "bytes": 243462,
+        "format": {
+          "codec": "pcm_s24le",
+          "sampleRate": 48000,
+          "channels": 1,
+          "bitsPerSample": 24,
+          "durationSec": 1.69
+        },
+        "peakDbfs": -1.0,
+        "rmsDbfs": -8.941,
+        "dcOffset": 4.985e-05,
+        "validated": true
+      },
+      "note": "Real Hammond tonewheel organ recording, exact G3. Source is the Freesound HQ preview MP3 (32 kHz mono, 186 kbps) because original-WAV download is login-gated; flagged lossy-preview for future upgrade.",
+      "outputTuning": {
+        "measuredHz": 196.208,
+        "targetHz": 196.0,
+        "residualCents": 1.85,
+        "method": "Harmonic median: strongest spectral peak near each of harmonics 1-6 of the target, parabolic peak interpolation, f0 = peak/k, median of retained harmonics.",
+        "partials": [
+          [
+            1,
+            196.31,
+            1.0,
+            196.31
+          ],
+          [
+            2,
+            392.42,
+            0.228,
+            196.21
+          ],
+          [
+            3,
+            587.59,
+            0.194,
+            195.86
+          ]
+        ],
+        "note": "Residual tuning of the delivered one-shot. Assets with |residual| > 10 cents were pitch-corrected; the remainder are documented natural residuals."
+      },
+      "auditStatus": "ACCEPTED",
+      "changedInAudit": false
+    },
+    {
+      "assetId": "core.instruments.glass-bell-c5",
+      "status": "REPLACED",
+      "outputFile": "audio/keys/glass-bell-c5.wav",
+      "target": {
+        "note": "C5",
+        "rootMidi": 72
+      },
+      "source": {
+        "collection": "FreePats Glass (glasses of water)",
+        "sourceFile": "Glass-SFZ-20191227/samples/C5_01.wav",
+        "directUrl": "https://freepats.zenvoid.org/ChromaticPercussion/Glass/Glass-SFZ-20191227.7z",
+        "pageUrl": "https://freepats.zenvoid.org/ChromaticPercussion/glass.html",
+        "author": "Roberto (FreePats)",
+        "license": "CC0-1.0",
+        "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "licenseEvidenceFile": "licenses/FreePats-Glass-README.txt",
+        "commercialUse": true,
+        "redistribution": true,
+        "redistributionEvidence": "CC0 1.0 public-domain dedication permits commercial use, modification and redistribution of the raw files; legal code at licenses/CC0-1.0.txt; source licence snapshot at licenses/FreePats-Glass-README.txt.",
+        "sourceFormat": {
+          "codec": "pcm_s24le",
+          "sampleRate": 48000,
+          "channels": 1,
+          "bitsPerSample": 24,
+          "durationSec": 1.8489,
+          "bitRate": 1152190
+        },
+        "sourceSha256": "0a02ebda312bb914e8ea19d1cd1d2922a968bec70579be173d46e030759353ce",
+        "quality": "lossless"
+      },
+      "attributionText": "FreePats Glass \u2014 glasses of water recorded by Roberto for FreePats, CC0 1.0.",
+      "sourcePitch": {
+        "note": "C5",
+        "midi": 72,
+        "measuredHz": 522.9
+      },
+      "transpositionSemitones": 0,
+      "processing": [
+        "decode source to mono 48 kHz float",
+        "2nd-order Butterworth high-pass at 25 Hz",
+        "onset trim at -55 dBFS with 6 ms pre-roll; tail trim at -68 dBFS",
+        "3 ms fade-in, 20 ms fade-out",
+        "peak-normalise to -1.0 dBFS (no limiting, no clipping)",
+        "write 24-bit PCM WAV, 48 kHz, mono"
+      ],
+      "output": {
+        "sha256": "1410f3337b0320441170c65c750f0abe618fda1f2a11e20b3bd3dc8216f9b3b7",
+        "bytes": 258918,
+        "format": {
+          "codec": "pcm_s24le",
+          "sampleRate": 48000,
+          "channels": 1,
+          "bitsPerSample": 24,
+          "durationSec": 1.7973
+        },
+        "peakDbfs": -1.0,
+        "rmsDbfs": -21.758,
+        "dcOffset": -0.0002882,
+        "validated": true
+      },
+      "note": "Real tuned water-glass recording (round-robin 1 of 6). This is a glass-resonance instrument, not a struck glass bell; the closest licence-clear real glass timbre found. No transposition.",
+      "outputTuning": {
+        "measuredHz": 522.992,
+        "targetHz": 523.25,
+        "residualCents": -0.86,
+        "method": "Harmonic median: strongest spectral peak near each of harmonics 1-6 of the target, parabolic peak interpolation, f0 = peak/k, median of retained harmonics.",
+        "partials": [
+          [
+            1,
+            522.99,
+            1.0,
+            522.99
+          ]
+        ],
+        "note": "Residual tuning of the delivered one-shot. Assets with |residual| > 10 cents were pitch-corrected; the remainder are documented natural residuals."
+      },
+      "auditStatus": "ACCEPTED",
+      "changedInAudit": false
+    },
+    {
+      "assetId": "core.instruments.celesta-a4",
+      "status": "REPLACED",
+      "outputFile": "audio/keys/celesta-a4.wav",
+      "target": {
+        "note": "A4",
+        "rootMidi": 69
+      },
+      "source": {
+        "collection": "Freesound \u2014 Macsat-Rd, Celesta (Medium A)",
+        "sourceFile": "Medium A.wav (sound 420489), HQ preview encode",
+        "directUrl": "https://cdn.freesound.org/previews/420/420489_7287741-hq.mp3",
+        "pageUrl": "https://freesound.org/s/420489/",
+        "author": "Macsat-Rd (Freesound)",
+        "license": "CC0-1.0",
+        "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "licenseEvidenceFile": "licenses/freesound-420489-celesta-A.html",
+        "additionalEvidenceFiles": [
+          "licenses/freesound-macsat-celesta-pack-23781.html",
+          "licenses/CC0-1.0.txt"
+        ],
+        "commercialUse": true,
+        "redistribution": true,
+        "redistributionEvidence": "CC0 1.0 public-domain dedication on the individual Freesound sound page permits commercial use, modification and redistribution of the raw/derived audio; legal code at licenses/CC0-1.0.txt; page snapshot at licenses/freesound-420489-celesta-A.html. No conflicting top-level library licence is involved.",
+        "sourceFormat": {
+          "codec": "mp3",
+          "sampleRate": 48000,
+          "channels": 2,
+          "bitsPerSample": 0,
+          "durationSec": 2.1167,
+          "bitRate": 189760
+        },
+        "sourceSha256": "2c2dd074575dbb23883ff7c3c0e8afc4f5c63074383ab5dc97b2f294e8f48638",
+        "quality": "lossy-preview",
+        "originalDownloadGate": {
+          "url": "https://freesound.org/people/Macsat-Rd/sounds/420489/download/",
+          "httpStatus": 302,
+          "location": "/home/login/?next=/people/Macsat-Rd/sounds/420489/",
+          "checked": "2026-12-19",
+          "result": "gated \u2014 no logged-in account, so the public HQ preview encode was used"
+        }
+      },
+      "attributionText": "Celesta samples by Freesound user Macsat-Rd (sound 420489, \"Medium A\"), CC0 1.0.",
+      "sourcePitch": {
+        "note": "A4",
+        "midi": 69,
+        "measuredHz": 442.75
+      },
+      "transpositionSemitones": -0.11,
+      "processing": [
+        "decode source to mono 48 kHz float",
+        "2nd-order Butterworth high-pass at 25 Hz",
+        "Rubber Band 3 formant-preserving pitch shift -0.11 semitones (source A4 +10.8 cents -> target A4 440.0 Hz)",
+        "onset trim at -55 dBFS with 6 ms pre-roll; tail trim at -68 dBFS",
+        "3 ms fade-in, 20 ms fade-out",
+        "peak-normalise to -1.0 dBFS (no limiting, no clipping)",
+        "write 24-bit PCM WAV, 48 kHz, mono"
+      ],
+      "output": {
+        "sha256": "492b0e8e61e20f464acd2e2a2d56efe067cb09dfafce1c28a16fdce46600c13e",
+        "bytes": 304906,
+        "format": {
+          "codec": "pcm_s24le",
+          "sampleRate": 48000,
+          "channels": 1,
+          "bitsPerSample": 24,
+          "durationSec": 2.1167
+        },
+        "peakDbfs": -1.0,
+        "rmsDbfs": -12.172,
+        "dcOffset": -1.388e-05,
+        "validated": true
+      },
+      "note": "Real celesta note sourced directly from an unambiguously CC0 Freesound sound page (no SSO/Sampling Plus top-level licence). Source is the Freesound HQ preview MP3 (48 kHz stereo, 186 kbps) because original-WAV download is login-gated; flagged lossy-preview. Pitch-corrected -10.8 cents to exact A4.",
+      "outputTuning": {
+        "measuredHz": 440.0,
+        "targetHz": 440.0,
+        "residualCents": 0.0,
+        "method": "Harmonic median: strongest spectral peak near each of harmonics 1-6 of the target, parabolic peak interpolation, f0 = peak/k, median of retained harmonics.",
+        "partials": [
+          [
+            1,
+            440.0,
+            1.0,
+            440.0
+          ]
+        ],
+        "note": "Residual tuning of the delivered one-shot. Assets with |residual| > 10 cents were pitch-corrected; the remainder are documented natural residuals."
+      },
+      "auditStatus": "ACCEPTED",
+      "changedInAudit": true
+    },
+    {
+      "assetId": "core.instruments.mallet-f4",
+      "status": "REPLACED",
+      "outputFile": "audio/keys/mallet-f4.wav",
+      "target": {
+        "note": "F4",
+        "rootMidi": 65
+      },
+      "source": {
+        "collection": "VCSL \u2014 Xylophone (medium mallets)",
+        "sourceFile": "Idiophones/Struck Idiophones/Xylophone/Medium Mallets/Xylo_Medium_G3_ff_01_far.wav",
+        "directUrl": "https://raw.githubusercontent.com/sgossner/VCSL/master/Idiophones/Struck%20Idiophones/Xylophone/Medium%20Mallets/Xylo_Medium_G3_ff_01_far.wav",
+        "pageUrl": "https://github.com/sgossner/VCSL",
+        "author": "Versilian Studios LLC / VCSL contributors",
+        "license": "CC0-1.0",
+        "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "licenseEvidenceFile": "licenses/VCSL-LICENSE.txt",
+        "commercialUse": true,
+        "redistribution": true,
+        "redistributionEvidence": "CC0 1.0 public-domain dedication permits commercial use, modification and redistribution of the raw files; legal code at licenses/CC0-1.0.txt; source licence snapshot at licenses/VCSL-LICENSE.txt.",
+        "sourceFormat": {
+          "codec": "pcm_s24le",
+          "sampleRate": 44100,
+          "channels": 2,
+          "bitsPerSample": 24,
+          "durationSec": 3.6209,
+          "bitRate": 2128028
+        },
+        "sourceSha256": "7fd42d4a659886367b7a54275e4050328385294e680de33eba5ee0007e53eb7c",
+        "quality": "lossless"
+      },
+      "attributionText": "VCSL \u2014 Versilian Community Sample Library, Versilian Studios LLC, CC0 1.0.",
+      "sourcePitch": {
+        "note": "G4",
+        "midi": 67,
+        "measuredHz": 394.0
+      },
+      "transpositionSemitones": -2.13,
+      "processing": [
+        "decode source to mono 48 kHz float",
+        "2nd-order Butterworth high-pass at 25 Hz",
+        "Rubber Band 3 formant-preserving pitch shift -2.13 semitones (source G4 394.0 Hz -> target F4 349.228 Hz; corrected from an initial -2 st pass that left the note +12.8 cents sharp)",
+        "onset trim at -55 dBFS with 6 ms pre-roll; tail trim at -68 dBFS",
+        "3 ms fade-in, 20 ms fade-out",
+        "peak-normalise to -1.0 dBFS (no limiting, no clipping)",
+        "write 24-bit PCM WAV, 48 kHz, mono"
+      ],
+      "output": {
+        "sha256": "ac52d9e0621a67f9e9774f8589e91f59d982a9c26448b87ec876e8a9c2b08979",
+        "bytes": 216102,
+        "format": {
+          "codec": "pcm_s24le",
+          "sampleRate": 48000,
+          "channels": 1,
+          "bitsPerSample": 24,
+          "durationSec": 1.5
+        },
+        "peakDbfs": -1.0,
+        "rmsDbfs": -27.947,
+        "dcOffset": -1.946e-06,
+        "validated": true
+      },
+      "note": "Filename G3 in VCSL is sounding G4 (verified 394.0 Hz). Pitch-corrected to exact F4 with a total -2.13 semitone formant-preserving shift; the first pass (-2.00 st) measured +12.8 cents and was replaced.",
+      "outputTuning": {
+        "measuredHz": 349.228,
+        "targetHz": 349.23,
+        "residualCents": -0.0,
+        "method": "Harmonic median: strongest spectral peak near each of harmonics 1-6 of the target, parabolic peak interpolation, f0 = peak/k, median of retained harmonics.",
+        "partials": [
+          [
+            1,
+            349.23,
+            1.0,
+            349.23
+          ]
+        ],
+        "note": "Residual tuning of the delivered one-shot. Assets with |residual| > 10 cents were pitch-corrected; the remainder are documented natural residuals."
+      },
+      "auditStatus": "ACCEPTED",
+      "changedInAudit": true
+    },
+    {
+      "assetId": "core.instruments.music-box-c5",
+      "status": "REPLACED",
+      "outputFile": "audio/keys/music-box-c5.wav",
+      "target": {
+        "note": "C5",
+        "rootMidi": 72
+      },
+      "source": {
+        "collection": "Freesound \u2014 folkman, Music Box in the Key of D",
+        "sourceFile": "MUSIC BOX D 3.wav (sound 70183), HQ preview encode",
+        "directUrl": "https://cdn.freesound.org/previews/70/70183_1022894-hq.mp3",
+        "pageUrl": "https://freesound.org/s/70183/",
+        "author": "folkman (Freesound)",
+        "license": "CC0-1.0",
+        "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "licenseEvidenceFile": "licenses/freesound-70183-musicbox-D3.html",
+        "commercialUse": true,
+        "redistribution": true,
+        "redistributionEvidence": "CC0 1.0 public-domain dedication permits commercial use, modification and redistribution of the raw files; legal code at licenses/CC0-1.0.txt; source licence snapshot at licenses/freesound-70183-musicbox-D3.html.",
+        "sourceFormat": {
+          "codec": "mp3",
+          "sampleRate": 44100,
+          "channels": 1,
+          "bitsPerSample": 0,
+          "durationSec": 2.0716,
+          "bitRate": 187601
+        },
+        "sourceSha256": "cbad2fb8e904d5000126cacc21bb5519729ca1cb24d3107f4bb0da8a57cee83f",
+        "quality": "lossy-preview",
+        "originalDownloadGate": {
+          "url": "https://freesound.org/people/folkman/sounds/70183/download/",
+          "httpStatus": 302,
+          "location": "/home/login/?next=/people/folkman/sounds/70183/",
+          "checked": "2026-12-19",
+          "result": "gated \u2014 no logged-in account, so the public HQ preview encode was used"
+        }
+      },
+      "attributionText": "Music-box note by Freesound user folkman (sound 70183, \"Music Box in the Key of D\"), CC0 1.0.",
+      "sourcePitch": {
+        "note": "D5",
+        "midi": 74,
+        "measuredHz": 585.9
+      },
+      "transpositionSemitones": -2,
+      "processing": [
+        "decode source to mono 48 kHz float",
+        "2nd-order Butterworth high-pass at 25 Hz",
+        "Rubber Band 3 formant-preserving pitch shift -2.00 semitones (source D5 -> target C5)",
+        "onset trim at -55 dBFS with 6 ms pre-roll; tail trim at -68 dBFS",
+        "3 ms fade-in, 20 ms fade-out",
+        "peak-normalise to -1.0 dBFS (no limiting, no clipping)",
+        "write 24-bit PCM WAV, 48 kHz, mono"
+      ],
+      "output": {
+        "sha256": "c85ee012b386641b05a104d2a9a90dac4eba48684e87689f2282e6bd1b353a0b",
+        "bytes": 172902,
+        "format": {
+          "codec": "pcm_s24le",
+          "sampleRate": 48000,
+          "channels": 1,
+          "bitsPerSample": 24,
+          "durationSec": 1.2
+        },
+        "peakDbfs": -1.0,
+        "rmsDbfs": -30.838,
+        "dcOffset": -0.0001308,
+        "validated": true
+      },
+      "note": "Real mechanical music-box tine. Filename D 3 sounds D5; transposed -2 semitones to C5. Source is Freesound HQ preview MP3 (44.1 kHz mono); flagged lossy-preview; tail trimmed to 1.2 s where the tine falls below -60 dBFS.",
+      "outputTuning": {
+        "measuredHz": 522.695,
+        "targetHz": 523.25,
+        "residualCents": -1.84,
+        "method": "Harmonic median: strongest spectral peak near each of harmonics 1-6 of the target, parabolic peak interpolation, f0 = peak/k, median of retained harmonics.",
+        "partials": [
+          [
+            4,
+            2085.38,
+            1.0,
+            521.35
+          ],
+          [
+            5,
+            2620.22,
+            0.06,
+            524.04
+          ]
+        ],
+        "note": "Residual tuning of the delivered one-shot. Assets with |residual| > 10 cents were pitch-corrected; the remainder are documented natural residuals."
+      },
+      "auditStatus": "ACCEPTED",
+      "changedInAudit": false
+    },
+    {
+      "assetId": "core.instruments.nylon-g3",
+      "status": "REPLACED",
+      "outputFile": "audio/pluck/nylon-g3.wav",
+      "target": {
+        "note": "G3",
+        "rootMidi": 55
+      },
+      "source": {
+        "collection": "FreePats Spanish Classical Guitar",
+        "sourceFile": "SpanishClassicalGuitar-SFZ-20190618/samples/G3.wav",
+        "directUrl": "https://freepats.zenvoid.org/Guitar/SpanishClassicalGuitar/SpanishClassicalGuitar-SFZ-20190618.7z",
+        "pageUrl": "https://freepats.zenvoid.org/Guitar/acoustic-guitar.html",
+        "author": "Roberto (FreePats)",
+        "license": "CC0-1.0",
+        "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "licenseEvidenceFile": "licenses/FreePats-SpanishGuitar-README.txt",
+        "commercialUse": true,
+        "redistribution": true,
+        "redistributionEvidence": "CC0 1.0 public-domain dedication permits commercial use, modification and redistribution of the raw files; legal code at licenses/CC0-1.0.txt; source licence snapshot at licenses/FreePats-SpanishGuitar-README.txt.",
+        "sourceFormat": {
+          "codec": "pcm_s16le",
+          "sampleRate": 44100,
+          "channels": 1,
+          "bitsPerSample": 16,
+          "durationSec": 4.6613,
+          "bitRate": 705675
+        },
+        "sourceSha256": "c2d1a00e90a4ce14756a45836be5a9f4bb379c4ac72f6a124f4227426e9e1541",
+        "quality": "lossless"
+      },
+      "attributionText": "FreePats Spanish Classical Guitar \u2014 Roberto (FreePats), CC0 1.0.",
+      "sourcePitch": {
+        "note": "G3",
+        "midi": 55,
+        "measuredHz": 196.3
+      },
+      "transpositionSemitones": 0,
+      "processing": [
+        "decode source to mono 48 kHz float",
+        "2nd-order Butterworth high-pass at 25 Hz",
+        "onset trim at -55 dBFS with 6 ms pre-roll; tail trim at -68 dBFS",
+        "3 ms fade-in, 20 ms fade-out",
+        "peak-normalise to -1.0 dBFS (no limiting, no clipping)",
+        "write 24-bit PCM WAV, 48 kHz, mono"
+      ],
+      "output": {
+        "sha256": "c69c2d628f0440d71726ea2772269d5b202831a30026836a490b8af02302247b",
+        "bytes": 360102,
+        "format": {
+          "codec": "pcm_s24le",
+          "sampleRate": 48000,
+          "channels": 1,
+          "bitsPerSample": 24,
+          "durationSec": 2.5
+        },
+        "peakDbfs": -1.0,
+        "rmsDbfs": -19.457,
+        "dcOffset": -2.714e-06,
+        "validated": true
+      },
+      "note": "Nylon-string classical guitar, exact G3, no transposition.",
+      "outputTuning": {
+        "measuredHz": 196.496,
+        "targetHz": 196.0,
+        "residualCents": 4.4,
+        "method": "Harmonic median: strongest spectral peak near each of harmonics 1-6 of the target, parabolic peak interpolation, f0 = peak/k, median of retained harmonics.",
+        "partials": [
+          [
+            1,
+            195.31,
+            1.0,
+            195.31
+          ],
+          [
+            2,
+            392.99,
+            0.845,
+            196.5
+          ],
+          [
+            4,
+            786.0,
+            0.19,
+            196.5
+          ]
+        ],
+        "note": "Residual tuning of the delivered one-shot. Assets with |residual| > 10 cents were pitch-corrected; the remainder are documented natural residuals."
+      },
+      "auditStatus": "ACCEPTED",
+      "changedInAudit": false
+    },
+    {
+      "assetId": "core.instruments.koto-a3",
+      "status": "REPLACED",
+      "outputFile": "audio/pluck/koto-a3.wav",
+      "target": {
+        "note": "A3",
+        "rootMidi": 57
+      },
+      "source": {
+        "collection": "Freesound \u2014 --DeletedUser--, Koto C4",
+        "sourceFile": "Koto C4.wav (sound 223958), HQ preview encode",
+        "directUrl": "https://cdn.freesound.org/previews/223/223958_1-hq.mp3",
+        "pageUrl": "https://freesound.org/s/223958/",
+        "author": "--DeletedUser-- (Freesound; account deleted)",
+        "license": "CC0-1.0",
+        "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "licenseEvidenceFile": "licenses/freesound-223958-koto-C4.html",
+        "commercialUse": true,
+        "redistribution": true,
+        "redistributionEvidence": "CC0 1.0 public-domain dedication permits commercial use, modification and redistribution of the raw files; legal code at licenses/CC0-1.0.txt; source licence snapshot at licenses/freesound-223958-koto-C4.html.",
+        "sourceFormat": {
+          "codec": "mp3",
+          "sampleRate": 44100,
+          "channels": 1,
+          "bitsPerSample": 0,
+          "durationSec": 8.0068,
+          "bitRate": 183612
+        },
+        "sourceSha256": "8244f74491acea94e9e2871d349dc3fbac639f4e4331bc241115201604d8d9ce",
+        "quality": "lossy-preview",
+        "originalDownloadGate": {
+          "url": "https://freesound.org/people/--DeletedUser--/sounds/223958/download/",
+          "httpStatus": 302,
+          "location": "/home/login/?next=/people/--DeletedUser--/sounds/223958/",
+          "checked": "2026-12-19",
+          "result": "gated \u2014 no logged-in account, so the public HQ preview encode was used"
+        }
+      },
+      "attributionText": "Koto C4.wav by Freesound user --DeletedUser-- (sound 223958), CC0 1.0.",
+      "sourcePitch": {
+        "note": "C4",
+        "midi": 60,
+        "measuredHz": 262.2
+      },
+      "transpositionSemitones": -3,
+      "processing": [
+        "decode source to mono 48 kHz float",
+        "2nd-order Butterworth high-pass at 25 Hz",
+        "Rubber Band 3 formant-preserving pitch shift -3.00 semitones (source C4 -> target A3)",
+        "onset trim at -55 dBFS with 6 ms pre-roll; tail trim at -68 dBFS",
+        "3 ms fade-in, 20 ms fade-out",
+        "peak-normalise to -1.0 dBFS (no limiting, no clipping)",
+        "write 24-bit PCM WAV, 48 kHz, mono"
+      ],
+      "output": {
+        "sha256": "2c9d74f59dd01a4572a2add0883b96e85bbda2d0c2aeeb3bd726dcf73edf272d",
+        "bytes": 432102,
+        "format": {
+          "codec": "pcm_s24le",
+          "sampleRate": 48000,
+          "channels": 1,
+          "bitsPerSample": 24,
+          "durationSec": 3.0
+        },
+        "peakDbfs": -1.0,
+        "rmsDbfs": -26.099,
+        "dcOffset": -3.851e-06,
+        "validated": true
+      },
+      "note": "Real koto pluck. Transposed -3 semitones to A3. Account is deleted but the CC0 dedication remains on the sound page (snapshot saved). Source is Freesound HQ preview MP3 (44.1 kHz mono); flagged lossy-preview.",
+      "outputTuning": {
+        "measuredHz": 219.998,
+        "targetHz": 220.0,
+        "residualCents": -0.01,
+        "method": "Harmonic median: strongest spectral peak near each of harmonics 1-6 of the target, parabolic peak interpolation, f0 = peak/k, median of retained harmonics.",
+        "partials": [
+          [
+            1,
+            220.0,
+            0.071,
+            220.0
+          ],
+          [
+            2,
+            440.0,
+            0.294,
+            220.0
+          ],
+          [
+            3,
+            660.0,
+            1.0,
+            220.0
+          ],
+          [
+            4,
+            879.97,
+            0.326,
+            219.99
+          ],
+          [
+            5,
+            1099.94,
+            0.212,
+            219.99
+          ]
+        ],
+        "note": "Residual tuning of the delivered one-shot. Assets with |residual| > 10 cents were pitch-corrected; the remainder are documented natural residuals."
+      },
+      "auditStatus": "ACCEPTED",
+      "changedInAudit": false
+    },
+    {
+      "assetId": "core.instruments.harp-c4",
+      "status": "REPLACED",
+      "outputFile": "audio/pluck/harp-c4.wav",
+      "target": {
+        "note": "C4",
+        "rootMidi": 60
+      },
+      "source": {
+        "collection": "VCSL \u2014 Folk Harp (Etherealwinds Harp)",
+        "sourceFile": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_C3_v3_RR1.wav",
+        "directUrl": "https://raw.githubusercontent.com/sgossner/VCSL/master/Chordophones/Composite%20Chordophones/Folk%20Harp/EWHarp_Normal_C3_v3_RR1.wav",
+        "pageUrl": "https://github.com/sgossner/VCSL",
+        "author": "Versilian Studios LLC / VCSL contributors (Etherealwinds Harp)",
+        "license": "CC0-1.0",
+        "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "licenseEvidenceFile": "licenses/VCSL-LICENSE.txt",
+        "commercialUse": true,
+        "redistribution": true,
+        "redistributionEvidence": "CC0 1.0 public-domain dedication permits commercial use, modification and redistribution of the raw files; legal code at licenses/CC0-1.0.txt; source licence snapshot at licenses/VCSL-LICENSE.txt.",
+        "sourceFormat": {
+          "codec": "pcm_s16le",
+          "sampleRate": 44100,
+          "channels": 2,
+          "bitsPerSample": 16,
+          "durationSec": 9.6038,
+          "bitRate": 1411238
+        },
+        "sourceSha256": "f5263188078d1e297d6c8500e9238b61dbe0b9ac848da901880c408c38b1d37b",
+        "quality": "lossless"
+      },
+      "attributionText": "VCSL Folk Harp (Etherealwinds Harp), Versilian Studios LLC / VCSL contributors, CC0 1.0.",
+      "sourcePitch": {
+        "note": "C4",
+        "midi": 60,
+        "measuredHz": 262.2
+      },
+      "transpositionSemitones": 0,
+      "processing": [
+        "decode source to mono 48 kHz float",
+        "2nd-order Butterworth high-pass at 25 Hz",
+        "onset trim at -55 dBFS with 6 ms pre-roll; tail trim at -68 dBFS",
+        "3 ms fade-in, 20 ms fade-out",
+        "peak-normalise to -1.0 dBFS (no limiting, no clipping)",
+        "write 24-bit PCM WAV, 48 kHz, mono"
+      ],
+      "output": {
+        "sha256": "920f1611b397fa129a4358bbf110bfa11d88e3f8f352e5c20cd1453f9c174053",
+        "bytes": 432102,
+        "format": {
+          "codec": "pcm_s24le",
+          "sampleRate": 48000,
+          "channels": 1,
+          "bitsPerSample": 24,
+          "durationSec": 3.0
+        },
+        "peakDbfs": -1.0,
+        "rmsDbfs": -20.512,
+        "dcOffset": -5.92e-06,
+        "validated": true
+      },
+      "note": "Filename C3 in this VCSL folder is sounding C4 (verified 262.2 Hz); no transposition needed.",
+      "outputTuning": {
+        "measuredHz": 261.207,
+        "targetHz": 261.63,
+        "residualCents": -2.77,
+        "method": "Harmonic median: strongest spectral peak near each of harmonics 1-6 of the target, parabolic peak interpolation, f0 = peak/k, median of retained harmonics.",
+        "partials": [
+          [
+            1,
+            261.21,
+            1.0,
+            261.21
+          ],
+          [
+            2,
+            522.8,
+            0.292,
+            261.4
+          ],
+          [
+            3,
+            782.71,
+            0.708,
+            260.9
+          ],
+          [
+            4,
+            1044.24,
+            0.116,
+            261.06
+          ],
+          [
+            5,
+            1306.87,
+            0.082,
+            261.37
+          ]
+        ],
+        "note": "Residual tuning of the delivered one-shot. Assets with |residual| > 10 cents were pitch-corrected; the remainder are documented natural residuals."
+      },
+      "auditStatus": "ACCEPTED",
+      "changedInAudit": false
+    },
+    {
+      "assetId": "core.instruments.kalimba-e4",
+      "status": "REPLACED",
+      "outputFile": "audio/pluck/kalimba-e4.wav",
+      "target": {
+        "note": "E4",
+        "rootMidi": 64
+      },
+      "source": {
+        "collection": "FreePats Kalimba",
+        "sourceFile": "Kalimba-SFZ-20190723/samples/3_01.wav",
+        "directUrl": "https://freepats.zenvoid.org/Ethnic/Kalimba/Kalimba-SFZ-20190723.tar.xz",
+        "pageUrl": "https://freepats.zenvoid.org/Ethnic/kalimba.html",
+        "author": "Xavimart, Gonzalo, Roberto (FreePats)",
+        "license": "CC0-1.0",
+        "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "licenseEvidenceFile": "licenses/FreePats-Kalimba-README.txt",
+        "commercialUse": true,
+        "redistribution": true,
+        "redistributionEvidence": "CC0 1.0 public-domain dedication permits commercial use, modification and redistribution of the raw files; legal code at licenses/CC0-1.0.txt; source licence snapshot at licenses/FreePats-Kalimba-README.txt.",
+        "sourceFormat": {
+          "codec": "pcm_s24le",
+          "sampleRate": 48000,
+          "channels": 1,
+          "bitsPerSample": 24,
+          "durationSec": 2.5524,
+          "bitRate": 1152253
+        },
+        "sourceSha256": "d64df74e5dd506b0b9a82f67b05b458bcc7964d800906485022f52a0eccb2e60",
+        "quality": "lossless"
+      },
+      "attributionText": "FreePats Kalimba \u2014 Xavimart, Gonzalo and Roberto (FreePats), CC0 1.0.",
+      "sourcePitch": {
+        "note": "E4",
+        "midi": 64,
+        "measuredHz": 337.6
+      },
+      "transpositionSemitones": -0.42,
+      "processing": [
+        "decode source to mono 48 kHz float",
+        "2nd-order Butterworth high-pass at 25 Hz",
+        "Rubber Band 3 formant-preserving pitch shift -0.42 semitones (source E4 -> target E4)",
+        "onset trim at -55 dBFS with 6 ms pre-roll; tail trim at -68 dBFS",
+        "3 ms fade-in, 20 ms fade-out",
+        "peak-normalise to -1.0 dBFS (no limiting, no clipping)",
+        "write 24-bit PCM WAV, 48 kHz, mono"
+      ],
+      "output": {
+        "sha256": "e7291f5d78780391ddd2d39059b23bb6f7e515b8804207f52c89b81bf3baa936",
+        "bytes": 216102,
+        "format": {
+          "codec": "pcm_s24le",
+          "sampleRate": 48000,
+          "channels": 1,
+          "bitsPerSample": 24,
+          "durationSec": 1.5
+        },
+        "peakDbfs": -1.0,
+        "rmsDbfs": -23.563,
+        "dcOffset": 1.058e-05,
+        "validated": true
+      },
+      "note": "Source tine measured at 337.6 Hz (+42 cents); corrected by -0.42 semitone to equal-tempered E4 (329.63 Hz).",
+      "outputTuning": {
+        "measuredHz": 329.399,
+        "targetHz": 329.63,
+        "residualCents": -1.2,
+        "method": "Harmonic median: strongest spectral peak near each of harmonics 1-6 of the target, parabolic peak interpolation, f0 = peak/k, median of retained harmonics.",
+        "partials": [
+          [
+            1,
+            329.4,
+            1.0,
+            329.4
+          ]
+        ],
+        "note": "Residual tuning of the delivered one-shot. Assets with |residual| > 10 cents were pitch-corrected; the remainder are documented natural residuals."
+      },
+      "auditStatus": "ACCEPTED",
+      "changedInAudit": false
+    },
+    {
+      "assetId": "core.instruments.marimba-c4",
+      "status": "REPLACED",
+      "outputFile": "audio/pluck/marimba-c4.wav",
+      "target": {
+        "note": "C4",
+        "rootMidi": 60
+      },
+      "source": {
+        "collection": "VCSL \u2014 Marimba (outrigger, loud)",
+        "sourceFile": "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_G2_loud_01.wav",
+        "directUrl": "https://raw.githubusercontent.com/sgossner/VCSL/master/Idiophones/Struck%20Idiophones/Marimba/Marimba_hit_Outrigger_G2_loud_01.wav",
+        "pageUrl": "https://github.com/sgossner/VCSL",
+        "author": "Versilian Studios LLC / VCSL contributors",
+        "license": "CC0-1.0",
+        "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "licenseEvidenceFile": "licenses/VCSL-LICENSE.txt",
+        "commercialUse": true,
+        "redistribution": true,
+        "redistributionEvidence": "CC0 1.0 public-domain dedication permits commercial use, modification and redistribution of the raw files; legal code at licenses/CC0-1.0.txt; source licence snapshot at licenses/VCSL-LICENSE.txt.",
+        "sourceFormat": {
+          "codec": "pcm_s24le",
+          "sampleRate": 44100,
+          "channels": 2,
+          "bitsPerSample": 24,
+          "durationSec": 7.0121,
+          "bitRate": 2116850
+        },
+        "sourceSha256": "3bd173f56481e537c3489a94d1e4dd59c304f9f98679c7c90890fc9f5795c25d",
+        "quality": "lossless"
+      },
+      "attributionText": "VCSL Marimba, Versilian Studios LLC / VCSL contributors, CC0 1.0.",
+      "sourcePitch": {
+        "note": "G3",
+        "midi": 55,
+        "measuredHz": 196.3
+      },
+      "transpositionSemitones": 5,
+      "processing": [
+        "decode source to mono 48 kHz float",
+        "2nd-order Butterworth high-pass at 25 Hz",
+        "Rubber Band 3 formant-preserving pitch shift +5.00 semitones (source G3 -> target C4)",
+        "onset trim at -55 dBFS with 6 ms pre-roll; tail trim at -68 dBFS",
+        "3 ms fade-in, 20 ms fade-out",
+        "peak-normalise to -1.0 dBFS (no limiting, no clipping)",
+        "write 24-bit PCM WAV, 48 kHz, mono"
+      ],
+      "output": {
+        "sha256": "328ad4cfe3da1402694d40ba998016dbf3661d01283103c88338c3fad4044f09",
+        "bytes": 288102,
+        "format": {
+          "codec": "pcm_s24le",
+          "sampleRate": 48000,
+          "channels": 1,
+          "bitsPerSample": 24,
+          "durationSec": 2.0
+        },
+        "peakDbfs": -1.0,
+        "rmsDbfs": -21.364,
+        "dcOffset": 2.663e-06,
+        "validated": true
+      },
+      "note": "Filename G2 in VCSL is sounding G3 (verified 196.3 Hz); transposed +5 semitones to C4, the smallest shift to the target from the available zones.",
+      "outputTuning": {
+        "measuredHz": 261.512,
+        "targetHz": 261.63,
+        "residualCents": -0.75,
+        "method": "Harmonic median: strongest spectral peak near each of harmonics 1-6 of the target, parabolic peak interpolation, f0 = peak/k, median of retained harmonics.",
+        "partials": [
+          [
+            1,
+            261.51,
+            1.0,
+            261.51
+          ]
+        ],
+        "note": "Residual tuning of the delivered one-shot. Assets with |residual| > 10 cents were pitch-corrected; the remainder are documented natural residuals."
+      },
+      "auditStatus": "ACCEPTED",
+      "changedInAudit": false
+    },
+    {
+      "assetId": "core.instruments.pizzicato-g2",
+      "status": "REPLACED",
+      "outputFile": "audio/pluck/pizzicato-g2.wav",
+      "target": {
+        "note": "G2",
+        "rootMidi": 43
+      },
+      "source": {
+        "collection": "VSCO 2 Community Edition (VSCO 2 CE)",
+        "sourceFile": "Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_G#1_v1_rr1.wav",
+        "directUrl": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/Strings/Solo%20Contrabass/Pizz/BKCtbss_Pizz_G%231_v1_rr1.wav",
+        "pageUrl": "https://github.com/sgossner/VSCO-2-CE",
+        "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+        "license": "CC0-1.0",
+        "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "licenseEvidenceFile": "licenses/VSCO-2-CE-LICENSE.txt",
+        "commercialUse": true,
+        "redistribution": true,
+        "redistributionEvidence": "CC0 1.0 public-domain dedication permits commercial use, modification and redistribution of the raw files; legal code at licenses/CC0-1.0.txt; source licence snapshot at licenses/VSCO-2-CE-LICENSE.txt.",
+        "sourceFormat": {
+          "codec": "pcm_s16le",
+          "sampleRate": 44100,
+          "channels": 2,
+          "bitsPerSample": 16,
+          "durationSec": 3.4107,
+          "bitRate": 1411443
+        },
+        "sourceSha256": "bf377a41759c17794901957edc89ff48fb405f98879549916d9b228492f7f8d1",
+        "quality": "lossless"
+      },
+      "attributionText": "VSCO 2 Community Edition \u2014 Sam Gossner and Simon Dalzell, sample cutting Elan Hickler. CC0 1.0.",
+      "sourcePitch": {
+        "note": "G#2",
+        "midi": 44,
+        "measuredHz": 104.0
+      },
+      "transpositionSemitones": -1,
+      "processing": [
+        "decode source to mono 48 kHz float",
+        "2nd-order Butterworth high-pass at 25 Hz",
+        "Rubber Band 3 formant-preserving pitch shift -1.00 semitones (source G#2 -> target G2)",
+        "onset trim at -55 dBFS with 6 ms pre-roll; tail trim at -68 dBFS",
+        "3 ms fade-in, 20 ms fade-out",
+        "peak-normalise to -1.0 dBFS (no limiting, no clipping)",
+        "write 24-bit PCM WAV, 48 kHz, mono"
+      ],
+      "output": {
+        "sha256": "21ec952c17a762249a16ac6c7c970d1f6c680432ce7430219d69250366a44a00",
+        "bytes": 172902,
+        "format": {
+          "codec": "pcm_s24le",
+          "sampleRate": 48000,
+          "channels": 1,
+          "bitsPerSample": 24,
+          "durationSec": 1.2
+        },
+        "peakDbfs": -1.0,
+        "rmsDbfs": -14.206,
+        "dcOffset": -2.876e-06,
+        "validated": true
+      },
+      "note": "Filename G#1 is sounding G#2 in VSCO; transposed -1 semitone to G2, staying in the natural low pizzicato register.",
+      "outputTuning": {
+        "measuredHz": 98.484,
+        "targetHz": 98.0,
+        "residualCents": 8.55,
+        "method": "Harmonic median: strongest spectral peak near each of harmonics 1-6 of the target, parabolic peak interpolation, f0 = peak/k, median of retained harmonics.",
+        "partials": [
+          [
+            1,
+            98.14,
+            1.0,
+            98.14
+          ],
+          [
+            2,
+            197.29,
+            0.197,
+            98.65
+          ],
+          [
+            4,
+            393.94,
+            0.074,
+            98.48
+          ]
+        ],
+        "note": "Residual tuning of the delivered one-shot. Assets with |residual| > 10 cents were pitch-corrected; the remainder are documented natural residuals."
+      },
+      "auditStatus": "ACCEPTED",
+      "changedInAudit": false
+    },
+    {
+      "assetId": "core.instruments.clean-chord-g",
+      "status": "REPLACED",
+      "outputFile": "audio/pluck/clean-chord-g.wav",
+      "target": {
+        "note": "G2 (G major)",
+        "rootMidi": 43
+      },
+      "source": {
+        "collection": "Freesound \u2014 Black_River_Phonogram, Acoustic Japan Guitar FG-151",
+        "sourceFile": "Acoustic Japan Guitar FG-151. G. (sound 420954), HQ preview encode",
+        "directUrl": "https://cdn.freesound.org/previews/420/420954_5548565-hq.mp3",
+        "pageUrl": "https://freesound.org/s/420954/",
+        "author": "Black_River_Phonogram (Freesound)",
+        "license": "CC0-1.0",
+        "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "licenseEvidenceFile": "licenses/freesound-420954-acoustic-guitar-G.html",
+        "commercialUse": true,
+        "redistribution": true,
+        "redistributionEvidence": "CC0 1.0 public-domain dedication permits commercial use, modification and redistribution of the raw files; legal code at licenses/CC0-1.0.txt; source licence snapshot at licenses/freesound-420954-acoustic-guitar-G.html.",
+        "sourceFormat": {
+          "codec": "mp3",
+          "sampleRate": 44100,
+          "channels": 2,
+          "bitsPerSample": 0,
+          "durationSec": 5.5,
+          "bitRate": 136805
+        },
+        "sourceSha256": "3f71e86805be206fd01f08ea4174317e5da85b1d067a37d3627a97e3e5ca3313",
+        "quality": "lossy-preview",
+        "originalDownloadGate": {
+          "url": "https://freesound.org/people/Black_River_Phonogram/sounds/420954/download/",
+          "httpStatus": 302,
+          "location": "/home/login/?next=/people/Black_River_Phonogram/sounds/420954/",
+          "checked": "2026-12-19",
+          "result": "gated \u2014 no logged-in account, so the public HQ preview encode was used"
+        }
+      },
+      "attributionText": "Acoustic Japan Guitar FG-151, G chord, by Freesound user Black_River_Phonogram (sound 420954), CC0 1.0.",
+      "sourcePitch": {
+        "note": "G2 (G major chord)",
+        "midi": 43,
+        "measuredHz": 98.14
+      },
+      "transpositionSemitones": 0,
+      "processing": [
+        "decode source to mono 48 kHz float",
+        "2nd-order Butterworth high-pass at 25 Hz",
+        "onset trim at -55 dBFS with 6 ms pre-roll; tail trim at -68 dBFS",
+        "3 ms fade-in, 20 ms fade-out",
+        "peak-normalise to -1.0 dBFS (no limiting, no clipping)",
+        "write 24-bit PCM WAV, 48 kHz, mono"
+      ],
+      "output": {
+        "sha256": "e6f8871e8570da125c864a0678026e997c3b6d1373178209c17079175bd57693",
+        "bytes": 374502,
+        "format": {
+          "codec": "pcm_s24le",
+          "sampleRate": 48000,
+          "channels": 1,
+          "bitsPerSample": 24,
+          "durationSec": 2.6
+        },
+        "peakDbfs": -1.0,
+        "rmsDbfs": -15.712,
+        "dcOffset": -1.672e-06,
+        "validated": true
+      },
+      "note": "One real strummed acoustic G-major chord; first strum trimmed (onset at ~0.40 s). Source is Freesound HQ preview MP3 (44.1 kHz stereo); flagged lossy-preview.",
+      "outputTuning": {
+        "measuredHz": 97.878,
+        "targetHz": 98.0,
+        "residualCents": -2.14,
+        "method": "Harmonic median: strongest spectral peak near each of harmonics 1-6 of the target, parabolic peak interpolation, f0 = peak/k, median of retained harmonics.",
+        "partials": [
+          [
+            1,
+            97.13,
+            1.0,
+            97.13
+          ],
+          [
+            2,
+            195.5,
+            0.161,
+            97.75
+          ],
+          [
+            3,
+            294.38,
+            0.306,
+            98.13
+          ],
+          [
+            4,
+            392.56,
+            0.116,
+            98.14
+          ],
+          [
+            6,
+            587.27,
+            0.141,
+            97.88
+          ]
+        ],
+        "note": "Residual tuning of the delivered one-shot. Assets with |residual| > 10 cents were pitch-corrected; the remainder are documented natural residuals."
+      },
+      "auditStatus": "ACCEPTED",
+      "changedInAudit": false
+    },
+    {
+      "assetId": "core.instruments.muted-pluck-e2",
+      "status": "REPLACED",
+      "outputFile": "audio/pluck/muted-pluck-e2.wav",
+      "target": {
+        "note": "E2",
+        "rootMidi": 40
+      },
+      "source": {
+        "collection": "Freesound \u2014 SpeedY, distorted single-note palm mute",
+        "sourceFile": "Dist_sng_E_6th_str_pm.wav (sound 12037), HQ preview encode",
+        "directUrl": "https://cdn.freesound.org/previews/12/12037_6479-hq.mp3",
+        "pageUrl": "https://freesound.org/s/12037/",
+        "author": "SpeedY (Freesound)",
+        "license": "CC0-1.0",
+        "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "licenseEvidenceFile": "licenses/freesound-12037-palm-mute-E.html",
+        "additionalEvidenceFiles": [
+          "licenses/CC0-1.0.txt"
+        ],
+        "commercialUse": true,
+        "redistribution": true,
+        "redistributionEvidence": "CC0 1.0 public-domain dedication on the individual Freesound sound page permits commercial use, modification and redistribution of the raw/derived audio; legal code at licenses/CC0-1.0.txt; page snapshot at licenses/freesound-12037-palm-mute-E.html.",
+        "sourceFormat": {
+          "codec": "mp3",
+          "sampleRate": 44100,
+          "channels": 1,
+          "bitsPerSample": 0,
+          "durationSec": 1.6128,
+          "bitRate": 173153
+        },
+        "sourceSha256": "a74cf4205ed563085bdb6d7a0e9787022f945be4ccbf2577c3692a84f9db436d",
+        "quality": "lossy-preview",
+        "originalDownloadGate": {
+          "url": "https://freesound.org/people/SpeedY/sounds/12037/download/",
+          "httpStatus": 302,
+          "location": "/home/login/?next=/people/SpeedY/sounds/12037/",
+          "checked": "2026-12-19",
+          "result": "gated \u2014 no logged-in account, so the public HQ preview encode was used"
+        }
+      },
+      "attributionText": "Distorted palm-muted low-E guitar by Freesound user SpeedY (sound 12037, \"Dist_sng_E_6th_str_pm.wav\"), CC0 1.0.",
+      "sourcePitch": {
+        "note": "E2",
+        "midi": 40,
+        "measuredHz": 83.06
+      },
+      "transpositionSemitones": -0.09,
+      "processing": [
+        "decode source to mono 48 kHz float",
+        "2nd-order Butterworth high-pass at 25 Hz",
+        "Rubber Band 3 formant-preserving pitch shift -0.09 semitones (source E2 +13.7 cents -> target E2 82.407 Hz)",
+        "onset trim at -55 dBFS with 6 ms pre-roll; tail trim at -68 dBFS",
+        "3 ms fade-in, 20 ms fade-out",
+        "peak-normalise to -1.0 dBFS (no limiting, no clipping)",
+        "write 24-bit PCM WAV, 48 kHz, mono"
+      ],
+      "output": {
+        "sha256": "5fc27ba6f7754d554b47c76586af7065929f9b50499fed9b0b3ae85d424084cb",
+        "bytes": 79302,
+        "format": {
+          "codec": "pcm_s24le",
+          "sampleRate": 48000,
+          "channels": 1,
+          "bitsPerSample": 24,
+          "durationSec": 0.55
+        },
+        "peakDbfs": -1.0,
+        "rmsDbfs": -10.012,
+        "dcOffset": -0.0001675,
+        "validated": true
+      },
+      "note": "Real distorted palm-muted low-E guitar note. Replaces the previous \"E Note_mute\" take, whose partials were internally inconsistent (2nd/3rd/4th partials implied different fundamentals). Source is the Freesound HQ preview MP3 (44.1 kHz mono); flagged lossy-preview. Pitch-corrected +13.7 cents to exact E2.",
+      "outputTuning": {
+        "measuredHz": 82.407,
+        "targetHz": 82.41,
+        "residualCents": 0.01,
+        "method": "Harmonic median: strongest spectral peak near each of harmonics 1-6 of the target, parabolic peak interpolation, f0 = peak/k, median of retained harmonics.",
+        "partials": [
+          [
+            1,
+            82.41,
+            0.646,
+            82.41
+          ],
+          [
+            2,
+            164.86,
+            1.0,
+            82.43
+          ],
+          [
+            3,
+            245.86,
+            0.163,
+            81.95
+          ],
+          [
+            4,
+            329.07,
+            0.137,
+            82.27
+          ],
+          [
+            5,
+            413.07,
+            0.09,
+            82.61
+          ]
+        ],
+        "note": "Residual tuning of the delivered one-shot. Assets with |residual| > 10 cents were pitch-corrected; the remainder are documented natural residuals."
+      },
+      "auditStatus": "ACCEPTED",
+      "changedInAudit": true
+    },
+    {
+      "assetId": "core.instruments.slide-a3",
+      "status": "REPLACED",
+      "outputFile": "audio/pluck/slide-a3.wav",
+      "target": {
+        "note": "A3",
+        "rootMidi": 57
+      },
+      "source": {
+        "collection": "Freesound \u2014 oso79, Guitar glissando D3 to A3",
+        "sourceFile": "Guitar glissando D3 to A3 (sound 328880), HQ preview encode",
+        "directUrl": "https://cdn.freesound.org/previews/328/328880_5706417-hq.mp3",
+        "pageUrl": "https://freesound.org/s/328880/",
+        "author": "oso79 (Freesound)",
+        "license": "CC0-1.0",
+        "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "licenseEvidenceFile": "licenses/freesound-328880-slide-D3-to-A3.html",
+        "commercialUse": true,
+        "redistribution": true,
+        "redistributionEvidence": "CC0 1.0 public-domain dedication permits commercial use, modification and redistribution of the raw files; legal code at licenses/CC0-1.0.txt; source licence snapshot at licenses/freesound-328880-slide-D3-to-A3.html.",
+        "sourceFormat": {
+          "codec": "mp3",
+          "sampleRate": 44100,
+          "channels": 1,
+          "bitsPerSample": 0,
+          "durationSec": 2.7251,
+          "bitRate": 193007
+        },
+        "sourceSha256": "18fd40c2d60c960c2f9efa53e5b11f6cfe2c0e33dc8e9e1effa1b245e1ecd7e9",
+        "quality": "lossy-preview",
+        "originalDownloadGate": {
+          "url": "https://freesound.org/people/oso79/sounds/328880/download/",
+          "httpStatus": 302,
+          "location": "/home/login/?next=/people/oso79/sounds/328880/",
+          "checked": "2026-12-19",
+          "result": "gated \u2014 no logged-in account, so the public HQ preview encode was used"
+        }
+      },
+      "attributionText": "Guitar glissando D3 to A3 by Freesound user oso79 (sound 328880), CC0 1.0.",
+      "sourcePitch": {
+        "note": "D3 glissando to A3 (settles A3)",
+        "midi": 57,
+        "measuredHz": 219.7
+      },
+      "transpositionSemitones": 0,
+      "processing": [
+        "decode source to mono 48 kHz float",
+        "2nd-order Butterworth high-pass at 25 Hz",
+        "onset trim at -55 dBFS with 6 ms pre-roll; tail trim at -68 dBFS",
+        "3 ms fade-in, 20 ms fade-out",
+        "peak-normalise to -1.0 dBFS (no limiting, no clipping)",
+        "write 24-bit PCM WAV, 48 kHz, mono"
+      ],
+      "output": {
+        "sha256": "396d808d06ae439326d7a368f67ef4195cb7e27f4d98969e1a2c4cc4a4981f62",
+        "bytes": 259302,
+        "format": {
+          "codec": "pcm_s24le",
+          "sampleRate": 48000,
+          "channels": 1,
+          "bitsPerSample": 24,
+          "durationSec": 1.8
+        },
+        "peakDbfs": -1.0,
+        "rmsDbfs": -21.924,
+        "dcOffset": 4.371e-06,
+        "validated": true
+      },
+      "note": "Real slide-guitar gesture: starts D3 and settles on A3; the sustained root is A3. No transposition. Source is Freesound HQ preview MP3 (44.1 kHz mono); flagged lossy-preview.",
+      "outputTuning": {
+        "measuredHz": 218.935,
+        "targetHz": 220.0,
+        "residualCents": -8.4,
+        "method": "Harmonic median: strongest spectral peak near each of harmonics 1-6 of the target, parabolic peak interpolation, f0 = peak/k, median of retained harmonics.",
+        "partials": [
+          [
+            1,
+            217.27,
+            1.0,
+            217.27
+          ],
+          [
+            2,
+            438.22,
+            0.962,
+            219.11
+          ],
+          [
+            3,
+            656.83,
+            0.333,
+            218.94
+          ],
+          [
+            4,
+            875.71,
+            0.233,
+            218.93
+          ]
+        ],
+        "note": "Residual tuning of the delivered one-shot. Assets with |residual| > 10 cents were pitch-corrected; the remainder are documented natural residuals."
+      },
+      "auditStatus": "ACCEPTED",
+      "changedInAudit": false
+    },
+    {
+      "assetId": "core.instruments.reverse-guitar-c4",
+      "status": "REPLACED",
+      "outputFile": "audio/pluck/reverse-guitar-c4.wav",
+      "target": {
+        "note": "C4",
+        "rootMidi": 60
+      },
+      "source": {
+        "collection": "FreePats Spanish Classical Guitar",
+        "sourceFile": "SpanishClassicalGuitar-SFZ-20190618/samples/C4.wav",
+        "directUrl": "https://freepats.zenvoid.org/Guitar/SpanishClassicalGuitar/SpanishClassicalGuitar-SFZ-20190618.7z",
+        "pageUrl": "https://freepats.zenvoid.org/Guitar/acoustic-guitar.html",
+        "author": "Roberto (FreePats)",
+        "license": "CC0-1.0",
+        "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "licenseEvidenceFile": "licenses/FreePats-SpanishGuitar-README.txt",
+        "commercialUse": true,
+        "redistribution": true,
+        "redistributionEvidence": "CC0 1.0 public-domain dedication permits commercial use, modification and redistribution of the raw files; legal code at licenses/CC0-1.0.txt; source licence snapshot at licenses/FreePats-SpanishGuitar-README.txt.",
+        "sourceFormat": {
+          "codec": "pcm_s16le",
+          "sampleRate": 44100,
+          "channels": 1,
+          "bitsPerSample": 16,
+          "durationSec": 2.4178,
+          "bitRate": 705745
+        },
+        "sourceSha256": "b37fb9279079aa3334cd217bb4e0eba8e2618219c9cd646c793fab685a4bed46",
+        "quality": "lossless"
+      },
+      "attributionText": "FreePats Spanish Classical Guitar \u2014 Roberto (FreePats), CC0 1.0. Reversed for DAWgify.",
+      "sourcePitch": {
+        "note": "C4",
+        "midi": 60,
+        "measuredHz": 262.2
+      },
+      "transpositionSemitones": 0,
+      "processing": [
+        "decode source to mono 48 kHz float",
+        "2nd-order Butterworth high-pass at 25 Hz",
+        "trim to first 2.0 s from onset, peak-normalise",
+        "reverse the waveform",
+        "3 ms fade-in, 15 ms fade-out at reversed ends",
+        "re-normalise to -1.0 dBFS",
+        "write 24-bit PCM WAV, 48 kHz, mono"
+      ],
+      "output": {
+        "sha256": "163a34b8e61822d23c313d31143db73fe6ea170baa96c59d9ddaa62d6302774e",
+        "bytes": 288102,
+        "format": {
+          "codec": "pcm_s24le",
+          "sampleRate": 48000,
+          "channels": 1,
+          "bitsPerSample": 24,
+          "durationSec": 2.0
+        },
+        "peakDbfs": -1.0,
+        "rmsDbfs": -20.921,
+        "dcOffset": -2.99e-06,
+        "validated": true
+      },
+      "note": "Real C4 nylon-guitar note, trimmed to 2.0 s then reversed; 3 ms fade-in and 15 ms fade-out at the reversed ends, re-normalised. Root C4.",
+      "outputTuning": {
+        "measuredHz": 262.937,
+        "targetHz": 261.63,
+        "residualCents": 8.66,
+        "method": "Harmonic median: strongest spectral peak near each of harmonics 1-6 of the target, parabolic peak interpolation, f0 = peak/k, median of retained harmonics.",
+        "partials": [
+          [
+            1,
+            263.36,
+            1.0,
+            263.36
+          ],
+          [
+            2,
+            525.71,
+            0.758,
+            262.86
+          ],
+          [
+            3,
+            788.45,
+            0.502,
+            262.82
+          ],
+          [
+            4,
+            1051.58,
+            0.056,
+            262.89
+          ],
+          [
+            5,
+            1314.9,
+            0.154,
+            262.98
+          ],
+          [
+            6,
+            1578.34,
+            0.068,
+            263.06
+          ]
+        ],
+        "note": "Residual tuning of the delivered one-shot. Assets with |residual| > 10 cents were pitch-corrected; the remainder are documented natural residuals."
+      },
+      "auditStatus": "ACCEPTED",
+      "changedInAudit": false
+    }
+  ],
+  "audit": {
+    "date": "2026-12-19",
+    "status": "ACCEPTED \u2014 18 accepted, 0 pending, 0 blocked",
+    "accepted": [
+      "core.instruments.upright-c2",
+      "core.instruments.rhodes-c3",
+      "core.instruments.wurlitzer-e3",
+      "core.instruments.vintage-organ-g3",
+      "core.instruments.glass-bell-c5",
+      "core.instruments.celesta-a4",
+      "core.instruments.mallet-f4",
+      "core.instruments.music-box-c5",
+      "core.instruments.nylon-g3",
+      "core.instruments.koto-a3",
+      "core.instruments.harp-c4",
+      "core.instruments.kalimba-e4",
+      "core.instruments.marimba-c4",
+      "core.instruments.pizzicato-g2",
+      "core.instruments.clean-chord-g",
+      "core.instruments.muted-pluck-e2",
+      "core.instruments.slide-a3",
+      "core.instruments.reverse-guitar-c4"
+    ],
+    "pending": [],
+    "changedInAudit": [
+      "core.instruments.wurlitzer-e3",
+      "core.instruments.celesta-a4",
+      "core.instruments.mallet-f4",
+      "core.instruments.muted-pluck-e2"
+    ],
+    "findings": [
+      "Celesta conflicting Sonatina/SSO top-level Sampling Plus 1.0 licence: replaced with a direct Freesound Macsat-Rd celesta sound whose individual page is CC0; SSO evidence files removed.",
+      "Greg Sullivan E-Pianos README (CC BY 3.0 grant) saved and referenced as the Wurlitzer licence evidence, with the LICENSE retained as supporting evidence.",
+      "All 18 outputs re-measured with an independent harmonic-median pitch method; outputs >10 cents off target were pitch-corrected (celesta, mallet, muted) and re-hashed.",
+      "Six lossy Freesound previews plus the new celesta preview remain lossy because original-WAV download is login-gated; all are explicitly flagged."
+    ],
+    "lossyPreviewAssets": [
+      "core.instruments.vintage-organ-g3",
+      "core.instruments.celesta-a4",
+      "core.instruments.music-box-c5",
+      "core.instruments.koto-a3",
+      "core.instruments.clean-chord-g",
+      "core.instruments.muted-pluck-e2",
+      "core.instruments.slide-a3"
+    ],
+    "notes": "No PENDING assets: an unambiguous CC0 celesta was verified. Original Freesound WAV downloads remain gated (302 -> /home/login/), so preview encodes are retained and flagged.",
+    "lossyDownloadGateTest": "All seven Freesound download endpoints return HTTP 302 to /home/login/ without an account (checked 2026-12-19); no lossless upgrade was possible."
+  }
+}

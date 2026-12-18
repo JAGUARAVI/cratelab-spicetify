@@ -293,17 +293,29 @@ export function classifyDrumHit(features: DrumHitFeatures): DrumClassification {
     scores.kick = 1.1 + lowEnergy * 0.8;
   }
 
-  // Noisy mid family: snares have a broadband attack (flatness > 0.4) plus a
-  // low-mid body; tonal mallets/percussion do not.
-  if (features.flatness > 0.42 && lowEnergy > 0.18 && features.centroidHz > 1400) {
+  // Noisy mid family: snares have a broadband attack (flatness > 0.4), some
+  // low body and a low-mid/mid core; tonal mallets/percussion do not. The
+  // low-energy floor is deliberately low enough for tape/room-processed
+  // snares, while the mid-energy requirement keeps bright hats out.
+  if (
+    features.flatness > 0.42 &&
+    lowEnergy > 0.06 &&
+    midEnergy > 0.3 &&
+    features.centroidHz > 1400
+  ) {
     scores.snare = 1.2 + features.flatness + lowEnergy * 0.5;
   }
 
-  // High-frequency families.
-  if (highEnergy > 0.45) {
-    const shortTail = features.tailSec < 0.12;
-    scores.hatClosed = 0.9 + highEnergy + (shortTail ? 0.55 : 0);
-    scores.hatOpen = 0.9 + highEnergy + (shortTail ? 0 : Math.min(0.6, features.tailSec));
+  // High-frequency families. Real room/tape hats can lose enough >6 kHz
+  // energy to fall under 45%, so a bright, flat, high-centroid attack is also
+  // treated as a hat. Decay (not total tail) separates closed from open hats:
+  // room noise can extend every tail to the end of the analysis window.
+  const brightHat =
+    features.centroidHz > 5000 && features.highRatio > 0.18 && features.flatness > 0.45;
+  if (highEnergy > 0.45 || brightHat) {
+    const shortDecay = features.decaySec < 0.16;
+    scores.hatClosed = 0.9 + highEnergy + (shortDecay ? 0.55 : 0);
+    scores.hatOpen = 0.9 + highEnergy + (shortDecay ? 0 : Math.min(0.6, features.decaySec));
   }
 
   // Catch-all percussion identity: tonal mid energy, very low body with no

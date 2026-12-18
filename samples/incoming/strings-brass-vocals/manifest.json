@@ -1,0 +1,1524 @@
+{
+  "workstream": "strings-brass-vocals",
+  "generatedAt": "2026-12-19",
+  "repository": "DAWgify / Project0",
+  "purpose": "Licence-clear real recordings for the DAWgify Core strings, choir, brass and vocal targets.",
+  "licencePolicy": {
+    "allowed": [
+      "CC0-1.0",
+      "CC-BY-4.0"
+    ],
+    "commercialUseRequired": true,
+    "rawFileRedistributionRequired": true,
+    "forbidden": [
+      "CC-BY-NC",
+      "CC-BY-ND",
+      "CC-BY-SA-only",
+      "music-only EULA",
+      "Spotify/demo captures",
+      "formant-synthesised vocals presented as recordings"
+    ]
+  },
+  "sourceQuality": "All delivered files derive from lossless WAV sources: VSCO 2 CE WAV, GameSoundCon 2024 96 kHz/24-bit WAV, Producer Space 44.1 kHz/24-bit WAV, and VocalSet 44.1 kHz/16-bit WAV. No MP3/AAC preview, Spotify capture or demo recording was used.",
+  "validation": {
+    "fileCount": 20,
+    "ffprobe": "every file is pcm_s24le, 48 kHz, 1 channel, 24-bit and non-silent",
+    "peakDbfs": -1.0,
+    "clipping": false,
+    "nan": false,
+    "sha256Recorded": true
+  },
+  "outputFormat": {
+    "codec": "pcm_s24le",
+    "sampleRate": 48000,
+    "channels": 1,
+    "bitsPerSample": 24,
+    "peakTargetDbfs": -1.0,
+    "clipping": false,
+    "count": 20
+  },
+  "counts": {
+    "coreTargetsDelivered": 17,
+    "optionalExtras": 3,
+    "coreTargetsTotal": 18,
+    "coordinatedExternal": 1,
+    "keepSynthetic": 0,
+    "blocked": 0
+  },
+  "coverage": {
+    "core.instruments.choir-pad-f3": "READY",
+    "core.instruments.string-pad-a3": "READY",
+    "core.instruments.brass-stab-c3": "READY",
+    "core.instruments.trumpet-g3": "READY",
+    "core.instruments.horn-swell-f2": "READY",
+    "core.vocals.ooh-c3": "READY",
+    "core.vocals.aah-c3": "READY",
+    "core.vocals.eh-c3": "READY",
+    "core.vocals.mm-c3": "READY",
+    "core.vocals.hey-c3": "READY",
+    "core.vocals.yeah-c3": "READY",
+    "core.vocals.oh-c3": "READY",
+    "core.vocals.ooh-stack-c3": "READY",
+    "core.vocals.aah-stack-c3": "READY",
+    "core.vocals.breathy-ah-c4": "READY",
+    "core.vocals.riff-fmin": "READY",
+    "core.vocals.riff-amin": "READY",
+    "core.instruments.pizzicato-g2": "COORDINATED_EXTERNAL"
+  },
+  "coordination": {
+    "core.instruments.pizzicato-g2": {
+      "status": "COORDINATED_EXTERNAL",
+      "coveredBy": "samples/incoming/keys-mallets/audio/pluck/pizzicato-g2.wav",
+      "coveredByManifest": "samples/incoming/keys-mallets/manifest.json",
+      "coveredBySha256": "21ec952c17a762249a16ac6c7c970d1f6c680432ce7430219d69250366a44a00",
+      "coveredByLicense": "CC0-1.0",
+      "coveredBySource": "VSCO 2 CE Solo Contrabass pizz G#1, transposed -1 semitone to G2",
+      "coveredByStatus": "REPLACED",
+      "reason": "The keys/mallets workstream already delivered a real CC0 VSCO Solo Contrabass pizz G2 (status REPLACED, validated). This workstream did not duplicate the target id."
+    }
+  },
+  "skipped": [],
+  "attribution": "See licenses/ATTRIBUTION.md. Only core.vocals.breathy-ah-c4 requires CC BY 4.0 attribution; all other files are CC0.",
+  "evidence": "See licenses/EVIDENCE.md for source URLs, licence snapshots and rejected-source notes.",
+  "items": [
+    {
+      "assetId": "core.instruments.choir-pad-f3",
+      "target": "core.instruments.choir-pad-f3",
+      "status": "READY",
+      "optional": false,
+      "type": "pad",
+      "file": "audio/core.instruments.choir-pad-f3.wav",
+      "rootNote": "F3",
+      "key": "F3",
+      "durationSec": 3.8,
+      "sampleRate": 48000,
+      "channels": 1,
+      "bitsPerSample": 24,
+      "codec": "pcm_s24le",
+      "ffprobe": {
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitsPerSample": 24,
+        "durationSec": 3.8,
+        "codec": "pcm_s24le"
+      },
+      "sizeBytes": 547302,
+      "sha256": "113680cdd0ebedbc9bfdd5f874d41a5507381b686ed1681630c358c140d62e8e",
+      "peakDbfs": -1.0,
+      "rmsDbfs": -13.9,
+      "clipping": false,
+      "sources": [
+        {
+          "collection": "GameSoundCon 2024 Walla — XY-AKG214 96 kHz pack",
+          "file": "CRWDSing_Ahh Vowel Sung Near F 01_ShaneVincent_GSC24_XY-AKG214-96k.wav",
+          "url": "https://pub-6922707a0b7242ef864c38d83a1e103e.r2.dev/GSC2024Walla_AKG214_ShaneVincent_20260602.zip",
+          "page": "https://www.shanevincentsound.com/recordings/20241030",
+          "freesoundPack": "https://freesound.org/people/ShangusBurger/packs/42098/",
+          "author": "Shane Vincent and the GameSoundCon 2024 Walla cast",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "attribution": "Courtesy credit: Shane Vincent / GameSoundCon 2024 Walla cast (60–70 volunteer voices). CC0 1.0; attribution not required.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "The author page states the library was recorded and published online for free under CC0; the Freesound pack is CC0. CC0 permits commercial use and raw-file redistribution.",
+          "evidence": [
+            "licenses/GameSoundCon2024-ShaneVincent-page.txt",
+            "licenses/Freesound-GameSoundCon2024-AKG214-pack.txt",
+            "licenses/CC0-1.0-legalcode.txt"
+          ],
+          "sourceSha256": "4157e3538fac2a2fe415770c0f3a0effa59094e0dd0034bf54814d22a3a845d8",
+          "sourceFfprobe": {
+            "sampleRate": 96000,
+            "channels": 2,
+            "bitsPerSample": 24,
+            "durationSec": 7.628
+          }
+        },
+        {
+          "collection": "GameSoundCon 2024 Walla — XY-AKG214 96 kHz pack",
+          "file": "CRWDSing_Ahh Vowel Sung Near F 02_ShaneVincent_GSC24_XY-AKG214-96k.wav",
+          "url": "https://pub-6922707a0b7242ef864c38d83a1e103e.r2.dev/GSC2024Walla_AKG214_ShaneVincent_20260602.zip",
+          "page": "https://www.shanevincentsound.com/recordings/20241030",
+          "freesoundPack": "https://freesound.org/people/ShangusBurger/packs/42098/",
+          "author": "Shane Vincent and the GameSoundCon 2024 Walla cast",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "attribution": "Courtesy credit: Shane Vincent / GameSoundCon 2024 Walla cast (60–70 volunteer voices). CC0 1.0; attribution not required.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "The author page states the library was recorded and published online for free under CC0; the Freesound pack is CC0. CC0 permits commercial use and raw-file redistribution.",
+          "evidence": [
+            "licenses/GameSoundCon2024-ShaneVincent-page.txt",
+            "licenses/Freesound-GameSoundCon2024-AKG214-pack.txt",
+            "licenses/CC0-1.0-legalcode.txt"
+          ],
+          "sourceSha256": "c9cbe2a0454ad4d2daef3708a0943a4d2b06952ea7ccb437c16549e3fb264d7c",
+          "sourceFfprobe": {
+            "sampleRate": 96000,
+            "channels": 2,
+            "bitsPerSample": 24,
+            "durationSec": 8.251
+          }
+        }
+      ],
+      "pitchShift": "Ahh 01 −21.5 cents and Ahh 02 −12.7 cents, both to F3; rubberband formant=shifted.",
+      "processing": "96 kHz/24-bit stereo decoded to 48 kHz mono (equal L/R average); each take tuned to F3; vowel-onset trim; two independent crowd takes summed at equal level; 25 ms fade-in / 320 ms fade-out; 35 Hz high-pass; peak-normalised to −1.0 dBFS; 24-bit PCM.",
+      "note": "Real 60–70 voice crowd singing 'ahh' on F; two different takes summed for density.",
+      "measured": {
+        "f0Hz": 174.62,
+        "root": "F3",
+        "centsOffset": 0.1,
+        "method": "autocorrelation pitch tracker on the delivered WAV, constrained to ±160 cents around the target"
+      }
+    },
+    {
+      "assetId": "core.instruments.string-pad-a3",
+      "target": "core.instruments.string-pad-a3",
+      "status": "READY",
+      "optional": false,
+      "type": "pad",
+      "file": "audio/core.instruments.string-pad-a3.wav",
+      "rootNote": "A3",
+      "key": "A3",
+      "durationSec": 3.8,
+      "sampleRate": 48000,
+      "channels": 1,
+      "bitsPerSample": 24,
+      "codec": "pcm_s24le",
+      "ffprobe": {
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitsPerSample": 24,
+        "durationSec": 3.8,
+        "codec": "pcm_s24le"
+      },
+      "sizeBytes": 547302,
+      "sha256": "6df248ab630c1f8106951950f325012ee2ef5b07196f8dfdf21e70d94145b0d6",
+      "peakDbfs": -1.0,
+      "rmsDbfs": -15.27,
+      "clipping": false,
+      "sources": [
+        {
+          "collection": "VSCO 2 Community Edition (VSCO 2 CE)",
+          "file": "VlnEns_susVib_A3_v1.wav",
+          "pathInCollection": "Strings/Violin%20Section/susVib/VlnEns_susVib_A3_v1.wav",
+          "url": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/Strings/Violin%20Section/susVib/VlnEns_susVib_A3_v1.wav",
+          "repository": "https://github.com/sgossner/VSCO-2-CE",
+          "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "attribution": "Courtesy credit: VSCO 2 CE — Sam Gossner, Simon Dalzell, sample cutting Elan Hickler. CC0 1.0; attribution not required.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "CC0 1.0 public-domain dedication. No restriction on commercial use, modification or redistribution of the raw recording.",
+          "evidence": [
+            "licenses/vsco-LICENSE-CC0.txt",
+            "licenses/vsco-README.md",
+            "licenses/CC0-1.0-legalcode.txt"
+          ],
+          "sourceSha256": "72817a53dfd2eb61eca94658c14e1cab6017629ca2f27bab8e394c6675bfaad7",
+          "sourceFfprobe": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bitsPerSample": 16,
+            "durationSec": 10.716
+          }
+        }
+      ],
+      "pitchShift": "−1200.5 cents (octave down) to A3; rubberband formant=shifted.",
+      "processing": "44.1 kHz/16-bit stereo decoded to 48 kHz mono; pitch-shifted one octave down to A3; onset trim; 20 ms fade-in / 320 ms fade-out; 30 Hz high-pass; peak-normalised to −1.0 dBFS; 24-bit PCM.",
+      "note": "VSCO's filename 'A3' sounds A4 in scientific pitch; transposed one octave to the asset's A3.",
+      "measured": {
+        "f0Hz": 219.99,
+        "root": "A3",
+        "centsOffset": -0.1,
+        "method": "autocorrelation pitch tracker on the delivered WAV, constrained to ±160 cents around the target"
+      }
+    },
+    {
+      "assetId": "core.instruments.brass-stab-c3",
+      "target": "core.instruments.brass-stab-c3",
+      "status": "READY",
+      "optional": false,
+      "type": "brass",
+      "file": "audio/core.instruments.brass-stab-c3.wav",
+      "rootNote": "C3",
+      "key": "C3",
+      "durationSec": 1.3,
+      "sampleRate": 48000,
+      "channels": 1,
+      "bitsPerSample": 24,
+      "codec": "pcm_s24le",
+      "ffprobe": {
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitsPerSample": 24,
+        "durationSec": 1.3,
+        "codec": "pcm_s24le"
+      },
+      "sizeBytes": 187302,
+      "sha256": "5281064fdb7922d3674303c556c2dda9c4d3d6e883f47c82b0e33f9d56c38324",
+      "peakDbfs": -1.0,
+      "rmsDbfs": -17.34,
+      "clipping": false,
+      "sources": [
+        {
+          "collection": "VSCO 2 Community Edition (VSCO 2 CE)",
+          "file": "tenortbn_sus_C3_v1_1.wav",
+          "pathInCollection": "Brass/Tenor%20Trombone/sus/tenortbn_sus_C3_v1_1.wav",
+          "url": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/Brass/Tenor%20Trombone/sus/tenortbn_sus_C3_v1_1.wav",
+          "repository": "https://github.com/sgossner/VSCO-2-CE",
+          "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "attribution": "Courtesy credit: VSCO 2 CE — Sam Gossner, Simon Dalzell, sample cutting Elan Hickler. CC0 1.0; attribution not required.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "CC0 1.0 public-domain dedication. No restriction on commercial use, modification or redistribution of the raw recording.",
+          "evidence": [
+            "licenses/vsco-LICENSE-CC0.txt",
+            "licenses/vsco-README.md",
+            "licenses/CC0-1.0-legalcode.txt"
+          ],
+          "sourceSha256": "a77fcd4bcdd66ae6a8c94045de492553b725a8b9b3489c9e817afb2ba08d1dc9",
+          "sourceFfprobe": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bitsPerSample": 16,
+            "durationSec": 22.223
+          }
+        },
+        {
+          "collection": "VSCO 2 Community Edition (VSCO 2 CE)",
+          "file": "MOHorn_stac_C3_v1_rr1.wav",
+          "pathInCollection": "Brass/F%20Horn/stac/MOHorn_stac_C3_v1_rr1.wav",
+          "url": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/Brass/F%20Horn/stac/MOHorn_stac_C3_v1_rr1.wav",
+          "repository": "https://github.com/sgossner/VSCO-2-CE",
+          "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "attribution": "Courtesy credit: VSCO 2 CE — Sam Gossner, Simon Dalzell, sample cutting Elan Hickler. CC0 1.0; attribution not required.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "CC0 1.0 public-domain dedication. No restriction on commercial use, modification or redistribution of the raw recording.",
+          "evidence": [
+            "licenses/vsco-LICENSE-CC0.txt",
+            "licenses/vsco-README.md",
+            "licenses/CC0-1.0-legalcode.txt"
+          ],
+          "sourceSha256": "207dfd22aa76f803e52db44eda3ab76d6700bd86482be3c552b3d185bb14b014",
+          "sourceFfprobe": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bitsPerSample": 16,
+            "durationSec": 1.767
+          }
+        },
+        {
+          "collection": "VSCO 2 Community Edition (VSCO 2 CE)",
+          "file": "Sum_SHTrumpet_stac_C3_v1_rr1.wav",
+          "pathInCollection": "Brass/Trumpet/stac/Sum_SHTrumpet_stac_C3_v1_rr1.wav",
+          "url": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/Brass/Trumpet/stac/Sum_SHTrumpet_stac_C3_v1_rr1.wav",
+          "repository": "https://github.com/sgossner/VSCO-2-CE",
+          "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "attribution": "Courtesy credit: VSCO 2 CE — Sam Gossner, Simon Dalzell, sample cutting Elan Hickler. CC0 1.0; attribution not required.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "CC0 1.0 public-domain dedication. No restriction on commercial use, modification or redistribution of the raw recording.",
+          "evidence": [
+            "licenses/vsco-LICENSE-CC0.txt",
+            "licenses/vsco-README.md",
+            "licenses/CC0-1.0-legalcode.txt"
+          ],
+          "sourceSha256": "37d5af0c1b0046a90275d4ed6f9c69d8a15e840aecdc1b8bc56c2d13947984a3",
+          "sourceFfprobe": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bitsPerSample": 16,
+            "durationSec": 1.044
+          }
+        }
+      ],
+      "pitchShift": "Trombone −1200.0 cents and horn −1201.3 cents to C3; trumpet −13.0 cents to C4 (octave double). Formant shifted for low brass, preserved for trumpet.",
+      "processing": "44.1 kHz stereo decoded to 48 kHz mono; three real brass layers: trombone and horn at C3, trumpet at C4 (octave); each trimmed to 1.3 s with a 3 ms attack and exponential decay (τ 0.55 / 0.45 / 0.40 s); mixed trombone 0.95, horn 0.80, trumpet 1.00; 35 Hz high-pass; peak-normalised to −1.0 dBFS; 24-bit PCM.",
+      "note": "A real three-layer brass-section voicing: tenor trombone + F horn on C3, trumpet doubling C4. Layered from three real recordings; not a single simultaneous three-player take. No synthetic brass.",
+      "measured": {
+        "f0Hz": 130.88,
+        "root": "C3",
+        "centsOffset": 0.8,
+        "method": "autocorrelation pitch tracker on the delivered WAV, constrained to ±160 cents around the target"
+      }
+    },
+    {
+      "assetId": "core.instruments.trumpet-g3",
+      "target": "core.instruments.trumpet-g3",
+      "status": "READY",
+      "optional": false,
+      "type": "brass",
+      "file": "audio/core.instruments.trumpet-g3.wav",
+      "rootNote": "G3",
+      "key": "G3",
+      "durationSec": 1.8,
+      "sampleRate": 48000,
+      "channels": 1,
+      "bitsPerSample": 24,
+      "codec": "pcm_s24le",
+      "ffprobe": {
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitsPerSample": 24,
+        "durationSec": 1.8,
+        "codec": "pcm_s24le"
+      },
+      "sizeBytes": 259302,
+      "sha256": "7929209e4537331fa4ddadd13e21a33c18d7992e9ef61ad530a8fa71d4d182bf",
+      "peakDbfs": -1.0,
+      "rmsDbfs": -11.39,
+      "clipping": false,
+      "sources": [
+        {
+          "collection": "VSCO 2 Community Edition (VSCO 2 CE)",
+          "file": "Sum_SHTrumpet_susvib_G3_v1_rr1.wav",
+          "pathInCollection": "Brass/Trumpet/susvib/Sum_SHTrumpet_susvib_G3_v1_rr1.wav",
+          "url": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/Brass/Trumpet/susvib/Sum_SHTrumpet_susvib_G3_v1_rr1.wav",
+          "repository": "https://github.com/sgossner/VSCO-2-CE",
+          "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "attribution": "Courtesy credit: VSCO 2 CE — Sam Gossner, Simon Dalzell, sample cutting Elan Hickler. CC0 1.0; attribution not required.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "CC0 1.0 public-domain dedication. No restriction on commercial use, modification or redistribution of the raw recording.",
+          "evidence": [
+            "licenses/vsco-LICENSE-CC0.txt",
+            "licenses/vsco-README.md",
+            "licenses/CC0-1.0-legalcode.txt"
+          ],
+          "sourceSha256": "726f8ecb796d82ec59277152e5dac6125991155fe75e3bab347fded2c5034ceb",
+          "sourceFfprobe": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bitsPerSample": 16,
+            "durationSec": 7.198
+          }
+        }
+      ],
+      "pitchShift": "−1199.2 cents (octave down) to G3; rubberband formant=shifted.",
+      "processing": "44.1 kHz/16-bit stereo decoded to 48 kHz mono; pitch-shifted one octave down to G3; onset trim; 4 ms fade-in / 180 ms fade-out; 30 Hz high-pass; peak-normalised to −1.0 dBFS; 24-bit PCM.",
+      "note": "VSCO's 'G3' sounds G4; transposed one octave to the asset's G3.",
+      "measured": {
+        "f0Hz": 196.14,
+        "root": "G3",
+        "centsOffset": 1.3,
+        "method": "autocorrelation pitch tracker on the delivered WAV, constrained to ±160 cents around the target"
+      }
+    },
+    {
+      "assetId": "core.instruments.horn-swell-f2",
+      "target": "core.instruments.horn-swell-f2",
+      "status": "READY",
+      "optional": false,
+      "type": "brass",
+      "file": "audio/core.instruments.horn-swell-f2.wav",
+      "rootNote": "F2",
+      "key": "F2",
+      "durationSec": 2.7,
+      "sampleRate": 48000,
+      "channels": 1,
+      "bitsPerSample": 24,
+      "codec": "pcm_s24le",
+      "ffprobe": {
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitsPerSample": 24,
+        "durationSec": 2.7,
+        "codec": "pcm_s24le"
+      },
+      "sizeBytes": 388902,
+      "sha256": "9020a9a2d2d44115ecd08752b0f4e806da4c1edf4fd528a4b52b6c57625673a2",
+      "peakDbfs": -1.0,
+      "rmsDbfs": -10.63,
+      "clipping": false,
+      "sources": [
+        {
+          "collection": "VSCO 2 Community Edition (VSCO 2 CE)",
+          "file": "MOHorn_sus_F2_v1_1.wav",
+          "pathInCollection": "Brass/F%20Horn/sus/MOHorn_sus_F2_v1_1.wav",
+          "url": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/Brass/F%20Horn/sus/MOHorn_sus_F2_v1_1.wav",
+          "repository": "https://github.com/sgossner/VSCO-2-CE",
+          "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "attribution": "Courtesy credit: VSCO 2 CE — Sam Gossner, Simon Dalzell, sample cutting Elan Hickler. CC0 1.0; attribution not required.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "CC0 1.0 public-domain dedication. No restriction on commercial use, modification or redistribution of the raw recording.",
+          "evidence": [
+            "licenses/vsco-LICENSE-CC0.txt",
+            "licenses/vsco-README.md",
+            "licenses/CC0-1.0-legalcode.txt"
+          ],
+          "sourceSha256": "d3dcfb6c90cb76954887eb56a85041d5e758bad21234ec0ed11e476d6f05352b",
+          "sourceFfprobe": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bitsPerSample": 16,
+            "durationSec": 12.262
+          }
+        }
+      ],
+      "pitchShift": "−1200.0 cents (octave down) to F2; rubberband formant=shifted.",
+      "processing": "44.1 kHz/16-bit stereo decoded to 48 kHz mono; pitch-shifted one octave down to F2; 2.7 s segment; 1.7 s raised-cosine swell-in, 0.7 s fade-out; 30 Hz high-pass; peak-normalised to −1.0 dBFS; 24-bit PCM.",
+      "note": "The slow swell is an amplitude envelope on a real sustained French horn, not a synthetic brass model.",
+      "measured": {
+        "f0Hz": 87.32,
+        "root": "F2",
+        "centsOffset": 0.3,
+        "method": "autocorrelation pitch tracker on the delivered WAV, constrained to ±160 cents around the target"
+      }
+    },
+    {
+      "assetId": "optional.strings.violin-ensemble-c4",
+      "target": "optional.strings.violin-ensemble-c4",
+      "status": "READY",
+      "optional": true,
+      "type": "strings-ensemble",
+      "file": "audio/optional.strings.violin-ensemble-c4.wav",
+      "rootNote": "C4",
+      "key": "C4",
+      "durationSec": 3.0,
+      "sampleRate": 48000,
+      "channels": 1,
+      "bitsPerSample": 24,
+      "codec": "pcm_s24le",
+      "ffprobe": {
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitsPerSample": 24,
+        "durationSec": 3.0,
+        "codec": "pcm_s24le"
+      },
+      "sizeBytes": 432102,
+      "sha256": "ae439d278632cdd79b30b6d24366b6a884f9f66d107fa78d5a8defde17d3bfa5",
+      "peakDbfs": -1.0,
+      "rmsDbfs": -10.84,
+      "clipping": false,
+      "sources": [
+        {
+          "collection": "VSCO 2 Community Edition (VSCO 2 CE)",
+          "file": "VlnEns_susVib_C4_v1.wav",
+          "pathInCollection": "Strings/Violin%20Section/susVib/VlnEns_susVib_C4_v1.wav",
+          "url": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/Strings/Violin%20Section/susVib/VlnEns_susVib_C4_v1.wav",
+          "repository": "https://github.com/sgossner/VSCO-2-CE",
+          "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "attribution": "Courtesy credit: VSCO 2 CE — Sam Gossner, Simon Dalzell, sample cutting Elan Hickler. CC0 1.0; attribution not required.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "CC0 1.0 public-domain dedication. No restriction on commercial use, modification or redistribution of the raw recording.",
+          "evidence": [
+            "licenses/vsco-LICENSE-CC0.txt",
+            "licenses/vsco-README.md",
+            "licenses/CC0-1.0-legalcode.txt"
+          ],
+          "sourceSha256": "c07edd5b2119fa1da2207aba996961b50dd616f69bbcf2300ab271bc6c16239f",
+          "sourceFfprobe": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bitsPerSample": 16,
+            "durationSec": 11.697
+          }
+        }
+      ],
+      "pitchShift": "−1200.2 cents (octave down) to C4; rubberband formant=shifted.",
+      "processing": "44.1 kHz/16-bit stereo decoded to 48 kHz mono; one octave down to C4; 3.0 s; 20 ms fade-in / 280 ms fade-out; 30 Hz high-pass; −1.0 dBFS; 24-bit PCM.",
+      "note": "Optional real string-ensemble one-shot, not one of the 18 core targets.",
+      "measured": {
+        "f0Hz": 261.57,
+        "root": "C4",
+        "centsOffset": -0.4,
+        "method": "autocorrelation pitch tracker on the delivered WAV, constrained to ±160 cents around the target"
+      }
+    },
+    {
+      "assetId": "optional.strings.viola-ensemble-a3",
+      "target": "optional.strings.viola-ensemble-a3",
+      "status": "READY",
+      "optional": true,
+      "type": "strings-ensemble",
+      "file": "audio/optional.strings.viola-ensemble-a3.wav",
+      "rootNote": "A3",
+      "key": "A3",
+      "durationSec": 3.0,
+      "sampleRate": 48000,
+      "channels": 1,
+      "bitsPerSample": 24,
+      "codec": "pcm_s24le",
+      "ffprobe": {
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitsPerSample": 24,
+        "durationSec": 3.0,
+        "codec": "pcm_s24le"
+      },
+      "sizeBytes": 432102,
+      "sha256": "f08ba32c3368df8dd1aff3bd76efe85ff6f5a8f6d267b0bd381614a9f20feee3",
+      "peakDbfs": -1.0,
+      "rmsDbfs": -11.16,
+      "clipping": false,
+      "sources": [
+        {
+          "collection": "VSCO 2 Community Edition (VSCO 2 CE)",
+          "file": "ViolaEns_susvib_A3_v1_1.wav",
+          "pathInCollection": "Strings/Viola%20Section/susvib/ViolaEns_susvib_A3_v1_1.wav",
+          "url": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/Strings/Viola%20Section/susvib/ViolaEns_susvib_A3_v1_1.wav",
+          "repository": "https://github.com/sgossner/VSCO-2-CE",
+          "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "attribution": "Courtesy credit: VSCO 2 CE — Sam Gossner, Simon Dalzell, sample cutting Elan Hickler. CC0 1.0; attribution not required.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "CC0 1.0 public-domain dedication. No restriction on commercial use, modification or redistribution of the raw recording.",
+          "evidence": [
+            "licenses/vsco-LICENSE-CC0.txt",
+            "licenses/vsco-README.md",
+            "licenses/CC0-1.0-legalcode.txt"
+          ],
+          "sourceSha256": "7cea6482a8f67536e3108f01b688d54d198e5820ffcd0ac5a49652d38f6ec065",
+          "sourceFfprobe": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bitsPerSample": 24,
+            "durationSec": 9.415
+          }
+        }
+      ],
+      "pitchShift": "−1200.6 cents (octave down) to A3; rubberband formant=shifted.",
+      "processing": "44.1 kHz/24-bit stereo decoded to 48 kHz mono; one octave down to A3; 3.0 s; 20 ms fade-in / 280 ms fade-out; 30 Hz high-pass; −1.0 dBFS; 24-bit PCM.",
+      "note": "Optional real viola-section one-shot.",
+      "measured": {
+        "f0Hz": 219.95,
+        "root": "A3",
+        "centsOffset": -0.4,
+        "method": "autocorrelation pitch tracker on the delivered WAV, constrained to ±160 cents around the target"
+      }
+    },
+    {
+      "assetId": "optional.strings.cello-ensemble-a2",
+      "target": "optional.strings.cello-ensemble-a2",
+      "status": "READY",
+      "optional": true,
+      "type": "strings-ensemble",
+      "file": "audio/optional.strings.cello-ensemble-a2.wav",
+      "rootNote": "A2",
+      "key": "A2",
+      "durationSec": 3.0,
+      "sampleRate": 48000,
+      "channels": 1,
+      "bitsPerSample": 24,
+      "codec": "pcm_s24le",
+      "ffprobe": {
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitsPerSample": 24,
+        "durationSec": 3.0,
+        "codec": "pcm_s24le"
+      },
+      "sizeBytes": 432102,
+      "sha256": "238874ba953cc6d7284f08b934a62319e11899450f77c08f24ce5fca37f9746e",
+      "peakDbfs": -1.0,
+      "rmsDbfs": -11.36,
+      "clipping": false,
+      "sources": [
+        {
+          "collection": "VSCO 2 Community Edition (VSCO 2 CE)",
+          "file": "susvib_A2_v1_1.wav",
+          "pathInCollection": "Strings/Cello%20Section/susvib/susvib_A2_v1_1.wav",
+          "url": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/Strings/Cello%20Section/susvib/susvib_A2_v1_1.wav",
+          "repository": "https://github.com/sgossner/VSCO-2-CE",
+          "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "attribution": "Courtesy credit: VSCO 2 CE — Sam Gossner, Simon Dalzell, sample cutting Elan Hickler. CC0 1.0; attribution not required.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "CC0 1.0 public-domain dedication. No restriction on commercial use, modification or redistribution of the raw recording.",
+          "evidence": [
+            "licenses/vsco-LICENSE-CC0.txt",
+            "licenses/vsco-README.md",
+            "licenses/CC0-1.0-legalcode.txt"
+          ],
+          "sourceSha256": "c97a003184fdcb153d6b6c0bae8d82a90592a1b04b06bd7caaeda8b9776d5284",
+          "sourceFfprobe": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bitsPerSample": 24,
+            "durationSec": 8.831
+          }
+        }
+      ],
+      "pitchShift": "−1200.7 cents (octave down) to A2; rubberband formant=shifted.",
+      "processing": "44.1 kHz/24-bit stereo decoded to 48 kHz mono; one octave down to A2; 3.0 s; 20 ms fade-in / 280 ms fade-out; 30 Hz high-pass; −1.0 dBFS; 24-bit PCM.",
+      "note": "Optional real cello-section one-shot.",
+      "measured": {
+        "f0Hz": 110.12,
+        "root": "A2",
+        "centsOffset": 1.8,
+        "method": "autocorrelation pitch tracker on the delivered WAV, constrained to ±160 cents around the target"
+      }
+    },
+    {
+      "assetId": "core.vocals.ooh-c3",
+      "target": "core.vocals.ooh-c3",
+      "status": "READY",
+      "optional": false,
+      "type": "vocal",
+      "file": "audio/core.vocals.ooh-c3.wav",
+      "rootNote": "C3",
+      "key": "C3",
+      "durationSec": 1.65,
+      "sampleRate": 48000,
+      "channels": 1,
+      "bitsPerSample": 24,
+      "codec": "pcm_s24le",
+      "ffprobe": {
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitsPerSample": 24,
+        "durationSec": 1.65,
+        "codec": "pcm_s24le"
+      },
+      "sizeBytes": 237702,
+      "sha256": "bafd9bc5f793e77ae265ff38900998febc931207e4585406283f5a63c83b74b2",
+      "peakDbfs": -1.0,
+      "rmsDbfs": -12.93,
+      "clipping": false,
+      "sources": [
+        {
+          "collection": "GameSoundCon 2024 Walla — XY-AKG214 96 kHz pack",
+          "file": "CRWDSing_U Ooh Vowel Sung Near F 01_ShaneVincent_GSC24_XY-AKG214-96k.wav",
+          "url": "https://pub-6922707a0b7242ef864c38d83a1e103e.r2.dev/GSC2024Walla_AKG214_ShaneVincent_20260602.zip",
+          "page": "https://www.shanevincentsound.com/recordings/20241030",
+          "freesoundPack": "https://freesound.org/people/ShangusBurger/packs/42098/",
+          "author": "Shane Vincent and the GameSoundCon 2024 Walla cast",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "attribution": "Courtesy credit: Shane Vincent / GameSoundCon 2024 Walla cast (60–70 volunteer voices). CC0 1.0; attribution not required.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "The author page states the library was recorded and published online for free under CC0; the Freesound pack is CC0. CC0 permits commercial use and raw-file redistribution.",
+          "evidence": [
+            "licenses/GameSoundCon2024-ShaneVincent-page.txt",
+            "licenses/Freesound-GameSoundCon2024-AKG214-pack.txt",
+            "licenses/CC0-1.0-legalcode.txt"
+          ],
+          "sourceSha256": "31c29798755167bd982482577f3583b2fc1f3e05cd4e8a9f5f0ce008fe4bd74f",
+          "sourceFfprobe": {
+            "sampleRate": 96000,
+            "channels": 2,
+            "bitsPerSample": 24,
+            "durationSec": 7.589
+          }
+        }
+      ],
+      "pitchShift": "−525.3 cents (F3→C3); rubberband formant=shifted.",
+      "processing": "96 kHz/24-bit stereo decoded to 48 kHz mono; tuned from F3 to C3; 1.65 s from the vowel onset; 20 ms fade-in / 180 ms fade-out; 35 Hz high-pass; peak-normalised to −1.0 dBFS; 24-bit PCM.",
+      "note": "Real crowd 'ooh' vowel (many voices), not formant synthesis.",
+      "measured": {
+        "f0Hz": 130.52,
+        "root": "C3",
+        "centsOffset": -3.8,
+        "method": "autocorrelation pitch tracker on the delivered WAV, constrained to ±160 cents around the target"
+      }
+    },
+    {
+      "assetId": "core.vocals.aah-c3",
+      "target": "core.vocals.aah-c3",
+      "status": "READY",
+      "optional": false,
+      "type": "vocal",
+      "file": "audio/core.vocals.aah-c3.wav",
+      "rootNote": "C3",
+      "key": "C3",
+      "durationSec": 1.65,
+      "sampleRate": 48000,
+      "channels": 1,
+      "bitsPerSample": 24,
+      "codec": "pcm_s24le",
+      "ffprobe": {
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitsPerSample": 24,
+        "durationSec": 1.65,
+        "codec": "pcm_s24le"
+      },
+      "sizeBytes": 237702,
+      "sha256": "4a3e1600636f62326d919244b7bcb4015baf683795f7378810c99dd95da02520",
+      "peakDbfs": -1.0,
+      "rmsDbfs": -13.16,
+      "clipping": false,
+      "sources": [
+        {
+          "collection": "GameSoundCon 2024 Walla — XY-AKG214 96 kHz pack",
+          "file": "CRWDSing_Ahh Vowel Sung Near F 02_ShaneVincent_GSC24_XY-AKG214-96k.wav",
+          "url": "https://pub-6922707a0b7242ef864c38d83a1e103e.r2.dev/GSC2024Walla_AKG214_ShaneVincent_20260602.zip",
+          "page": "https://www.shanevincentsound.com/recordings/20241030",
+          "freesoundPack": "https://freesound.org/people/ShangusBurger/packs/42098/",
+          "author": "Shane Vincent and the GameSoundCon 2024 Walla cast",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "attribution": "Courtesy credit: Shane Vincent / GameSoundCon 2024 Walla cast (60–70 volunteer voices). CC0 1.0; attribution not required.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "The author page states the library was recorded and published online for free under CC0; the Freesound pack is CC0. CC0 permits commercial use and raw-file redistribution.",
+          "evidence": [
+            "licenses/GameSoundCon2024-ShaneVincent-page.txt",
+            "licenses/Freesound-GameSoundCon2024-AKG214-pack.txt",
+            "licenses/CC0-1.0-legalcode.txt"
+          ],
+          "sourceSha256": "c9cbe2a0454ad4d2daef3708a0943a4d2b06952ea7ccb437c16549e3fb264d7c",
+          "sourceFfprobe": {
+            "sampleRate": 96000,
+            "channels": 2,
+            "bitsPerSample": 24,
+            "durationSec": 8.251
+          }
+        }
+      ],
+      "pitchShift": "−512.7 cents (F3→C3); rubberband formant=shifted.",
+      "processing": "96 kHz/24-bit stereo decoded to 48 kHz mono; tuned from F3 to C3; 1.65 s from the vowel onset; 20 ms fade-in / 180 ms fade-out; 35 Hz high-pass; peak-normalised to −1.0 dBFS; 24-bit PCM.",
+      "note": "Real crowd 'aah' vowel (many voices).",
+      "measured": {
+        "f0Hz": 130.97,
+        "root": "C3",
+        "centsOffset": 2.1,
+        "method": "autocorrelation pitch tracker on the delivered WAV, constrained to ±160 cents around the target"
+      }
+    },
+    {
+      "assetId": "core.vocals.eh-c3",
+      "target": "core.vocals.eh-c3",
+      "status": "READY",
+      "optional": false,
+      "type": "vocal",
+      "file": "audio/core.vocals.eh-c3.wav",
+      "rootNote": "C3",
+      "key": "C3",
+      "durationSec": 1.25,
+      "sampleRate": 48000,
+      "channels": 1,
+      "bitsPerSample": 24,
+      "codec": "pcm_s24le",
+      "ffprobe": {
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitsPerSample": 24,
+        "durationSec": 1.25,
+        "codec": "pcm_s24le"
+      },
+      "sizeBytes": 180102,
+      "sha256": "163b0c87e937a18f73678b693c720eb6f75e8f7a55979d09adc82e1f59da9e69",
+      "peakDbfs": -1.0,
+      "rmsDbfs": -15.81,
+      "clipping": false,
+      "sources": [
+        {
+          "collection": "GameSoundCon 2024 Walla — XY-AKG214 96 kHz pack",
+          "file": "CRWDSing_Eh Vowel Sung Near F 02_ShaneVincent_GSC24_XY-AKG214-96k.wav",
+          "url": "https://pub-6922707a0b7242ef864c38d83a1e103e.r2.dev/GSC2024Walla_AKG214_ShaneVincent_20260602.zip",
+          "page": "https://www.shanevincentsound.com/recordings/20241030",
+          "freesoundPack": "https://freesound.org/people/ShangusBurger/packs/42098/",
+          "author": "Shane Vincent and the GameSoundCon 2024 Walla cast",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "attribution": "Courtesy credit: Shane Vincent / GameSoundCon 2024 Walla cast (60–70 volunteer voices). CC0 1.0; attribution not required.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "The author page states the library was recorded and published online for free under CC0; the Freesound pack is CC0. CC0 permits commercial use and raw-file redistribution.",
+          "evidence": [
+            "licenses/GameSoundCon2024-ShaneVincent-page.txt",
+            "licenses/Freesound-GameSoundCon2024-AKG214-pack.txt",
+            "licenses/CC0-1.0-legalcode.txt"
+          ],
+          "sourceSha256": "baefd57562645e1be58efddeb83a0bb00a9c10739cb522764d2ccccc2fbef151",
+          "sourceFfprobe": {
+            "sampleRate": 96000,
+            "channels": 2,
+            "bitsPerSample": 24,
+            "durationSec": 8.431
+          }
+        }
+      ],
+      "pitchShift": "−514.9 cents (F3→C3), then a −9.7-cent corrective tune; rubberband formant=shifted.",
+      "processing": "96 kHz/24-bit stereo decoded to 48 kHz mono; tuned from F3 to C3; final correction −9.7 cents; 1.25 s from the vowel onset; 15 ms fade-in / 150 ms fade-out; 35 Hz high-pass; peak-normalised to −1.0 dBFS; 24-bit PCM.",
+      "note": "Real crowd 'eh' vowel.",
+      "measured": {
+        "f0Hz": 130.82,
+        "root": "C3",
+        "centsOffset": 0.1,
+        "method": "autocorrelation pitch tracker on the delivered WAV, constrained to ±160 cents around the target"
+      }
+    },
+    {
+      "assetId": "core.vocals.mm-c3",
+      "target": "core.vocals.mm-c3",
+      "status": "READY",
+      "optional": false,
+      "type": "vocal",
+      "file": "audio/core.vocals.mm-c3.wav",
+      "rootNote": "C3",
+      "key": "C3",
+      "durationSec": 1.45,
+      "sampleRate": 48000,
+      "channels": 1,
+      "bitsPerSample": 24,
+      "codec": "pcm_s24le",
+      "ffprobe": {
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitsPerSample": 24,
+        "durationSec": 1.45,
+        "codec": "pcm_s24le"
+      },
+      "sizeBytes": 208902,
+      "sha256": "29e35fa6b1d5d20d6e86adc9b707d3cd6ea05985e775d7020b29fd006c2993f3",
+      "peakDbfs": -1.0,
+      "rmsDbfs": -14.01,
+      "clipping": false,
+      "sources": [
+        {
+          "collection": "GameSoundCon 2024 Walla — XY-AKG214 96 kHz pack",
+          "file": "CRWDSing_Mmm Hummed Near F_ShaneVincent_GSC24_XY-AKG214-96k.wav",
+          "url": "https://pub-6922707a0b7242ef864c38d83a1e103e.r2.dev/GSC2024Walla_AKG214_ShaneVincent_20260602.zip",
+          "page": "https://www.shanevincentsound.com/recordings/20241030",
+          "freesoundPack": "https://freesound.org/people/ShangusBurger/packs/42098/",
+          "author": "Shane Vincent and the GameSoundCon 2024 Walla cast",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "attribution": "Courtesy credit: Shane Vincent / GameSoundCon 2024 Walla cast (60–70 volunteer voices). CC0 1.0; attribution not required.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "The author page states the library was recorded and published online for free under CC0; the Freesound pack is CC0. CC0 permits commercial use and raw-file redistribution.",
+          "evidence": [
+            "licenses/GameSoundCon2024-ShaneVincent-page.txt",
+            "licenses/Freesound-GameSoundCon2024-AKG214-pack.txt",
+            "licenses/CC0-1.0-legalcode.txt"
+          ],
+          "sourceSha256": "6ff1be1c70422ca3276af850a5fbd35405cf75c36af1683f81be1dafcee690b1",
+          "sourceFfprobe": {
+            "sampleRate": 96000,
+            "channels": 2,
+            "bitsPerSample": 24,
+            "durationSec": 8.545
+          }
+        }
+      ],
+      "pitchShift": "−502.6 cents (F3→C3); rubberband formant=shifted.",
+      "processing": "96 kHz/24-bit stereo decoded to 48 kHz mono; tuned from F3 to C3; 1.45 s from the hum onset; 20 ms fade-in / 180 ms fade-out; 35 Hz high-pass; peak-normalised to −1.0 dBFS; 24-bit PCM.",
+      "note": "Real crowd hum ('mmm') on F.",
+      "measured": {
+        "f0Hz": 131.13,
+        "root": "C3",
+        "centsOffset": 4.1,
+        "method": "autocorrelation pitch tracker on the delivered WAV, constrained to ±160 cents around the target"
+      }
+    },
+    {
+      "assetId": "core.vocals.hey-c3",
+      "target": "core.vocals.hey-c3",
+      "status": "READY",
+      "optional": false,
+      "type": "vocal",
+      "file": "audio/core.vocals.hey-c3.wav",
+      "rootNote": "C3",
+      "key": "C3",
+      "durationSec": 0.725521,
+      "sampleRate": 48000,
+      "channels": 1,
+      "bitsPerSample": 24,
+      "codec": "pcm_s24le",
+      "ffprobe": {
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitsPerSample": 24,
+        "durationSec": 0.725521,
+        "codec": "pcm_s24le"
+      },
+      "sizeBytes": 104578,
+      "sha256": "2ef72a484f8a19a10f89328db1a8e3f0b869172ecedad01159aeb82fa525db18",
+      "peakDbfs": -1.0,
+      "rmsDbfs": -19.27,
+      "clipping": false,
+      "sources": [
+        {
+          "collection": "Producer Space — Dance Vocal Shouts",
+          "file": "DVS - Hey 3.wav",
+          "pathInArchive": "Producer Space/Packs/Dance Vocal Shouts/DVS - Hey 3.wav",
+          "url": "https://archive.org/download/producer-space-cc0-sample-library/Producer%20Space/Packs/Dance%20Vocal%20Shouts/DVS%20-%20Hey%203.wav",
+          "page": "https://archive.org/details/producer-space-cc0-sample-library",
+          "licensePage": "https://producerspace.com/license",
+          "author": "Producer Space (Creative Nevada Limited)",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "attribution": "Courtesy credit: Producer Space / Creative Nevada Limited. CC0 1.0; attribution not required.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "Producer Space's official licence page grants an irrevocable, worldwide, royalty-free right to use, reproduce, modify, adapt and distribute the samples, including commercially, and the archive.org item declares CC0 1.0.",
+          "evidence": [
+            "licenses/ProducerSpace-license.txt",
+            "licenses/producerspace-archive-metadata.json",
+            "licenses/CC0-1.0-legalcode.txt"
+          ],
+          "sourceSha256": "c6f3cbf3a7ebbf93116794c2f5d89d6c101372a57dd82e37bb0af327136264d1",
+          "sourceFfprobe": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bitsPerSample": 24,
+            "durationSec": 0.72551
+          },
+          "sourceBytes": 192354,
+          "sourceMetadataNote": "Corrected after audit: the archive.org file is 192,354 bytes / 0.725510 s; its MD5/SHA-1 match the archive metadata. The delivered output matches this file."
+        }
+      ],
+      "pitchShift": "≈−350 cents fixed shift centring the low shout on C3, then a +28.2-cent corrective tune; rubberband formant=preserved.",
+      "processing": "44.1 kHz/24-bit stereo decoded to 48 kHz mono; low male shout centred to C3; 0.73 s from onset; 1 ms fade-in / 70 ms fade-out; 30 Hz high-pass; peak-normalised to −1.0 dBFS; 24-bit PCM.",
+      "note": "Real shouted 'hey' with a downward glide; f0 is not a stable single pitch (range ≈A2–D#3, median ≈C3). No formant synthesis.",
+      "measured": {
+        "f0Hz": 130.6,
+        "root": "C3",
+        "centsOffset": -2.8,
+        "method": "autocorrelation pitch tracker on the delivered WAV, constrained to ±160 cents around the target",
+        "f0RangeNotes": [
+          "A2",
+          "D#3"
+        ],
+        "measurementNote": "Shout with a downward glide; the median is between B2 and C3. The asset root is the C3 register, not a stable equal-tempered note."
+      }
+    },
+    {
+      "assetId": "core.vocals.yeah-c3",
+      "target": "core.vocals.yeah-c3",
+      "status": "READY",
+      "optional": false,
+      "type": "vocal",
+      "file": "audio/core.vocals.yeah-c3.wav",
+      "rootNote": "C3",
+      "key": "C3",
+      "durationSec": 0.54,
+      "sampleRate": 48000,
+      "channels": 1,
+      "bitsPerSample": 24,
+      "codec": "pcm_s24le",
+      "ffprobe": {
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitsPerSample": 24,
+        "durationSec": 0.54,
+        "codec": "pcm_s24le"
+      },
+      "sizeBytes": 77862,
+      "sha256": "00c43143ae0bdfd42cde86b4f50c1eb794a01e10cb19975ba33923c567798e4e",
+      "peakDbfs": -1.0,
+      "rmsDbfs": -15.58,
+      "clipping": false,
+      "sources": [
+        {
+          "collection": "Producer Space — Dance Vocal Shouts",
+          "file": "DVS - Yeah 2.wav",
+          "pathInArchive": "Producer Space/Packs/Dance Vocal Shouts/DVS - Yeah 2.wav",
+          "url": "https://archive.org/download/producer-space-cc0-sample-library/Producer%20Space/Packs/Dance%20Vocal%20Shouts/DVS%20-%20Yeah%202.wav",
+          "page": "https://archive.org/details/producer-space-cc0-sample-library",
+          "licensePage": "https://producerspace.com/license",
+          "author": "Producer Space (Creative Nevada Limited)",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "attribution": "Courtesy credit: Producer Space / Creative Nevada Limited. CC0 1.0; attribution not required.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "Producer Space's official licence page grants an irrevocable, worldwide, royalty-free right to use, reproduce, modify, adapt and distribute the samples, including commercially, and the archive.org item declares CC0 1.0.",
+          "evidence": [
+            "licenses/ProducerSpace-license.txt",
+            "licenses/producerspace-archive-metadata.json",
+            "licenses/CC0-1.0-legalcode.txt"
+          ],
+          "sourceSha256": "3d7f5a3cd2ac2378decb813a1cbc1166fdb353f718994a77deb62e2dde067821",
+          "sourceFfprobe": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bitsPerSample": 24,
+            "durationSec": 0.54
+          }
+        }
+      ],
+      "pitchShift": "≈−294 cents fixed shift centring the low shout on C3; rubberband formant=preserved.",
+      "processing": "44.1 kHz/24-bit stereo decoded to 48 kHz mono; low shout centred to C3; 0.54 s from onset; 1 ms fade-in / 70 ms fade-out; 30 Hz high-pass; peak-normalised to −1.0 dBFS; 24-bit PCM.",
+      "note": "Real shouted 'yeah' with a downward glide; f0 is not a stable single pitch (range ≈A2–C#3, median ≈C3). No formant synthesis.",
+      "measured": {
+        "f0Hz": 137.8,
+        "root": "C#3",
+        "centsOffset": -9.9,
+        "method": "autocorrelation pitch tracker on the delivered WAV, constrained to ±160 cents around the target",
+        "f0RangeNotes": [
+          "A2",
+          "C#3"
+        ],
+        "measurementNote": "Shout with a downward glide; the median is between B2 and C3. The asset root is the C3 register, not a stable equal-tempered note."
+      }
+    },
+    {
+      "assetId": "core.vocals.oh-c3",
+      "target": "core.vocals.oh-c3",
+      "status": "READY",
+      "optional": false,
+      "type": "vocal",
+      "file": "audio/core.vocals.oh-c3.wav",
+      "rootNote": "C3",
+      "key": "C3",
+      "durationSec": 1.55,
+      "sampleRate": 48000,
+      "channels": 1,
+      "bitsPerSample": 24,
+      "codec": "pcm_s24le",
+      "ffprobe": {
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitsPerSample": 24,
+        "durationSec": 1.55,
+        "codec": "pcm_s24le"
+      },
+      "sizeBytes": 223302,
+      "sha256": "57f981b07b9d70446de92d4404b0db52461234abb12897b43798c4043ad55a21",
+      "peakDbfs": -1.0,
+      "rmsDbfs": -13.54,
+      "clipping": false,
+      "sources": [
+        {
+          "collection": "GameSoundCon 2024 Walla — XY-AKG214 96 kHz pack",
+          "file": "CRWDSing_O Vowel Sung Near F 02_ShaneVincent_GSC24_XY-AKG214-96k.wav",
+          "url": "https://pub-6922707a0b7242ef864c38d83a1e103e.r2.dev/GSC2024Walla_AKG214_ShaneVincent_20260602.zip",
+          "page": "https://www.shanevincentsound.com/recordings/20241030",
+          "freesoundPack": "https://freesound.org/people/ShangusBurger/packs/42098/",
+          "author": "Shane Vincent and the GameSoundCon 2024 Walla cast",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "attribution": "Courtesy credit: Shane Vincent / GameSoundCon 2024 Walla cast (60–70 volunteer voices). CC0 1.0; attribution not required.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "The author page states the library was recorded and published online for free under CC0; the Freesound pack is CC0. CC0 permits commercial use and raw-file redistribution.",
+          "evidence": [
+            "licenses/GameSoundCon2024-ShaneVincent-page.txt",
+            "licenses/Freesound-GameSoundCon2024-AKG214-pack.txt",
+            "licenses/CC0-1.0-legalcode.txt"
+          ],
+          "sourceSha256": "de04c63c8811a76054d5b2555027cbf004a07c664c12399f6503188edc929683",
+          "sourceFfprobe": {
+            "sampleRate": 96000,
+            "channels": 2,
+            "bitsPerSample": 24,
+            "durationSec": 8.4
+          }
+        }
+      ],
+      "pitchShift": "−509.1 cents (F3→C3), then a +5.4-cent corrective tune; rubberband formant=shifted.",
+      "processing": "96 kHz/24-bit stereo decoded to 48 kHz mono; tuned from F3 to C3; final correction +5.4 cents; 1.55 s from the vowel onset; 15 ms fade-in / 180 ms fade-out; 35 Hz high-pass; peak-normalised to −1.0 dBFS; 24-bit PCM.",
+      "note": "Real crowd 'oh' vowel.",
+      "measured": {
+        "f0Hz": 130.7,
+        "root": "C3",
+        "centsOffset": -1.5,
+        "method": "autocorrelation pitch tracker on the delivered WAV, constrained to ±160 cents around the target"
+      }
+    },
+    {
+      "assetId": "core.vocals.ooh-stack-c3",
+      "target": "core.vocals.ooh-stack-c3",
+      "status": "READY",
+      "optional": false,
+      "type": "vocal",
+      "file": "audio/core.vocals.ooh-stack-c3.wav",
+      "rootNote": "C3",
+      "key": "C3",
+      "durationSec": 2.049979,
+      "sampleRate": 48000,
+      "channels": 1,
+      "bitsPerSample": 24,
+      "codec": "pcm_s24le",
+      "ffprobe": {
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitsPerSample": 24,
+        "durationSec": 2.049979,
+        "codec": "pcm_s24le"
+      },
+      "sizeBytes": 295300,
+      "sha256": "ffd14e32d21a720e51b435d6a2ad627eb3328a9682efdf4b73f3aa878520581a",
+      "peakDbfs": -1.0,
+      "rmsDbfs": -13.48,
+      "clipping": false,
+      "sources": [
+        {
+          "collection": "GameSoundCon 2024 Walla — XY-AKG214 96 kHz pack",
+          "file": "CRWDSing_U Ooh Vowel Sung Near F 01_ShaneVincent_GSC24_XY-AKG214-96k.wav",
+          "url": "https://pub-6922707a0b7242ef864c38d83a1e103e.r2.dev/GSC2024Walla_AKG214_ShaneVincent_20260602.zip",
+          "page": "https://www.shanevincentsound.com/recordings/20241030",
+          "freesoundPack": "https://freesound.org/people/ShangusBurger/packs/42098/",
+          "author": "Shane Vincent and the GameSoundCon 2024 Walla cast",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "attribution": "Courtesy credit: Shane Vincent / GameSoundCon 2024 Walla cast (60–70 volunteer voices). CC0 1.0; attribution not required.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "The author page states the library was recorded and published online for free under CC0; the Freesound pack is CC0. CC0 permits commercial use and raw-file redistribution.",
+          "evidence": [
+            "licenses/GameSoundCon2024-ShaneVincent-page.txt",
+            "licenses/Freesound-GameSoundCon2024-AKG214-pack.txt",
+            "licenses/CC0-1.0-legalcode.txt"
+          ],
+          "sourceSha256": "31c29798755167bd982482577f3583b2fc1f3e05cd4e8a9f5f0ce008fe4bd74f",
+          "sourceFfprobe": {
+            "sampleRate": 96000,
+            "channels": 2,
+            "bitsPerSample": 24,
+            "durationSec": 7.589
+          }
+        },
+        {
+          "collection": "GameSoundCon 2024 Walla — XY-AKG214 96 kHz pack",
+          "file": "CRWDSing_U Ooh Vowel Sung Near F 02_ShaneVincent_GSC24_XY-AKG214-96k.wav",
+          "url": "https://pub-6922707a0b7242ef864c38d83a1e103e.r2.dev/GSC2024Walla_AKG214_ShaneVincent_20260602.zip",
+          "page": "https://www.shanevincentsound.com/recordings/20241030",
+          "freesoundPack": "https://freesound.org/people/ShangusBurger/packs/42098/",
+          "author": "Shane Vincent and the GameSoundCon 2024 Walla cast",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "attribution": "Courtesy credit: Shane Vincent / GameSoundCon 2024 Walla cast (60–70 volunteer voices). CC0 1.0; attribution not required.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "The author page states the library was recorded and published online for free under CC0; the Freesound pack is CC0. CC0 permits commercial use and raw-file redistribution.",
+          "evidence": [
+            "licenses/GameSoundCon2024-ShaneVincent-page.txt",
+            "licenses/Freesound-GameSoundCon2024-AKG214-pack.txt",
+            "licenses/CC0-1.0-legalcode.txt"
+          ],
+          "sourceSha256": "81bb592f232417859e06a4fbf2ce9459be81463d4fce685e8c4442a571d4153a",
+          "sourceFfprobe": {
+            "sampleRate": 96000,
+            "channels": 2,
+            "bitsPerSample": 24,
+            "durationSec": 9.021
+          }
+        }
+      ],
+      "pitchShift": "Take 01 −525.3 cents to C3 (root); take 02 +173.8 cents to G3 (open fifth); rubberband formant=shifted.",
+      "processing": "96 kHz/24-bit stereo decoded to 48 kHz mono; take 01 tuned to C3 (root), take 02 tuned to G3 (open fifth); layers mixed root 1.00 + fifth 0.60; 2.05 s; 20 ms fade-in / 250 ms fade-out; 35 Hz high-pass; peak-normalised to −1.0 dBFS; 24-bit PCM.",
+      "note": "Real two-take harmony stack (root + open fifth) from a large crowd. The fifth is a transposition of the second real take, not a separately sung harmony part; no synthetic oscillator or formant source.",
+      "measured": {
+        "f0Hz": 130.69,
+        "root": "C3",
+        "centsOffset": -1.6,
+        "method": "autocorrelation pitch tracker on the delivered WAV, constrained to ±160 cents around the target"
+      }
+    },
+    {
+      "assetId": "core.vocals.aah-stack-c3",
+      "target": "core.vocals.aah-stack-c3",
+      "status": "READY",
+      "optional": false,
+      "type": "vocal",
+      "file": "audio/core.vocals.aah-stack-c3.wav",
+      "rootNote": "C3",
+      "key": "C3",
+      "durationSec": 2.049979,
+      "sampleRate": 48000,
+      "channels": 1,
+      "bitsPerSample": 24,
+      "codec": "pcm_s24le",
+      "ffprobe": {
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitsPerSample": 24,
+        "durationSec": 2.049979,
+        "codec": "pcm_s24le"
+      },
+      "sizeBytes": 295300,
+      "sha256": "a4bcb1fa7c90e5db1602ccb6cc46a986833ce532e98bc7abebce744d0b2cffdf",
+      "peakDbfs": -1.0,
+      "rmsDbfs": -14.96,
+      "clipping": false,
+      "sources": [
+        {
+          "collection": "GameSoundCon 2024 Walla — XY-AKG214 96 kHz pack",
+          "file": "CRWDSing_Ahh Vowel Sung Near F 01_ShaneVincent_GSC24_XY-AKG214-96k.wav",
+          "url": "https://pub-6922707a0b7242ef864c38d83a1e103e.r2.dev/GSC2024Walla_AKG214_ShaneVincent_20260602.zip",
+          "page": "https://www.shanevincentsound.com/recordings/20241030",
+          "freesoundPack": "https://freesound.org/people/ShangusBurger/packs/42098/",
+          "author": "Shane Vincent and the GameSoundCon 2024 Walla cast",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "attribution": "Courtesy credit: Shane Vincent / GameSoundCon 2024 Walla cast (60–70 volunteer voices). CC0 1.0; attribution not required.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "The author page states the library was recorded and published online for free under CC0; the Freesound pack is CC0. CC0 permits commercial use and raw-file redistribution.",
+          "evidence": [
+            "licenses/GameSoundCon2024-ShaneVincent-page.txt",
+            "licenses/Freesound-GameSoundCon2024-AKG214-pack.txt",
+            "licenses/CC0-1.0-legalcode.txt"
+          ],
+          "sourceSha256": "4157e3538fac2a2fe415770c0f3a0effa59094e0dd0034bf54814d22a3a845d8",
+          "sourceFfprobe": {
+            "sampleRate": 96000,
+            "channels": 2,
+            "bitsPerSample": 24,
+            "durationSec": 7.628
+          }
+        },
+        {
+          "collection": "GameSoundCon 2024 Walla — XY-AKG214 96 kHz pack",
+          "file": "CRWDSing_Ahh Vowel Sung Near F 02_ShaneVincent_GSC24_XY-AKG214-96k.wav",
+          "url": "https://pub-6922707a0b7242ef864c38d83a1e103e.r2.dev/GSC2024Walla_AKG214_ShaneVincent_20260602.zip",
+          "page": "https://www.shanevincentsound.com/recordings/20241030",
+          "freesoundPack": "https://freesound.org/people/ShangusBurger/packs/42098/",
+          "author": "Shane Vincent and the GameSoundCon 2024 Walla cast",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "attribution": "Courtesy credit: Shane Vincent / GameSoundCon 2024 Walla cast (60–70 volunteer voices). CC0 1.0; attribution not required.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "The author page states the library was recorded and published online for free under CC0; the Freesound pack is CC0. CC0 permits commercial use and raw-file redistribution.",
+          "evidence": [
+            "licenses/GameSoundCon2024-ShaneVincent-page.txt",
+            "licenses/Freesound-GameSoundCon2024-AKG214-pack.txt",
+            "licenses/CC0-1.0-legalcode.txt"
+          ],
+          "sourceSha256": "c9cbe2a0454ad4d2daef3708a0943a4d2b06952ea7ccb437c16549e3fb264d7c",
+          "sourceFfprobe": {
+            "sampleRate": 96000,
+            "channels": 2,
+            "bitsPerSample": 24,
+            "durationSec": 8.251
+          }
+        }
+      ],
+      "pitchShift": "Take 02 −512.7 cents to C3 (root); take 01 +178.6 cents to G3 (open fifth); rubberband formant=shifted.",
+      "processing": "96 kHz/24-bit stereo decoded to 48 kHz mono; take 02 tuned to C3 (root), take 01 tuned to G3 (open fifth); layers mixed root 1.00 + fifth 0.60; 2.05 s; 20 ms fade-in / 250 ms fade-out; 35 Hz high-pass; peak-normalised to −1.0 dBFS; 24-bit PCM.",
+      "note": "Real two-take harmony stack (root + open fifth) from a large crowd. The fifth is a transposition of the second real take, not a separately sung harmony part; no synthetic oscillator or formant source.",
+      "measured": {
+        "f0Hz": 130.98,
+        "root": "C3",
+        "centsOffset": 2.2,
+        "method": "autocorrelation pitch tracker on the delivered WAV, constrained to ±160 cents around the target"
+      }
+    },
+    {
+      "assetId": "core.vocals.breathy-ah-c4",
+      "target": "core.vocals.breathy-ah-c4",
+      "status": "READY",
+      "optional": false,
+      "type": "vocal",
+      "file": "audio/core.vocals.breathy-ah-c4.wav",
+      "rootNote": "C4",
+      "key": "C4",
+      "durationSec": 1.65,
+      "sampleRate": 48000,
+      "channels": 1,
+      "bitsPerSample": 24,
+      "codec": "pcm_s24le",
+      "ffprobe": {
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitsPerSample": 24,
+        "durationSec": 1.65,
+        "codec": "pcm_s24le"
+      },
+      "sizeBytes": 237702,
+      "sha256": "eb3106d71b02599cc6a4eb06be370c83b18682640b1ddccfd7a74585f71dc1e9",
+      "peakDbfs": -1.0,
+      "rmsDbfs": -13.38,
+      "clipping": false,
+      "sources": [
+        {
+          "collection": "VocalSet: A Singing Voice Dataset (v1.1)",
+          "file": "FULL/female1/long_tones/pp/f1_long_pp_a.wav",
+          "pathInArchive": "FULL/female1/long_tones/pp/f1_long_pp_a.wav",
+          "url": "https://zenodo.org/records/1203819/files/VocalSet11.zip?download=1",
+          "record": "https://zenodo.org/records/1203819",
+          "doi": "10.5281/zenodo.1203819",
+          "author": "Julia Wilkins, Prem Seetharaman, Alison Wahl, Bryan Pardo",
+          "license": "CC-BY-4.0",
+          "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+          "attribution": "VocalSet: A Singing Voice Dataset — Julia Wilkins, Prem Seetharaman, Alison Wahl, and Bryan Pardo (ISMIR 2018), DOI 10.5281/zenodo.1203819, CC BY 4.0. Modified for DAWgify: resampled to 48 kHz mono, tuned to C4, +2 dB high shelf at 6 kHz, trimmed, faded, peak-normalised.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "CC BY 4.0 permits commercial use and redistribution in any medium or format, provided attribution is given and changes are indicated. Attribution and modification notice are included in licenses/ATTRIBUTION.md and in this manifest.",
+          "evidence": [
+            "licenses/vocalset-zenodo-record.json",
+            "licenses/CC-BY-4.0-legalcode.txt",
+            "licenses/ATTRIBUTION.md"
+          ],
+          "sourceSha256": "3fe2e75c0977b3f08266b6e31f225572e5656522812b045ae63e0c293e311004",
+          "sourceFfprobe": {
+            "sampleRate": 44100,
+            "channels": 1,
+            "bitsPerSample": 16,
+            "durationSec": 10.658
+          }
+        }
+      ],
+      "pitchShift": "−37.6 cents (second take, 267.4→261.6 Hz); rubberband formant=preserved; +2 dB high shelf at 6 kHz.",
+      "processing": "44.1 kHz/16-bit mono decoded to 48 kHz mono; selected the second continuous take (starts at 3.88 s in the source); tuned to C4; +2 dB high shelf at 6 kHz to lift air; 1.65 s; 20 ms fade-in / 200 ms fade-out; 30 Hz high-pass; peak-normalised to −1.0 dBFS; 24-bit PCM.",
+      "note": "Real professional female singer, soft pianissimo long tone; no synthetic breath noise. CC BY 4.0 attribution required (see licenses/ATTRIBUTION.md).",
+      "measured": {
+        "f0Hz": 261.95,
+        "root": "C4",
+        "centsOffset": 2.1,
+        "method": "autocorrelation pitch tracker on the delivered WAV, constrained to ±160 cents around the target"
+      }
+    },
+    {
+      "assetId": "core.vocals.riff-fmin",
+      "target": "core.vocals.riff-fmin",
+      "status": "READY",
+      "optional": false,
+      "type": "vocal",
+      "file": "audio/core.vocals.riff-fmin.wav",
+      "rootNote": "F3",
+      "key": "F minor",
+      "durationSec": 1.7,
+      "sampleRate": 48000,
+      "channels": 1,
+      "bitsPerSample": 24,
+      "codec": "pcm_s24le",
+      "ffprobe": {
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitsPerSample": 24,
+        "durationSec": 1.7,
+        "codec": "pcm_s24le"
+      },
+      "sizeBytes": 244902,
+      "sha256": "6dcc3e1acf259dbce9767be3dd6ceb011cea46cb73cead1d9e8e0a66886d8775",
+      "peakDbfs": -1.0,
+      "rmsDbfs": -13.37,
+      "clipping": false,
+      "sources": [
+        {
+          "collection": "Producer Space — Soulful House Vocals",
+          "file": "SHV - F minor - 124 BPM - Scat 1.wav",
+          "pathInArchive": "Producer Space/Packs/Soulful House Vocals/SHV - F minor - 124 BPM - Scat 1.wav",
+          "url": "https://archive.org/download/producer-space-cc0-sample-library/Producer%20Space/Packs/Soulful%20House%20Vocals/SHV%20-%20F%20minor%20-%20124%20BPM%20-%20Scat%201.wav",
+          "page": "https://archive.org/details/producer-space-cc0-sample-library",
+          "licensePage": "https://producerspace.com/license",
+          "author": "Producer Space (Creative Nevada Limited)",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "attribution": "Courtesy credit: Producer Space / Creative Nevada Limited. CC0 1.0; attribution not required.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "Producer Space's official licence page grants an irrevocable, worldwide, royalty-free right to use, reproduce, modify, adapt and distribute the samples, including commercially, and the archive.org item declares CC0 1.0.",
+          "evidence": [
+            "licenses/ProducerSpace-license.txt",
+            "licenses/producerspace-archive-metadata.json",
+            "licenses/CC0-1.0-legalcode.txt"
+          ],
+          "sourceSha256": "6fdc3b5932199062b8ae13869ea9838c248aed2a0c4cdc11192adcea1e57cc3d",
+          "sourceFfprobe": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bitsPerSample": 24,
+            "durationSec": 3.863
+          }
+        }
+      ],
+      "pitchShift": "None (0 cents; source pack key F minor).",
+      "processing": "44.1 kHz/24-bit stereo decoded to 48 kHz mono; untransposed; 1.7 s from the first onset; 2 ms fade-in / 100 ms fade-out; 30 Hz high-pass; peak-normalised to −1.0 dBFS; 24-bit PCM.",
+      "note": "Real sung scat phrase in F minor; chromatic passing tones are part of the performance. Phrase f0 range ≈A#3–G4; the asset root is the F3 tonic.",
+      "measured": {
+        "f0RangeHz": [
+          238.9,
+          401.6
+        ],
+        "f0RangeNotes": [
+          "A#3",
+          "G4"
+        ],
+        "key": "F minor",
+        "method": "frame-wise autocorrelation over the phrase; a riff has no single root pitch"
+      }
+    },
+    {
+      "assetId": "core.vocals.riff-amin",
+      "target": "core.vocals.riff-amin",
+      "status": "READY",
+      "optional": false,
+      "type": "vocal",
+      "file": "audio/core.vocals.riff-amin.wav",
+      "rootNote": "A3",
+      "key": "A minor",
+      "durationSec": 1.7,
+      "sampleRate": 48000,
+      "channels": 1,
+      "bitsPerSample": 24,
+      "codec": "pcm_s24le",
+      "ffprobe": {
+        "sampleRate": 48000,
+        "channels": 1,
+        "bitsPerSample": 24,
+        "durationSec": 1.7,
+        "codec": "pcm_s24le"
+      },
+      "sizeBytes": 244902,
+      "sha256": "96d115337f9d618ed77630934b2949113d01b6b6455a866889e7c537ae533468",
+      "peakDbfs": -1.0,
+      "rmsDbfs": -12.44,
+      "clipping": false,
+      "sources": [
+        {
+          "collection": "Producer Space — Soulful House Vocals",
+          "file": "SHV - F minor - 124 BPM - Scat 1.wav",
+          "pathInArchive": "Producer Space/Packs/Soulful House Vocals/SHV - F minor - 124 BPM - Scat 1.wav",
+          "url": "https://archive.org/download/producer-space-cc0-sample-library/Producer%20Space/Packs/Soulful%20House%20Vocals/SHV%20-%20F%20minor%20-%20124%20BPM%20-%20Scat%201.wav",
+          "page": "https://archive.org/details/producer-space-cc0-sample-library",
+          "licensePage": "https://producerspace.com/license",
+          "author": "Producer Space (Creative Nevada Limited)",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "attribution": "Courtesy credit: Producer Space / Creative Nevada Limited. CC0 1.0; attribution not required.",
+          "commercialUse": true,
+          "rawFileRedistribution": true,
+          "redistributionBasis": "Producer Space's official licence page grants an irrevocable, worldwide, royalty-free right to use, reproduce, modify, adapt and distribute the samples, including commercially, and the archive.org item declares CC0 1.0.",
+          "evidence": [
+            "licenses/ProducerSpace-license.txt",
+            "licenses/producerspace-archive-metadata.json",
+            "licenses/CC0-1.0-legalcode.txt"
+          ],
+          "sourceSha256": "6fdc3b5932199062b8ae13869ea9838c248aed2a0c4cdc11192adcea1e57cc3d",
+          "sourceFfprobe": {
+            "sampleRate": 44100,
+            "channels": 2,
+            "bitsPerSample": 24,
+            "durationSec": 3.863
+          }
+        }
+      ],
+      "pitchShift": "+400 cents (+4 semitones, F minor→A minor); rubberband formant=preserved.",
+      "processing": "44.1 kHz/24-bit stereo decoded to 48 kHz mono; +4 semitones to A minor; 1.7 s from the first onset; 2 ms fade-in / 100 ms fade-out; 30 Hz high-pass; peak-normalised to −1.0 dBFS; 24-bit PCM.",
+      "note": "The same real scat performance as riff-fmin transposed +4 semitones to A minor; phrase f0 range ≈D#4–B4, asset root A3 tonic. This gives two key versions of one performed riff.",
+      "measured": {
+        "f0RangeHz": [
+          307.0,
+          505.9
+        ],
+        "f0RangeNotes": [
+          "D#4",
+          "B4"
+        ],
+        "key": "A minor",
+        "method": "frame-wise autocorrelation over the phrase; a riff has no single root pitch"
+      }
+    }
+  ]
+}

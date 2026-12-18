@@ -25,15 +25,18 @@ import json
 import math
 import os
 import random
+import shutil
 import struct
 import sys
 import time
+import wave
 
 SR = 44100
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_AUDIO = os.path.join(ROOT, "src", "library", "packs", "core", "audio")
 OUT_TS = os.path.join(ROOT, "src", "library", "packs", "core", "generated.ts")
 OUT_LICENSES = os.path.join(ROOT, "src", "library", "packs", "LICENSES.md")
+OVERRIDES_PATH = os.path.join(ROOT, "docs", "core-sample-overrides.json")
 
 PACK_TITLES = {
     "drums": "DAWgify Core — Drum Kits",
@@ -44,6 +47,65 @@ PACK_TITLES = {
 }
 
 TWO_PI = math.pi * 2.0
+
+
+# ---------------------------------------------------------------------------
+# Real-recording overrides
+# ---------------------------------------------------------------------------
+
+def sha256_file(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def load_overrides() -> dict[str, dict]:
+    """Load accepted real-recording replacements keyed by stable asset id."""
+    if not os.path.exists(OVERRIDES_PATH):
+        return {}
+    with open(OVERRIDES_PATH, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    assets = data.get("assets", {})
+    if not isinstance(assets, dict):
+        raise SystemExit(f"{OVERRIDES_PATH}: 'assets' must be an object")
+    return assets
+
+
+OVERRIDES = load_overrides()
+
+
+def read_wav(path: str) -> tuple[list[float], int, int, int, int]:
+    """Read PCM WAV -> (per-frame peak envelope, sample rate, channels, bits, frames)."""
+    with wave.open(path, "rb") as w:
+        channels = w.getnchannels()
+        sample_rate = w.getframerate()
+        width = w.getsampwidth()
+        frames = w.getnframes()
+        raw = w.readframes(frames)
+    if width == 2:
+        scale, fmt = 32768.0, "<h"
+    elif width == 3:
+        scale, fmt = 8388608.0, None
+    elif width == 4:
+        scale, fmt = 2147483648.0, "<i"
+    else:
+        raise SystemExit(f"{path}: unsupported PCM sample width {width * 8} bits")
+    mono: list[float] = []
+    for frame in range(frames):
+        peak = 0.0
+        for channel in range(channels):
+            offset = (frame * channels + channel) * width
+            if width == 3:
+                value = int.from_bytes(raw[offset:offset + 3], "little", signed=True)
+            else:
+                value = struct.unpack_from(fmt, raw, offset)[0]
+            magnitude = abs(value / scale)
+            if magnitude > peak:
+                peak = magnitude
+        mono.append(peak)
+    return mono, sample_rate, channels, width * 8, frames
 
 
 # ---------------------------------------------------------------------------
@@ -1125,11 +1187,71 @@ def add_asset(pack: str, category: str, slug: str, name: str, type_: str,
     rel = f"{category}/{slug}.wav"
     path = os.path.join(OUT_AUDIO, category, f"{slug}.wav")
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    asset_id = f"core.{pack}.{slug}"
+    override = OVERRIDES.get(asset_id)
+
+    if override:
+        # Metadata overrides are opt-in per key so an explicit null can clear a
+        # field (for example, unpitched real drum loops have no musical key).
+        if "bpm" in override:
+            bpm = override["bpm"]
+        if "key" in override:
+            key = override["key"]
+        if "rootNote" in override:
+            root = override["rootNote"]
+        if "tags" in override:
+            tags = override["tags"]
+        source = ""
+        if override.get("sourceFile"):
+            source = os.path.join(ROOT, override["sourceFile"])
+        if source and os.path.exists(source):
+            if os.path.abspath(source) != os.path.abspath(path):
+                shutil.copyfile(source, path)
+        elif os.path.exists(path):
+            source = path
+        else:
+            raise SystemExit(
+                f"{asset_id}: neither sourceFile nor bundled audio exists "
+                f"({override.get('sourceFile') or path})"
+            )
+        expected = override.get("sha256")
+        actual = sha256_file(path)
+        if expected and actual != expected:
+            raise SystemExit(
+                f"{asset_id}: SHA-256 mismatch for {path} (expected {expected}, got {actual})"
+            )
+        peaks, sample_rate, channels, _bits, frames = read_wav(path)
+        ASSETS.append({
+            "id": asset_id,
+            "pack": pack,
+            "name": name,
+            "type": type_,
+            "file": rel,
+            "durationSec": round(frames / sample_rate, 3),
+            "bpm": bpm,
+            "key": key,
+            "rootNote": root,
+            "drumLane": drum_lane,
+            "tags": tags,
+            "waveformPeaks": waveform_peaks(peaks),
+            "channels": channels,
+            "sampleRate": sample_rate,
+            "sizeBytes": os.path.getsize(path),
+            "description": override.get("description") or desc,
+            "license": override.get("license", "CC0-1.0"),
+            "author": override.get("author", ""),
+            "source": override.get("source", ""),
+            "sourceUrl": override.get("sourceUrl"),
+            "attribution": override.get("attribution"),
+            "licenseUrl": override.get("licenseUrl"),
+        })
+        return
+
     write_wav(path, samples)
     peaks = waveform_peaks(samples)
     size = os.path.getsize(path)
     ASSETS.append({
-        "id": f"core.{pack}.{slug}",
+        "id": asset_id,
         "pack": pack,
         "name": name,
         "type": type_,
@@ -1481,9 +1603,13 @@ def build_loops():
 # ---------------------------------------------------------------------------
 
 def emit_ts() -> None:
+    real_count = sum(1 for a in ASSETS if a.get("license") and a.get("license") != "original")
     lines = [
         "// AUTO-GENERATED by scripts/generate-library-audio.py — do not edit by hand.",
-        "// All audio is original, procedurally synthesized for DAWgify (license: original).",
+        (
+            f"// {len(ASSETS) - real_count} original synthesized assets and "
+            f"{real_count} licensed real recordings. See LICENSES.md and NOTICE.md."
+        ),
         "",
     ]
     for idx, a in enumerate(ASSETS):
@@ -1506,6 +1632,12 @@ def emit_ts() -> None:
     lines.append("  sampleRate: number;")
     lines.append("  sizeBytes: number;")
     lines.append("  description?: string;")
+    lines.append('  license?: "CC0-1.0" | "public-domain" | "CC-BY-3.0" | "CC-BY-4.0" | "original";')
+    lines.append("  author?: string;")
+    lines.append("  source?: string;")
+    lines.append("  sourceUrl?: string;")
+    lines.append("  attribution?: string;")
+    lines.append("  licenseUrl?: string;")
     lines.append("}")
     lines.append("")
     lines.append("export const CORE_AUDIO: Record<string, string> = {")
@@ -1524,7 +1656,10 @@ def emit_ts() -> None:
         }
         # Keep the generated TS free of nullable fields: omit empty metadata so it
         # matches the optional properties in SampleAsset.
-        for key in ("bpm", "key", "rootNote", "drumLane", "description"):
+        for key in (
+            "bpm", "key", "rootNote", "drumLane", "description",
+            "license", "author", "source", "sourceUrl", "attribution", "licenseUrl",
+        ):
             if a.get(key) is not None:
                 obj[key] = a[key]
         lines.append("  " + json.dumps(obj, ensure_ascii=False) + ",")
@@ -1535,33 +1670,49 @@ def emit_ts() -> None:
 
 
 def emit_licenses() -> None:
+    real_count = sum(1 for a in ASSETS if a.get("license") and a.get("license") != "original")
     rows = [
         "# DAWgify Built-in Sample Licenses",
         "",
-        "All bundled audio in this repository is **original content**, procedurally",
-        "synthesized by `scripts/generate-library-audio.py` for DAWgify. No third-party",
-        "recordings, commercial sample packs, or Spotify captures are included.",
+        "This registry covers the audio bundled in `src/library/packs/core/audio/`.",
+        f"The pack contains **{len(ASSETS) - real_count} original synthesized assets** and",
+        f"**{real_count} licensed real recordings**. Original synthesis is generated by",
+        "`scripts/generate-library-audio.py`; accepted recordings are recorded in",
+        "`docs/core-sample-overrides.json` with source hashes and licence evidence.",
         "",
         "| Pack | Asset | Type | File | License | Source | Author |",
         "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     for a in ASSETS:
         pack = PACK_TITLES[a["pack"]]
+        license_name = a.get("license", "original")
+        source = a.get("source", "Procedurally synthesized (scripts/generate-library-audio.py)")
+        if a.get("sourceUrl"):
+            source = f"{source} <{a['sourceUrl']}>"
+        author = a.get("author", "DAWgify")
         rows.append(
-            f"| {pack} | {a['name']} | {a['type']} | `{a['file']}` | original | "
-            f"Procedurally synthesized (scripts/generate-library-audio.py) | DAWgify |"
+            f"| {pack} | {a['name']} | {a['type']} | `{a['file']}` | {license_name} | "
+            f"{source} | {author} |"
         )
+    attributions = [a for a in ASSETS if a.get("attribution")]
+    if attributions:
+        rows += ["", "## Attribution", ""]
+        for a in attributions:
+            rows.append(f"- **{a['name']}** (`{a['file']}`, {a.get('license')}): {a['attribution']}")
     rows += [
         "",
         "## Rules",
         "",
-        "- Only `original`, `CC0-1.0`, or `public-domain` audio may be committed to a built-in pack.",
+        "- Built-in audio must be `original`, `CC0-1.0`, `public-domain`, or CC BY 3.0/4.0",
+        "  with the required attribution and a saved licence grant.",
+        "- CC BY assets must carry an attribution line and licence URL; the app and `NOTICE.md`",
+        "  must show them.",
         "- Never commit Spotify-captured audio, commercial sample packs, or third-party packs whose",
-        "  license forbids redistribution.",
+        "  license forbids commercial use or raw-file redistribution.",
         "- User imports stay local in IndexedDB and are tagged `user-import`; they are never bundled",
         "  or redistributed.",
         "",
-        f"Generated audio files: **{len(ASSETS)}** (plus 6 drum-kit lane mappings) — "
+        f"Bundled audio files: **{len(ASSETS)}** (plus 6 drum-kit lane mappings) — "
         f"total audio size: **{sum(a['sizeBytes'] for a in ASSETS) / 1024 / 1024:.2f} MB**.",
         "",
     ]
@@ -1595,15 +1746,10 @@ def main() -> None:
     bad = []
     for a in ASSETS:
         path = os.path.join(OUT_AUDIO, a["file"])
-        with open(path, "rb") as f:
-            data = f.read()
-        frames = (len(data) - 44) // 2
-        peak = 0
-        for i in range(0, min(frames, 200000)):
-            v = struct.unpack_from("<h", data, 44 + i * 2)[0]
-            peak = max(peak, abs(v))
-        if peak < 3000:
-            bad.append((a["id"], "too quiet", peak))
+        peaks, _sample_rate, _channels, _bits, frames = read_wav(path)
+        peak = max(peaks) if peaks else 0.0
+        if peak < 0.09:
+            bad.append((a["id"], "too quiet", round(peak, 4)))
         if frames < 1000:
             bad.append((a["id"], "too short", frames))
     if bad:

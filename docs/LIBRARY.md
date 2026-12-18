@@ -1,15 +1,17 @@
 # DAWgify Sample Library & Asset Platform
 
-DAWgify's library makes the DAW feel stocked and navigable: licensed original
-packs, a searchable browser, auditioning, waveform previews, favorites,
-drag-to-load, drum-kit loading, local imports and a pack manager. It works
+DAWgify's library makes the DAW feel stocked and navigable: licensed built-in
+packs (original synthesis plus accepted real CC0/CC BY recordings), a
+searchable browser, auditioning, waveform previews, favorites, drag-to-load,
+drum-kit loading, local imports and a pack manager. It works
 fully offline inside Spotify because the built-in audio is embedded at build
 time; user imports are stored locally in IndexedDB and never redistributed.
 
-- **126 assets** across **5 built-in packs** (120 audio files, ~16 MB total).
+- **126 assets** across **5 built-in packs** (120 audio files, ~24 MB total).
 - **6 drum kits × 6 lanes**, **42 instrument/bass one-shots**, **12 loops**,
   **18 FX**, **12 vocal chops**.
-- Every built-in asset records `license`, `author`, `source`, tags, BPM and key.
+- Every built-in asset records `license`, `author`, `source`, attribution and
+  licence URL where required, tags, BPM and key.
 - Search, BPM/key/type/category/tag/pack/favorites filters, sorting and a
   peaks-based waveform preview.
 - Preview (loops), double-click load, drag to workspace, drag to a drum lane.
@@ -331,7 +333,7 @@ Performance notes:
 - Preview decodes on demand and reuses the shared AudioContext; the smallest
   one-shots decode in a few milliseconds.
 - Built-in audio is bundled as base64 data URLs (no HTTP, no CORS, no asset
-  server). The app bundle grows by ~21 MB; the repo audio is ~16 MB.
+  server). The app bundle grows by ~32 MB; the repo audio is ~24 MB.
 
 ---
 

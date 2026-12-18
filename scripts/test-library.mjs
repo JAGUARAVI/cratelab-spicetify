@@ -109,12 +109,20 @@ test("committed audio stays under the 30 MB budget", () => {
   );
 });
 
-test("every asset has complete original-license provenance", () => {
+test("every asset has complete licence provenance", () => {
+  const allowed = new Set(["original", "CC0-1.0", "public-domain", "CC-BY-3.0", "CC-BY-4.0", "mixed"]);
   for (const asset of allAssets) {
-    assert.equal(asset.license, "original", asset.id);
-    assert.equal(asset.author, "DAWgify", asset.id);
+    assert.ok(allowed.has(asset.license), `${asset.id} licence ${asset.license}`);
+    assert.ok(asset.author, `${asset.id} author`);
     assert.ok(asset.source && asset.source.length > 10, asset.id);
-    assert.ok(asset.source.includes("synthes"), `${asset.id} source`);
+    if (asset.license === "original") {
+      assert.equal(asset.author, "DAWgify", asset.id);
+      assert.ok(asset.source.includes("synthes"), `${asset.id} source`);
+    }
+    if (asset.license === "CC-BY-3.0" || asset.license === "CC-BY-4.0") {
+      assert.ok(asset.attribution, `${asset.id} attribution`);
+      assert.ok(asset.licenseUrl, `${asset.id} licence URL`);
+    }
     assert.ok(asset.tags.length > 0, `${asset.id} tags`);
     assert.ok(ASSET_TYPES.includes(asset.type), `${asset.id} type`);
   }
@@ -152,7 +160,26 @@ test("peaks are normalized 96-bucket arrays", () => {
   }
 });
 
-test("every WAV is valid 16-bit 44.1 kHz audio with real signal", () => {
+function parseWavChunks(buffer, file) {
+  assert.equal(buffer.toString("ascii", 0, 4), "RIFF", `${file} magic ${buffer.toString("ascii", 0, 4)}`);
+  assert.equal(buffer.toString("ascii", 8, 12), "WAVE", `${file} wave ${buffer.toString("ascii", 8, 12)}`);
+  let offset = 12;
+  let fmt = null;
+  let data = null;
+  while (offset + 8 <= buffer.length) {
+    const id = buffer.toString("ascii", offset, offset + 4);
+    const size = buffer.readUInt32LE(offset + 4);
+    const body = offset + 8;
+    if (id === "fmt ") fmt = { offset: body, size };
+    if (id === "data") data = { offset: body, size };
+    offset = body + size + (size & 1);
+  }
+  assert.ok(fmt, `${file} has fmt chunk`);
+  assert.ok(data, `${file} has data chunk`);
+  return { fmt, data };
+}
+
+test("every WAV is valid PCM audio with real signal", () => {
   assert.equal(Object.keys(CORE_AUDIO).length, 120, "embedded audio file count");
   let decodedBytes = 0;
   for (const asset of audioAssets) {
@@ -161,43 +188,53 @@ test("every WAV is valid 16-bit 44.1 kHz audio with real signal", () => {
     const buffer = Buffer.from(url.slice(url.indexOf(",") + 1), "base64");
     decodedBytes += buffer.length;
     assert.equal(buffer.length, asset.sizeBytes, `${asset.file} byte size ${buffer.length} vs ${asset.sizeBytes}`);
-    assert.equal(buffer.toString("ascii", 0, 4), "RIFF", `${asset.file} magic ${buffer.toString("ascii",0,4)}`);
-    assert.equal(buffer.toString("ascii", 8, 12), "WAVE", `${asset.file} wave ${buffer.toString("ascii",8,12)}`);
-    const channels = buffer.readUInt16LE(22);
-    const sampleRate = buffer.readUInt32LE(24);
-    const bits = buffer.readUInt16LE(34);
-    const dataLen = buffer.readUInt32LE(40);
-    assert.equal(channels, 1, `${asset.file} channels ${channels}`);
-    assert.equal(sampleRate, 44100, `${asset.file} sample rate ${sampleRate}`);
-    assert.equal(bits, 16, `${asset.file} bit depth ${bits}`);
-    const frames = dataLen / 2;
+    const { fmt, data } = parseWavChunks(buffer, asset.file);
+    const formatTag = buffer.readUInt16LE(fmt.offset);
+    const channels = buffer.readUInt16LE(fmt.offset + 2);
+    const sampleRate = buffer.readUInt32LE(fmt.offset + 4);
+    const blockAlign = buffer.readUInt16LE(fmt.offset + 12);
+    const bits = buffer.readUInt16LE(fmt.offset + 14);
+    const isPcm = formatTag === 1 || (formatTag === 0xfffe && buffer.readUInt16LE(fmt.offset + 24) === 1);
+    assert.ok(isPcm, `${asset.file} PCM format ${formatTag}`);
+    assert.ok([1, 2].includes(channels), `${asset.file} channels ${channels}`);
+    assert.ok([44100, 48000].includes(sampleRate), `${asset.file} sample rate ${sampleRate}`);
+    assert.ok([16, 24].includes(bits), `${asset.file} bit depth ${bits}`);
+    assert.equal(blockAlign, channels * (bits / 8), `${asset.file} block align ${blockAlign}`);
+    const frames = data.size / blockAlign;
     const duration = frames / sampleRate;
-    if (Math.abs(duration - asset.durationSec) >= 0.01) {
-      console.error("DURATION", asset.file, duration, asset.durationSec, buffer.length, asset.sizeBytes);
-    }
-    assert.ok(Math.abs(duration - asset.durationSec) < 0.01, `${asset.file} duration`);
+    assert.ok(Math.abs(duration - asset.durationSec) < 0.01, `${asset.file} duration ${duration} vs ${asset.durationSec}`);
     let peak = 0;
     let sum = 0;
     let sumSq = 0;
     let clipped = 0;
+    const sampleAt = (frame, channel) => {
+      const at = data.offset + frame * blockAlign + channel * (bits / 8);
+      if (bits === 16) return buffer.readInt16LE(at) / 32768;
+      return buffer.readIntLE(at, 3) / 8388608;
+    };
     for (let i = 0; i < frames; i++) {
-      const v = buffer.readInt16LE(44 + i * 2) / 32768;
-      const av = Math.abs(v);
-      if (av > peak) peak = av;
-      if (av >= 0.9999) clipped++;
-      sum += v;
-      sumSq += v * v;
+      for (let c = 0; c < channels; c++) {
+        const v = sampleAt(i, c);
+        const av = Math.abs(v);
+        if (av > peak) peak = av;
+        if (av >= 0.9999) clipped++;
+        sum += v;
+        sumSq += v * v;
+      }
     }
-    const rms = Math.sqrt(sumSq / frames);
-    const dc = Math.abs(sum / frames);
-    assert.ok(peak > 0.5, `${asset.file} peak ${peak}`);
+    const sampleCount = frames * channels;
+    const rms = Math.sqrt(sumSq / sampleCount);
+    const dc = Math.abs(sum / sampleCount);
+    // Texture loops and room tones can sit well below a one-shot's peak; the
+    // gate is "audible signal", not "normalised to -1 dBFS".
+    assert.ok(peak > 0.05, `${asset.file} peak ${peak}`);
     assert.ok(peak <= 0.9999, `${asset.file} headroom`);
-    if (rms <= 0.015 || dc >= 0.01 || clipped >= frames * 0.001 || peak <= 0.5 || peak > 0.9999) {
+    if (rms <= 0.015 || dc >= 0.01 || clipped >= sampleCount * 0.001 || peak <= 0.05 || peak > 0.9999) {
       console.error("STATS", asset.file, { peak, rms, dc, clipped, frames });
     }
     assert.ok(rms > 0.015, `${asset.file} rms ${rms}`);
     assert.ok(dc < 0.01, `${asset.file} dc ${dc}`);
-    assert.ok(clipped < frames * 0.001, `${asset.file} clipped samples ${clipped}`);
+    assert.ok(clipped < sampleCount * 0.001, `${asset.file} clipped samples ${clipped}`);
   }
   assert.equal(decodedBytes, CORE_STATS.audioBytes, "total decoded bytes");
   assert.equal(CORE_ASSET_DEFS.length, 120, "generated defs");
@@ -219,10 +256,11 @@ test("library MCP tools are declared and handled", () => {
   }
 });
 
-test("loop metadata has BPM and key", () => {
+test("loop metadata has BPM and, for pitched loops, key", () => {
   for (const loop of allAssets.filter((a) => a.type === "loop")) {
     assert.ok(loop.bpm >= 40 && loop.bpm <= 300, `${loop.id} bpm`);
-    assert.ok(loop.key, `${loop.id} key`);
+    // Real acoustic drum loops are unpitched; melodic/bass loops keep a key.
+    if (!loop.id.includes("drum-loop")) assert.ok(loop.key, `${loop.id} key`);
     assert.ok(loop.durationSec > 1, `${loop.id} duration`);
   }
 });

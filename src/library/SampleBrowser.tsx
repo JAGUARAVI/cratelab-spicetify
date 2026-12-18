@@ -688,6 +688,15 @@ export const SampleBrowser: React.FC<SampleBrowserProps> = ({
   }, [selected, version]);
 
   const packForSelected = selected ? packs.find((p) => p.pack.id === selected.packId) : undefined;
+  const thirdPartyCredits = packs
+    .flatMap(({ pack }) => pack.assets)
+    .filter(
+      (asset) =>
+        asset.type !== "drumkit" &&
+        asset.license !== "original" &&
+        asset.license !== "user-import"
+    )
+    .sort((a, b) => a.name.localeCompare(b.name));
 
   return (
     <div className="cl-lib" aria-label="Sample library">
@@ -832,8 +841,8 @@ export const SampleBrowser: React.FC<SampleBrowserProps> = ({
             <IconManifest /> Import pack .json
           </button>
           <div className="cl-lib-license-note">
-            Built-in audio is <strong>original</strong> DAWgify synthesis. Imports stay local
-            (<code>user-import</code>) and are never redistributed.
+            Built-in audio is original synthesis plus licensed real recordings. Imports stay
+            local (<code>user-import</code>) and are never redistributed.
           </div>
         </div>
       </aside>
@@ -1371,6 +1380,24 @@ export const SampleBrowser: React.FC<SampleBrowserProps> = ({
               </div>
             </div>
 
+            {(selected.attribution || selected.sourceUrl || selected.licenseUrl) && (
+              <div className="cl-lib-provenance">
+                {selected.attribution && <p>{selected.attribution}</p>}
+                <div className="cl-lib-provenance-links">
+                  {selected.sourceUrl && (
+                    <a href={selected.sourceUrl} target="_blank" rel="noreferrer">
+                      Source
+                    </a>
+                  )}
+                  {selected.licenseUrl && (
+                    <a href={selected.licenseUrl} target="_blank" rel="noreferrer">
+                      Licence
+                    </a>
+                  )}
+                </div>
+              </div>
+            )}
+
             {selected.description && <p className="cl-lib-desc">{selected.description}</p>}
 
             {selected.tags.length > 0 && (
@@ -1548,8 +1575,12 @@ export const SampleBrowser: React.FC<SampleBrowserProps> = ({
                   <div className="cl-lib-pack-main">
                     <div className="cl-lib-pack-name">
                       {pack.name}
-                      <span className={`cl-lib-license ${builtin ? "original" : "user-import"}`}>
-                        {builtin ? "built-in · original" : "local · user-import"}
+                      <span className={`cl-lib-license ${builtin ? pack.license : "user-import"}`}>
+                        {builtin
+                          ? pack.license === "mixed"
+                            ? "built-in · mixed"
+                            : "built-in · original"
+                          : "local · user-import"}
                       </span>
                     </div>
                     <div className="cl-lib-pack-desc">{pack.description || "No description."}</div>
@@ -1596,10 +1627,46 @@ export const SampleBrowser: React.FC<SampleBrowserProps> = ({
               ))}
             </div>
 
+            {thirdPartyCredits.length > 0 && (
+              <div className="cl-lib-credits">
+                <div className="cl-lib-section-label">Third-party audio credits</div>
+                <p>
+                  Built-in recordings keep their source licences. CC0 requires no attribution;
+                  CC BY credits are listed here and in each sample's detail panel.
+                </p>
+                <div className="cl-lib-credit-list">
+                  {thirdPartyCredits.map((asset) => (
+                    <div key={asset.id} className="cl-lib-credit">
+                      <div className="cl-lib-credit-head">
+                        <strong>{asset.name}</strong>
+                        <span className={`cl-lib-license ${asset.license}`}>
+                          {licenseLabel(asset.license)}
+                        </span>
+                      </div>
+                      <p>{asset.attribution || `${asset.author || "Unknown"} — ${asset.source || ""}`}</p>
+                      <div className="cl-lib-provenance-links">
+                        {asset.sourceUrl && (
+                          <a href={asset.sourceUrl} target="_blank" rel="noreferrer">
+                            Source
+                          </a>
+                        )}
+                        {asset.licenseUrl && (
+                          <a href={asset.licenseUrl} target="_blank" rel="noreferrer">
+                            Licence
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="cl-lib-modal-foot">
-              <strong>Licensing.</strong> Bundled audio is original DAWgify synthesis (see{" "}
-              <code>src/library/packs/LICENSES.md</code>). Imported packs remain on this device and are
-              tagged <code>user-import</code>; deleting them removes their audio from IndexedDB.
+              <strong>Licensing.</strong> Bundled audio is original synthesis plus licensed real
+              recordings (see <code>src/library/packs/LICENSES.md</code> and <code>NOTICE.md</code>).
+              Imported packs remain on this device and are tagged <code>user-import</code>; deleting
+              them removes their audio from IndexedDB.
             </div>
           </div>
         </div>

@@ -610,7 +610,10 @@ export function analyzeSample(data: AudioData, options: AnalysisOptions = {}): S
   // key material correlates > 0.6, drum-only/noise loops stay below ~0.5.
   // Keeping this threshold honest prevents invented tonics on drum loops.
   const tonalEvidence = Boolean(key) && (key?.correlation ?? 0) >= 0.55;
-  if (percussiveRole || !tonalEvidence) {
+  // A drum-led loop can still correlate with a key by chance (kick/snare
+  // spectra), but presenting that as musical key invents information. Clear it
+  // when the strong hits are kick/snare/sub-dominant.
+  if (percussiveRole || !tonalEvidence || drumLedMaterial) {
     key = null;
   }
 

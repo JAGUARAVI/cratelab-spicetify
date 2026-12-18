@@ -34,3 +34,7 @@ research/neural-autotune/.twinkle-source.ogg
 research/neural-autotune/results/renders/*.wav
 # Research fixtures are real owned/CC0 audio used by the measured report.
 !research/neural-autotune/fixtures/*.wav
+
+# Local research/tool caches
+.firecrawl/
+renders/

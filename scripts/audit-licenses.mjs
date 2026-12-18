@@ -31,8 +31,20 @@ const SKIP_DIRS = new Set([
   ".firecrawl",
   ".cache",
   "renders",
+  // `samples/` is licence-review staging for real recordings. It is audited
+  // separately (samples/incoming/AUDIT.md) and only accepted files are copied
+  // into src/library/packs/*/audio, which this script does validate.
+  "samples",
 ]);
-const ASSET_LICENSES = new Set(["CC0-1.0", "public-domain", "original", "user-import"]);
+const ASSET_LICENSES = new Set([
+  "CC0-1.0",
+  "public-domain",
+  "CC-BY-3.0",
+  "CC-BY-4.0",
+  "mixed",
+  "original",
+  "user-import",
+]);
 const FILE_LICENSES = new Set([...ASSET_LICENSES, "MIT", "documentation-demo"]);
 const DRUM_LANES = new Set(["kick", "sub808", "snare", "hatClosed", "hatOpen", "perc"]);
 
@@ -110,6 +122,14 @@ for (const pack of CORE_PACKS) {
     if (asset.license && !ASSET_LICENSES.has(asset.license)) {
       errors.push(`asset '${asset.id}' has unsupported licence '${asset.license}'`);
     }
+    if (asset.license === "CC-BY-3.0" || asset.license === "CC-BY-4.0") {
+      if (!asset.attribution) {
+        errors.push(`CC-BY asset '${asset.id}' needs an attribution line`);
+      }
+      if (!asset.licenseUrl) {
+        errors.push(`CC-BY asset '${asset.id}' needs a licenseUrl`);
+      }
+    }
     if (!Array.isArray(asset.tags) || asset.tags.length === 0) {
       warnings.push(`asset '${asset.id}' has no tags`);
     }
@@ -135,6 +155,14 @@ for (const pack of CORE_PACKS) {
 // Pack audio is stored beside each pack manifest. Resolve the on-disk location
 // from the pack's `audio` table instead of trusting a hand-maintained list.
 const packAudioDir = path.join(root, "src", "library", "packs");
+const assetsByPackFile = new Map();
+for (const pack of CORE_PACKS) {
+  const byFile = new Map();
+  for (const asset of pack.assets) {
+    if (asset.type !== "drumkit" && asset.file) byFile.set(asset.file, asset);
+  }
+  assetsByPackFile.set(pack.id, byFile);
+}
 const declaredFiles = new Map();
 let packFileCount = 0;
 for (const pack of CORE_PACKS) {
@@ -155,13 +183,22 @@ for (const pack of CORE_PACKS) {
       errors.push(`audio file '${relative}' is declared by more than one pack`);
       continue;
     }
+    const asset = assetsByPackFile.get(pack.id)?.get(normalized);
+    const license = asset?.license ?? pack.license;
     declaredFiles.set(relative, {
-      license: pack.license,
-      source: pack.author,
-      author: pack.author,
+      license,
+      source: asset?.source ?? pack.author,
+      author: asset?.author ?? pack.author,
+      attribution: asset?.attribution,
+      licenseUrl: asset?.licenseUrl,
       redistributable: true,
       pack: pack.id,
+      assetId: asset?.id,
     });
+    if (license === "CC-BY-3.0" || license === "CC-BY-4.0") {
+      if (!asset?.attribution) errors.push(`CC-BY audio '${relative}' needs an attribution line`);
+      if (!asset?.licenseUrl) errors.push(`CC-BY audio '${relative}' needs a licenseUrl`);
+    }
     packFileCount++;
   }
 }

@@ -25,7 +25,14 @@ export type AssetType =
   | "drumkit"
   | "other";
 
-export type AssetLicense = "CC0-1.0" | "public-domain" | "original" | "user-import";
+export type AssetLicense =
+  | "CC0-1.0"
+  | "public-domain"
+  | "CC-BY-3.0"
+  | "CC-BY-4.0"
+  | "mixed"
+  | "original"
+  | "user-import";
 
 export type AssetCategory =
   | "drums"
@@ -40,6 +47,9 @@ export type AssetCategory =
 export const ASSET_LICENSES: AssetLicense[] = [
   "CC0-1.0",
   "public-domain",
+  "CC-BY-3.0",
+  "CC-BY-4.0",
+  "mixed",
   "original",
   "user-import",
 ];
@@ -109,6 +119,10 @@ export interface SampleAsset {
   /** Human-readable provenance, e.g. "Procedurally synthesized by DAWgify". */
   source?: string;
   sourceUrl?: string;
+  /** Explicit attribution line for CC-BY assets (shown in Library and NOTICE). */
+  attribution?: string;
+  /** Licence deed/legal-code URL for third-party assets. */
+  licenseUrl?: string;
   description?: string;
   /** Precomputed waveform peaks (built-in packs and cached user imports). */
   waveformPeaks?: number[];

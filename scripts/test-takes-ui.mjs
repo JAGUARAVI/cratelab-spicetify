@@ -58,6 +58,15 @@ const html = `<!doctype html><html><head><meta charset="utf-8">
     bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0,
   }));
 
+  // Status messages can be replaced within one frame by the render-ahead
+  // readout. Record every distinct message so transient confirmations such as
+  // "Comp: 1 segment" are not lost to the 60 ms polling interval.
+  const statusLog = [];
+  new MutationObserver(() => {
+    const text = document.querySelector(".cl-status-text")?.textContent || "";
+    if (text && statusLog[statusLog.length - 1] !== text) statusLog.push(text);
+  }).observe(document.body, { childList: true, subtree: true, characterData: true });
+
   // Real 16-bit PCM WAV so decodeAudioData/import paths run for real.
   const makeWavFile = (name, frequency = 220) => {
     const rate = 44100;
@@ -184,10 +193,7 @@ const html = `<!doctype html><html><head><meta charset="utf-8">
         qa(".cl-take-comp-segment").length > compBefore,
         "segments=" + qa(".cl-take-comp-segment").length);
       const compStatus = await waitFor(
-        () => {
-          const text = q(".cl-status-text")?.textContent || "";
-          return /Comp: \\d+ segment/.test(text) ? text : null;
-        },
+        () => statusLog.find((text) => /Comp: \\d+ segment/.test(text)) || null,
         5000
       ).catch(() => "");
       check("comp edit reports the resolved segment count",
