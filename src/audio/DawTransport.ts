@@ -36,6 +36,13 @@ import { renderCache, type RenderCacheEntry } from "./RenderCache";
 import { LEGACY_ASSET_ID, SampleClip } from "../samples/clipModel";
 import { evalModController, resolveTrackParams, TrackParamValues } from "../automation/automation";
 import {
+  createRoundRobinState,
+  mappingIsActive,
+  type RoundRobinState,
+} from "../sampler/mappingModel";
+import { mappingCoversSlice, resolveMappedEvent } from "../sampler/mappedEvent";
+import { scheduleMappedVoice } from "../sampler/voiceGraph";
+import {
   beatsPerBar,
   isSwungStep,
   stepInBar,
@@ -62,6 +69,27 @@ export { evalModController };
 export { quantizeBeat } from "./timing";
 
 const TRACK_COLORS = ["#e2e8f0", "#38bdf8", "#a78bfa", "#34d399", "#fb923c", "#f472b6", "#facc15"];
+
+/**
+ * Per-track round-robin counters. Live playback keeps one state per track for
+ * the whole transport run, so consecutive hits cycle layers exactly like the
+ * offline planner does (which uses its own state per bounce).
+ */
+const liveRoundRobinStates = new Map<string, RoundRobinState>();
+
+function liveRoundRobinState(trackId: string): RoundRobinState {
+  let state = liveRoundRobinStates.get(trackId);
+  if (!state) {
+    state = createRoundRobinState();
+    liveRoundRobinStates.set(trackId, state);
+  }
+  return state;
+}
+
+export function resetLiveRoundRobinStates(trackId?: string): void {
+  if (trackId) liveRoundRobinStates.delete(trackId);
+  else liveRoundRobinStates.clear();
+}
 
 /** Neutralized strip for frozen-source playback: strip DSP is already in the buffer. */
 const frozenPlaybackStrips = new WeakMap<ChannelStrip, ChannelStrip>();
@@ -1526,6 +1554,7 @@ export class DawTransport {
       // Cut the voices that belonged to the old position, then let the scrub
       // settle for ~90 ms before resuming any clip the playhead landed inside.
       audioEngine.stopVoicesByPrefix("clip:", 0.008);
+      audioEngine.stopVoicesByPrefix("map:", 0.008);
       audioEngine.stopVoicesByPrefix("cache:", 0.008);
       audioEngine.stopVoicesByPrefix("freeze:", 0.008);
       this.pendingClipResumeAt = ctx.currentTime + 0.09;
@@ -1603,6 +1632,8 @@ export class DawTransport {
     }
     // Starting/restarting mid-song must hear clips whose head is behind us.
     audioEngine.stopVoicesByPrefix("clip:", 0.008);
+    audioEngine.stopVoicesByPrefix("map:", 0.008);
+    resetLiveRoundRobinStates();
     audioEngine.stopVoicesByPrefix("cache:", 0.008);
     audioEngine.stopVoicesByPrefix("freeze:", 0.008);
     const cachedAtStart = this.cachedAtBeat(startAt);
@@ -1632,6 +1663,7 @@ export class DawTransport {
     // Clip voices are routed through live track buses that are about to be
     // disposed; stop them explicitly so they don't linger as orphans.
     audioEngine.stopVoicesByPrefix("clip:", 0.008);
+    audioEngine.stopVoicesByPrefix("map:", 0.008);
     audioEngine.stopVoicesByPrefix("cache:", 0.008);
     audioEngine.stopVoicesByPrefix("freeze:", 0.008);
     this.disposeLiveBuses();
@@ -1933,6 +1965,39 @@ export class DawTransport {
             when,
             strip
           );
+          const gateSec =
+            ev.durationBeats > 0
+              ? scheduleSecondsBetween(schedule, b, b + ev.durationBeats)
+              : undefined;
+          if (
+            mappingIsActive(track.samplerMapping) &&
+            mappingCoversSlice(track.samplerMapping, ev.sliceIndex)
+          ) {
+            const ticks = resolveMappedEvent({
+              mapping: track.samplerMapping,
+              sliceIndex: ev.sliceIndex,
+              key: track.samplerMapping.defaultKey + ev.chromaticOffset,
+              velocity: ev.velocity,
+              slice,
+              defaultBuffer: trackBuffer,
+              resolveBuffer: (id) => projectAssets.getBuffer(id),
+              playbackSpeed: st.playbackSpeed,
+              gateSec,
+              gain: ev.gain ?? 1,
+              roundRobin: liveRoundRobinState(track.id),
+            });
+            for (const tick of ticks) {
+              audioEngine.triggerMappedZone(tick.buffer, tick.play, {
+                dest: trackBus,
+                when,
+                chokeGroup: tick.chokeGroup,
+                voiceKey: `map:${track.id}:${ev.id}:${tick.zone.id}`,
+              });
+            }
+            // A covered slice never falls back to the legacy voice: a velocity
+            // gap in an authored mapping must be silent, not a full-volume hit.
+            continue;
+          }
           const normalizedSlice =
             slice.pan >= -1 && slice.pan <= 1
               ? slice
@@ -2300,6 +2365,37 @@ export async function bounceArrangementToWav(
       const trackSlices = Array.isArray(track.slices) ? track.slices : state.slices;
       if (trackBuffer && track.events && track.events.length > 0) {
         const sortedEvents = [...track.events].sort((a, b) => a.beatStart - b.beatStart);
+        // Pre-plan mapped voices so round robin and choke groups are resolved
+        // for the whole track before any voice is scheduled.
+        const mappedEventTicks = new Map<number, ReturnType<typeof resolveMappedEvent>>();
+        if (mappingIsActive(track.samplerMapping)) {
+          const rr = createRoundRobinState();
+          for (let i = 0; i < sortedEvents.length; i++) {
+            const ev = sortedEvents[i];
+            if (mutedBars.has(Math.floor(ev.beatStart / perBar))) continue;
+            const slice = trackSlices[ev.sliceIndex];
+            if (!slice || (ev.gain ?? 1) <= 0.001 || ev.velocity <= 0.001) continue;
+            const ticks = resolveMappedEvent({
+              mapping: track.samplerMapping,
+              sliceIndex: ev.sliceIndex,
+              key: track.samplerMapping.defaultKey + ev.chromaticOffset,
+              velocity: ev.velocity,
+              slice,
+              defaultBuffer: trackBuffer,
+              resolveBuffer: (id) => resolveAsset(id),
+              playbackSpeed: state.playbackSpeed,
+              gateSec:
+              ev.durationBeats > 0
+                ? scheduleSecondsBetween(schedule, ev.beatStart, ev.beatStart + ev.durationBeats)
+                : undefined,
+              gain: ev.gain ?? 1,
+              roundRobin: rr,
+            });
+            if (mappingCoversSlice(track.samplerMapping!, ev.sliceIndex)) {
+              mappedEventTicks.set(i, ticks);
+            }
+          }
+        }
         for (let evIdx = 0; evIdx < sortedEvents.length; evIdx++) {
           const ev = sortedEvents[evIdx];
           const barIdx = Math.floor(ev.beatStart / perBar);
@@ -2308,6 +2404,37 @@ export async function bounceArrangementToWav(
           if (!slice) continue;
           if ((ev.gain ?? 1) <= 0.001 || ev.velocity <= 0.001) continue;
           const startTime = scheduleSecondsAt(schedule, ev.beatStart);
+          const mappedTicks = mappedEventTicks.get(evIdx);
+          if (mappedTicks !== undefined) {
+            for (const tick of mappedTicks) {
+              let cutTime = Infinity;
+              if (tick.chokeGroup > 0) {
+                for (let j = evIdx + 1; j < sortedEvents.length; j++) {
+                  const nextEv = sortedEvents[j];
+                  if (mutedBars.has(Math.floor(nextEv.beatStart / perBar))) continue;
+                  const nextTicks = mappedEventTicks.get(j);
+                  let matches = false;
+                  if (nextTicks) {
+                    matches = nextTicks.some((t) => t.chokeGroup === tick.chokeGroup);
+                  } else {
+                    const nextSlice = trackSlices[nextEv.sliceIndex];
+                    matches = Boolean(nextSlice && nextSlice.chokeGroup === tick.chokeGroup);
+                  }
+                  if (matches) {
+                    cutTime = scheduleSecondsAt(schedule, nextEv.beatStart);
+                    break;
+                  }
+                }
+              }
+              const cutLen = cutTime - startTime;
+              const play =
+                cutLen > 0.001 && cutLen < tick.play.durationSec
+                  ? { ...tick.play, durationSec: cutLen, gateLimited: true }
+                  : tick.play;
+              scheduleMappedVoice(offline, tick.buffer, play, trackGain, startTime);
+            }
+            continue;
+          }
           const startSample = Math.floor(slice.start * trackSr);
           const endSample = Math.min(trackBuffer.length, Math.floor(slice.end * trackSr));
           const sliceBuf = getSliceBuffer(offline, trackBuffer, startSample, endSample, slice.reverse);

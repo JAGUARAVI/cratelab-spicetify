@@ -17,6 +17,7 @@ import {
 import { encodeWavPcm, renderSliceToWav } from "../src/audio/WavExporter";
 import { extractSidechainHits } from "../src/audio/mixUtils";
 import { DawTrack, MixState, Slice } from "../src/types";
+import { createEmptyMapping, createSamplerZone, createRoundRobinState } from "../src/sampler/mappingModel";
 import type { ArrangementState } from "../src/audio/DawTransport";
 
 type Result = { name: string; ok: boolean; detail: string };
@@ -166,6 +167,181 @@ function variance(values: number[]): number {
   return values.reduce((a, b) => a + (b - mean) * (b - mean), 0) / Math.max(1, values.length);
 }
 
+function tonePower(buffer: AudioBuffer, freq: number, fromSec: number, toSec: number): number {
+  const sr = buffer.sampleRate;
+  const d = buffer.getChannelData(0);
+  const from = Math.max(0, Math.floor(fromSec * sr));
+  const to = Math.min(d.length, Math.floor(toSec * sr));
+  let re = 0;
+  let im = 0;
+  for (let i = from; i < to; i++) {
+    const t = (i - from) / sr;
+    re += d[i] * Math.cos(2 * Math.PI * freq * t);
+    im += d[i] * Math.sin(2 * Math.PI * freq * t);
+  }
+  return (re * re + im * im) / Math.max(1, to - from);
+}
+
+function dualToneBuffer(): AudioBuffer {
+  const ctx = new OfflineAudioContext(1, SR * 4, SR);
+  const buf = ctx.createBuffer(1, SR * 4, SR);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) {
+    const freq = i < SR * 2 ? 220 : 660;
+    const fade = Math.min(1, i / (SR * 0.004), (d.length - 1 - i) / (SR * 0.004));
+    d[i] = 0.6 * Math.max(0, fade) * Math.sin((2 * Math.PI * freq * i) / SR);
+  }
+  return buf;
+}
+
+function mappedSlice(index: number, start: number, end: number): Slice {
+  return {
+    id: `map-slice-${index}`,
+    index,
+    ordinal: index + 1,
+    name: `Mapped ${index + 1}`,
+    start,
+    end,
+    color: "#fff",
+    pitchSemitones: 0,
+    detuneCents: 0,
+    reverse: false,
+    gain: 1,
+    pan: 0,
+    attack: 0.002,
+    decay: 0.05,
+    sustain: 1,
+    release: 0.03,
+    triggerMode: "oneshot",
+    chokeGroup: 0,
+    keyBinding: "1",
+  };
+}
+
+function mappedTrack(mapping: ReturnType<typeof createEmptyMapping>, events: DawTrack["events"], slices: Slice[]): DawTrack {
+  return baseTrack({
+    id: "mapped",
+    type: "sampler",
+    assetId: "dual-tone",
+    slices,
+    events,
+    samplerMapping: mapping,
+    volume: 1,
+    pan: 0,
+    sendToFx: false,
+  } as any) as DawTrack;
+}
+
+async function testSamplerMappingWorkbench() {
+  const source = dualToneBuffer();
+  const slices = [mappedSlice(0, 0, 2), mappedSlice(1, 2, 4)];
+  const renderMapped = (track: DawTrack, bars = 2) =>
+    renderArrangementAudio(
+      source,
+      { nodes: [], connections: [] } as any,
+      arrangement([track], undefined, bars),
+      { trackIds: ["mapped"], ignoreMuteSolo: true, applyMaster: false, resolveAssetBuffer: () => source }
+    );
+
+  await run("mapped velocity layers select the matching sample in the bounce", async () => {
+    const mapping = createEmptyMapping({
+      zones: [
+        createSamplerZone({ id: "soft", sliceIndex: 0, velMin: 0, velMax: 0.49, gain: 1 }),
+        createSamplerZone({ id: "hard", sliceIndex: 0, sourceStartSec: 2, sourceEndSec: 4, velMin: 0.5, velMax: 1, gain: 1 }),
+      ],
+    });
+    const softTrack = mappedTrack(mapping, [
+      { id: "soft-hit", sliceIndex: 0, beatStart: 0, durationBeats: 1, chromaticOffset: 0, velocity: 0.2 },
+    ], slices);
+    const hardTrack = mappedTrack(mapping, [
+      { id: "hard-hit", sliceIndex: 0, beatStart: 0, durationBeats: 1, chromaticOffset: 0, velocity: 0.9 },
+    ], slices);
+    const soft = await renderMapped(softTrack);
+    const hard = await renderMapped(hardTrack);
+    const soft220 = tonePower(soft.buffer, 220, 0.02, 0.4);
+    const soft660 = tonePower(soft.buffer, 660, 0.02, 0.4);
+    const hard220 = tonePower(hard.buffer, 220, 0.02, 0.4);
+    const hard660 = tonePower(hard.buffer, 660, 0.02, 0.4);
+    record(
+      "mapped velocity layers select the matching sample in the bounce",
+      soft220 > soft660 * 4 && hard660 > hard220 * 4,
+      `soft=${soft220.toExponential(2)}/${soft660.toExponential(2)} hard=${hard220.toExponential(2)}/${hard660.toExponential(2)}`
+    );
+  });
+
+  await run("mapped round robin alternates zone variants across sequenced hits", async () => {
+    const mapping = createEmptyMapping({
+      zones: [
+        createSamplerZone({ id: "rr-a", sliceIndex: 0, sourceStartSec: 0, sourceEndSec: 2, roundRobinGroup: "rr", roundRobinMode: "cycle", roundRobinIndex: 0 }),
+        createSamplerZone({ id: "rr-b", sliceIndex: 0, sourceStartSec: 2, sourceEndSec: 4, roundRobinGroup: "rr", roundRobinMode: "cycle", roundRobinIndex: 1 }),
+      ],
+    });
+    const track = mappedTrack(mapping, [
+      { id: "hit-a", sliceIndex: 0, beatStart: 0, durationBeats: 0.25, chromaticOffset: 0, velocity: 1 },
+      { id: "hit-b", sliceIndex: 0, beatStart: 0.5, durationBeats: 0.25, chromaticOffset: 0, velocity: 1 },
+    ], slices);
+    const rendered = await renderMapped(track);
+    const a220 = tonePower(rendered.buffer, 220, 0, 0.1);
+    const a660 = tonePower(rendered.buffer, 660, 0, 0.1);
+    const b220 = tonePower(rendered.buffer, 220, 0.26, 0.36);
+    const b660 = tonePower(rendered.buffer, 660, 0.26, 0.36);
+    record(
+      "mapped round robin alternates zone variants across sequenced hits",
+      a220 > a660 * 4 && b660 > b220 * 4,
+      `a=${a220.toExponential(2)}/${a660.toExponential(2)} b=${b220.toExponential(2)}/${b660.toExponential(2)}`
+    );
+  });
+
+  await run("mapped velocity gap is silent instead of falling back to the full slice", async () => {
+    const mapping = createEmptyMapping({
+      zones: [
+        createSamplerZone({ id: "soft", sliceIndex: 0, velMin: 0, velMax: 0.4, gain: 1 }),
+        createSamplerZone({ id: "hard", sliceIndex: 0, velMin: 0.6, velMax: 1, gain: 1 }),
+      ],
+    });
+    const track = mappedTrack(mapping, [
+      { id: "gap-hit", sliceIndex: 0, beatStart: 0, durationBeats: 1, chromaticOffset: 0, velocity: 0.5 },
+    ], slices);
+    const rendered = await renderMapped(track);
+    const gapRms = rmsOf(rendered.buffer, 0, 1);
+    record(
+      "mapped velocity gap is silent instead of falling back to the full slice",
+      gapRms < 0.0005,
+      `rms=${gapRms.toExponential(2)}`
+    );
+  });
+
+  await run("crossfaded mapped loop sustains past the source window in the bounce", async () => {
+    const mapping = createEmptyMapping({
+      zones: [
+        createSamplerZone({
+          id: "loop-zone",
+          sliceIndex: 0,
+          sourceStartSec: 0,
+          sourceEndSec: 1,
+          loop: { enabled: true, startSec: 0.05, endSec: 0.3, crossfadeSec: 0.05, crossfadeCurve: "equal-power" },
+        }),
+      ],
+    });
+    const track = mappedTrack(mapping, [
+      { id: "loop-hit", sliceIndex: 0, beatStart: 0, durationBeats: 3, chromaticOffset: 0, velocity: 1 },
+    ], slices);
+    const rendered = await renderMapped(track, 2);
+    const late = rmsOf(rendered.buffer, 1.0, 1.4);
+    const quiet = rmsOf(rendered.buffer, 2.2, 2.8);
+    let finite = true;
+    for (let ch = 0; ch < rendered.buffer.numberOfChannels; ch++) {
+      const d = rendered.buffer.getChannelData(ch);
+      for (let i = 0; i < d.length; i += 97) if (!Number.isFinite(d[i])) finite = false;
+    }
+    record(
+      "crossfaded mapped loop sustains past the source window in the bounce",
+      finite && late > 0.01 && quiet < late * 0.2,
+      `late=${late.toFixed(4)} quiet=${quiet.toFixed(4)} finite=${finite}`
+    );
+  });
+}
+
 async function main() {
   const source = srBuffer(4);
 
@@ -275,6 +451,7 @@ async function main() {
   await testParallelRender(source);
   await testParallelClipBoundary(source);
   await testTempoMapRender();
+  await testSamplerMappingWorkbench();
 
   await fetch("/result", {
     method: "POST",
