@@ -1,5 +1,5 @@
 /**
- * Real, measured impulse responses bundled with CrateLab.
+ * Real, measured impulse responses bundled with DAWgify.
  *
  * These are genuine room / plate / spring / loudspeaker captures, not
  * procedurally generated tails. Sources and licences are recorded here and in

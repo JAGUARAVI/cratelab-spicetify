@@ -5,15 +5,15 @@
     {
       "path": "docs/demo/les_fleurs_user_tweaked_demo.mp3",
       "license": "documentation-demo",
-      "source": "320 kbps encode of Les_Fleurs_Beat_96bpm (3).wav, a CrateLab bounce sampling Minnie Riperton - Les Fleurs",
-      "author": "CrateLab user session",
+      "source": "320 kbps encode of Les_Fleurs_Beat_96bpm (3).wav, a DAWgify bounce sampling Minnie Riperton - Les Fleurs",
+      "author": "DAWgify user session",
       "redistributable": false
     },
     {
       "path": "docs/demo/user-tweaked-les-fleurs.wav",
       "license": "documentation-demo",
-      "source": "Les_Fleurs_Beat_96bpm (3).wav, a 48 kHz CrateLab master (local export; not committed)",
-      "author": "CrateLab user session",
+      "source": "Les_Fleurs_Beat_96bpm (3).wav, a 48 kHz DAWgify master (local export; not committed)",
+      "author": "DAWgify user session",
       "redistributable": false,
       "optional": true
     },
@@ -21,14 +21,14 @@
       "path": "research/neural-autotune/fixtures/aah-c3-detuned40.wav",
       "license": "original",
       "source": "src/library/packs/core/audio/vocals/aah-c3.wav, +40 cents via ffmpeg rubberband=pitch=1.023373892 (research fixture)",
-      "author": "CrateLab",
+      "author": "DAWgify",
       "redistributable": true
     },
     {
       "path": "research/neural-autotune/fixtures/riff-amin-detuned40.wav",
       "license": "original",
       "source": "src/library/packs/core/audio/vocals/riff-amin.wav, +40 cents via ffmpeg rubberband=pitch=1.023373892 (research fixture)",
-      "author": "CrateLab",
+      "author": "DAWgify",
       "redistributable": true
     },
     {
@@ -42,7 +42,7 @@
       "path": "research/neural-autotune/fixtures/twinkle-cc0-detuned40.wav",
       "license": "CC0-1.0",
       "source": "twinkle-cc0-12s.wav, +40 cents via ffmpeg rubberband=pitch=1.023373892 (research fixture)",
-      "author": "Dcoetzee (Wikimedia Commons), processed by CrateLab",
+      "author": "Dcoetzee (Wikimedia Commons), processed by DAWgify",
       "redistributable": true
     },
     {
@@ -569,14 +569,14 @@
       "path": "tests/fixtures/multisample-220hz.wav",
       "license": "original",
       "source": "Generated sine tone fixture for multi-sample tests",
-      "author": "CrateLab",
+      "author": "DAWgify",
       "redistributable": true
     },
     {
       "path": "tests/fixtures/multisample-660hz.wav",
       "license": "original",
       "source": "Generated sine tone fixture for multi-sample tests",
-      "author": "CrateLab",
+      "author": "DAWgify",
       "redistributable": true
     },
     {

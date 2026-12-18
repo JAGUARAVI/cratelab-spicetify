@@ -12,8 +12,8 @@ export type AgentCommandHandler = (
 ) => Promise<Record<string, any>> | Record<string, any>;
 
 /**
- * Connects the CrateLab UI (inside Spotify Desktop or browser) to the local
- * CrateLab Hub via Server-Sent Events so an MCP AI agent can inspect state
+ * Connects the DAWgify UI (inside Spotify Desktop or browser) to the local
+ * DAWgify Hub via Server-Sent Events so an MCP AI agent can inspect state
  * and control every sampler & Fusion FX feature in real time.
  */
 export class AgentBridgeClient {

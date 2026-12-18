@@ -441,7 +441,7 @@ test("default strips and master are musically neutral", () => {
 
 
 test("MCP server lists the mixer/mastering/delivery tools", async () => {
-  const child = spawn(process.execPath, ["src/mcp/cratelab-mcp-server.mjs"], {
+  const child = spawn(process.execPath, ["src/mcp/dawgify-mcp-server.mjs"], {
     cwd: process.cwd(),
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -473,7 +473,7 @@ test("MCP server lists the mixer/mastering/delivery tools", async () => {
   child.kill();
 
   const init = messages.find((m) => m.id === 1);
-  assert.ok(init?.result?.serverInfo?.name === "cratelab-mcp");
+  assert.ok(init?.result?.serverInfo?.name === "dawgify-mcp");
   const list = messages.find((m) => m.id === 2);
   assert.ok(Array.isArray(list?.result?.tools));
   const names = new Set<string>(list.result.tools.map((t: any) => t.name));

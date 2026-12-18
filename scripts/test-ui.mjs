@@ -17,14 +17,14 @@ if (!fs.existsSync(bundlePath)) {
   process.exit(1);
 }
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cratelab-ui-test-"));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dawgify-ui-test-"));
 const profilePath = path.join(tmp, "profile");
 fs.mkdirSync(profilePath, { recursive: true });
 
-const html = `<!doctype html><html><head><meta charset="utf-8"><title>CrateLab UI test</title></head>
+const html = `<!doctype html><html><head><meta charset="utf-8"><title>DAWgify UI test</title></head>
 <body>
 <div id="root"></div>
-<script>window.__CRATELAB_SESSION_API__ = "http://127.0.0.1:1";</script>
+<script>window.__DAWGIFY_SESSION_API__ = "http://127.0.0.1:1";</script>
 <script>
   window.__errors = [];
   window.addEventListener("error", (e) => window.__errors.push(String(e.error || e.message)));

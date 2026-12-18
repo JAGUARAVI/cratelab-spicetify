@@ -51,11 +51,11 @@ slice voice — a mapping can never silently mute a chop bank it does not cover.
 
 `src/sampler/mappingIO.ts` implements:
 
-- JSON — lossless zones, pads and chord sets (`cratelab-sampler-mapping`).
+- JSON — lossless zones, pads and chord sets (`dawgify-sampler-mapping`).
 - SFZ — portable `<region>` documents with key/velocity ranges, tuning, sample
   offsets, loop points, choke (`off_by`), amplitude/filter envelopes, LFO and
   round-robin (`seq_length`/`seq_position`). `loop_crossfade` is a documented
-  CrateLab extension because SFZ has no crossfade attribute.
+  DAWgify extension because SFZ has no crossfade attribute.
 
 Malformed documents throw `MappingIOError` with a code (`EMPTY_MAPPING`,
 `INVALID_JSON`, `INVALID_MAPPING`, `NO_REGIONS`) instead of loading silently.

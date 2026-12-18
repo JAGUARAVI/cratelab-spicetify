@@ -50,7 +50,7 @@ test("WAV 16-bit: header, metadata chunk, loop chunk and bit-exact PCM round tri
   const result = encodeWav(audio.channels, audio.sampleRate, {
     bitDepth: 16,
     dither: { mode: "none" },
-    metadata: { title: "Test Tone", artist: "CrateLab", album: "Fixture", comment: "unit test", date: "2026-01-01", genre: "Test", trackNumber: "1", copyright: "© CrateLab" },
+    metadata: { title: "Test Tone", artist: "DAWgify", album: "Fixture", comment: "unit test", date: "2026-01-01", genre: "Test", trackNumber: "1", copyright: "© DAWgify" },
     loop: { start: 100, end: 5000 },
   });
   assert.equal(result.format, "pcm");
@@ -63,11 +63,11 @@ test("WAV 16-bit: header, metadata chunk, loop chunk and bit-exact PCM round tri
   assert.equal(header.bitDepth, 16);
   assert.equal(header.frames, audio.channels[0].length);
   assert.equal(header.metadata.INAM, "Test Tone");
-  assert.equal(header.metadata.IART, "CrateLab");
+  assert.equal(header.metadata.IART, "DAWgify");
   assert.equal(header.metadata.IPRD, "Fixture");
   assert.equal(header.metadata.ICMT, "unit test");
   assert.equal(header.metadata.ICRD, "2026-01-01");
-  assert.equal(header.metadata.ISFT, "CrateLab");
+  assert.equal(header.metadata.ISFT, "DAWgify");
   assert.deepEqual(header.loop, { start: 100, end: 5000 });
 
   const decoded = decodeWav(result.bytes);
@@ -170,14 +170,14 @@ test("dither: TPDF removes quantisation correlation and stays within 2 LSB; nois
 
 const FLAC_AVAILABLE = hasBinary("flac");
 const METAFLAC_AVAILABLE = hasBinary("metaflac");
-const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cratelab-flac-test-"));
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dawgify-flac-test-"));
 
 test("FLAC 16/24-bit: reference decoder round trip, MD5 and VORBIS_COMMENT metadata", { skip: !FLAC_AVAILABLE && "flac CLI not installed" }, () => {
   const audio = tone(440, 0.5);
   for (const bitDepth of [16, 24] as const) {
     const result = encodeFlac(audio.channels, audio.sampleRate, {
       bitDepth,
-      metadata: { title: "FLAC Fixture", artist: "CrateLab", album: "Tests", comment: "round trip", date: "2026", genre: "Test" },
+      metadata: { title: "FLAC Fixture", artist: "DAWgify", album: "Tests", comment: "round trip", date: "2026", genre: "Test" },
     });
     assert.ok(result.bytes.length < result.pcmBytes, "FLAC should compress tonal material");
     const file = path.join(tmpDir, `fixture-${bitDepth}.flac`);
@@ -209,7 +209,7 @@ test("FLAC 16/24-bit: reference decoder round trip, MD5 and VORBIS_COMMENT metad
       const tags = spawnSync("metaflac", ["--show-tag=TITLE", "--show-tag=ARTIST", "--show-tag=ALBUM", file], { encoding: "utf8" });
       assert.equal(tags.status, 0, `metaflac failed: ${tags.stderr}`);
       assert.match(tags.stdout, /TITLE=FLAC Fixture/);
-      assert.match(tags.stdout, /ARTIST=CrateLab/);
+      assert.match(tags.stdout, /ARTIST=DAWgify/);
       assert.match(tags.stdout, /ALBUM=Tests/);
     }
   }
@@ -324,11 +324,11 @@ test("exportAudio: FLAC/WAV delivery with normalisation, true-peak limiter, meta
     targetLufs: -16,
     truePeakDb: -1,
     dither: "shaped",
-    metadata: { title: "Export Fixture", artist: "CrateLab" },
+    metadata: { title: "Export Fixture", artist: "DAWgify" },
     filenameTemplate: "{project}_{bpm}bpm_{format}",
-    naming: { project: "CrateLab Test", bpm: 100 },
+    naming: { project: "DAWgify Test", bpm: 100 },
   });
-  assert.match(flac.filename, /^CrateLab Test_100bpm_flac16\.flac$/);
+  assert.match(flac.filename, /^DAWgify Test_100bpm_flac16\.flac$/);
   assert.equal(flac.mimeType, "audio/flac");
   assert.equal(flac.report.format, "flac16");
   assert.equal(flac.report.encoder, "native");
@@ -399,7 +399,7 @@ test("presets and naming: presets are complete recipes, templates sanitise every
   assert.equal(formatFilename("{project}_{missing_token}", { project: "X" }), "X_");
   assert.equal(sanitizeFilename("CON"), "CON_");
   assert.equal(sanitizeFilename("  ..//a\\b:c*?\"<>|  "), "a-b-c");
-  assert.equal(sanitizeFilename(""), "CrateLab_Export");
+  assert.equal(sanitizeFilename(""), "DAWgify_Export");
 
   const names = batchFilenames({
     template: "{project}_{bpm}bpm_{index}of{total}_{name}.wav",
@@ -457,7 +457,7 @@ test("Ogg Opus muxer: valid pages with CRC, OpusHead/OpusTags and EOS flag", () 
     inputSampleRate: 44100,
     bitrate: 192000,
     title: "Ogg Test",
-    artist: "CrateLab",
+    artist: "DAWgify",
   });
 
   // Page 0: BOS, OpusHead

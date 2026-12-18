@@ -7,7 +7,7 @@ import readline from "node:readline";
 import { spawn } from "node:child_process";
 
 const root = process.cwd();
-const serverPath = path.join(root, "src/mcp/cratelab-mcp-server.mjs");
+const serverPath = path.join(root, "src/mcp/dawgify-mcp-server.mjs");
 const appShellPath = path.join(root, "src/ui/AppShell.tsx");
 
 // ---------- helpers ---------------------------------------------------------
@@ -43,7 +43,7 @@ function startFakeHub() {
       calls.push(body);
       if (body.args && body.args.simulateNoUi) {
         res.writeHead(503, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: false, error: "No CrateLab UI is currently connected." }));
+        res.end(JSON.stringify({ ok: false, error: "No DAWgify UI is currently connected." }));
         return;
       }
       if (body.action === "export_project_json") {
@@ -51,7 +51,7 @@ function startFakeHub() {
         res.end(
           JSON.stringify({
             ok: true,
-            filename: "test.cratelab.json",
+            filename: "test.dawgify.json",
             projectJson: '{"schemaVersion":4,"tracks":[]}',
             bytes: 31,
             assets: 0,
@@ -103,7 +103,7 @@ function startMcpServer(hubUrl) {
   const child = spawn(process.execPath, [serverPath], {
     cwd: root,
     stdio: ["pipe", "pipe", "pipe"],
-    env: { ...process.env, CRATELAB_HUB_URL: hubUrl },
+    env: { ...process.env, DAWGIFY_HUB_URL: hubUrl },
   });
   const waiters = new Map();
   let nextId = 1;
@@ -304,9 +304,9 @@ test("initialize advertises tools/resources/prompts and capability guidance", as
   const result = await mcp.rpc("initialize", {
     protocolVersion: "2024-11-05",
     capabilities: {},
-    clientInfo: { name: "cratelab-tests", version: "1.0.0" },
+    clientInfo: { name: "dawgify-tests", version: "1.0.0" },
   });
-  assert.equal(result.serverInfo.name, "cratelab-mcp");
+  assert.equal(result.serverInfo.name, "dawgify-mcp");
   assert.equal(result.serverInfo.version, "2.1.0");
   assert.equal(result.protocolVersion, "2024-11-05");
   assert.deepEqual(Object.keys(result.capabilities).sort(), ["prompts", "resources", "tools"]);
@@ -356,18 +356,18 @@ test("MCP tool list and AppShell handlers have exact parity", () => {
 test("resources include the live tool catalog and agent guide", async () => {
   const { resources } = await mcp.rpc("resources/list", {});
   const uris = resources.map((r) => r.uri);
-  for (const uri of ["cratelab://state", "cratelab://fx-catalog", "cratelab://agent-guide", "cratelab://tool-catalog"]) {
+  for (const uri of ["dawgify://state", "dawgify://fx-catalog", "dawgify://agent-guide", "dawgify://tool-catalog"]) {
     assert.ok(uris.includes(uri), `missing ${uri}`);
   }
-  const catalog = await mcp.rpc("resources/read", { uri: "cratelab://tool-catalog" });
+  const catalog = await mcp.rpc("resources/read", { uri: "dawgify://tool-catalog" });
   const parsed = JSON.parse(catalog.contents[0].text);
   assert.equal(parsed.count, extractTools().length);
   assert.equal(parsed.tools.length, extractTools().length);
-  const guide = await mcp.rpc("resources/read", { uri: "cratelab://agent-guide" });
+  const guide = await mcp.rpc("resources/read", { uri: "dawgify://agent-guide" });
   assert.match(guide.contents[0].text, /FEATURE_UNAVAILABLE/);
   assert.match(guide.contents[0].text, /import_midi/);
   assert.match(guide.contents[0].text, /validate_project/);
-  const state = await mcp.rpc("resources/read", { uri: "cratelab://state" });
+  const state = await mcp.rpc("resources/read", { uri: "dawgify://state" });
   assert.equal(JSON.parse(state.contents[0].text).uiConnected, true);
 });
 
@@ -468,7 +468,7 @@ test("no-connected-UI errors are surfaced as a tool error, not a crash", async (
   });
   assert.equal(result.isError, true);
   const payload = JSON.parse(result.content[0].text);
-  assert.match(payload.error, /No CrateLab UI/);
+  assert.match(payload.error, /No DAWgify UI/);
   const pong = await mcp.rpc("ping", {});
   assert.deepEqual(pong, {});
 });
@@ -477,7 +477,7 @@ test("wedged hub commands abort with a TIMEOUT error instead of hanging", async 
   const slowWithCap = spawn(process.execPath, [serverPath], {
     cwd: root,
     stdio: ["pipe", "pipe", "pipe"],
-    env: { ...process.env, CRATELAB_HUB_URL: `http://127.0.0.1:${hub.port}`, CRATELAB_MCP_TIMEOUT_MS: "500" },
+    env: { ...process.env, DAWGIFY_HUB_URL: `http://127.0.0.1:${hub.port}`, DAWGIFY_MCP_TIMEOUT_MS: "500" },
   });
   // Reuse the same JSON-RPC plumbing as startMcpServer, but on our capped child.
   const rl = readline.createInterface({ input: slowWithCap.stdout, crlfDelay: Infinity });
@@ -700,9 +700,9 @@ test("state snapshots expose capabilities, catalogue metadata and markers", () =
 
 test("session, project-file, track selection and slice label tools forward correctly", async () => {
   const os = await import("node:os");
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cratelab-mcp-test-"));
-  const projectPath = path.join(tmpDir, "roundtrip.cratelab.json");
-  const exportedPath = path.join(tmpDir, "exported.cratelab.json");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dawgify-mcp-test-"));
+  const projectPath = path.join(tmpDir, "roundtrip.dawgify.json");
+  const exportedPath = path.join(tmpDir, "exported.dawgify.json");
   try {
     // edit_slice forwards ordinal + keyBinding
     let result = await mcp.rpc("tools/call", {
@@ -891,7 +891,7 @@ test("render cache and track freeze tools validate, route and document their sem
   assert.match(byName.save_named_session.description, /version/i);
   assert.match(byName.list_saved_sessions.description, /version/i);
 
-  const guide = await mcp.rpc("resources/read", { uri: "cratelab://agent-guide" });
+  const guide = await mcp.rpc("resources/read", { uri: "dawgify://agent-guide" });
   assert.match(guide.contents[0].text, /render_performance_mix/);
   assert.match(guide.contents[0].text, /pre-master/);
   assert.match(guide.contents[0].text, /pre-routing/);
@@ -984,7 +984,7 @@ test("notation, video, multichannel, loops and controller tools expose their con
   }
   assert.equal(hub.calls.length, before, "invalid pro-extras args must not reach the hub");
 
-  const guide = await mcp.rpc("resources/read", { uri: "cratelab://agent-guide" });
+  const guide = await mcp.rpc("resources/read", { uri: "dawgify://agent-guide" });
   assert.match(guide.contents[0].text, /MusicXML/);
   assert.match(guide.contents[0].text, /Dolby Atmos/);
   assert.match(guide.contents[0].text, /export_video_audio/);

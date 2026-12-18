@@ -82,7 +82,7 @@ test("AppShell renders the full shell in a new session", async () => {
   const html = renderToString(React.createElement(AppShell));
 
   assert.ok(html.length > 2000, "shell should render a substantial tree");
-  assert.ok(html.includes("CrateLab"), "brand present");
+  assert.ok(html.includes("DAWgify"), "brand present");
   assert.ok(html.includes('role="tablist"'), "workspace tabs expose a tablist");
   assert.ok(html.includes('role="tab"'), "workspace tabs are real tabs");
   assert.ok(html.includes('aria-selected="true"'), "one tab is selected");
@@ -102,7 +102,7 @@ test("AppShell renders the full shell in a new session", async () => {
 
 test("AppShell renders with a corrupt preference blob and a query-string tab", async () => {
   installBrowserStubs();
-  (globalThis as any).window.localStorage.setItem("cratelab.ui.prefs.v1", "{not json");
+  (globalThis as any).window.localStorage.setItem("dawgify.ui.prefs.v1", "{not json");
   (globalThis as any).window.location.search = "?tab=sequencer&track=trk-sampler-1";
 
   const React = await import("react");

@@ -1,6 +1,6 @@
 # Bundled instrument content
 
-CrateLab ships eight multi-sampled instruments built from **real, CC0 1.0**
+DAWgify ships eight multi-sampled instruments built from **real, CC0 1.0**
 recordings. Nothing here is synthesized or fabricated: the WAV files are edited
 recordings of acoustic instruments, cut into key zones and (where the source
 sustains) given pre-baked crossfade loops.
@@ -35,7 +35,7 @@ licence condition.
    and record the exact `loopStartSec` / `loopEndSec` in `provenance.json`.
 
 The committed WAVs are the deliverable; the script and original libraries are
-not needed to build or run CrateLab. `provenance.json` records the source file,
+not needed to build or run DAWgify. `provenance.json` records the source file,
 URL, author, licence, processing, SHA-256 and measured RMS for every emitted
 file.
 
@@ -45,5 +45,5 @@ file.
   used.
 - The sound recordings are dedicated to the public domain under CC0 1.0, so
   redistribution inside the built-in instrument library is permitted.
-- CrateLab's MIT licence covers the instrument engine and metadata; the audio
+- DAWgify's MIT licence covers the instrument engine and metadata; the audio
   remains CC0.

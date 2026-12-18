@@ -279,7 +279,7 @@ export function isLoopStorageAvailable(): boolean {
   return typeof indexedDB !== "undefined" && indexedDB !== null;
 }
 
-const DB_NAME = "cratelab_loops_v1";
+const DB_NAME = "dawgify_loops_v1";
 const DB_VERSION = 1;
 const STORE_ENTRIES = "entries";
 const STORE_AUDIO = "audio";

@@ -1,5 +1,5 @@
 /**
- * Browser integration harness for the CrateLab mixer renderer.
+ * Browser integration harness for the DAWgify mixer renderer.
  *
  * Runs inside headless Firefox (Web Audio is unavailable in Node). Each test
  * builds a real OfflineAudioContext through MixerEngine, then posts a JSON

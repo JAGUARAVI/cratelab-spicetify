@@ -2,7 +2,7 @@
 /**
  * Audio licence audit.
  *
- * Guarantees CrateLab never ships audio without provenance:
+ * Guarantees DAWgify never ships audio without provenance:
  *  1. every asset in every built-in pack declares license/source/author
  *  2. every bundled audio file in the repo belongs to a declared asset
  *  3. non-pack audio (demos, test fixtures) is declared in docs/audio-manifest.json
@@ -241,7 +241,7 @@ const summary = {
 if (asJson) {
   console.log(JSON.stringify(summary, null, 2));
 } else {
-  console.log(`\nCrateLab audio licence audit\n`);
+  console.log(`\nDAWgify audio licence audit\n`);
   console.log(`  packs: ${summary.packs}   assets: ${summary.assets}   kits: ${summary.kits}`);
   console.log(
     `  audio files in repo: ${summary.audioFilesInRepo}   declared: ${summary.declaredFiles} (${summary.packFiles} pack files)`

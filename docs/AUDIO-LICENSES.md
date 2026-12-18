@@ -1,6 +1,6 @@
 # Bundled audio and sample licences
 
-CrateLab only bundles audio with explicit provenance. The machine-readable
+DAWgify only bundles audio with explicit provenance. The machine-readable
 source of truth is:
 
 - `src/library/packs/*/manifest.ts` for bundled sample packs;
@@ -13,13 +13,13 @@ source of truth is:
 
 | Pack | Licence | Contents | Redistributable |
 |---|---|---|---|
-| CrateLab Core — Drum Kits | `original` | 6 kits × 6 lanes (36 one-shots + 6 kit definitions) | Yes |
-| CrateLab Core — Instruments | `original` | 42 bass, keys, pad, pluck, brass and lead one-shots | Yes |
-| CrateLab Core — Loops | `original` | 12 tempo-tagged drum, chord, bass and vocal loops | Yes |
-| CrateLab Core — FX | `original` | 18 risers, impacts, textures and transitions | Yes |
-| CrateLab Core — Vocal Chops | `original` | 12 synthesized vocal chops | Yes |
+| DAWgify Core — Drum Kits | `original` | 6 kits × 6 lanes (36 one-shots + 6 kit definitions) | Yes |
+| DAWgify Core — Instruments | `original` | 42 bass, keys, pad, pluck, brass and lead one-shots | Yes |
+| DAWgify Core — Loops | `original` | 12 tempo-tagged drum, chord, bass and vocal loops | Yes |
+| DAWgify Core — FX | `original` | 18 risers, impacts, textures and transitions | Yes |
+| DAWgify Core — Vocal Chops | `original` | 12 synthesized vocal chops | Yes |
 
-All 120 WAV files were generated for CrateLab by
+All 120 WAV files were generated for DAWgify by
 `scripts/generate-library-audio.py`. They contain no third-party recordings,
 commercial pack content or Spotify captures. Every asset records `license`,
 `source`, `author`, tags and (where relevant) BPM/key.
@@ -46,7 +46,7 @@ multi-sample test suite. Licence: `original`. They are committed so a clean
 checkout can run the audit before generating fixtures.
 
 `research/neural-autotune/fixtures/` contains the neural Auto-Tune research
-fixtures: owned CrateLab vocals shifted +40 cents, and a CC0 recording by
+fixtures: owned DAWgify vocals shifted +40 cents, and a CC0 recording by
 Dcoetzee (Wikimedia Commons). They are declared in `audio-manifest.json` and
 `research/neural-autotune/fixtures/manifest.json`.
 

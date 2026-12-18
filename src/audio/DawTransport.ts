@@ -1580,7 +1580,7 @@ export class DawTransport {
   /**
    * Plays a GM drum note (36 kick, 38 snare, 42 closed hat …) on a drum track
    * with the same bus/routing as sequenced drums. Returns false when the note
-   * is not mapped to a CrateLab lane.
+   * is not mapped to a DAWgify lane.
    */
   triggerLiveDrumNote(trackId: string, midi: number, velocity = 0.9): boolean {
     const lane = midiNoteToDrumLane(midi);

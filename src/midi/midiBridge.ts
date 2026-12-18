@@ -1,7 +1,7 @@
 import { BRIDGE_URL } from "../bridge/spotifyBridge";
 
 /**
- * Persist a file next to bounced WAVs through the local CrateLab Hub.
+ * Persist a file next to bounced WAVs through the local DAWgify Hub.
  * The hub's `/agent/save-wav` endpoint writes arbitrary bytes into the renders
  * folder, which is exactly what an export needs. Returns null when the hub is
  * not running (the browser download still succeeds).

@@ -34,7 +34,7 @@ The research consensus: separate **what note was intended** from **audio
 resynthesis**. Context-aware note prediction improves naturalness more than
 harder quantization; a pitch-controllable vocoder or TD-PSOLA handles the audio.
 
-## Feasible CrateLab phase plan
+## Feasible DAWgify phase plan
 
 ### Phase N1 — target intelligence (no neural audio yet)
 - Note segmentation + stationary-pitch estimator from the DSP pitch track.

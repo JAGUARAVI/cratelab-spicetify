@@ -126,7 +126,7 @@ export const HelpPanel: React.FC<HelpPanelProps> = ({
       />
       <header className="cl-help-head">
         <div>
-          <div className="cl-modal-kicker">CrateLab</div>
+          <div className="cl-modal-kicker">DAWgify</div>
           <h2 className="cl-help-title" id="cl-help-title">Help &amp; settings</h2>
         </div>
         <button className="cl-icon-btn" onClick={onClose} aria-label="Close help panel">
@@ -457,7 +457,7 @@ export const HelpPanel: React.FC<HelpPanelProps> = ({
             </p>
             <button
               className="cl-btn cl-btn-sm"
-              onClick={() => announce("CrateLab announcement test: transport is idle, project tempo is " + bpm + " BPM")}
+              onClick={() => announce("DAWgify announcement test: transport is idle, project tempo is " + bpm + " BPM")}
             >
               Test announcement
             </button>
@@ -474,7 +474,7 @@ export const HelpPanel: React.FC<HelpPanelProps> = ({
               </div>
               <div>
                 <dt>Spotify keys</dt>
-                <dd>{keysLocked ? "Locked to CrateLab" : "Passing through"}</dd>
+                <dd>{keysLocked ? "Locked to DAWgify" : "Passing through"}</dd>
               </div>
               <div>
                 <dt>Project</dt>

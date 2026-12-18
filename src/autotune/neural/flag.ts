@@ -4,18 +4,18 @@
  * The shipping Auto-Tune feature is the DSP engine in `src/autotune/live.ts`
  * and `src/autotune/psola.ts`. This path is opt-in and OFF by default:
  *
- *   1. compile/runtime override: `globalThis.__CRATELAB_NEURAL_AUTOTUNE__ = true`
- *   2. instrumented browser URL: `?cratelabNeuralAutotune=1`
- *   3. browser preference: `localStorage["cratelab.neural-autotune.enabled"] = "1"`
+ *   1. compile/runtime override: `globalThis.__DAWGIFY_NEURAL_AUTOTUNE__ = true`
+ *   2. instrumented browser URL: `?dawgifyNeuralAutotune=1`
+ *   3. browser preference: `localStorage["dawgify.neural-autotune.enabled"] = "1"`
  *
  * No model, worker or runtime is imported until a caller has checked this
  * flag and explicitly loaded the neural modules. That keeps the production
  * bundle free of ONNX Runtime and model weights.
  */
 
-export const NEURAL_AUTOTUNE_FLAG_KEY = "cratelab.neural-autotune.enabled";
+export const NEURAL_AUTOTUNE_FLAG_KEY = "dawgify.neural-autotune.enabled";
 export const NEURAL_AUTOTUNE_NONCOMMERCIAL_FLAG_KEY =
-  "cratelab.neural-autotune.allow-noncommercial";
+  "dawgify.neural-autotune.allow-noncommercial";
 
 export interface NeuralFlagEnvironment {
   global?: Record<string, unknown>;
@@ -25,7 +25,7 @@ export interface NeuralFlagEnvironment {
 
 function envFromHost(): NeuralFlagEnvironment {
   const host = globalThis as unknown as {
-    __CRATELAB_NEURAL_AUTOTUNE__?: unknown;
+    __DAWGIFY_NEURAL_AUTOTUNE__?: unknown;
     location?: { search?: string };
     localStorage?: { getItem(key: string): string | null };
   };
@@ -52,12 +52,12 @@ function truthy(value: unknown): boolean {
  * deterministic tests.
  */
 export function isNeuralAutotuneEnabled(env: NeuralFlagEnvironment = envFromHost()): boolean {
-  if (truthy(env.global?.__CRATELAB_NEURAL_AUTOTUNE__)) return true;
+  if (truthy(env.global?.__DAWGIFY_NEURAL_AUTOTUNE__)) return true;
 
   if (typeof env.search === "string" && env.search.length > 0) {
     try {
       const params = new URLSearchParams(env.search);
-      const value = params.get("cratelabNeuralAutotune");
+      const value = params.get("dawgifyNeuralAutotune");
       if (value !== null && truthy(value)) return true;
     } catch {
       // Ignore malformed query strings; never enable because of them.
@@ -78,15 +78,15 @@ export function isNeuralAutotuneEnabled(env: NeuralFlagEnvironment = envFromHost
  */
 export function setNeuralAutotuneEnabled(enabled: boolean): boolean {
   const host = globalThis as unknown as {
-    __CRATELAB_NEURAL_AUTOTUNE__?: boolean;
+    __DAWGIFY_NEURAL_AUTOTUNE__?: boolean;
     localStorage?: { setItem(key: string, value: string): void; removeItem(key: string): void };
   };
-  if (enabled) host.__CRATELAB_NEURAL_AUTOTUNE__ = true;
+  if (enabled) host.__DAWGIFY_NEURAL_AUTOTUNE__ = true;
   else {
     try {
-      delete host.__CRATELAB_NEURAL_AUTOTUNE__;
+      delete host.__DAWGIFY_NEURAL_AUTOTUNE__;
     } catch {
-      host.__CRATELAB_NEURAL_AUTOTUNE__ = false;
+      host.__DAWGIFY_NEURAL_AUTOTUNE__ = false;
     }
   }
   try {
@@ -107,7 +107,7 @@ export function setNeuralAutotuneEnabled(enabled: boolean): boolean {
 export function isNonCommercialNeuralModelAllowed(
   env: NeuralFlagEnvironment = envFromHost()
 ): boolean {
-  if (truthy(env.global?.__CRATELAB_NEURAL_AUTOTUNE_ALLOW_NONCOMMERCIAL__)) return true;
+  if (truthy(env.global?.__DAWGIFY_NEURAL_AUTOTUNE_ALLOW_NONCOMMERCIAL__)) return true;
   try {
     if (env.storage && truthy(env.storage.getItem(NEURAL_AUTOTUNE_NONCOMMERCIAL_FLAG_KEY))) {
       return true;
@@ -118,7 +118,7 @@ export function isNonCommercialNeuralModelAllowed(
   if (typeof env.search === "string" && env.search.length > 0) {
     try {
       const params = new URLSearchParams(env.search);
-      const value = params.get("cratelabNeuralNonCommercial");
+      const value = params.get("dawgifyNeuralNonCommercial");
       if (value !== null && truthy(value)) return true;
     } catch {
       // Ignore malformed query strings.

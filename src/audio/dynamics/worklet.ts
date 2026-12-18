@@ -9,7 +9,7 @@
 
 import { createDynamicsDsp, type DynamicsKind, type DynamicsParams } from "./kernels";
 
-export const DYNAMICS_PROCESSOR_NAME = "cratelab-dynamics";
+export const DYNAMICS_PROCESSOR_NAME = "dawgify-dynamics";
 
 export class DynamicsWorkletUnavailableError extends Error {
   readonly code = "DYNAMICS_WORKLET_UNAVAILABLE";
@@ -48,7 +48,7 @@ function __evalAutomation(lane, time) {
   }
   return last.value;
 }
-class CrateLabDynamicsProcessor extends AudioWorkletProcessor {
+class DAWgifyDynamicsProcessor extends AudioWorkletProcessor {
   constructor(options) {
     super();
     const opts = (options && options.processorOptions) || {};
@@ -107,7 +107,7 @@ class CrateLabDynamicsProcessor extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor(${JSON.stringify(DYNAMICS_PROCESSOR_NAME)}, CrateLabDynamicsProcessor);
+registerProcessor(${JSON.stringify(DYNAMICS_PROCESSOR_NAME)}, DAWgifyDynamicsProcessor);
 `;
 }
 

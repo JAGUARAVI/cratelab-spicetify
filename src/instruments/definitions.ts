@@ -403,8 +403,8 @@ function fmContent(
 
 const SYNTH_LICENSE = {
   license: "original" as const,
-  author: "CrateLab",
-  source: "CrateLab band-limited wavetable / six-operator FM synthesis",
+  author: "DAWgify",
+  source: "DAWgify band-limited wavetable / six-operator FM synthesis",
 };
 
 function sampledInstrument(
@@ -439,7 +439,7 @@ function sampledInstrument(
 
 export const INSTRUMENTS: InstrumentDefinition[] = [
   sampledInstrument(
-    "cratelab.upright-piano",
+    "dawgify.upright-piano",
     "piano",
     "Upright Piano KW",
     "piano",
@@ -447,7 +447,7 @@ export const INSTRUMENTS: InstrumentDefinition[] = [
     ["acoustic", "piano", "upright", "real"]
   ),
   sampledInstrument(
-    "cratelab.violin-section",
+    "dawgify.violin-section",
     "violin",
     "Violin Section",
     "strings",
@@ -455,7 +455,7 @@ export const INSTRUMENTS: InstrumentDefinition[] = [
     ["acoustic", "strings", "ensemble", "real", "sustained"]
   ),
   sampledInstrument(
-    "cratelab.cello-section",
+    "dawgify.cello-section",
     "cello",
     "Cello Section",
     "strings",
@@ -463,7 +463,7 @@ export const INSTRUMENTS: InstrumentDefinition[] = [
     ["acoustic", "strings", "cello", "real", "low"]
   ),
   sampledInstrument(
-    "cratelab.trumpet",
+    "dawgify.trumpet",
     "trumpet",
     "Trumpet",
     "brass",
@@ -471,7 +471,7 @@ export const INSTRUMENTS: InstrumentDefinition[] = [
     ["acoustic", "brass", "trumpet", "real", "solo"]
   ),
   sampledInstrument(
-    "cratelab.french-horn",
+    "dawgify.french-horn",
     "horn",
     "French Horn",
     "brass",
@@ -479,7 +479,7 @@ export const INSTRUMENTS: InstrumentDefinition[] = [
     ["acoustic", "brass", "horn", "real", "cinematic"]
   ),
   sampledInstrument(
-    "cratelab.nylon-guitar",
+    "dawgify.nylon-guitar",
     "guitar",
     "Nylon Guitar",
     "guitar",
@@ -487,7 +487,7 @@ export const INSTRUMENTS: InstrumentDefinition[] = [
     ["acoustic", "guitar", "nylon", "real", "plucked"]
   ),
   sampledInstrument(
-    "cratelab.kalimba",
+    "dawgify.kalimba",
     "kalimba",
     "Kalimba",
     "world",
@@ -495,7 +495,7 @@ export const INSTRUMENTS: InstrumentDefinition[] = [
     ["world", "kalimba", "thumb-piano", "real", "round-robin"]
   ),
   sampledInstrument(
-    "cratelab.bagpipe",
+    "dawgify.bagpipe",
     "bagpipe",
     "Bagpipe",
     "world",
@@ -570,7 +570,7 @@ const wtDefaults = (tableId: string, overrides: InstrumentParams = {}): Instrume
 
 INSTRUMENTS.push(
   wavetableInstrument({
-    id: "cratelab.wt-analog",
+    id: "dawgify.wt-analog",
     name: "WT Analog Morph",
     description: "Classic analogue wavetable scanning from saw to sine, with up to six unison voices.",
     tags: ["wavetable", "analog", "lead", "pad"],
@@ -580,7 +580,7 @@ INSTRUMENTS.push(
     presetIds: ["wt.analog-sweep", "wt.analog-pad", "wt.analog-pluck"],
   }),
   wavetableInstrument({
-    id: "cratelab.wt-vocal",
+    id: "dawgify.wt-vocal",
     name: "WT Vocal Formant",
     description: "Additive vowel frames morphed by the Position macro for vocal-like pads and leads.",
     tags: ["wavetable", "vocal", "formant", "pad"],
@@ -590,7 +590,7 @@ INSTRUMENTS.push(
     presetIds: ["wt.vocal-ah", "wt.vocal-ee"],
   }),
   wavetableInstrument({
-    id: "cratelab.wt-glass",
+    id: "dawgify.wt-glass",
     name: "WT Digital Glass",
     description: "Sparse high-partial wavetable frames for bells, mallets and crystalline textures.",
     tags: ["wavetable", "glass", "bell", "digital"],
@@ -602,7 +602,7 @@ INSTRUMENTS.push(
 );
 
 const fmInstrument: InstrumentDefinition = {
-  id: "cratelab.fm-six",
+  id: "dawgify.fm-six",
   name: "Six-Op FM",
   engine: "fm",
   family: "synth",
@@ -648,7 +648,7 @@ const fmInstrument: InstrumentDefinition = {
 INSTRUMENTS.push(fmInstrument);
 
 const granularInstrument: InstrumentDefinition = {
-  id: "cratelab.granular",
+  id: "dawgify.granular",
   name: "Grain Cloud",
   engine: "granular",
   family: "synth",
@@ -657,7 +657,7 @@ const granularInstrument: InstrumentDefinition = {
   tags: ["granular", "texture", "cloud", "sample"],
   license: {
     license: "CC0-1.0",
-    author: "CrateLab (engine); source recordings by FreePats / VSCO 2 CE",
+    author: "DAWgify (engine); source recordings by FreePats / VSCO 2 CE",
     sourceUrl: "https://github.com/sgossner/VSCO-2-CE",
   },
   contentStatus: "bundled",

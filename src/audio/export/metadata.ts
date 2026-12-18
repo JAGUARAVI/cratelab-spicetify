@@ -20,7 +20,7 @@ export interface ExportMetadata {
   software?: string;
 }
 
-export const CRATELAB_SOFTWARE = "CrateLab";
+export const DAWGIFY_SOFTWARE = "DAWgify";
 
 /** Removes empty values so formats never write blank tags. */
 export function cleanMetadata(metadata: ExportMetadata): ExportMetadata {
@@ -28,7 +28,7 @@ export function cleanMetadata(metadata: ExportMetadata): ExportMetadata {
   for (const [key, value] of Object.entries(metadata) as Array<[keyof ExportMetadata, string | undefined]>) {
     if (typeof value === "string" && value.trim()) out[key] = value.trim();
   }
-  if (!out.software) out.software = CRATELAB_SOFTWARE;
+  if (!out.software) out.software = DAWGIFY_SOFTWARE;
   return out;
 }
 
@@ -40,7 +40,7 @@ export function hasAnyTag(metadata: ExportMetadata): boolean {
 export function defaultMetadata(title: string, extra: Partial<ExportMetadata> = {}): ExportMetadata {
   return cleanMetadata({
     title,
-    artist: "CrateLab",
+    artist: "DAWgify",
     date: new Date().toISOString().slice(0, 10),
     ...extra,
   });

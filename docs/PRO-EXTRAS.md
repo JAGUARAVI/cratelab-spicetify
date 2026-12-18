@@ -1,11 +1,11 @@
 # Pro extras: notation, video, multichannel and controller workspaces
 
-Status: shipping in the Spotify-native CrateLab build. No Rust/native audio
+Status: shipping in the Spotify-native DAWgify build. No Rust/native audio
 backend, no cloud marketplace and no collaboration service is involved.
 
 The **Score** tab and the **Pro** tab (Video, Surround / Ambisonic, Loop
 Library, Controllers) are normal React surfaces inside the existing Web Audio
-app. Everything below is implemented with browser APIs plus the local CrateLab
+app. Everything below is implemented with browser APIs plus the local DAWgify
 Hub when it is online.
 
 ## Score / notation
@@ -62,7 +62,7 @@ Exports and round-trip:
 ## Video sync
 
 Video is imported locally in **Pro → Video**; the file is stored as a Blob in
-the dedicated `cratelab_video_v1` IndexedDB database. Only metadata (name,
+the dedicated `dawgify_video_v1` IndexedDB database. Only metadata (name,
 duration, resolution, measured fps, offset, mute/volume) is written into the
 project session, so project JSON stays small and the picture never leaves the
 machine.
@@ -87,7 +87,7 @@ Delivery is **audio for picture**, not video re-encoding:
   markers (sample offsets relative to the first audio sample, while the BWF
   time reference places that sample on the video timeline), and CSV/JSON frame
   sheets.
-- CrateLab does not re-encode or modify the picture; bring the WAV + cue sheet
+- DAWgify does not re-encode or modify the picture; bring the WAV + cue sheet
   into the NLE.
 
 ## Multichannel and ambisonic WAV
@@ -111,8 +111,8 @@ Delivery is **audio for picture**, not video re-encoding:
 ### Dolby Atmos limitation
 
 **Dolby Atmos object authoring, RMU rendering and Dolby certification/encoding
-are proprietary and are NOT available in CrateLab.** The ambisonic path is open
-AmbiX, not Atmos. Do not describe CrateLab exports as Atmos-certified or as
+are proprietary and are NOT available in DAWgify.** The ambisonic path is open
+AmbiX, not Atmos. Do not describe DAWgify exports as Atmos-certified or as
 Dolby Atmos objects. The UI and MCP schema state this explicitly.
 
 ## Local loop library
@@ -122,7 +122,7 @@ sync.
 
 - Files or whole folders are imported, decoded to measure duration/sample
   rate/channels, hashed with SHA-256 and stored as metadata + original Blob in
-  IndexedDB (`cratelab_loops_v1`).
+  IndexedDB (`dawgify_loops_v1`).
 - Duplicate content is skipped by hash, not filename.
 - BPM/key/tags are inferred from common library filenames and editable;
   favourites, tag filters, text search and sorting are persisted.

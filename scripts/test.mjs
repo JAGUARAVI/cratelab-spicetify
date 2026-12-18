@@ -29,7 +29,7 @@ walk(path.join(rootDir, "src"));
 walk(path.join(rootDir, "tests"));
 
 if (testFiles.length === 0) {
-  console.error("[CrateLab Tests] No *.test.ts files found.");
+  console.error("[DAWgify Tests] No *.test.ts files found.");
   process.exit(1);
 }
 
@@ -61,7 +61,7 @@ function collect(dir) {
 }
 collect(outDir);
 
-console.log(`[CrateLab Tests] Running ${bundled.length} bundled test file(s)...`);
+console.log(`[DAWgify Tests] Running ${bundled.length} bundled test file(s)...`);
 const result = spawnSync(process.execPath, ["--test", ...bundled], {
   stdio: "inherit",
   cwd: rootDir,

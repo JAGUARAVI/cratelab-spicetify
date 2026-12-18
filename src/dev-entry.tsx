@@ -2,10 +2,13 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { AppShell } from "./ui/AppShell";
 import { runMultiSampleLiveTest, runMultiSampleSelfTest } from "./samples/selfTest";
+import { migrateLegacyIndexedDatabases, migrateLegacyLocalStorageBrandKeys } from "./store/brandMigration";
 import cssText from "./ui/styles.css";
 
+migrateLegacyLocalStorageBrandKeys();
+
 const style = document.createElement("style");
-style.id = "cratelab-styles";
+style.id = "dawgify-styles";
 style.textContent = cssText;
 document.head.appendChild(style);
 
@@ -22,7 +25,7 @@ const params = new URLSearchParams(window.location.search);
 const selftestMode = params.get("selftest");
 if (selftestMode === "1" || selftestMode === "live" || selftestMode === "engine") {
   const out = document.createElement("pre");
-  out.id = "cratelab-selftest";
+  out.id = "dawgify-selftest";
   out.style.cssText = "white-space:pre-wrap;font:12px monospace;padding:12px;color:#e8eaf0";
   out.textContent = "running";
   document.body.appendChild(out);
@@ -49,12 +52,14 @@ if (selftestMode === "1" || selftestMode === "live" || selftestMode === "engine"
 
   run()
     .then((report) => {
-      (window as any).__cratelabSelfTestReport = report;
+      (window as any).__dawgifySelfTestReport = report;
       out.textContent = JSON.stringify(report);
     })
     .catch((err) => {
       out.textContent = JSON.stringify({ ok: false, error: String(err) });
     });
 } else if (rootEl) {
-  createRoot(rootEl).render(React.createElement(AppShell));
+  void migrateLegacyIndexedDatabases().finally(() => {
+    createRoot(rootEl).render(React.createElement(AppShell));
+  });
 }

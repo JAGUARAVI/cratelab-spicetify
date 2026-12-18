@@ -77,8 +77,8 @@ function resamplePeaksCached(peaks: number[] | undefined, buckets: number): numb
 }
 
 function logWarn(message: string, err?: unknown) {
-  if (err) console.warn(`[CrateLab Library] ${message}`, err);
-  else console.warn(`[CrateLab Library] ${message}`);
+  if (err) console.warn(`[DAWgify Library] ${message}`, err);
+  else console.warn(`[DAWgify Library] ${message}`);
 }
 
 function dataUrlToArrayBuffer(dataUrl: string): ArrayBuffer {
@@ -511,7 +511,7 @@ export class LibraryClient {
       byType[asset.type] = (byType[asset.type] || 0) + 1;
       const cat = categoryOf(asset.type);
       byCategory[cat] = (byCategory[cat] || 0) + 1;
-      if (asset.packId.startsWith("cratelab-core-")) {
+      if (asset.packId.startsWith("dawgify-core-")) {
         builtinAssets++;
         totalAudioBytes += asset.sizeBytes || 0;
       } else {
@@ -812,26 +812,26 @@ export class LibraryClient {
     if (Object.keys(buffers).length === 0) {
       throw new Error(`No playable lane samples were found for kit "${asset.name}".`);
     }
-    const kitName = `CrateLab ${asset.name}`;
+    const kitName = `DAWgify ${asset.name}`;
     registerCustomDrumKit(kitName, buffers, names);
     return { kitName, loaded: Object.keys(buffers).length, missing };
   }
 
   /**
-   * Restores a library kit from its display name (e.g. "CrateLab TR-909 House")
+   * Restores a library kit from its display name (e.g. "DAWgify TR-909 House")
    * after a session/project reload. Returns null when it is not a library kit.
    */
   async loadDrumKitByName(
     kitName: string
   ): Promise<{ kitName: string; loaded: number; missing: DrumLaneId[] } | null> {
     await this.init();
-    const target = kitName.replace(/^CrateLab\s+/, "").trim().toLowerCase();
+    const target = kitName.replace(/^DAWgify\s+/, "").trim().toLowerCase();
     if (!target) return null;
     for (const asset of this.assets.values()) {
       if (asset.type !== "drumkit") continue;
       if (
         asset.name.toLowerCase() === target ||
-        `CrateLab ${asset.name}`.toLowerCase() === kitName.toLowerCase()
+        `DAWgify ${asset.name}`.toLowerCase() === kitName.toLowerCase()
       ) {
         return this.loadDrumKit(asset.id);
       }
@@ -893,7 +893,7 @@ export class LibraryClient {
         err instanceof LibraryStorageError
           ? err.message
           : `Could not persist the import: ${String((err as Error)?.message || err)}`;
-      warnings.push(`${message} The pack is available until you reload CrateLab.`);
+      warnings.push(`${message} The pack is available until you reload DAWgify.`);
       logWarn(message, err);
     }
     return warnings;

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Builds CrateLab's bundled multi-sample instrument content from real, CC0
+Builds DAWgify's bundled multi-sample instrument content from real, CC0
 recordings. This script is a *development* tool: the processed 32 kHz WAVs and
 the generated TypeScript catalogue are committed, so `npm run build` never needs
 the source libraries or this script.
@@ -477,7 +477,7 @@ def main() -> int:
         "sampleRate": SR,
         "bitsPerSample": 16,
         "channels": 1,
-        "note": "Real CC0 recordings, edited for CrateLab. Regenerate with scripts/build-instrument-content.py.",
+        "note": "Real CC0 recordings, edited for DAWgify. Regenerate with scripts/build-instrument-content.py.",
         "files": records,
     }, indent=2) + "\n")
 

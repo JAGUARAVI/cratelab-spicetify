@@ -31,9 +31,9 @@ function session(): FullDawSession {
     name: "Auto-Save",
     savedAt: 1234,
     track: {
-      uri: "cratelab:demo",
+      uri: "dawgify:demo",
       name: "Demo",
-      artist: "CrateLab",
+      artist: "DAWgify",
       bpm: 94,
       key: "F Minor",
       durationSec: 8,
@@ -203,9 +203,9 @@ describe("session persistence (schema 4)", () => {
   it("returns null for missing or malformed mirrors", () => {
     const store = installLocalStorage();
     assert.equal(loadSessionMirror(), null);
-    store.set("cratelab_autosave_mirror_v1", "{not json");
+    store.set("dawgify_autosave_mirror_v1", "{not json");
     assert.equal(loadSessionMirror(), null);
-    store.set("cratelab_autosave_mirror_v1", JSON.stringify({ tracks: [] }));
+    store.set("dawgify_autosave_mirror_v1", JSON.stringify({ tracks: [] }));
     assert.equal(loadSessionMirror(), null);
   });
 
@@ -224,7 +224,7 @@ describe("session persistence (schema 4)", () => {
     delete legacy.chordTrack;
     delete legacy.grooveTemplates;
     delete legacy.audioWav;
-    store.set("cratelab_autosave_mirror_v1", JSON.stringify(legacy));
+    store.set("dawgify_autosave_mirror_v1", JSON.stringify(legacy));
     const loaded = loadSessionMirror();
     assert.ok(loaded);
     assert.equal(loaded!.automation, undefined);

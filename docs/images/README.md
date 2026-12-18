@@ -1,6 +1,6 @@
 # Screenshots
 
-These are real captures of CrateLab running as a Spicetify custom app inside
+These are real captures of DAWgify running as a Spicetify custom app inside
 Spotify Desktop on Linux. No mockups or generated UI.
 
 | File | View |

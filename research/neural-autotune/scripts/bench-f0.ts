@@ -208,7 +208,7 @@ for (const frequency of [82.4069, 110, 220, 440, 880, 1046.5]) {
   );
 }
 
-// Owned CrateLab vocal fixtures with known score notes.
+// Owned DAWgify vocal fixtures with known score notes.
 const owned: Array<{
   name: string;
   file: string;

@@ -178,7 +178,7 @@ async function main() {
     }
   });
   check("preset search matches name, tags and engine", () => {
-    assert.ok(searchPresets("piano").some((preset) => preset.instrumentId === "cratelab.upright-piano"));
+    assert.ok(searchPresets("piano").some((preset) => preset.instrumentId === "dawgify.upright-piano"));
     assert.ok(searchPresets("", { engine: "fm" }).every((preset) => {
       const instrument = getInstrument(preset.instrumentId);
       return instrument?.engine === "fm";
@@ -268,13 +268,13 @@ async function main() {
     }
   });
   check("velocity layers and round robins are mapped per key", () => {
-    const kalimba = getInstrument("cratelab.kalimba")!;
+    const kalimba = getInstrument("dawgify.kalimba")!;
     assert.ok(kalimba.content.kind === "sampled");
     resetRoundRobinState();
     const a = selectZone(kalimba.content, 60, 100, nextRoundRobin("test", 2));
     const b = selectZone(kalimba.content, 60, 100, nextRoundRobin("test", 2));
     assert.notEqual(a.zone.assetId, b.zone.assetId, "round robin did not rotate");
-    const piano = getInstrument("cratelab.upright-piano")!;
+    const piano = getInstrument("dawgify.upright-piano")!;
     assert.ok(piano.content.kind === "sampled");
     const soft = selectZone(piano.content, 48, 30, 0);
     const hard = selectZone(piano.content, 48, 110, 0);
@@ -282,7 +282,7 @@ async function main() {
     assert.ok(soft.zone.velocityHigh <= 80 && hard.zone.velocityLow > 80);
   });
   check("notes outside the mapped range use the nearest root instead of silence", () => {
-    const cello = getInstrument("cratelab.cello-section")!;
+    const cello = getInstrument("dawgify.cello-section")!;
     assert.ok(cello.content.kind === "sampled");
     const low = selectZone(cello.content, 0, 80, 0);
     const high = selectZone(cello.content, 127, 80, 0);
@@ -291,9 +291,9 @@ async function main() {
 
   console.log("\n[3] Macro mapping and resolution");
   check("default state resolves preset macros and engine defaults", () => {
-    const state = defaultTrackInstrument("cratelab.upright-piano", "piano.natural");
+    const state = defaultTrackInstrument("dawgify.upright-piano", "piano.natural");
     const resolved = resolveInstrument(state);
-    assert.equal(resolved.definition.id, "cratelab.upright-piano");
+    assert.equal(resolved.definition.id, "dawgify.upright-piano");
     assert.ok((resolved.params.filterCutoff as number) > 600);
     assert.ok((resolved.params.filterCutoff as number) < 18000);
     assert.equal(resolved.preset.params.ampRelease, 0.55);
@@ -301,7 +301,7 @@ async function main() {
     assert.ok(resolved.macros.tone >= 0 && resolved.macros.tone <= 1);
   });
   check("macro value maps exponentially to cutoff and track params win", () => {
-    const state = defaultTrackInstrument("cratelab.upright-piano", "piano.natural");
+    const state = defaultTrackInstrument("dawgify.upright-piano", "piano.natural");
     const dark = resolveInstrument({ ...state, macros: { ...state.macros, tone: 0 } });
     const bright = resolveInstrument({ ...state, macros: { ...state.macros, tone: 1 } });
     assert.ok(Math.abs((dark.params.filterCutoff as number) - 600) < 1);
@@ -316,7 +316,7 @@ async function main() {
     assert.notEqual(edited.params.ampRelease, 1.2);
   });
   check("per-track macro overrides retarget a knob without editing the instrument", () => {
-    const state = defaultTrackInstrument("cratelab.upright-piano", "piano.natural");
+    const state = defaultTrackInstrument("dawgify.upright-piano", "piano.natural");
     const resolved = resolveInstrument({
       ...state,
       macros: { ...state.macros, tone: 0.5 },
@@ -327,7 +327,7 @@ async function main() {
     assert.equal(resolved.macroMap.tone.parameter, "ampRelease");
   });
   check("render fingerprints change with preset, macro and content version", () => {
-    const state = defaultTrackInstrument("cratelab.upright-piano", "piano.natural");
+    const state = defaultTrackInstrument("dawgify.upright-piano", "piano.natural");
     const a = instrumentFingerprint(state);
     const b = instrumentFingerprint({ ...state, macros: { ...state.macros, tone: 0.3 } });
     const c = instrumentFingerprint({ ...state, presetId: "piano.bright" });
@@ -338,7 +338,7 @@ async function main() {
     assert.match(a!, /contentKeys/);
   });
   check("state persistence keeps valid instruments and drops dangling ones", () => {
-    const state = defaultTrackInstrument("cratelab.violin-section", "violin.ensemble");
+    const state = defaultTrackInstrument("dawgify.violin-section", "violin.ensemble");
     const track: DawTrack = {
       id: "t1",
       name: "Strings",
@@ -352,7 +352,7 @@ async function main() {
       instrument: state,
     };
     const good = sanitizeLoadedArrangement({ tracks: [track] }).tracks[0];
-    assert.equal(good.instrument?.instrumentId, "cratelab.violin-section");
+    assert.equal(good.instrument?.instrumentId, "dawgify.violin-section");
     const dangling = sanitizeLoadedArrangement({
       tracks: [{ ...track, instrument: { ...state, instrumentId: "missing.instrument" } }],
     }).tracks[0];
@@ -467,7 +467,7 @@ async function main() {
       setItem: (key: string, value: string) => void memory.set(key, value),
     };
     resetUserPresetCacheForTests();
-    const state = defaultTrackInstrument("cratelab.upright-piano", "piano.natural");
+    const state = defaultTrackInstrument("dawgify.upright-piano", "piano.natural");
     const saved = saveUserPreset(
       {
         instrumentId: state.instrumentId,
@@ -492,12 +492,12 @@ async function main() {
     assert.equal(getUserPresets().length, 0);
   });
   check("MIDI programs map in both directions and fall back by family", () => {
-    assert.equal(midiProgramForInstrument("cratelab.trumpet"), 56);
-    assert.equal(midiProgramForInstrument("cratelab.upright-piano"), 0);
-    assert.equal(instrumentForMidiProgram(56), "cratelab.trumpet");
-    assert.equal(instrumentForMidiProgram(60), "cratelab.french-horn");
-    assert.equal(instrumentForMidiProgram(0), "cratelab.upright-piano");
-    assert.equal(instrumentForMidiProgram(81), "cratelab.wt-analog");
+    assert.equal(midiProgramForInstrument("dawgify.trumpet"), 56);
+    assert.equal(midiProgramForInstrument("dawgify.upright-piano"), 0);
+    assert.equal(instrumentForMidiProgram(56), "dawgify.trumpet");
+    assert.equal(instrumentForMidiProgram(60), "dawgify.french-horn");
+    assert.equal(instrumentForMidiProgram(0), "dawgify.upright-piano");
+    assert.equal(instrumentForMidiProgram(81), "dawgify.wt-analog");
     assert.equal(instrumentForMidiProgram(200), null);
   });
 

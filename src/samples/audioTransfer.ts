@@ -2,7 +2,7 @@
  * Base64 WAV transfer helpers for project JSON export/import.
  *
  * IndexedDB sessions store decoded asset audio as raw `ArrayBuffer`s; JSON
- * exports need a text-safe representation so an exported `.cratelab.json`
+ * exports need a text-safe representation so an exported `.dawgify.json`
  * containing multiple sample clips restores its audio on another machine.
  */
 

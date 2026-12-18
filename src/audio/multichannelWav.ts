@@ -79,7 +79,7 @@ export function ambisonicChannelNames(order: AmbisonicOrder): string[] {
 }
 
 export const AMBISONIC_NOTE =
-  "Open AmbiX (ACN/SN3D) B-format. Dolby Atmos object authoring/certification is not available in CrateLab.";
+  "Open AmbiX (ACN/SN3D) B-format. Dolby Atmos object authoring/certification is not available in DAWgify.";
 
 const LAYOUTS: ChannelLayout[] = [
   {
@@ -668,12 +668,12 @@ function buildBext(metadata: BroadcastMetadata, sampleRate: number, channels: nu
   const out: number[] = [];
   const fixed = 602;
   const mode = channels === 1 ? "mono" : channels === 2 ? "stereo" : `${channels}ch`;
-  const codingHistory = `A=PCM,F=${sampleRate},W=${bitDepth},M=${mode},T=CrateLab`;
+  const codingHistory = `A=PCM,F=${sampleRate},W=${bitDepth},M=${mode},T=DAWgify`;
   for (let i = 0; i < fixed + codingHistory.length; i++) out.push(0);
   const bytes = Uint8Array.from(out);
-  writeAscii(bytes, 0, metadata.description || "CrateLab multichannel export", 256);
-  writeAscii(bytes, 256, metadata.originator || "CrateLab", 32);
-  writeAscii(bytes, 288, metadata.originatorReference || "cratelab", 32);
+  writeAscii(bytes, 0, metadata.description || "DAWgify multichannel export", 256);
+  writeAscii(bytes, 256, metadata.originator || "DAWgify", 32);
+  writeAscii(bytes, 288, metadata.originatorReference || "dawgify", 32);
   const now = new Date();
   const date =
     metadata.date ||
@@ -733,7 +733,7 @@ function buildInfoChunks(metadata: BroadcastMetadata): number[] {
   const entries: Array<[string, string]> = [];
   if (metadata.comment) entries.push(["ICMT", metadata.comment]);
   if (metadata.description) entries.push(["INAM", metadata.description]);
-  entries.push(["ISFT", "CrateLab"]);
+  entries.push(["ISFT", "DAWgify"]);
   if (entries.length === 0) return [];
   const info: number[] = [];
   pushAscii(info, "INFO");

@@ -272,10 +272,10 @@ async function main() {
 
   await run("sampled strings/brass loop indefinitely and stay in tune", async () => {
     for (const [instrumentId, presetId, midi] of [
-      ["cratelab.violin-section", "violin.ensemble", 57],
-      ["cratelab.cello-section", "cello.deep", 45],
-      ["cratelab.french-horn", "horn.warm", 45],
-      ["cratelab.bagpipe", "bagpipe.chanter", 69],
+      ["dawgify.violin-section", "violin.ensemble", 57],
+      ["dawgify.cello-section", "cello.deep", 45],
+      ["dawgify.french-horn", "horn.warm", 45],
+      ["dawgify.bagpipe", "bagpipe.chanter", 69],
     ] as const) {
       const state = stateFor(presetId);
       const rendered = await renderNote(state, { midi, velocity: 0.8, durationSec: 5.0 }, 6.4);
@@ -438,7 +438,7 @@ async function main() {
   await run("missing content fails with a typed error (no silent fallback)", async () => {
     const state = stateFor("piano.natural");
     const keys = Array.from(new Set(
-      (getInstrument("cratelab.upright-piano")!.content as any).zones.map((zone: any) => zone.assetId)
+      (getInstrument("dawgify.upright-piano")!.content as any).zones.map((zone: any) => zone.assetId)
     ));
     instrumentContent.release(keys);
     const ctx = new OfflineAudioContext(2, 128, SR);

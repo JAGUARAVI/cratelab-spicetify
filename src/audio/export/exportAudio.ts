@@ -205,7 +205,7 @@ export async function exportAudio(
     options.filename?.trim() ||
     (options.filenameTemplate
       ? formatFilename(options.filenameTemplate, {
-          project: options.naming?.project ?? "CrateLab",
+          project: options.naming?.project ?? "DAWgify",
           bpm: options.naming?.bpm,
           key: options.naming?.key,
           date: new Date().toISOString().slice(0, 10),
@@ -213,7 +213,7 @@ export async function exportAudio(
           index: options.naming?.index,
           format: options.format,
         })
-      : sanitizeFilename(`${options.naming?.project ?? "CrateLab"}_${options.naming?.bpm ?? 120}bpm`));
+      : sanitizeFilename(`${options.naming?.project ?? "DAWgify"}_${options.naming?.bpm ?? 120}bpm`));
   const finalName = filename.toLowerCase().endsWith(extension)
     ? filename
     : `${filename}${extension}`;
@@ -295,7 +295,7 @@ export async function exportBatch(
     const item = items[i];
     try {
       const base = formatFilename(template, {
-        project: options.naming.project ?? "CrateLab",
+        project: options.naming.project ?? "DAWgify",
         bpm: options.naming.bpm,
         key: options.naming.key,
         date: new Date().toISOString().slice(0, 10),

@@ -203,7 +203,7 @@ export async function stopBridgeCapture(): Promise<ArrayBuffer | null> {
 }
 
 /**
- * Saves a rendered WAV Blob to disk via the local CrateLab Hub so AI agents
+ * Saves a rendered WAV Blob to disk via the local DAWgify Hub so AI agents
  * (especially multimodal agents) can inspect or deliver the actual WAV file.
  */
 export async function saveWavViaBridge(blob: Blob, filename: string): Promise<string | null> {

@@ -479,7 +479,7 @@ function writeSubframe(
 }
 
 function buildVorbisComment(metadata: FlacMetadata): Uint8Array {
-  const vendor = encodeUtf8("CrateLab");
+  const vendor = encodeUtf8("DAWgify");
   const fields: Array<[string, string]> = [];
   const add = (key: string, value: string | undefined) => {
     if (value && value.trim()) fields.push([key, value.trim()]);
@@ -491,7 +491,7 @@ function buildVorbisComment(metadata: FlacMetadata): Uint8Array {
   add("DATE", metadata.date);
   add("GENRE", metadata.genre);
   add("TRACKNUMBER", metadata.trackNumber);
-  add("ENCODER", metadata.software ?? "CrateLab");
+  add("ENCODER", metadata.software ?? "DAWgify");
   add("COPYRIGHT", metadata.copyright);
   const encoded = fields.map(([key, value]) => encodeUtf8(`${key}=${value}`));
   const length = 4 + vendor.length + 4 + encoded.reduce((acc, item) => acc + 4 + item.length, 0);

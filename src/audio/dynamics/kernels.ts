@@ -1,5 +1,5 @@
 /**
- * CrateLab dynamics DSP kernels.
+ * DAWgify dynamics DSP kernels.
  *
  * Every kernel in this file is implemented inside one self-contained factory
  * function so the exact same code can run:

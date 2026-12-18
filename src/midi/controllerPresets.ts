@@ -315,7 +315,7 @@ export const DEFAULT_CONTROLLER_SETTINGS: ControllerSettings = {
   overrides: [],
 };
 
-const SETTINGS_KEY = "cratelab.controller.settings.v1";
+const SETTINGS_KEY = "dawgify.controller.settings.v1";
 
 function validMessage(message: unknown): message is MidiMessageSpec {
   if (!message || typeof message !== "object") return false;

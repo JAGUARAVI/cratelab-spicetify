@@ -5,7 +5,7 @@ import path from "node:path";
 
 const watch = process.argv.includes("--watch");
 const rootDir = process.cwd();
-const distAppDir = path.join(rootDir, "dist", "cratelab");
+const distAppDir = path.join(rootDir, "dist", "dawgify");
 const distExtDir = path.join(rootDir, "dist", "extensions");
 const distDevDir = path.join(rootDir, "dist", "dev");
 
@@ -40,7 +40,7 @@ const spicetifyReactPlugin = {
 };
 
 const manifest = {
-  name: "CrateLab",
+  name: "DAWgify",
   icon: `<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M3 10h2v4H3v-4zm4-4h2v12H7V6zm4-3h2v18h-2V3zm4 5h2v8h-2V8zm4 2h2v4h-2v-4z"/></svg>`,
   "active-icon": `<svg width="24" height="24" viewBox="0 0 24 24" fill="#1db954" xmlns="http://www.w3.org/2000/svg"><path d="M3 10h2v4H3v-4zm4-4h2v12H7V6zm4-3h2v18h-2V3zm4 5h2v8h-2V8zm4 2h2v4h-2v-4z"/></svg>`,
   subfiles: [],
@@ -67,11 +67,11 @@ const builds = [
   },
   // 2. Spicetify Companion Extension bundle
   {
-    entryPoints: [path.join(rootDir, "src", "extension", "cratelab-ext.ts")],
+    entryPoints: [path.join(rootDir, "src", "extension", "dawgify-ext.ts")],
     bundle: true,
     format: "iife",
     target: ["chrome114"],
-    outfile: path.join(distExtDir, "cratelab-ext.js"),
+    outfile: path.join(distExtDir, "dawgify-ext.js"),
     loader: { ".wav": "dataurl" },
     minify: !watch,
   },
@@ -104,17 +104,17 @@ async function run() {
     path.join(distServerDir, "render-cache-store.mjs")
   );
   fs.copyFileSync(
-    path.join(rootDir, "src", "mcp", "cratelab-mcp-server.mjs"),
-    path.join(distServerDir, "cratelab-mcp-server.mjs")
+    path.join(rootDir, "src", "mcp", "dawgify-mcp-server.mjs"),
+    path.join(distServerDir, "dawgify-mcp-server.mjs")
   );
 
   if (watch) {
     const contexts = await Promise.all(builds.map((cfg) => esbuild.context(cfg)));
     await Promise.all(contexts.map((c) => c.watch()));
-    console.log("[CrateLab] Watching for changes...");
+    console.log("[DAWgify] Watching for changes...");
   } else {
     await Promise.all(builds.map((cfg) => esbuild.build(cfg)));
-    // Also bundle standalone popout web app into dist/cratelab/app/
+    // Also bundle standalone popout web app into dist/dawgify/app/
     const distStandaloneDir = path.join(distAppDir, "app");
     fs.mkdirSync(distStandaloneDir, { recursive: true });
     fs.copyFileSync(
@@ -128,7 +128,7 @@ async function run() {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CrateLab Studio — Standalone DAW</title>
+  <title>DAWgify Studio — Standalone DAW</title>
   <style>html,body,#root{margin:0;padding:0;width:100%;height:100%;background:#0b0c10;color:#e8eaf0;overflow:auto;}</style>
 </head>
 <body>
@@ -137,10 +137,10 @@ async function run() {
 </body>
 </html>`
     );
-    console.log("[CrateLab] Build complete:");
-    console.log("  • Spicetify Custom App + Bundled Servers -> dist/cratelab/");
-    console.log("  • Standalone Popout Web App              -> dist/cratelab/app/");
-    console.log("  • Spicetify Extension                    -> dist/extensions/cratelab-ext.js");
+    console.log("[DAWgify] Build complete:");
+    console.log("  • Spicetify Custom App + Bundled Servers -> dist/dawgify/");
+    console.log("  • Standalone Popout Web App              -> dist/dawgify/app/");
+    console.log("  • Spicetify Extension                    -> dist/extensions/dawgify-ext.js");
     console.log("  • Browser Dev Preview                    -> dist/dev/dev-bundle.js");
   }
 }

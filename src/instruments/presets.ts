@@ -2,9 +2,9 @@ import { getInstrument, INSTRUMENTS } from "./definitions";
 import { getUserPreset } from "./userPresets";
 import type { InstrumentDefinition, InstrumentPreset } from "./types";
 
-const CRATELAB_LICENSE = {
+const DAWGIFY_LICENSE = {
   license: "original" as const,
-  author: "CrateLab",
+  author: "DAWgify",
 };
 
 function preset(
@@ -28,8 +28,8 @@ function preset(
     macros,
     params,
     modMatrix,
-    author: CRATELAB_LICENSE.author,
-    license: CRATELAB_LICENSE.license,
+    author: DAWGIFY_LICENSE.author,
+    license: DAWGIFY_LICENSE.license,
   };
 }
 
@@ -43,7 +43,7 @@ const lfoTo = (target: string, amount: number, source: "lfo1" | "lfo2" = "lfo1")
 export const BASE_PRESETS: InstrumentPreset[] = [
   // --- Real sampled instruments -------------------------------------------
   preset(
-    "cratelab.upright-piano",
+    "dawgify.upright-piano",
     "piano.natural",
     "Concert Upright",
     "Acoustic",
@@ -53,7 +53,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { filterCutoff: 18000, ampRelease: 0.55, velocitySensitivity: 0.85 }
   ),
   preset(
-    "cratelab.upright-piano",
+    "dawgify.upright-piano",
     "piano.intimate",
     "Intimate Felt",
     "Acoustic",
@@ -63,7 +63,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { filterCutoff: 4200, filterRes: 0.6, ampRelease: 0.8, velocitySensitivity: 0.9 }
   ),
   preset(
-    "cratelab.upright-piano",
+    "dawgify.upright-piano",
     "piano.bright",
     "Parlour Bright",
     "Acoustic",
@@ -73,7 +73,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { filterCutoff: 16500, ampRelease: 0.28, velocitySensitivity: 0.72 }
   ),
   preset(
-    "cratelab.violin-section",
+    "dawgify.violin-section",
     "violin.ensemble",
     "Warm Ensemble",
     "Strings",
@@ -83,7 +83,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { filterCutoff: 12000, ampAttack: 0.18, ampRelease: 0.75, velocitySensitivity: 0.8 }
   ),
   preset(
-    "cratelab.violin-section",
+    "dawgify.violin-section",
     "violin.cinematic",
     "Cinematic Swell",
     "Strings",
@@ -94,7 +94,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     [lfoTo("filterCutoff", 0.12)]
   ),
   preset(
-    "cratelab.cello-section",
+    "dawgify.cello-section",
     "cello.deep",
     "Deep Cello",
     "Strings",
@@ -104,7 +104,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { filterCutoff: 7600, ampAttack: 0.12, ampRelease: 0.9, velocitySensitivity: 0.85 }
   ),
   preset(
-    "cratelab.cello-section",
+    "dawgify.cello-section",
     "cello.lead",
     "Cello Cantabile",
     "Strings",
@@ -114,7 +114,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { filterCutoff: 10500, ampAttack: 0.07, ampRelease: 0.55, velocitySensitivity: 0.8 }
   ),
   preset(
-    "cratelab.trumpet",
+    "dawgify.trumpet",
     "trumpet.solo",
     "Solo Trumpet",
     "Brass",
@@ -124,7 +124,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { filterCutoff: 14000, ampAttack: 0.04, ampRelease: 0.4, velocitySensitivity: 0.9 }
   ),
   preset(
-    "cratelab.trumpet",
+    "dawgify.trumpet",
     "trumpet.mellow",
     "Mellow Trumpet",
     "Brass",
@@ -134,7 +134,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { filterCutoff: 6200, ampAttack: 0.09, ampRelease: 0.55, velocitySensitivity: 0.7 }
   ),
   preset(
-    "cratelab.french-horn",
+    "dawgify.french-horn",
     "horn.warm",
     "Warm Horn",
     "Brass",
@@ -144,7 +144,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { filterCutoff: 8000, ampAttack: 0.16, ampRelease: 0.9, velocitySensitivity: 0.75 }
   ),
   preset(
-    "cratelab.french-horn",
+    "dawgify.french-horn",
     "horn.epic",
     "Epic Horns",
     "Brass",
@@ -155,7 +155,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     [lfoTo("filterCutoff", 0.08)]
   ),
   preset(
-    "cratelab.nylon-guitar",
+    "dawgify.nylon-guitar",
     "guitar.nylon",
     "Nylon Classical",
     "Guitar",
@@ -165,7 +165,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { filterCutoff: 15000, ampRelease: 0.5, velocitySensitivity: 0.85 }
   ),
   preset(
-    "cratelab.nylon-guitar",
+    "dawgify.nylon-guitar",
     "guitar.soft",
     "Soft Nylon",
     "Guitar",
@@ -175,7 +175,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { filterCutoff: 7200, ampRelease: 0.7, velocitySensitivity: 0.9 }
   ),
   preset(
-    "cratelab.kalimba",
+    "dawgify.kalimba",
     "kalimba.natural",
     "Kalimba Natural",
     "World",
@@ -185,7 +185,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { filterCutoff: 16000, ampRelease: 0.4, velocitySensitivity: 0.8 }
   ),
   preset(
-    "cratelab.kalimba",
+    "dawgify.kalimba",
     "kalimba.bright",
     "Kalimba Spark",
     "World",
@@ -195,7 +195,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { filterCutoff: 18000, ampRelease: 0.22, velocitySensitivity: 0.7 }
   ),
   preset(
-    "cratelab.bagpipe",
+    "dawgify.bagpipe",
     "bagpipe.chanter",
     "Bagpipe Chanter",
     "World",
@@ -205,7 +205,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { filterCutoff: 12000, ampAttack: 0.04, ampRelease: 0.35, velocitySensitivity: 0.75 }
   ),
   preset(
-    "cratelab.bagpipe",
+    "dawgify.bagpipe",
     "bagpipe.drone",
     "Bagpipe Drone Bed",
     "World",
@@ -217,7 +217,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
 
   // --- Wavetable -----------------------------------------------------------
   preset(
-    "cratelab.wt-analog",
+    "dawgify.wt-analog",
     "wt.analog-sweep",
     "Analog Sweep",
     "Lead",
@@ -227,7 +227,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { wtPosition: 0.28, wtUnison: 3, wtDetune: 14, filterCutoff: 5200, filterEnvAmount: 3800, ampAttack: 0.12, ampRelease: 0.55 }
   ),
   preset(
-    "cratelab.wt-analog",
+    "dawgify.wt-analog",
     "wt.analog-pad",
     "Analog Morph Pad",
     "Pad",
@@ -238,7 +238,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     [{ id: "lfo-position", source: "lfo1", target: "wtPosition", amount: 0.28 }]
   ),
   preset(
-    "cratelab.wt-analog",
+    "dawgify.wt-analog",
     "wt.analog-pluck",
     "Analog Pluck",
     "Pluck",
@@ -248,7 +248,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { wtPosition: 0.08, wtUnison: 2, wtDetune: 8, filterCutoff: 900, filterEnvAmount: 7000, filterAttack: 0.002, filterDecay: 0.2, filterSustain: 0.05, ampAttack: 0.003, ampDecay: 0.25, ampSustain: 0.1, ampRelease: 0.3 }
   ),
   preset(
-    "cratelab.wt-vocal",
+    "dawgify.wt-vocal",
     "wt.vocal-ah",
     "Vowel Ah",
     "Pad",
@@ -259,7 +259,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     [{ id: "lfo-vowel", source: "lfo1", target: "wtPosition", amount: 0.22 }]
   ),
   preset(
-    "cratelab.wt-vocal",
+    "dawgify.wt-vocal",
     "wt.vocal-ee",
     "Vowel Ee",
     "Lead",
@@ -269,7 +269,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { wtPosition: 0.7, wtUnison: 2, wtDetune: 6, filterCutoff: 11000, ampAttack: 0.04, ampRelease: 0.45, lfoDepth: 0.12, lfoRate: 5.4, lfoTarget: "pitch" }
   ),
   preset(
-    "cratelab.wt-glass",
+    "dawgify.wt-glass",
     "wt.glass-bell",
     "Glass Bell",
     "Bell",
@@ -279,7 +279,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { wtPosition: 0.35, wtUnison: 3, wtDetune: 11, filterCutoff: 15000, ampAttack: 0.002, ampDecay: 0.8, ampSustain: 0.08, ampRelease: 1.8, subLevel: 0 }
   ),
   preset(
-    "cratelab.wt-glass",
+    "dawgify.wt-glass",
     "wt.fold-lead",
     "Fold Lead",
     "Lead",
@@ -291,7 +291,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
 
   // --- FM ------------------------------------------------------------------
   preset(
-    "cratelab.fm-six",
+    "dawgify.fm-six",
     "fm.e-piano",
     "FM Electric Piano",
     "Keys",
@@ -301,7 +301,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { fmOperatorSet: "fm-e-piano", fmAlgorithm: 1, fmIndexScale: 0.72, filterCutoff: 14000, ampRelease: 0.65 }
   ),
   preset(
-    "cratelab.fm-six",
+    "dawgify.fm-six",
     "fm.glass-bell",
     "FM Glass Bell",
     "Bell",
@@ -311,7 +311,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { fmOperatorSet: "fm-glass-bell", fmAlgorithm: 2, fmIndexScale: 1.15, filterCutoff: 17000, ampRelease: 2.1 }
   ),
   preset(
-    "cratelab.fm-six",
+    "dawgify.fm-six",
     "fm.brass",
     "FM Brass Section",
     "Brass",
@@ -321,7 +321,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { fmOperatorSet: "fm-brass", fmAlgorithm: 3, fmIndexScale: 0.9, filterCutoff: 9500, ampAttack: 0.08, ampRelease: 0.6, lfoDepth: 0.08, lfoRate: 5.2, lfoTarget: "pitch" }
   ),
   preset(
-    "cratelab.fm-six",
+    "dawgify.fm-six",
     "fm.metal",
     "FM Metal Keys",
     "Keys",
@@ -331,7 +331,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { fmOperatorSet: "fm-metal", fmAlgorithm: 4, fmIndexScale: 1.35, filterCutoff: 13000, ampRelease: 0.55 }
   ),
   preset(
-    "cratelab.fm-six",
+    "dawgify.fm-six",
     "fm.sub-bass",
     "FM Sub Bass",
     "Bass",
@@ -357,7 +357,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
 
   // --- Granular ------------------------------------------------------------
   preset(
-    "cratelab.granular",
+    "dawgify.granular",
     "gr.piano-cloud",
     "Piano Cloud",
     "Texture",
@@ -367,7 +367,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { grainSource: "piano.C3.hard", grainPosition: 0.25, grainDensity: 18, grainSizeMs: 160, grainSprayMs: 70, grainScan: 0.2, grainSpread: 0.7, ampAttack: 0.25, ampRelease: 1.6, filterCutoff: 8500 }
   ),
   preset(
-    "cratelab.granular",
+    "dawgify.granular",
     "gr.violin-mist",
     "Violin Mist",
     "Texture",
@@ -377,7 +377,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { grainSource: "violin.A3.hard", grainPosition: 0.55, grainDensity: 42, grainSizeMs: 55, grainSprayMs: 120, grainScan: -0.15, grainSpread: 0.85, grainPitchJitter: 0.15, ampRelease: 1.1, filterCutoff: 10500 }
   ),
   preset(
-    "cratelab.granular",
+    "dawgify.granular",
     "gr.kalimba-spark",
     "Kalimba Spark",
     "Pluck",
@@ -387,7 +387,7 @@ export const BASE_PRESETS: InstrumentPreset[] = [
     { grainSource: "kalimba.F3.rr1", grainPosition: 0.2, grainDensity: 30, grainSizeMs: 40, grainSprayMs: 20, grainPitchSemis: 12, grainPitchJitter: 0.02, grainReverse: 0.25, ampAttack: 0.005, ampRelease: 1.0, filterCutoff: 16000 }
   ),
   preset(
-    "cratelab.granular",
+    "dawgify.granular",
     "gr.bagpipe-drone",
     "Bagpipe Drone",
     "Texture",

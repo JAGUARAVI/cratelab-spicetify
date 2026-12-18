@@ -1,7 +1,7 @@
 import { getInstrument } from "./definitions";
 import type { InstrumentPreset } from "./types";
 
-export const USER_PRESET_STORAGE_KEY = "cratelab_instrument_presets_v1";
+export const USER_PRESET_STORAGE_KEY = "dawgify_instrument_presets_v1";
 const MAX_USER_PRESETS = 200;
 
 type StorageLike = Pick<Storage, "getItem" | "setItem">;

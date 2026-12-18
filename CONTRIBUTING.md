@@ -1,6 +1,6 @@
-# Contributing to CrateLab
+# Contributing to DAWgify
 
-Thanks for taking the time to improve CrateLab. This project runs inside
+Thanks for taking the time to improve DAWgify. This project runs inside
 Spotify Desktop through Spicetify, so changes must work in Spotify's Chromium
 runtime as well as in the standalone preview.
 

@@ -1,5 +1,6 @@
 import type { ProjectAsset } from "../samples/assetContract";
 import type { VideoSessionState } from "../video/videoModel";
+import { LEGACY_SESSION_DB_NAME } from "./brandMigration";
 import {
   AutomationClip,
   AutomationLane,
@@ -26,9 +27,9 @@ import {
   TrackMetadata,
 } from "../types";
 
-const STORAGE_KEY = "cratelab_projects_v1";
-const CHAINS_KEY = "cratelab_user_fx_chains_v1";
-const MIRROR_KEY = "cratelab_autosave_mirror_v1";
+const STORAGE_KEY = "dawgify_projects_v1";
+const CHAINS_KEY = "dawgify_user_fx_chains_v1";
+const MIRROR_KEY = "dawgify_autosave_mirror_v1";
 
 export interface SavedFxChain {
   id: string;
@@ -323,16 +324,16 @@ export function normalizeSessionVersions<T extends SessionVersionRecord>(
 
 export const AUTOSAVE_SESSION_ID = "__autosave__";
 const DEFAULT_SESSION_API_URL = "http://127.0.0.1:47891";
-const LEGACY_IDB_MIGRATED_KEY = "cratelab_legacy_idb_exported_v1";
+const LEGACY_IDB_MIGRATED_KEY = "dawgify_legacy_idb_exported_v1";
 
 /**
- * Base URL of the local CrateLab Hub that owns the filesystem session store.
+ * Base URL of the local DAWgify Hub that owns the filesystem session store.
  * Production always uses the loopback hub (port 47891); tests can point this
  * at an ephemeral local server.
  */
 const runtimeSessionApiUrl =
-  typeof window !== "undefined" && typeof (window as any).__CRATELAB_SESSION_API__ === "string"
-    ? String((window as any).__CRATELAB_SESSION_API__)
+  typeof window !== "undefined" && typeof (window as any).__DAWGIFY_SESSION_API__ === "string"
+    ? String((window as any).__DAWGIFY_SESSION_API__)
     : "";
 let sessionApiBaseUrl = (runtimeSessionApiUrl || DEFAULT_SESSION_API_URL).replace(/\/+$/, "");
 export function setSessionStorageApiBaseUrl(url: string): void {
@@ -654,7 +655,7 @@ function openLegacySessionDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === "undefined") return Promise.resolve(null);
   return new Promise((resolve) => {
     try {
-      const req = indexedDB.open("cratelab_studio_db_v1", 1);
+      const req = indexedDB.open(LEGACY_SESSION_DB_NAME, 1);
       req.onupgradeneeded = () => {
         try {
           const db = req.result;

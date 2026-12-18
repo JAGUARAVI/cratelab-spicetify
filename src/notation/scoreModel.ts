@@ -478,7 +478,7 @@ export function scoreFromSmf(file: SmfFile, options: ScoreFromSmfOptions = {}): 
   if (parts.length === 0) warnings.push("The MIDI file contains no note data to engrave.");
 
   return {
-    title: options.title || "CrateLab Score",
+    title: options.title || "DAWgify Score",
     subtitle: options.subtitle,
     bpm: tempoPoints[0]?.bpm ?? tempo?.bpm ?? 120,
     ...(tempoPoints.length > 1 ? { tempoMap: tempoPoints } : {}),
@@ -503,7 +503,7 @@ export function scoreToSmf(score: Score): SmfFile {
   };
   const conductor: SmfTrack = {
     index: 0,
-    name: score.title || "CrateLab Score",
+    name: score.title || "DAWgify Score",
     notes: [],
     tempos:
       score.tempoMap && score.tempoMap.length > 0

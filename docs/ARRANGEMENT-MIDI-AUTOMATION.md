@@ -42,7 +42,7 @@ Zero-dependency parser/writer, no DOM/Node APIs.
 
 `buildArrangementSmf(state)` renders the whole arrangement:
 
-- Track 0 "CrateLab Conductor": tempo (or a `tempoMap`), time signature,
+- Track 0 "DAWgify Conductor": tempo (or a `tempoMap`), time signature,
   markers/sections (`[Section Name]`).
 - Sampler tracks: one note per clip at `C1 (36) + sliceIndex + chromaticOffset`,
   duration = clip length, velocity = clip velocity × clip gain. Audio is not
@@ -62,7 +62,7 @@ Zero-dependency parser/writer, no DOM/Node APIs.
   warning explains that playback is single-tempo (note positions are beat-based
   and unaffected).
 - Time signature = first meta event, else the project meter (`fallbackTimeSignature`).
-- Markers map to CrateLab markers; names matching intro/verse/chorus/drop/… or
+- Markers map to DAWgify markers; names matching intro/verse/chorus/drop/… or
   `[bracketed]` become sections.
 - Channel 10 / GM percussion is split from melodic channels even inside a merged
   format-0 track, then mapped onto the 6 drum lanes.

@@ -546,7 +546,7 @@ interface ActiveSessionInfo {
   savedAt: number;
 }
 
-const ACTIVE_SESSION_KEY = "cratelab_active_session_v1";
+const ACTIVE_SESSION_KEY = "dawgify_active_session_v1";
 
 function readStoredActiveSession(): { session: ActiveSessionInfo | null; dirty: boolean } {
   try {
@@ -590,9 +590,9 @@ function persistActiveSession(session: ActiveSessionInfo | null, dirty: boolean)
 
 export const AppShell: React.FC = () => {
   const [track, setTrack] = useState<TrackMetadata>({
-    uri: "cratelab:demo",
+    uri: "dawgify:demo",
     name: "Demo — Lush Fm9 Vocal Soul Loop",
-    artist: "CrateLab Studio",
+    artist: "DAWgify Studio",
     bpm: 94,
     key: "F Minor",
     durationSec: 0,
@@ -733,7 +733,7 @@ export const AppShell: React.FC = () => {
     try {
       return typeof window === "undefined" || !window.localStorage
         ? true
-        : window.localStorage.getItem("cratelab.render.auto.v1") !== "0";
+        : window.localStorage.getItem("dawgify.render.auto.v1") !== "0";
     } catch {
       return true;
     }
@@ -1331,7 +1331,7 @@ export const AppShell: React.FC = () => {
    * falls back to the existing Hub kit loader.
    */
   const restoreDrumKit = useCallback(async (kitName: string): Promise<number> => {
-    if (kitName.startsWith("CrateLab ")) {
+    if (kitName.startsWith("DAWgify ")) {
       try {
         const restored = await libraryClient.loadDrumKitByName(kitName);
         if (restored) return restored.loaded;
@@ -1639,9 +1639,9 @@ export const AppShell: React.FC = () => {
       audioEngine.compileGraph(activeGraph, bpm);
       setBuffer(demoBuf);
       setTrack({
-        uri: "cratelab:demo",
+        uri: "dawgify:demo",
         name: "Demo — Lush Fm9 Vocal Soul Loop",
-        artist: "CrateLab Studio",
+        artist: "DAWgify Studio",
         bpm,
         key: "F Minor",
         durationSec: demoBuf.duration,
@@ -3072,9 +3072,9 @@ export const AppShell: React.FC = () => {
       };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
       const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
-      triggerDownload(blob, `${safeName}.cratelab.json`);
-      flashStatus(`Saved project ${safeName}.cratelab.json (${assets.length} assets)`);
-      pushToast({ kind: "success", message: `Project JSON exported: ${safeName}.cratelab.json` });
+      triggerDownload(blob, `${safeName}.dawgify.json`);
+      flashStatus(`Saved project ${safeName}.dawgify.json (${assets.length} assets)`);
+      pushToast({ kind: "success", message: `Project JSON exported: ${safeName}.dawgify.json` });
     } catch (err) {
       flashStatus(`Could not export project: ${String(err)}`);
     }
@@ -3087,7 +3087,7 @@ export const AppShell: React.FC = () => {
         const raw = JSON.parse(text);
         if (!raw || typeof raw !== "object") throw new Error("Project file is not an object");
         if (typeof raw.version === "number" && raw.version > SESSION_SCHEMA_VERSION) {
-          flashStatus(`⚠ Project was saved by a newer CrateLab (v${raw.version}) — loading anyway`);
+          flashStatus(`⚠ Project was saved by a newer DAWgify (v${raw.version}) — loading anyway`);
         }
         const assetAudioRaw: Record<string, string> =
           raw.assetAudio && typeof raw.assetAudio === "object" ? raw.assetAudio : {};
@@ -3872,7 +3872,7 @@ export const AppShell: React.FC = () => {
       });
     } else {
       flashStatus(
-        `⚠ Could not save "${targetName}" — persistent session storage is unavailable or unwritable (check the CrateLab Hub / storage folder).`,
+        `⚠ Could not save "${targetName}" — persistent session storage is unavailable or unwritable (check the DAWgify Hub / storage folder).`,
         { label: "Retry", run: () => void handleSaveNamedSession() }
       );
     }
@@ -5639,7 +5639,7 @@ export const AppShell: React.FC = () => {
   const handleExportMidi = useCallback(async (download = true) => {
     const { file, trackNotes, warnings } = buildMidiForProject();
     const bytes = writeSmf(file);
-    const safeName = (track.name || "cratelab").replace(/[^a-z0-9]+/gi, "_");
+    const safeName = (track.name || "dawgify").replace(/[^a-z0-9]+/gi, "_");
     const filename = `${safeName}_${projectBpm}bpm.mid`;
     if (download) {
       triggerDownload(new Blob([bytes as unknown as BlobPart], { type: "audio/midi" }), filename);
@@ -5898,7 +5898,7 @@ export const AppShell: React.FC = () => {
         tempoMap: d.tempoMap,
       },
       {
-        title: track.name || "CrateLab Score",
+        title: track.name || "DAWgify Score",
         key: track.key,
       }
     );
@@ -5955,7 +5955,7 @@ export const AppShell: React.FC = () => {
       opts: { download?: boolean; includeData?: boolean; filename?: string } = {}
     ) => {
       const score = scoreDraft || buildScoreNow();
-      const base = (track.name || "cratelab_score").replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "");
+      const base = (track.name || "dawgify_score").replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "");
       let bytes: Uint8Array;
       let filename: string;
       let mime: string;
@@ -5972,7 +5972,7 @@ export const AppShell: React.FC = () => {
         mime = "image/svg+xml";
         stats = { parts: score.parts.length };
       } else {
-        const xml = scoreToMusicXml(score, { composer: track.artist || "CrateLab" });
+        const xml = scoreToMusicXml(score, { composer: track.artist || "DAWgify" });
         bytes = new TextEncoder().encode(xml);
         filename = requested || `${base}_score.musicxml`;
         mime = "application/vnd.recordare.musicxml+xml";
@@ -6000,7 +6000,7 @@ export const AppShell: React.FC = () => {
   const handleScorePrint = useCallback(() => {
     const score = scoreDraft || buildScoreNow();
     try {
-      printScoreSvg(scoreToSvg(score), track.name || "CrateLab Score");
+      printScoreSvg(scoreToSvg(score), track.name || "DAWgify Score");
       setScoreStatus("Opened the print dialog");
     } catch (err: any) {
       flashStatus(`Print failed: ${err?.message || err}`);
@@ -6185,9 +6185,9 @@ export const AppShell: React.FC = () => {
           layout,
           bitDepth,
           metadata: {
-            description: `${track.name || "CrateLab"} — ${layout.label}`,
-            originator: "CrateLab",
-            originatorReference: `cratelab-${layout.id}`,
+            description: `${track.name || "DAWgify"} — ${layout.label}`,
+            originator: "DAWgify",
+            originatorReference: `dawgify-${layout.id}`,
             markers: d.markers
               .filter((marker) => marker.beat >= 0)
               .map((marker) => ({
@@ -6203,7 +6203,7 @@ export const AppShell: React.FC = () => {
               })),
           },
         });
-        const base = (track.name || "cratelab").replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "");
+        const base = (track.name || "dawgify").replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "");
         const requested =
           typeof opts.filename === "string" ? opts.filename.trim().replace(/[\\/]+/g, "_") : "";
         const filename =
@@ -6276,7 +6276,7 @@ export const AppShell: React.FC = () => {
       }
       setTrack((prev) => ({
         ...prev,
-        uri: `cratelab:loop:${entry.id}`,
+        uri: `dawgify:loop:${entry.id}`,
         name: entry.name,
         artist: "Local loop library",
         bpm,
@@ -6543,7 +6543,7 @@ export const AppShell: React.FC = () => {
         bpm: sampleAnalysis.bpm ?? projectBpm,
         quantizeBeats: 0.25,
       });
-      const base = sanitizeFileName(track.name || "CrateLab");
+      const base = sanitizeFileName(track.name || "DAWgify");
       triggerDownload(
         new Blob([result.bytes as unknown as BlobPart], { type: "audio/midi" }),
         `${base}_${Math.round(result.bpm)}bpm_analysis.mid`
@@ -7533,7 +7533,7 @@ export const AppShell: React.FC = () => {
     renderAutoEnabledRef.current = next;
     setRenderAutoEnabled(next);
     try {
-      window.localStorage.setItem("cratelab.render.auto.v1", next ? "1" : "0");
+      window.localStorage.setItem("dawgify.render.auto.v1", next ? "1" : "0");
     } catch {}
     if (next) {
       renderAutoSuppressedKeyRef.current = "";
@@ -8137,7 +8137,7 @@ export const AppShell: React.FC = () => {
     flashStatus("Controller mappings reset to the preset");
   }, [flashStatus]);
 
-  // Suspend Spotify's built-in Mousetrap keyboard shortcuts while CrateLab is mounted
+  // Suspend Spotify's built-in Mousetrap keyboard shortcuts while DAWgify is mounted
   useEffect(() => {
     if (!lockSpotifyKeys) return;
     const mt = window.Spicetify?.Mousetrap;
@@ -9139,7 +9139,7 @@ export const AppShell: React.FC = () => {
         const wav = await audioEngine.stopRecordingToWav();
         if (wav) {
           const safeName = track.name.replace(/[^a-z0-9]+/gi, "_");
-          triggerDownload(wav, `${safeName}_CrateLab_Jam_${projectBpm}bpm.wav`);
+          triggerDownload(wav, `${safeName}_DAWgify_Jam_${projectBpm}bpm.wav`);
           flashStatus("Downloaded recorded jam WAV!");
           pushToast({ kind: "success", message: "Jam WAV downloaded" });
         } else {
@@ -9327,11 +9327,11 @@ export const AppShell: React.FC = () => {
       setSelectedSliceId(next[0]?.id || null);
       audioEngine.compileGraph(cur.fxGraph, assetBpm);
       setTrack({
-        uri: `cratelab:asset:${asset.id}`,
+        uri: `dawgify:asset:${asset.id}`,
         name: asset.name,
         artist: asset.userImported
           ? "Local import"
-          : `${asset.author || "CrateLab"} · ${asset.type}`,
+          : `${asset.author || "DAWgify"} · ${asset.type}`,
         bpm: assetBpm,
         key: asset.key || asset.rootNote || "—",
         durationSec: decoded.duration,
@@ -9373,10 +9373,10 @@ export const AppShell: React.FC = () => {
   const handleLibraryDrop = useCallback(
     async (e: React.DragEvent) => {
       const assetId =
-        e.dataTransfer.getData("application/x-cratelab-asset") ||
+        e.dataTransfer.getData("application/x-dawgify-asset") ||
         e.dataTransfer.getData("text/plain");
       if (!assetId) return;
-      if (!e.dataTransfer.types.includes("application/x-cratelab-asset")) return;
+      if (!e.dataTransfer.types.includes("application/x-dawgify-asset")) return;
       e.preventDefault();
       e.stopPropagation();
       try {
@@ -10489,7 +10489,7 @@ export const AppShell: React.FC = () => {
                 type: asset.type === "other" ? "fx" : asset.type,
                 license: "user-import",
                 author: String(args.author || "Local import"),
-                sourceUrl: String(args.source || "Online audio imported into CrateLab"),
+                sourceUrl: String(args.source || "Online audio imported into DAWgify"),
               },
               buffer
             );
@@ -13186,7 +13186,7 @@ export const AppShell: React.FC = () => {
               melody: args.melody !== false,
               drums: args.drums !== false,
             });
-            const safeName = (cur.track.name || "CrateLab").replace(/[^a-z0-9]+/gi, "_");
+            const safeName = (cur.track.name || "DAWgify").replace(/[^a-z0-9]+/gi, "_");
             const filename = String(args.filename || `${safeName}_${Math.round(result.bpm)}bpm_analysis.mid`);
             if (args.download === true) {
               triggerDownload(new Blob([result.bytes as unknown as BlobPart], { type: "audio/midi" }), filename);
@@ -13241,7 +13241,7 @@ export const AppShell: React.FC = () => {
             } else {
               throw new Error("Nothing to export — load a sample or add tracks first.");
             }
-            const safeName = (cur.track.name || "CrateLab").replace(/[^a-z0-9]+/gi, "_");
+            const safeName = (cur.track.name || "DAWgify").replace(/[^a-z0-9]+/gi, "_");
             const meta = (args.metadata && typeof args.metadata === "object" ? args.metadata : {}) as Record<string, string>;
             const result = await exportAudio(channels, rate, {
               format: format as ExportAudioOptions["format"],
@@ -13251,8 +13251,8 @@ export const AppShell: React.FC = () => {
               truePeakDb: typeof args.truePeakDb === "number" ? args.truePeakDb : -1,
               dither: args.dither === "none" || args.dither === "shaped" || args.dither === "tpdf" ? args.dither : "tpdf",
               metadata: {
-                title: typeof meta.title === "string" ? meta.title : cur.track.name || "CrateLab Export",
-                artist: typeof meta.artist === "string" ? meta.artist : cur.track.artist || "CrateLab",
+                title: typeof meta.title === "string" ? meta.title : cur.track.name || "DAWgify Export",
+                artist: typeof meta.artist === "string" ? meta.artist : cur.track.artist || "DAWgify",
                 album: typeof meta.album === "string" ? meta.album : undefined,
                 comment: typeof meta.comment === "string" ? meta.comment : undefined,
                 genre: typeof meta.genre === "string" ? meta.genre : undefined,
@@ -13990,7 +13990,7 @@ export const AppShell: React.FC = () => {
 
           case "save_named_session": {
             const name = String(
-              args.name || `${cur.track.name || "CrateLab Session"} (${cur.projectBpm} BPM)`
+              args.name || `${cur.track.name || "DAWgify Session"} (${cur.projectBpm} BPM)`
             ).trim();
             if (!name) throw new Error("save_named_session requires a non-empty name.");
             const existing = await listSavedSessions();
@@ -14173,11 +14173,11 @@ export const AppShell: React.FC = () => {
               assets,
               assetAudio,
             };
-            const safeName = (cur.track.name || "CrateLab").replace(/[^a-z0-9]+/gi, "_");
+            const safeName = (cur.track.name || "DAWgify").replace(/[^a-z0-9]+/gi, "_");
             const projectJson = JSON.stringify(payload, null, 2);
             return {
               ok: true,
-              filename: `${safeName}.cratelab.json`,
+              filename: `${safeName}.dawgify.json`,
               bytes: projectJson.length,
               assets: assets.length,
               embeddedAudio: includeAudio,
@@ -14193,7 +14193,7 @@ export const AppShell: React.FC = () => {
             } catch (err) {
               throw new Error(`Project JSON is not valid JSON: ${String((err as Error)?.message || err)}`);
             }
-            const file = new File([jsonText], "project.cratelab.json", {
+            const file = new File([jsonText], "project.dawgify.json", {
               type: "application/json",
             });
             await handleLoadProjectJsonRef.current(file);
@@ -14506,7 +14506,7 @@ export const AppShell: React.FC = () => {
             isRecordingJam,
             openPopout: () => {
               const url = `${BRIDGE_URL}/app`;
-              window.open(url, "CrateLabStudio", "width=1460,height=920,menubar=no,toolbar=no");
+              window.open(url, "DAWgifyStudio", "width=1460,height=920,menubar=no,toolbar=no");
               flashStatus(`Opened standalone window (${url})`);
             },
             hasBuffer: Boolean(activeBuffer),
@@ -14559,7 +14559,7 @@ export const AppShell: React.FC = () => {
             keysLocked: lockSpotifyKeys,
             toggleKeysLock: () => {
               setLockSpotifyKeys((v) => !v);
-              flashStatus(lockSpotifyKeys ? "Spotify shortcuts released" : "Spotify shortcuts locked to CrateLab");
+              flashStatus(lockSpotifyKeys ? "Spotify shortcuts released" : "Spotify shortcuts locked to DAWgify");
             },
             toggleControlsStrip: () => setCollapsed("controls", !controlsCollapsed),
             controlsCollapsed,
@@ -14606,7 +14606,7 @@ export const AppShell: React.FC = () => {
       className="cl-root"
       aria-busy={Boolean(busyLabel)}
       onDragOver={(e) => {
-        if (e.dataTransfer.types.includes("application/x-cratelab-asset")) {
+        if (e.dataTransfer.types.includes("application/x-dawgify-asset")) {
           e.preventDefault();
           e.dataTransfer.dropEffect = "copy";
         }
@@ -14640,7 +14640,7 @@ export const AppShell: React.FC = () => {
           </div>
           <div className="cl-brand-text">
             <div className="cl-brand-name">
-              CrateLab
+              DAWgify
               {agentConnected && (
                 <span
                   className="cl-hub-dot"
@@ -14837,7 +14837,7 @@ export const AppShell: React.FC = () => {
               <button className="cl-btn" onClick={() => void handleSaveProjectJson()} title="Export project JSON (Ctrl+S)">
                 Export JSON
               </button>
-              <button className="cl-btn" onClick={() => projectInputRef.current?.click()} title="Import a saved .cratelab.json project">
+              <button className="cl-btn" onClick={() => projectInputRef.current?.click()} title="Import a saved .dawgify.json project">
                 Import JSON
               </button>
               <button className="cl-btn" onClick={() => { void handleVerifyMultisample().catch(() => {}); }} title="Render two generated samples on two sampler tracks and verify playback">
@@ -15103,7 +15103,7 @@ export const AppShell: React.FC = () => {
             onClick={() => setLockSpotifyKeys((v) => !v)}
             aria-pressed={lockSpotifyKeys}
             aria-label={lockSpotifyKeys ? "Spotify keyboard shortcuts are locked; click to release" : "Spotify keyboard shortcuts pass through; click to lock"}
-            title="Disable default Spotify keyboard shortcuts while inside CrateLab"
+            title="Disable default Spotify keyboard shortcuts while inside DAWgify"
           >
             {lockSpotifyKeys ? <IconLock size={12} /> : <IconUnlock size={12} />}
             {lockSpotifyKeys ? "Keys Locked" : "Keys Free"}
@@ -15112,11 +15112,11 @@ export const AppShell: React.FC = () => {
             className="cl-btn cl-btn-sm"
             onClick={() => {
               const url = `${BRIDGE_URL}/app`;
-              window.open(url, "CrateLabStudio", "width=1460,height=920,menubar=no,toolbar=no");
+              window.open(url, "DAWgifyStudio", "width=1460,height=920,menubar=no,toolbar=no");
               flashStatus(`Opened standalone window (${url})`);
             }}
-            title="Open CrateLab Studio in a standalone / popout window"
-            aria-label="Open CrateLab Studio in a standalone window"
+            title="Open DAWgify Studio in a standalone / popout window"
+            aria-label="Open DAWgify Studio in a standalone window"
           >
             Popout ↗
           </button>
@@ -16387,7 +16387,7 @@ export const AppShell: React.FC = () => {
         onClose={() => setExportOpen(false)}
         capabilities={capabilityReport}
         onProbe={probeExportFormats}
-        projectName={track.name || "CrateLab Project"}
+        projectName={track.name || "DAWgify Project"}
         projectBpm={projectBpm}
         projectKey={track.key || "—"}
         sampleRate={

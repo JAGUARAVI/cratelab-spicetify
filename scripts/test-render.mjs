@@ -16,7 +16,7 @@ import os from "node:os";
 import path from "node:path";
 
 const root = process.cwd();
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cratelab-render-test-"));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dawgify-render-test-"));
 const bundlePath = path.join(tmp, "harness.js");
 const htmlPath = path.join(tmp, "index.html");
 const profilePath = path.join(tmp, "profile");
@@ -35,7 +35,7 @@ await esbuild.build({
 
 fs.writeFileSync(
   htmlPath,
-  `<!doctype html><html><head><meta charset="utf-8"><title>CrateLab render test</title></head>
+  `<!doctype html><html><head><meta charset="utf-8"><title>DAWgify render test</title></head>
 <body><script type="module" src="/harness.js"></script></body></html>`
 );
 

@@ -23,7 +23,7 @@ interface TourStep {
 const STEPS: TourStep[] = [
   {
     id: "welcome",
-    title: "Welcome to CrateLab",
+    title: "Welcome to DAWgify",
     body: "A sampler, drum sequencer, synth and node FX studio that lives inside Spotify. Pick a template or start from whatever is playing.",
     placement: "center",
   },

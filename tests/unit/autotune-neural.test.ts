@@ -45,13 +45,13 @@ function trackFromMidi(
 
 test("neural research flag is OFF by default and opt-in everywhere", () => {
   assert.equal(isNeuralAutotuneEnabled({}), false);
-  assert.equal(isNeuralAutotuneEnabled({ search: "?cratelabNeuralAutotune=0" }), false);
-  assert.equal(isNeuralAutotuneEnabled({ search: "?cratelabNeuralAutotune=1" }), true);
+  assert.equal(isNeuralAutotuneEnabled({ search: "?dawgifyNeuralAutotune=0" }), false);
+  assert.equal(isNeuralAutotuneEnabled({ search: "?dawgifyNeuralAutotune=1" }), true);
   assert.equal(
     isNeuralAutotuneEnabled({ storage: { getItem: (key) => (key === NEURAL_AUTOTUNE_FLAG_KEY ? "1" : null) } }),
     true
   );
-  assert.equal(isNeuralAutotuneEnabled({ global: { __CRATELAB_NEURAL_AUTOTUNE__: true } }), true);
+  assert.equal(isNeuralAutotuneEnabled({ global: { __DAWGIFY_NEURAL_AUTOTUNE__: true } }), true);
   const availability = neuralAutotuneAvailability({});
   assert.equal(availability.enabled, false);
   assert.match(availability.reason, /OFF/);

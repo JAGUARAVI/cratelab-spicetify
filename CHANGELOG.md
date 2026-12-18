@@ -24,7 +24,7 @@
   reference round-trip, dither, true peak, loudness, containers, presets) and a
   headless-browser analysis/export UI test.
 
-All notable changes to CrateLab are documented here. The project follows
+All notable changes to DAWgify are documented here. The project follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
@@ -178,7 +178,7 @@ All notable changes to CrateLab are documented here. The project follows
 
 - The render cache is now persistent across Spotify reloads and sessions. Rendered
   sections and frozen tracks are written as lossless float32 WAV + metadata under
-  `<CrateLabSessions>/render-cache/`, keyed by the same section/track fingerprint
+  `<DAWgifySessions>/render-cache/`, keyed by the same section/track fingerprint
   used for invalidation. On boot/session load only entries whose current
   fingerprint matches are hydrated; stale entries are deleted on edit, quality
   change, unfreeze or Clear cache. Disk storage is LRU-bounded (1 GiB default).
@@ -198,7 +198,7 @@ All notable changes to CrateLab are documented here. The project follows
   right. The duplicate Play Beat/Rec Keys controls and the session/tool row were
   removed from the floating bar. When the ruler reaches the transport they merge
   into one panel.
-- Session identity now lives under the CrateLab brand (name, version and
+- Session identity now lives under the DAWgify brand (name, version and
   saved/modified state); saved-session picker, undo/redo, save, bounce and
   track/MIDI/project tools moved to the topbar and its More menu. The session
   picker is a proper raised popover and is no longer clipped or hidden behind
@@ -228,7 +228,7 @@ All notable changes to CrateLab are documented here. The project follows
   The whole-song master strip is applied once after stitching; cancellation,
   progress, sequential fallback and the existing render cache/render-ahead/freeze
   flows are preserved. See `docs/PERFORMANCE.md`.
-- CrateLab stays mounted (audio and state alive) while navigating between
+- DAWgify stays mounted (audio and state alive) while navigating between
   Spotify tabs instead of unmounting and stopping playback.
 - UI render and audio engine performance workstreams merged: isolated playhead
   and meter updates, memoized clip lanes, rAF culling/DPR cap, cached scheduler
@@ -325,8 +325,8 @@ Spotify-native studio.
 ### Known limitations
 
 - Spotify capture requires Linux with PipeWire or PulseAudio and a local
-  CrateLab Hub; it is not available in the browser-only preview.
+  DAWgify Hub; it is not available in the browser-only preview.
 - MP3 delivery is intentionally not bundled; exports are WAV.
 - The bundled Les Fleurs demo is not cleared for commercial distribution.
 
-[1.0.0]: https://github.com/JAGUARAVI/cratelab-spicetify/releases/tag/v1.0.0
+[1.0.0]: https://github.com/JAGUARAVI/dawgify/releases/tag/v1.0.0

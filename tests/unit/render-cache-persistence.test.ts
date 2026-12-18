@@ -73,7 +73,7 @@ test("float32 render-cache WAV rejects corrupt or non-float payloads", () => {
 });
 
 test("persistent render-cache store writes, validates and prunes entries", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cratelab-render-cache-store-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dawgify-render-cache-store-"));
   try {
     const store = createRenderCacheStore({ getDir: () => dir, maxBytes: 100 });
     const wavA = Buffer.from(encodeFloat32Wav(makeBuffer([[0.1, 0.2, 0.3, 0.4]], 32000)));

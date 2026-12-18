@@ -4,7 +4,7 @@
   "name": "Embedded Audio Example",
   "version": "1.0.0",
   "description": "Self-contained example pack: audio is embedded as base64 data URLs, so the JSON imports with no companion files. The blip is an original 880 Hz test tone.",
-  "author": "CrateLab Docs",
+  "author": "DAWgify Docs",
   "license": "user-import",
   "tags": [
     "example",

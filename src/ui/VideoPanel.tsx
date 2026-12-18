@@ -500,7 +500,7 @@ export const VideoPanel: React.FC<VideoPanelProps> = ({
 
       <p className="cl-video-note">
         Playback is picture preview. <strong>Export audio for video</strong> writes a 24-bit Broadcast-WAVE mix with
-        BWF time reference and cue points plus a CSV/JSON frame sheet. CrateLab does not re-encode the video file;
+        BWF time reference and cue points plus a CSV/JSON frame sheet. DAWgify does not re-encode the video file;
         bring the WAV and cue sheet into your NLE.
       </p>
     </div>

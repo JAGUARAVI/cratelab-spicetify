@@ -10,7 +10,7 @@
  *   drums/synth: one looping clip spanning the song (legacy playback looped the
  *                whole-bar pattern for the entire arrangement)
  *
- * Original fields are left untouched, so an older CrateLab can still open the
+ * Original fields are left untouched, so an older DAWgify can still open the
  * session and manual conversion remains reversible. No content is discarded.
  */
 

@@ -2,7 +2,7 @@
  * Minimal zero-dependency ZIP writer (store / no compression).
  *
  * Used to package multi-file stem exports into a single download when the local
- * CrateLab Hub is offline. Store-mode ZIPs are universally readable by OS
+ * DAWgify Hub is offline. Store-mode ZIPs are universally readable by OS
  * unarchivers and by every DAW's "import stems" flow.
  */
 

@@ -92,9 +92,9 @@ function sessionFixture(): FullDawSession {
     name: "Test Session",
     savedAt: 123456,
     track: {
-      uri: "cratelab:demo",
+      uri: "dawgify:demo",
       name: "Demo",
-      artist: "CrateLab",
+      artist: "DAWgify",
       bpm: 96,
       key: "F Minor",
       durationSec: 8,
@@ -224,10 +224,10 @@ test("legacy sessions without a mix/routing still load unchanged", () => {
 test("mirror load rejects missing/corrupt/empty sessions", () => {
   (globalThis as any).localStorage.clear();
   assert.equal(loadSessionMirror(), null);
-  (globalThis as any).localStorage.setItem("cratelab_autosave_mirror_v1", "{not json");
+  (globalThis as any).localStorage.setItem("dawgify_autosave_mirror_v1", "{not json");
   assert.equal(loadSessionMirror(), null);
   (globalThis as any).localStorage.setItem(
-    "cratelab_autosave_mirror_v1",
+    "dawgify_autosave_mirror_v1",
     JSON.stringify({ ...sessionFixture(), tracks: [] })
   );
   assert.equal(loadSessionMirror(), null);
@@ -236,7 +236,7 @@ test("mirror load rejects missing/corrupt/empty sessions", () => {
 test("mirror tolerates older sessions without markers or savedAt", () => {
   (globalThis as any).localStorage.clear();
   const { markers: _m, savedAt: _s, ...legacy } = sessionFixture() as any;
-  (globalThis as any).localStorage.setItem("cratelab_autosave_mirror_v1", JSON.stringify(legacy));
+  (globalThis as any).localStorage.setItem("dawgify_autosave_mirror_v1", JSON.stringify(legacy));
   const loaded = loadSessionMirror();
   assert.ok(loaded);
   assert.equal(loaded!.savedAt, 0);
@@ -266,7 +266,7 @@ test("per-track sampler projects round-trip through localStorage", () => {
 
 test("corrupt per-track project storage degrades to an empty map", () => {
   (globalThis as any).localStorage.clear();
-  (globalThis as any).localStorage.setItem("cratelab_projects_v1", "oops");
+  (globalThis as any).localStorage.setItem("dawgify_projects_v1", "oops");
   assert.deepEqual(loadAllProjects(), {});
   assert.equal(loadProject("x"), null);
 });
@@ -290,7 +290,7 @@ test("user FX chains save, clone, list and delete", () => {
 
 test("corrupt FX-chain storage degrades to an empty list", () => {
   (globalThis as any).localStorage.clear();
-  (globalThis as any).localStorage.setItem("cratelab_user_fx_chains_v1", "no");
+  (globalThis as any).localStorage.setItem("dawgify_user_fx_chains_v1", "no");
   assert.deepEqual(loadUserFxChains(), []);
 });
 

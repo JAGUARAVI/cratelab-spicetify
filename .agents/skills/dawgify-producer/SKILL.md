@@ -1,11 +1,11 @@
 ---
-name: cratelab-producer
-description: Battle-tested workflow, MCP usage guide, musical math, and common-pitfall checklist for AI agents producing beats and controlling CrateLab (Spicetify DAW, Sampler, AI Vocal Isolation, NovaSynth, Fusion Node FX, mix console, mastering and stem delivery) via its MCP v2.0 server.
+name: dawgify-producer
+description: Battle-tested workflow, MCP usage guide, musical math, and common-pitfall checklist for AI agents producing beats and controlling DAWgify (Spicetify DAW, Sampler, AI Vocal Isolation, NovaSynth, Fusion Node FX, mix console, mastering and stem delivery) via its MCP v2.0 server.
 ---
 
-# CrateLab Producer Skill — AI Agent Guide & Pitfall Reference
+# DAWgify Producer Skill — AI Agent Guide & Pitfall Reference
 
-Use this skill whenever controlling **CrateLab** via the `cratelab-mcp-server.mjs` MCP server to sample tracks from Spotify, isolate vocals, design Fusion FX chains, program NovaSynth & drums, and bounce finished tracks.
+Use this skill whenever controlling **DAWgify** via the `dawgify-mcp-server.mjs` MCP server to sample tracks from Spotify, isolate vocals, design Fusion FX chains, program NovaSynth & drums, and bounce finished tracks.
 
 ---
 
@@ -13,12 +13,12 @@ Use this skill whenever controlling **CrateLab** via the `cratelab-mcp-server.mj
 
 1. **Verify Hub & UI Connection**:
    - Call `get_studio_state` (or `GET http://127.0.0.1:47891/health`).
-   - Confirm `uiConnected: true`. If `false`, ask the user to click **CrateLab** in Spotify's left sidebar (running `spicetify apply` restarts Spotify onto the Home page).
+   - Confirm `uiConnected: true`. If `false`, ask the user to click **DAWgify** in Spotify's left sidebar (running `spicetify apply` restarts Spotify onto the Home page).
    - **Pitfall — Standalone Popout vs Spotify Desktop**: `Spicetify.Player` (`play_spotify_track`, `sync_spotify_track`) ONLY exists inside Spotify Desktop. Do not leave `http://127.0.0.1:47891/app` open in a browser while calling `play_spotify_track`, or the browser client may answer the SSE command first and return an error.
 2. **Check build capabilities**:
    - Call `get_capabilities` before planning. It lists library, multi-sample, MIDI, automation, markers, mixer, stems and templates with `available: true/false` plus details.
    - Tools whose feature is not merged return `{ ok:false, code:"FEATURE_UNAVAILABLE", feature, hint }` and **do not change project state**. Read the `hint` and use the documented fallback; never retry the same call.
-   - Read `cratelab://tool-catalog` for the live tool list instead of relying on a memorised count.
+   - Read `dawgify://tool-catalog` for the live tool list instead of relying on a memorised count.
 
 ---
 
@@ -133,11 +133,11 @@ Never guess tempo or key after speeding up or slowing down a sample:
   - `select_track({ trackId })` — selects a track; selecting a Sampler also makes it the target for `auto_slice`, `edit_slice`, `batch_edit_slices`, `trigger_slice`, `analyze_slices` and `export_slice_wav`. `auto_slice({mode, ..., trackId})` can also slice a sampler track directly.
   - `edit_slice({ sliceIndex, ordinal, keyBinding })` — `ordinal` renumbers the stable `#` label and `keyBinding` sets/clears (empty string) the single keyboard trigger; assigning a used number/key swaps owners so labels stay unique.
   - `load_sample(sampleId, lane: "kick" | "sub808" | "snare" | "hatClosed" | "hatOpen" | "perc")` — replaces just that drum lane and switches the kit selector to `custom`.
-  - `load_sample(kitAssetId)` where the asset type is `drumkit` — loads all six lanes and switches the live kit to `CrateLab <kit name>`.
+  - `load_sample(kitAssetId)` where the asset type is `drumkit` — loads all six lanes and switches the live kit to `DAWgify <kit name>`.
 - **Sessions & project files**:
   - `list_saved_sessions` / `save_named_session({name})` / `load_named_session({id|name})` / `delete_named_session({id|name})` manage full IndexedDB sessions including audio, tracks, clips, FX, mixer, automation and markers.
-  - `export_project_json({outputPath?, includeAudio?, includeData?})` writes/returns a `.cratelab.json`; `load_project_json({filePath|json})` restores one (embedded WAV assets are decoded back into the project registry).
-- **Licensing discipline**: built-ins are `original` CrateLab synthesis; user imports are local-only `user-import`. Never present imported audio as licensable/redistributable. Use `get_sample_info` to cite `license`, `author` and `source`.
+  - `export_project_json({outputPath?, includeAudio?, includeData?})` writes/returns a `.dawgify.json`; `load_project_json({filePath|json})` restores one (embedded WAV assets are decoded back into the project registry).
+- **Licensing discipline**: built-ins are `original` DAWgify synthesis; user imports are local-only `user-import`. Never present imported audio as licensable/redistributable. Use `get_sample_info` to cite `license`, `author` and `source`.
 - **Metadata quirks fixed**: imported open hats infer `drumLane: "hatOpen"` from names like `open-hat-01.wav`; user packs normalize stale lanes on load. Legacy sample names follow the current project title.
 - **Listening & templates**: `listen_and_analyze({ target: "sample" })` renders the full active sample at its exact duration (no trailing silence). `apply_template` resets playback speed to 1×, clears stale slice banks/pitch, FX graph/buses, controllers, automation, markers, loop and mix strips; use `update_fx_node({ nodeId, label })` to rename FX nodes. `get_project_summary` reports the effective bus for `sendToFx` tracks.
 - **Library stats**: `get_library_stats` reports totals, per-type counts and browser storage quota; `get_studio_state().library` confirms initialization/readiness.
@@ -186,7 +186,7 @@ Never guess tempo or key after speeding up or slowing down a sample:
 - **Measure before delivery** — `get_mix_report({ render: true })` returns per-track strip settings plus master `integratedLufs`, `truePeakDb`, `samplePeakDb`, `rmsDb`, `crestDb`, `clippedSamples`. LUFS-I is ITU-R BS.1770-4 with absolute/relative gating; true peak is a 4x oversampled estimate.
 - **Delivery**:
   - `bounce_master({ normalize: "lufs", targetLufs: -14, fadeOutSec: 1.5 })` → limited master.
-  - `export_stems({ scope: "both" })` → every track and FX-bus stem, strips + bus FX + sends, no master processing. Hub-online writes individual WAVs to the CrateLab renders folder; otherwise one ZIP downloads.
+  - `export_stems({ scope: "both" })` → every track and FX-bus stem, strips + bus FX + sends, no master processing. Hub-online writes individual WAVs to the DAWgify renders folder; otherwise one ZIP downloads.
   - `bounce_selection({ startBeat: 32, endBeat: 64 })` → range bounce (4 beats of pre-roll are rendered then trimmed, so 808/reverb tails survive the cut).
   - Formats: **WAV 16-bit / 24-bit only** — no zero-dependency MP3 encoder is bundled.
 - **Pitfall — don't double-master stems**: track/bus stems intentionally bypass the master limiter. Master the mix, then sum stems with their faders if you need to recreate it; stems are not normalized to each other.

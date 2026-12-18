@@ -2,45 +2,45 @@
 set -euo pipefail
 
 SPICETIFY_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/spicetify"
-CUSTOM_APP_DST="$SPICETIFY_DIR/CustomApps/cratelab"
-EXT_DST="$SPICETIFY_DIR/Extensions/cratelab-ext.js"
+CUSTOM_APP_DST="$SPICETIFY_DIR/CustomApps/dawgify"
+EXT_DST="$SPICETIFY_DIR/Extensions/dawgify-ext.js"
 SYSTEMD_USER_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 NODE_BIN="$(command -v node)"
 SPICETIFY_BIN="$(command -v spicetify || echo "$HOME/.spicetify/spicetify")"
 
-echo "[CrateLab] Building all bundles..."
+echo "[DAWgify] Building all bundles..."
 npm run build
 
-echo "[CrateLab] Installing self-contained Custom App + bundled servers..."
+echo "[DAWgify] Installing self-contained Custom App + bundled servers..."
 mkdir -p "$CUSTOM_APP_DST/server" "$CUSTOM_APP_DST/app" "$SPICETIFY_DIR/Extensions"
-cp -f dist/cratelab/index.js "$CUSTOM_APP_DST/index.js"
-cp -f dist/cratelab/manifest.json "$CUSTOM_APP_DST/manifest.json"
-cp -f dist/cratelab/app/index.html "$CUSTOM_APP_DST/app/index.html"
-cp -f dist/cratelab/app/dev-bundle.js "$CUSTOM_APP_DST/app/dev-bundle.js"
-cp -f dist/cratelab/server/audio-capture-server.mjs "$CUSTOM_APP_DST/server/audio-capture-server.mjs"
-cp -f dist/cratelab/server/session-store.mjs "$CUSTOM_APP_DST/server/session-store.mjs"
-cp -f dist/cratelab/server/render-cache-store.mjs "$CUSTOM_APP_DST/server/render-cache-store.mjs"
-cp -f dist/cratelab/server/cratelab-mcp-server.mjs "$CUSTOM_APP_DST/server/cratelab-mcp-server.mjs"
-chmod +x "$CUSTOM_APP_DST/server/audio-capture-server.mjs" "$CUSTOM_APP_DST/server/cratelab-mcp-server.mjs"
-cp -f dist/extensions/cratelab-ext.js "$EXT_DST"
+cp -f dist/dawgify/index.js "$CUSTOM_APP_DST/index.js"
+cp -f dist/dawgify/manifest.json "$CUSTOM_APP_DST/manifest.json"
+cp -f dist/dawgify/app/index.html "$CUSTOM_APP_DST/app/index.html"
+cp -f dist/dawgify/app/dev-bundle.js "$CUSTOM_APP_DST/app/dev-bundle.js"
+cp -f dist/dawgify/server/audio-capture-server.mjs "$CUSTOM_APP_DST/server/audio-capture-server.mjs"
+cp -f dist/dawgify/server/session-store.mjs "$CUSTOM_APP_DST/server/session-store.mjs"
+cp -f dist/dawgify/server/render-cache-store.mjs "$CUSTOM_APP_DST/server/render-cache-store.mjs"
+cp -f dist/dawgify/server/dawgify-mcp-server.mjs "$CUSTOM_APP_DST/server/dawgify-mcp-server.mjs"
+chmod +x "$CUSTOM_APP_DST/server/audio-capture-server.mjs" "$CUSTOM_APP_DST/server/dawgify-mcp-server.mjs"
+cp -f dist/extensions/dawgify-ext.js "$EXT_DST"
 
 # Verify the installed UI and MCP server are byte-identical to the fresh build
 # (prevents stale CustomApp JS/server mismatches after a build).
-cmp -s dist/cratelab/server/cratelab-mcp-server.mjs "$CUSTOM_APP_DST/server/cratelab-mcp-server.mjs" || {
-  echo "[CrateLab] ERROR: installed MCP server differs from dist build." >&2
+cmp -s dist/dawgify/server/dawgify-mcp-server.mjs "$CUSTOM_APP_DST/server/dawgify-mcp-server.mjs" || {
+  echo "[DAWgify] ERROR: installed MCP server differs from dist build." >&2
   exit 1
 }
-cmp -s dist/cratelab/server/session-store.mjs "$CUSTOM_APP_DST/server/session-store.mjs" || {
-  echo "[CrateLab] ERROR: installed session store differs from dist build." >&2
+cmp -s dist/dawgify/server/session-store.mjs "$CUSTOM_APP_DST/server/session-store.mjs" || {
+  echo "[DAWgify] ERROR: installed session store differs from dist build." >&2
   exit 1
 }
 for needle in export_project_json save_named_session load_project_json select_track update_fx_node; do
   grep -q "$needle" "$CUSTOM_APP_DST/index.js" || {
-    echo "[CrateLab] ERROR: installed index.js is missing handler '$needle' (stale build)." >&2
+    echo "[DAWgify] ERROR: installed index.js is missing handler '$needle' (stale build)." >&2
     exit 1
   }
-  grep -q "$needle" "$CUSTOM_APP_DST/server/cratelab-mcp-server.mjs" || {
-    echo "[CrateLab] ERROR: installed MCP server is missing tool '$needle' (stale build)." >&2
+  grep -q "$needle" "$CUSTOM_APP_DST/server/dawgify-mcp-server.mjs" || {
+    echo "[DAWgify] ERROR: installed MCP server is missing tool '$needle' (stale build)." >&2
     exit 1
   }
 done
@@ -56,12 +56,12 @@ for _ in $(seq 1 40); do
   sleep 0.25
 done
 
-# Install & enable auto-starting background systemd user service for CrateLab Hub
+# Install & enable auto-starting background systemd user service for DAWgify Hub
 if command -v systemctl >/dev/null 2>&1 && systemctl --user is-system-running >/dev/null 2>&1; then
   mkdir -p "$SYSTEMD_USER_DIR"
-  cat > "$SYSTEMD_USER_DIR/cratelab-hub.service" <<EOF
+  cat > "$SYSTEMD_USER_DIR/dawgify-hub.service" <<EOF
 [Unit]
-Description=CrateLab Spotify Audio Capture, Live FX & MCP Hub
+Description=DAWgify Spotify Audio Capture, Live FX & MCP Hub
 After=pipewire.service pulseaudio.service graphical-session.target
 
 [Service]
@@ -69,20 +69,20 @@ Type=simple
 ExecStart=$NODE_BIN $CUSTOM_APP_DST/server/audio-capture-server.mjs
 Restart=on-failure
 RestartSec=2
-Environment=CRATELAB_PORT=47891
+Environment=DAWGIFY_PORT=47891
 
 [Install]
 WantedBy=default.target
 EOF
 
   systemctl --user daemon-reload
-  systemctl --user enable --now cratelab-hub.service
-  systemctl --user restart cratelab-hub.service
-  echo "[CrateLab] Background service 'cratelab-hub.service' enabled & running automatically!"
+  systemctl --user enable --now dawgify-hub.service
+  systemctl --user restart dawgify-hub.service
+  echo "[DAWgify] Background service 'dawgify-hub.service' enabled & running automatically!"
 else
   # Fallback for non-systemd environments: launch detached
-  nohup "$NODE_BIN" "$CUSTOM_APP_DST/server/audio-capture-server.mjs" >/tmp/cratelab-hub.log 2>&1 &
-  echo "[CrateLab] Started background hub (log: /tmp/cratelab-hub.log)"
+  nohup "$NODE_BIN" "$CUSTOM_APP_DST/server/audio-capture-server.mjs" >/tmp/dawgify-hub.log 2>&1 &
+  echo "[DAWgify] Started background hub (log: /tmp/dawgify-hub.log)"
   for _ in $(seq 1 40); do
     if curl -fsS --max-time 1 http://127.0.0.1:47891/health >/dev/null 2>&1; then
       break
@@ -92,13 +92,13 @@ else
 fi
 
 if [ -x "$SPICETIFY_BIN" ]; then
-  "$SPICETIFY_BIN" config custom_apps cratelab
-  "$SPICETIFY_BIN" config extensions cratelab-ext.js
+  "$SPICETIFY_BIN" config custom_apps dawgify
+  "$SPICETIFY_BIN" config extensions dawgify-ext.js
   "$SPICETIFY_BIN" apply
   echo ""
-  echo "[CrateLab] Installed & running! No need to run any server manually."
+  echo "[DAWgify] Installed & running! No need to run any server manually."
   echo "  • Custom App: $CUSTOM_APP_DST"
-  echo "  • MCP Server: $CUSTOM_APP_DST/server/cratelab-mcp-server.mjs"
+  echo "  • MCP Server: $CUSTOM_APP_DST/server/dawgify-mcp-server.mjs"
 else
-  echo "[CrateLab] Files copied & hub started. Run 'spicetify config custom_apps cratelab && spicetify config extensions cratelab-ext.js && spicetify apply'."
+  echo "[DAWgify] Files copied & hub started. Run 'spicetify config custom_apps dawgify && spicetify config extensions dawgify-ext.js && spicetify apply'."
 fi

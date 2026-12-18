@@ -1,7 +1,7 @@
 # MCP server and quality assurance
 
-CrateLab includes a stdio MCP server that exposes the studio to local agents.
-The server talks to the loopback CrateLab Hub, which routes each command to a
+DAWgify includes a stdio MCP server that exposes the studio to local agents.
+The server talks to the loopback DAWgify Hub, which routes each command to a
 single connected UI surface (Spotify Desktop or the standalone popout).
 
 ## Tool groups
@@ -100,13 +100,13 @@ single connected UI surface (Spotify Desktop or the standalone popout).
   `delete_named_session` manage full IndexedDB sessions (audio recording,
   tracks, clips, FX, mixer, automation, markers).
 - `export_project_json({ outputPath?, includeAudio?, includeData? })` writes or
-  returns a `.cratelab.json` document; `load_project_json({ filePath|json })`
+  returns a `.dawgify.json` document; `load_project_json({ filePath|json })`
   restores one. With `outputPath`, `projectJson` is omitted unless
   `includeData: true`.
 
-The live catalogue is available at the `cratelab://tool-catalog` resource. The
+The live catalogue is available at the `dawgify://tool-catalog` resource. The
 server reports version `2.1.0` and keeps `initialize.instructions`,
-`cratelab://agent-guide` and `.agents/skills/cratelab-producer/SKILL.md` in
+`dawgify://agent-guide` and `.agents/skills/dawgify-producer/SKILL.md` in
 sync with the tools.
 
 ## Capabilities
@@ -136,10 +136,10 @@ enums and numeric bounds before forwarding a command. Unknown tools return
 ```json
 {
   "mcpServers": {
-    "cratelab": {
+    "dawgify": {
       "command": "node",
       "args": [
-        "/home/you/.config/spicetify/CustomApps/cratelab/server/cratelab-mcp-server.mjs"
+        "/home/you/.config/spicetify/CustomApps/dawgify/server/dawgify-mcp-server.mjs"
       ]
     }
   }
@@ -169,7 +169,7 @@ It is local-only; see [`SECURITY.md`](../SECURITY.md).
 ### Parity contract
 
 `tests/integration/mcp-parity.test.mjs` extracts `TOOLS[].name` from
-`src/mcp/cratelab-mcp-server.mjs` and every `case "..."` in the AppShell agent
+`src/mcp/dawgify-mcp-server.mjs` and every `case "..."` in the AppShell agent
 handler, then asserts equal sets, no duplicate cases, valid schemas, and that
 every tool has a handler. Add a tool in both places or the suite fails.
 
@@ -201,7 +201,7 @@ unavailable rather than approximated; measure those manually in Spotify:
 - [ ] `npm run test:qa`
 - [ ] `npm run audit:licenses -- --strict`
 - [ ] `npm run bench -- --assert`
-- [ ] `tools/list` matches the AppShell handlers and `cratelab://tool-catalog`
+- [ ] `tools/list` matches the AppShell handlers and `dawgify://tool-catalog`
 - [ ] `get_capabilities` describes the build accurately
 - [ ] MIDI round-trip keeps note count and tempo
 - [ ] markers/automation survive session save/load

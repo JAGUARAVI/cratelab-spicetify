@@ -25,7 +25,7 @@ browser; there is no native backend.
 - **Notes** play the selected track. Synth/instrument tracks use
   `DawTransport.triggerLiveMidiNote()`; sampler tracks keep the existing
   chromatic/slice note mapping. Drum tracks map GM pad notes (36 kick, 38
-  snare, 42 closed hat …) to the CrateLab lanes. Note-off releases the live
+  snare, 42 closed hat …) to the DAWgify lanes. Note-off releases the live
   voice (or sampler gate). If the selected track is muted or another track is
   soloed, nothing is heard — the mixer rules win.
 - **Pitch bend** on a normal channel applies to every live voice on that
@@ -59,7 +59,7 @@ way to bind a device whose CCs differ.
 | Akai MPK mini mk3 | factory knobs K1–K8 = CC 70–77, joystick Y = CC 1 |
 | Korg nanoKONTROL2 | factory CC scene: faders 0–7, knobs 16–23, transport 41–46 |
 
-Mapping state persists under `cratelab_midi_mappings_v1` (CC, channel, target,
+Mapping state persists under `dawgify_midi_mappings_v1` (CC, channel, target,
 range, curve, label, MPE/clock config and snap settings). Invalid/corrupt
 storage falls back to the Generic preset. Channel-specific assignments win over
 "any channel" ones.
@@ -67,7 +67,7 @@ storage falls back to the Generic preset. Channel-specific assignments win over
 ## Honest limitations
 
 - **Clock is tempo-follow, not sample-accurate slave sync.** Web MIDI delivers
-  clock bytes with timestamps but no scheduling callback, so CrateLab derives
+  clock bytes with timestamps but no scheduling callback, so DAWgify derives
   BPM from pulse spacing (median over a window, smoothed) and applies it to the
   project tempo / transport. Jitter is filtered but a hardware-locked phase
   relationship is not possible without a native audio clock.

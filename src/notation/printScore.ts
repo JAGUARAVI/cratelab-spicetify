@@ -2,7 +2,7 @@
  * Print a generated score SVG without navigating away from the studio.
  * Uses a hidden same-origin iframe so the app's DOM and audio stay alive.
  */
-export function printScoreSvg(svg: string, title = "CrateLab Score"): void {
+export function printScoreSvg(svg: string, title = "DAWgify Score"): void {
   if (typeof document === "undefined" || typeof window === "undefined") {
     throw new Error("Printing is only available in a browser document.");
   }

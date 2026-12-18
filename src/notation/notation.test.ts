@@ -337,7 +337,7 @@ describe("score layout, SVG and MusicXML export", () => {
       assert.ok(y > 60 && y < 220, `key signature stays on the staff (y=${y})`);
     }
 
-    const xml = scoreToMusicXml(score, { composer: "CrateLab" });
+    const xml = scoreToMusicXml(score, { composer: "DAWgify" });
     assert.match(xml, /<\?xml version="1.0"/);
     assert.match(xml, /<score-partwise version="4.0">/);
     assert.match(xml, /<fifths>-4<\/fifths>/);
@@ -404,7 +404,7 @@ describe("notation guard rails", () => {
     );
     const scoreNotes = score.parts.reduce((sum, part) => sum + part.notes.length, 0);
     const midiNotes = arrangement.file.tracks
-      .filter((t) => t.name !== "CrateLab Conductor")
+      .filter((t) => t.name !== "DAWgify Conductor")
       .reduce((sum, t) => sum + t.notes.length, 0);
     assert.equal(scoreNotes, midiNotes);
   });

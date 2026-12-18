@@ -100,7 +100,7 @@ test("limiter lookahead latency is real and matches the kernel delay", () => {
 test("worklet module source is self-contained and registers the processor", () => {
   const source = buildDynamicsWorkletSource();
   assert.ok(source.includes(`registerProcessor("${DYNAMICS_PROCESSOR_NAME}"`));
-  assert.ok(source.includes("class CrateLabDynamicsProcessor"));
+  assert.ok(source.includes("class DAWgifyDynamicsProcessor"));
   assert.ok(source.length > 5000, "kernel source is embedded");
   assert.equal(/\bimport\s/.test(source), false, "worklet source cannot import");
   assert.equal(/\bexport\s/.test(source), false, "worklet source cannot export");

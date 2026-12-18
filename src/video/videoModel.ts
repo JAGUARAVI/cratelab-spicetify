@@ -40,7 +40,7 @@ export function isVideoStorageAvailable(): boolean {
   return typeof indexedDB !== "undefined" && indexedDB !== null;
 }
 
-const DB_NAME = "cratelab_video_v1";
+const DB_NAME = "dawgify_video_v1";
 const DB_VERSION = 1;
 const STORE_CLIPS = "clips";
 let dbPromise: Promise<IDBDatabase> | null = null;

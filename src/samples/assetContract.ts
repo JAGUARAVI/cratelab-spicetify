@@ -75,7 +75,7 @@ export interface AssetDragPayload {
 }
 
 /** Custom MIME type used for library -> track/timeline drags. */
-export const ASSET_DRAG_MIME = "application/x-cratelab-asset";
+export const ASSET_DRAG_MIME = "application/x-dawgify-asset";
 
 /** Plain-text MIME fallback used when a drag only carries an asset id. */
 export const ASSET_DRAG_TEXT_MIME = "text/plain";

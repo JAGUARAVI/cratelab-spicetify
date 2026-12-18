@@ -1,6 +1,6 @@
 # Sample intelligence — analysis, tagging and collections
 
-C6 adds a real analysis engine to CrateLab: arbitrary samples get a tempo and
+C6 adds a real analysis engine to DAWgify: arbitrary samples get a tempo and
 beat grid, a key, monophonic notes (audio-to-MIDI), percussion transcription,
 a groove/swing profile, loudness/spectral summaries, auto tags, similarity,
 duplicate detection and automatic collections. Everything runs in the browser

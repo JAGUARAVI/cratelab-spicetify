@@ -69,7 +69,7 @@ const args = ["--test", "--test-concurrency=1", "--test-reporter=spec", ...extra
 const child = spawn(process.execPath, args, {
   cwd: root,
   stdio: "inherit",
-  env: { ...process.env, CRATELAB_TEST: "1" },
+  env: { ...process.env, DAWGIFY_TEST: "1" },
 });
 
 child.on("exit", (code, signal) => {

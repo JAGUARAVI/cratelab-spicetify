@@ -93,7 +93,7 @@ async function fetchModel(spec) {
   if (spec.archiveMember) {
     const archive = path.join(modelDir, `${spec.id}.download`);
     await download(spec.url, archive);
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cratelab-model-"));
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dawgify-model-"));
     try {
       execFileSync("unzip", ["-o", archive, spec.archiveMember, "-d", tmpDir], {
         stdio: "ignore",
@@ -150,13 +150,13 @@ if (!skipNonCommercial) {
       "Statement: https://github.com/openvpi/vocoders/releases/tag/pc-nsf-hifigan-44.1k-hop512-128bin-2025.02",
       "Licence text: https://creativecommons.org/licenses/by-nc-sa/4.0/",
       "",
-      "The openvpi/vocoders repository source code is AGPL-3.0. CrateLab uses",
+      "The openvpi/vocoders repository source code is AGPL-3.0. DAWgify uses",
       "only the ONNX weights in this research harness and does not copy or link",
       "the AGPL source code.",
       "",
       "Non-commercial: this model is gated behind an explicit",
-      "cratelab.neural-autotune.allow-noncommercial opt-in and is not part of",
-      "the shipping CrateLab bundle.",
+      "dawgify.neural-autotune.allow-noncommercial opt-in and is not part of",
+      "the shipping DAWgify bundle.",
     ].join("\n")
   );
 }
@@ -166,7 +166,7 @@ fs.writeFileSync(
   JSON.stringify(
     {
       generatedAt: new Date().toISOString(),
-      note: "Research weights are not part of the CrateLab production bundle.",
+      note: "Research weights are not part of the DAWgify production bundle.",
       models: installed.map((spec) => ({
         id: spec.id,
         file: spec.dest,

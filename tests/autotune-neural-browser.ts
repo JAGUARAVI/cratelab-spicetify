@@ -7,7 +7,7 @@
  *   3. a note-level target prediction,
  *   4. the Chiaki Apache-2.0 vocoder copy-synthesis and corrected resynthesis.
  *
- * All audio comes from owned CrateLab fixtures or the CC0 recording declared
+ * All audio comes from owned DAWgify fixtures or the CC0 recording declared
  * in `research/neural-autotune/fixtures/manifest.json`. No synthetic product
  * audio is generated here. The harness posts measured JSON back to the runner.
  */

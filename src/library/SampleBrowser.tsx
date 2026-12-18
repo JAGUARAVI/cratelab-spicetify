@@ -36,7 +36,7 @@ const SORT_OPTIONS: Array<{ id: LibrarySort; label: string }> = [
   { id: "recent", label: "Newest" },
 ];
 
-const AUDIO_DRAG_TYPE = "application/x-cratelab-asset";
+const AUDIO_DRAG_TYPE = "application/x-dawgify-asset";
 
 function formatBytes(bytes: number | undefined): string {
   if (!bytes || bytes <= 0) return "—";
@@ -832,7 +832,7 @@ export const SampleBrowser: React.FC<SampleBrowserProps> = ({
             <IconManifest /> Import pack .json
           </button>
           <div className="cl-lib-license-note">
-            Built-in audio is <strong>original</strong> CrateLab synthesis. Imports stay local
+            Built-in audio is <strong>original</strong> DAWgify synthesis. Imports stay local
             (<code>user-import</code>) and are never redistributed.
           </div>
         </div>
@@ -1189,7 +1189,7 @@ export const SampleBrowser: React.FC<SampleBrowserProps> = ({
                   <span className="cl-lib-col-name">
                     <span className="cl-lib-name">{asset.name}</span>
                     <span className="cl-lib-sub">
-                      {asset.packId === "cratelab-core-drums" ? "Core Drums" : packs.find((p) => p.pack.id === asset.packId)?.pack.name?.replace(/^CrateLab Core — /, "") || asset.packId}
+                      {asset.packId === "dawgify-core-drums" ? "Core Drums" : packs.find((p) => p.pack.id === asset.packId)?.pack.name?.replace(/^DAWgify Core — /, "") || asset.packId}
                       {asset.userImported ? " · local" : ""}
                     </span>
                   </span>
@@ -1597,7 +1597,7 @@ export const SampleBrowser: React.FC<SampleBrowserProps> = ({
             </div>
 
             <div className="cl-lib-modal-foot">
-              <strong>Licensing.</strong> Bundled audio is original CrateLab synthesis (see{" "}
+              <strong>Licensing.</strong> Bundled audio is original DAWgify synthesis (see{" "}
               <code>src/library/packs/LICENSES.md</code>). Imported packs remain on this device and are
               tagged <code>user-import</code>; deleting them removes their audio from IndexedDB.
             </div>

@@ -16,10 +16,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cratelab-creative-test-"));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dawgify-creative-test-"));
 const bundlePath = path.join(tmp, "harness.js");
 const htmlPath = path.join(tmp, "index.html");
-const profilePath = path.join("/tmp/opencode", `cratelab-creative-chrome-${process.pid}`);
+const profilePath = path.join("/tmp/opencode", `dawgify-creative-chrome-${process.pid}`);
 fs.mkdirSync(profilePath, { recursive: true });
 
 await esbuild.build({
@@ -35,7 +35,7 @@ await esbuild.build({
 
 fs.writeFileSync(
   htmlPath,
-  `<!doctype html><html><head><meta charset="utf-8"><title>CrateLab creative parity</title></head>
+  `<!doctype html><html><head><meta charset="utf-8"><title>DAWgify creative parity</title></head>
 <body><script type="module" src="/harness.js"></script></body></html>`
 );
 

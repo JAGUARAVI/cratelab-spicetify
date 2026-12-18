@@ -12,7 +12,7 @@ audio engine, and the architectural decision on a Rust audio backend.
 
 ## Diagnosis
 
-CrateLab runs inside Spotify's Chromium renderer. The hot path is split across
+DAWgify runs inside Spotify's Chromium renderer. The hot path is split across
 three layers, and they have different fixes:
 
 1. **React/DOM/CSS (largest source of perceived lag).**
@@ -42,7 +42,7 @@ three layers, and they have different fixes:
 
 ## Decision on Rust (evaluated, not shipped)
 
-The Rust sidecar (`cratelab-engine`) was prototyped and benchmarked on
+The Rust sidecar (`dawgify-engine`) was prototyped and benchmarked on
 `perf/rust-engine`, then reverted from `main` (`2f7b4eb`). On a 30 s stereo
 48 kHz WAV it was slower end-to-end than the existing in-process JS path:
 
@@ -62,7 +62,7 @@ installer, hub and app are pure JS/Web Audio.
 
 ## Render cache, track freeze and hybrid playback
 
-To keep large sessions responsive during playback, CrateLab layers an
+To keep large sessions responsive during playback, DAWgify layers an
 in-memory render cache (`src/audio/RenderCache.ts`) over the live scheduler:
 
 - **Hybrid performance mix (pre-master).** `renderArrangementAudio(...,
@@ -120,7 +120,7 @@ in-memory render cache (`src/audio/RenderCache.ts`) over the live scheduler:
   OfflineAudioContexts (bounded by hardware concurrency and playback state),
   stitch deterministically, and fall back to the sequential path on failure.
 - **Persistent cache.** Rendered buffers and frozen tracks are persisted to
-  `<CrateLabSessions>/render-cache/` as lossless IEEE-float 32-bit WAV plus JSON
+  `<DAWgifySessions>/render-cache/` as lossless IEEE-float 32-bit WAV plus JSON
   metadata. The entry id includes the section/track fingerprint, so hydration
   only loads ranges whose current fingerprint (with the 32-beat tail look-behind)
   still matches; stale entries are deleted on edit, quality change, unfreeze or
@@ -217,7 +217,7 @@ Resulting improvements measured on the workstream harnesses:
 - WAV encoding: **67 ms → 14 ms** (~4.8× faster).
 - Offline arrangement render: **166.9 ms → 84 ms** (~2× faster).
 - Live scheduler tick: **~22% faster** with no steady-state graph/node churn.
-- Persistent app: CrateLab Hub stayed connected and project state survived
+- Persistent app: DAWgify Hub stayed connected and project state survived
   navigating to `spotify:home` and back.
 
 ## Acceptance criteria

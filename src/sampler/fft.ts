@@ -1,7 +1,7 @@
 /**
  * Minimal in-place radix-2 FFT used by the offline phase vocoder.
  *
- * The CrateLab audio engine has no native dependency. Time-stretch and formant
+ * The DAWgify audio engine has no native dependency. Time-stretch and formant
  * processing are offline sample-editing operations, so a small, deterministic
  * FFT in TypeScript is enough and keeps the browser bundle self-contained.
  */

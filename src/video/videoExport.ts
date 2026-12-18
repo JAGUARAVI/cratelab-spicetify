@@ -13,7 +13,7 @@ import {
 /**
  * Audio-for-video delivery package.
  *
- * CrateLab does not re-encode video (that needs a full NLE/codec pipeline).
+ * DAWgify does not re-encode video (that needs a full NLE/codec pipeline).
  * This produces the professional deliverables an editor imports next to the
  * picture: a Broadcast-WAVE mix with a BWF time reference, cue markers at every
  * arrangement marker and a frame/timecode sync sheet (CSV + JSON). The picture
@@ -194,9 +194,9 @@ export function buildVideoAudioWav(options: VideoAudioWavOptions): Uint8Array {
     layout: getChannelLayout("stereo"),
     bitDepth: options.bitDepth ?? 24,
     metadata: {
-      description: options.description || "CrateLab audio-for-video mix",
-      originator: "CrateLab",
-      originatorReference: `cratelab-video-${plan.bpm}bpm`,
+      description: options.description || "DAWgify audio-for-video mix",
+      originator: "DAWgify",
+      originatorReference: `dawgify-video-${plan.bpm}bpm`,
       timeReferenceSamples: Math.round(timeReferenceSec * sampleRate),
       markers,
       comment: `Video sync ${plan.startTimecode} → ${plan.endTimecode} @ ${plan.fps} fps${
@@ -224,9 +224,9 @@ export function buildVideoExportPackage(options: VideoExportPackageOptions): Vid
   const plan = options.plan;
   const wav = buildVideoAudioWav(options);
   const base =
-    (options.fileNameBase || "cratelab_video")
+    (options.fileNameBase || "dawgify_video")
       .replace(/[^a-z0-9]+/gi, "_")
-      .replace(/^_+|_+$/g, "") || "cratelab_video";
+      .replace(/^_+|_+$/g, "") || "dawgify_video";
   return {
     wav,
     plan,

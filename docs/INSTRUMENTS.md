@@ -2,7 +2,7 @@
 
 Status: implemented on `feature/complete-instruments-midi` (workstream C5).
 
-CrateLab's synth tracks can host either NovaSynth or a library instrument. The
+DAWgify's synth tracks can host either NovaSynth or a library instrument. The
 NovaSynth patch and sequencer notes stay intact when an instrument is assigned,
 so switching back never loses work. Instruments render through the same
 `DawTransport` live scheduler and `bounceArrangementToWav` offline path, and
@@ -40,7 +40,7 @@ real CC0 1.0 recordings. Nothing in this folder is synthesized.
 
 `scripts/build-instrument-content.py` reproduces the files from the original
 libraries (documented download links in `content/README.md`). The converted WAVs
-and `content/generated.ts` are committed, so building CrateLab never needs the
+and `content/generated.ts` are committed, so building DAWgify never needs the
 source libraries or Python. `content/provenance.json` records source file,
 URL, author, licence, processing, loop points, duration and SHA-256 for each
 file; `docs/audio-manifest.json` mirrors that list for the licence audit.

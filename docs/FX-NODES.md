@@ -1,6 +1,6 @@
 # Fusion FX Nodes — manual
 
-CrateLab's **Node FX** tab is a modular FX-bus chain. Each FX bus owns a graph:
+DAWgify's **Node FX** tab is a modular FX-bus chain. Each FX bus owns a graph:
 
 ```text
 Sampler In ──▶ [ nodes / parallel branches ] ──▶ Master Out ──▶ song mix
@@ -46,7 +46,7 @@ and engine (`src/audio/NodeDefinitions.ts`).
 
 ## Dry/wet inside effects vs. parallel processing
 
-There are three different dry/wet controls in CrateLab:
+There are three different dry/wet controls in DAWgify:
 
 1. **Effect Wet Mix** — inside `Convolver Reverb`, `Ping-Pong Delay`, `Juno
    Chorus`, `Jet Flanger`, `Psychedelic Phaser`, `Tape / Tube Sat`,
@@ -97,7 +97,7 @@ increase; keep one path truly dry and the other genuinely processed.
 | Node | Key parameters | Notes |
 |---|---|---|
 | **Convolver Reverb** (`REV`) | **Space** (Stadium Hall, Vintage Plate, Midnight Cave, Ethereal Shimmer, Spring Tank); **Decay** 0.3–8 s; **Pre-Delay** 0–0.15 s; **Damping** 0–1; **Wet Mix** 0–1 | Generated-space convolution reverb. Damping darkens the tail. Pre-delay keeps transients clear. |
-| **IR Convolution** (`IR`) | **Impulse** (Royal Ballroom, Pantheon, Vintage Plate, HG Spring Tank); **IR Length** 0.25–1; **Pre-Delay** 0–0.15 s; **Damping** 0–1; **Low Cut** 20–400 Hz; **Wet Mix** 0–1; **Return Gain** 0–2× | Convolution with real, measured impulse responses bundled with CrateLab. IR Length shortens the captured tail with a click-free fade; Damping and Low Cut shape it after convolution. |
+| **IR Convolution** (`IR`) | **Impulse** (Royal Ballroom, Pantheon, Vintage Plate, HG Spring Tank); **IR Length** 0.25–1; **Pre-Delay** 0–0.15 s; **Damping** 0–1; **Low Cut** 20–400 Hz; **Wet Mix** 0–1; **Return Gain** 0–2× | Convolution with real, measured impulse responses bundled with DAWgify. IR Length shortens the captured tail with a click-free fade; Damping and Low Cut shape it after convolution. |
 | **Ping-Pong Delay** (`DLY`) | **Sync** 1/16, 1/8, 3/16 dotted, 1/4, 3/8 dotted, 1/2; **Feedback** 0–0.88; **Hi-Cut** 600–14,000 Hz; **Wet Mix** 0–1 | Tempo-synced stereo ping-pong. |
 | **Juno Chorus** (`CHR`) | **Rate** 0.1–6 Hz; **Depth** 0.0005–0.012; **Wet Mix** 0–1 | Stereo chorus; subtle settings widen without smearing. |
 | **Jet Flanger** (`FLG`) | **Rate** 0.05–4 Hz; **Depth** 0.0005–0.008; **Feedback** 0–0.85; **Wet Mix** 0–1 | Short modulated delay; high feedback is dramatic. |
@@ -284,7 +284,7 @@ Use `toPort: 1` only on two-input nodes such as Wet/Dry Merge.
 - **Comb filtering / hollow tone:** two identical dry paths are summing. Keep
   one path truly dry or shorten/blend the wet path.
 - **A dynamics or creative node reports unavailable:** the host context does not
-  expose AudioWorklet. CrateLab keeps the previous chain audible and surfaces a
+  expose AudioWorklet. DAWgify keeps the previous chain audible and surfaces a
   typed error; it never substitutes a dry passthrough. Use Spotify Desktop or a
   Chromium/Firefox context with worklets enabled.
 - **Reverb mud:** high-pass/EQ before the reverb, reduce decay, or raise damping.

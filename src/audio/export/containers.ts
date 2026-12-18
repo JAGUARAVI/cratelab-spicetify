@@ -129,7 +129,7 @@ export function muxOggOpus(packets: OpusPacket[], options: OggOpusOptions): Uint
   head[17] = 0; // output gain hi
   head[18] = 0; // mapping family 0
 
-  const vendor = utf8("CrateLab");
+  const vendor = utf8("DAWgify");
   const tags: Uint8Array[] = [];
   if (options.title) tags.push(utf8(`TITLE=${options.title}`));
   if (options.artist) tags.push(utf8(`ARTIST=${options.artist}`));

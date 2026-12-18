@@ -1,5 +1,5 @@
 /**
- * Filesystem-backed CrateLab session store.
+ * Filesystem-backed DAWgify session store.
  *
  * Sessions are stored outside Spotify's browser profile so clearing/reinstalling
  * Spotify (or an IndexedDB eviction) can never delete them. Layout:
@@ -46,9 +46,9 @@ function normalizeUserDir(rawDir) {
 }
 
 function configFilePath() {
-  if (process.env.CRATELAB_CONFIG_PATH) return path.resolve(process.env.CRATELAB_CONFIG_PATH);
+  if (process.env.DAWGIFY_CONFIG_PATH) return path.resolve(process.env.DAWGIFY_CONFIG_PATH);
   const configRoot = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
-  return path.join(configRoot, "cratelab", "session-storage.json");
+  return path.join(configRoot, "dawgify", "session-storage.json");
 }
 
 function readConfiguredDir() {
@@ -171,9 +171,9 @@ export function normalizeSessionVersionRecords(records) {
 }
 
 export function createSessionStore(options = {}) {
-  const envDir = typeof options.envDir === "string" ? options.envDir : process.env.CRATELAB_SESSION_DIR || "";
+  const envDir = typeof options.envDir === "string" ? options.envDir : process.env.DAWGIFY_SESSION_DIR || "";
   const initialConfig = options.dir ? normalizeUserDir(options.dir) : envDir ? normalizeUserDir(envDir) : readConfiguredDir();
-  let dir = initialConfig || path.join(os.homedir(), "CrateLabSessions");
+  let dir = initialConfig || path.join(os.homedir(), "DAWgifySessions");
 
   const sessionsDir = () => path.join(dir, "sessions");
   const blobsDir = () => path.join(dir, "blobs");
@@ -202,7 +202,7 @@ export function createSessionStore(options = {}) {
           byId.set(id, { path: fullPath, record });
         }
       } catch (err) {
-        console.error(`[CrateLab Storage] Ignoring unreadable session file ${entry.name}: ${err?.message || err}`);
+        console.error(`[DAWgify Storage] Ignoring unreadable session file ${entry.name}: ${err?.message || err}`);
       }
     }
     return byId;
@@ -399,8 +399,8 @@ export function createSessionStore(options = {}) {
       ok: true,
       backend: "filesystem",
       dir,
-      defaultDir: path.join(os.homedir(), "CrateLabSessions"),
-      envOverride: Boolean(process.env.CRATELAB_SESSION_DIR),
+      defaultDir: path.join(os.homedir(), "DAWgifySessions"),
+      envOverride: Boolean(process.env.DAWGIFY_SESSION_DIR),
       configPath: configFilePath(),
       sessions,
       blobs,
@@ -427,7 +427,7 @@ export function createSessionStore(options = {}) {
         JSON.stringify({ sessionDir: dir, updatedAt: Date.now() }, null, 2)
       );
     } catch (err) {
-      console.error("[CrateLab Storage] Could not persist storage config:", err?.message || err);
+      console.error("[DAWgify Storage] Could not persist storage config:", err?.message || err);
     }
     return { ...getInfo(), previousDir, copiedSessions, copiedBlobs };
   }

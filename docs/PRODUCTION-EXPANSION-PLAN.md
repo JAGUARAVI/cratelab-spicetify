@@ -1,6 +1,6 @@
-> **ARCHIVED / NOT ACTIVE:** The custom Rust backend, native plugin hosting and native audio bridge are not part of the current CrateLab roadmap. See `docs/BACKGROUND-FEATURE-PLAN.md` for the Spotify-native plan. Preserve this document for historical/reference only.
+> **ARCHIVED / NOT ACTIVE:** The custom Rust backend, native plugin hosting and native audio bridge are not part of the current DAWgify roadmap. See `docs/BACKGROUND-FEATURE-PLAN.md` for the Spotify-native plan. Preserve this document for historical/reference only.
 
-# CrateLab production-DAW expansion plan (Rust-first)
+# DAWgify production-DAW expansion plan (Rust-first)
 
 Status: active parallel implementation plan.
 
@@ -18,7 +18,7 @@ Read first: `docs/RUST-BRIDGE.md`.
 - Each workstream must typecheck, build, pass its tests and add new tests for
   the state/DSP/UI it adds.
 - Work only in the assigned worktree. Never touch the live app, Spotify, the
-  hub, `/home/jaguar/CrateLabSessions`, or the main worktree.
+  hub, `/home/jaguar/DAWgifySessions`, or the main worktree.
 - Never run `npm run install:spicetify`.
 - Keep shared-file edits narrow. Prefer new crates/modules/components.
 - Rust audio callbacks follow the real-time rules in `docs/RUST-BRIDGE.md`.
@@ -39,7 +39,7 @@ Branches: `feature/production-<workstream>`, based on `main` after this plan.
 
 Path/branch: `rust-bridge` / `feature/production-rust-bridge`
 
-- Rust workspace, `cratelab-bridge` binary, axum HTTP/WS server, typed protocol,
+- Rust workspace, `dawgify-bridge` binary, axum HTTP/WS server, typed protocol,
   localhost auth/CORS, capabilities/health, config, tracing, graceful shutdown.
 - Port Spotify PipeWire/Pulse capture and feedback-free null-sink live-FX routing
   into Rust; preserve Spicetify metadata/transport integration.

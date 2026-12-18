@@ -106,7 +106,7 @@ declare namespace Spicetify {
 
 interface Window {
   Spicetify?: typeof Spicetify;
-  __CRATELAB_LAUNCH_TRACK__?: {
+  __DAWGIFY_LAUNCH_TRACK__?: {
     uri: string;
     name: string;
     artist: string;

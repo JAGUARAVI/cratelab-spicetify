@@ -1,5 +1,5 @@
 /**
- * Lightweight, dependency-free UI preference store for CrateLab.
+ * Lightweight, dependency-free UI preference store for DAWgify.
  *
  * Everything here is presentation-only: accents, motion, contrast, dismissed
  * tips, recent palette commands and remembered panel sizes. Audio/project state
@@ -29,8 +29,8 @@ export interface UiPreferences {
   collapsed: Record<string, boolean>;
 }
 
-const PREFS_KEY = "cratelab.ui.prefs.v1";
-const PANELS_KEY = "cratelab.ui.panels.v1";
+const PREFS_KEY = "dawgify.ui.prefs.v1";
+const PANELS_KEY = "dawgify.ui.panels.v1";
 
 export const DEFAULT_PREFERENCES: UiPreferences = {
   accent: "spotify",

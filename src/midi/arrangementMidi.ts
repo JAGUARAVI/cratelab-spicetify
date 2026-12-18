@@ -4,7 +4,7 @@ import { DEFAULT_PPQ, SmfFile, SmfMarker, SmfNote, SmfTrack } from "./smf";
 import { midiProgramForTrackInstrument } from "../instruments/midi";
 import { expandSynthNote } from "../composition/performance";
 /**
- * Arrangement <-> MIDI mapping for CrateLab.
+ * Arrangement <-> MIDI mapping for DAWgify.
  *
  * Export is symbolic: sampler chops become one MIDI note per slice (starting at
  * C1/36, transposed by the clip's chromatic offset) so the rhythmic placement
@@ -175,7 +175,7 @@ export function buildArrangementSmf(state: MidiExportState): MidiExportResult {
       }));
     tracks.push({
       index: 0,
-      name: "CrateLab Conductor",
+      name: "DAWgify Conductor",
       notes: [],
       tempos,
       timeSignatures: [{ tick: 0, numerator: sig.numerator, denominator: sig.denominator }],
@@ -355,7 +355,7 @@ export interface MidiImportOptions {
 }
 
 /**
- * Turn a parsed SMF into CrateLab material: NovaSynth note lists, a drum grid,
+ * Turn a parsed SMF into DAWgify material: NovaSynth note lists, a drum grid,
  * tempo/meter/markers, and a warning list for anything dropped. Never mutates
  * project state — the caller decides how to merge the plan.
  */

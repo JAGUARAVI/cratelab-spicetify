@@ -1,7 +1,7 @@
 /**
  * MIDI clock (24 PPQN) sync.
  *
- * Web MIDI exposes clock bytes but no scheduling callback, so CrateLab derives
+ * Web MIDI exposes clock bytes but no scheduling callback, so DAWgify derives
  * an external tempo from pulse spacing, and exposes START/STOP/CONTINUE/SONG
  * POSITION so the transport can follow an external sequencer. This is a
  * best-effort follow (no sample-accurate slave lock); the documented limitation

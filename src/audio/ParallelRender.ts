@@ -1,7 +1,7 @@
 /**
  * Parallel offline-render primitives.
  *
- * CrateLab runs inside Spotify's Chromium (CEF). Web Audio's
+ * DAWgify runs inside Spotify's Chromium (CEF). Web Audio's
  * `OfflineAudioContext` is not exposed to Web Workers, so the DSP cannot be
  * moved into worker threads. It *is* legal to run several offline contexts at
  * once, and Chromium renders each context on its own native audio render

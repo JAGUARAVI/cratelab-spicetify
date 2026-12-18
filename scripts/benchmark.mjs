@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * CrateLab performance benchmark.
+ * DAWgify performance benchmark.
  *
  * The app runs in Spotify's Chromium, where true idle/playback/bounce CPU can
  * only be measured with Web Audio + the real UI. This script benchmarks the
@@ -93,7 +93,7 @@ function sessionFixture(benchTracks) {
     id: "bench",
     name: "Benchmark session",
     savedAt: Date.now(),
-    track: { uri: "cratelab:bench", name: "Bench", artist: "CrateLab", bpm: 96, key: "F Minor", durationSec: 8, beats: [], bars: [] },
+    track: { uri: "dawgify:bench", name: "Bench", artist: "DAWgify", bpm: 96, key: "F Minor", durationSec: 8, beats: [], bars: [] },
     projectBpm: 96,
     playbackSpeed: 1,
     bars: 8,
@@ -408,7 +408,7 @@ unavailable.push(
   {
     metric: "ui.idle-cpu",
     status: "unavailable",
-    reason: "Requires Spotify Desktop/Chromium with the CrateLab UI mounted. Measure via DevTools Performance (1 min idle) and compare against the 5% budget.",
+    reason: "Requires Spotify Desktop/Chromium with the DAWgify UI mounted. Measure via DevTools Performance (1 min idle) and compare against the 5% budget.",
   },
   {
     metric: "ui.playback-cpu",
@@ -460,7 +460,7 @@ const report = {
 if (asJson) {
   console.log(JSON.stringify(report, null, 2));
 } else {
-  console.log(`\nCrateLab benchmark (${report.mode}, Node ${process.version})\n`);
+  console.log(`\nDAWgify benchmark (${report.mode}, Node ${process.version})\n`);
   console.log("Pure-layer measurements");
   for (const r of results) {
     const extra = r.mbPerSec

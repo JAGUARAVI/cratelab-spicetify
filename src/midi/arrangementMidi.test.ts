@@ -424,7 +424,7 @@ describe("MIDI round-trip", () => {
     const parsedSecond = parseSmf(writeSmf(second.file));
     const noteSet = (f: typeof parsed) =>
       f.tracks
-        .filter((t) => t.name !== "CrateLab Conductor")
+        .filter((t) => t.name !== "DAWgify Conductor")
         .flatMap((t) => t.notes.map((n) => [n.tick, n.note, n.durationTicks, n.velocity]))
         .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     assert.deepEqual(noteSet(parsedSecond), noteSet(parsed));

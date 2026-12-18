@@ -2,7 +2,7 @@
 
 Status: active parallel workstreams.
 
-Goal: a real monophonic Auto-Tune feature inside CrateLab/Spotify Web Audio, no
+Goal: a real monophonic Auto-Tune feature inside DAWgify/Spotify Web Audio, no
 native bridge or custom audio backend. Use the shared contract in
 `src/autotune/types.ts` and `src/autotune/pitch.ts`.
 

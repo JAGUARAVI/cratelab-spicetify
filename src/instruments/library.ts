@@ -3,8 +3,8 @@ import { BASE_PRESETS, getPreset, searchPresets } from "./presets";
 import { getUserPresets } from "./userPresets";
 import type { InstrumentDefinition, InstrumentPreset } from "./types";
 
-export const FAVORITES_KEY = "cratelab_instrument_favorites_v1";
-export const RECENT_PRESETS_KEY = "cratelab_instrument_recent_v1";
+export const FAVORITES_KEY = "dawgify_instrument_favorites_v1";
+export const RECENT_PRESETS_KEY = "dawgify_instrument_recent_v1";
 
 type StorageLike = Pick<Storage, "getItem" | "setItem">;
 
@@ -165,5 +165,5 @@ export function licenseLabelForInstrument(instrument: InstrumentDefinition): str
 }
 
 export function presetLicenseLabel(preset: InstrumentPreset): string {
-  return preset.user ? "Your preset" : preset.license === "original" ? "CrateLab original" : preset.license;
+  return preset.user ? "Your preset" : preset.license === "original" ? "DAWgify original" : preset.license;
 }

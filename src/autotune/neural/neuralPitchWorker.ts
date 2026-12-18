@@ -5,7 +5,7 @@
  *   new Worker(new URL("./neuralPitchWorker.js", import.meta.url), { type: "module" })
  *
  * ONNX Runtime Web is imported from the URL supplied by the caller so the main
- * CrateLab bundle never contains ORT. The model URL is fetched and hash-checked
+ * DAWgify bundle never contains ORT. The model URL is fetched and hash-checked
  * inside the worker.
  */
 

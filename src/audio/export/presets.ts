@@ -146,7 +146,7 @@ export function formatFilename(template: string, context: NamingContext): string
 }
 
 /** Sanitises a filename for Windows/macOS/Linux and common DAWs. */
-export function sanitizeFilename(input: string, fallback = "CrateLab_Export"): string {
+export function sanitizeFilename(input: string, fallback = "DAWgify_Export"): string {
   let name = input
     .replace(/[\u0000-\u001f]/g, "")
     .replace(/[<>:"/\\|?*]/g, "-")

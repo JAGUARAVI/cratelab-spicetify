@@ -1,7 +1,7 @@
 /**
  * Drag & drop bridge between the sample library and the arrangement.
  *
- * Workstream A's browser writes `application/x-cratelab-asset` as JSON. To stay
+ * Workstream A's browser writes `application/x-dawgify-asset` as JSON. To stay
  * tolerant of an older/simpler library (or a plain browser tab dragging text),
  * we also accept:
  *   - a plain-text asset id
@@ -30,9 +30,9 @@ function parseJson(raw: string): AssetDragPayload | null {
   return null;
 }
 
-function cratelabTypes(dt: DataTransfer): string[] {
+function dawgifyTypes(dt: DataTransfer): string[] {
   return Array.from(dt.types || []).filter(
-    (type) => type === ASSET_DRAG_MIME || type.startsWith("application/x-cratelab")
+    (type) => type === ASSET_DRAG_MIME || type.startsWith("application/x-dawgify")
   );
 }
 
@@ -40,7 +40,7 @@ export function hasSampleDrag(dt: DataTransfer | null): boolean {
   if (!dt) return false;
   const types = Array.from(dt.types || []);
   return (
-    cratelabTypes(dt).length > 0 ||
+    dawgifyTypes(dt).length > 0 ||
     types.includes("Files") ||
     types.includes(ASSET_DRAG_TEXT_MIME)
   );
@@ -49,8 +49,8 @@ export function hasSampleDrag(dt: DataTransfer | null): boolean {
 export function readSampleDrop(dt: DataTransfer | null): SampleDropPayload | null {
   if (!dt) return null;
 
-  // Tolerate any CrateLab-namespaced MIME the library browser may choose.
-  for (const type of cratelabTypes(dt)) {
+  // Tolerate any DAWgify-namespaced MIME the library browser may choose.
+  for (const type of dawgifyTypes(dt)) {
     const json = parseJson(dt.getData(type));
     if (!json) continue;
     const assetId = json.assetId || json.id;

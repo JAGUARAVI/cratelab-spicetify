@@ -160,7 +160,7 @@ export const MultichannelPanel: React.FC<MultichannelPanelProps> = ({
 
       <div className="cl-surround-note warn">
         <strong>Dolby Atmos limitation:</strong> object-based Atmos authoring, RMU rendering and Dolby certification
-        are proprietary and not available in CrateLab. Use this open multichannel/ambisonic path instead.
+        are proprietary and not available in DAWgify. Use this open multichannel/ambisonic path instead.
       </div>
 
       <div className="cl-surround-meta">

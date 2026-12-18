@@ -415,5 +415,5 @@ export function makeAssetId(packId: string, nameOrFile: string, salt = ""): stri
 }
 
 export function isBuiltinPackId(packId: string): boolean {
-  return packId.startsWith("cratelab-core-") || packId.startsWith("core.");
+  return packId.startsWith("dawgify-core-") || packId.startsWith("core.");
 }

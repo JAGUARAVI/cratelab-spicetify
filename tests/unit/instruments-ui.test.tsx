@@ -22,7 +22,7 @@ function pianoTrack(): DawTrack {
     muted: false,
     solo: false,
     sendToFx: false,
-    instrument: defaultTrackInstrument("cratelab.upright-piano", "piano.natural"),
+    instrument: defaultTrackInstrument("dawgify.upright-piano", "piano.natural"),
     synthSteps: [
       { step: 0, midi: 60, velocity: 0.9, lengthSteps: 4 },
       { step: 4, midi: 64, velocity: 0.8, lengthSteps: 4 },
@@ -44,7 +44,7 @@ describe("instrument UI", () => {
   it("browser lists real instruments, provenance, presets and engine filters", () => {
     const html = renderToString(
       <InstrumentBrowser
-        current={defaultTrackInstrument("cratelab.upright-piano", "piano.natural")}
+        current={defaultTrackInstrument("dawgify.upright-piano", "piano.natural")}
         onSelect={() => {}}
         onClose={() => {}}
       />
@@ -93,10 +93,10 @@ describe("instrument UI", () => {
       <InstrumentBrowser onSelect={() => {}} onClose={() => {}} />
     );
     for (const id of [
-      "cratelab.wt-analog",
-      "cratelab.fm-six",
-      "cratelab.granular",
-      "cratelab.kalimba",
+      "dawgify.wt-analog",
+      "dawgify.fm-six",
+      "dawgify.granular",
+      "dawgify.kalimba",
     ]) {
       const instrument = getInstrument(id)!;
       assert.ok(instrument, id);

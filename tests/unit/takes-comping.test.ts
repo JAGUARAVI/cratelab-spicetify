@@ -620,9 +620,9 @@ test("saved-session mirror round-trips folders, takes, comps, envelopes and cros
     name: "Mirror",
     savedAt: 42,
     track: {
-      uri: "cratelab:test",
+      uri: "dawgify:test",
       name: "Test",
-      artist: "CrateLab",
+      artist: "DAWgify",
       bpm: BPM,
       key: "C",
       durationSec: 8,

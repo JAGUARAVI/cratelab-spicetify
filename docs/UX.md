@@ -1,4 +1,4 @@
-# CrateLab UX / Onboarding / Accessibility
+# DAWgify UX / Onboarding / Accessibility
 
 This document describes the discoverability, comfort and accessibility layer described here. It is written for contributors who
 touch `src/ui/AppShell.tsx` or any of the `src/ui/` shell components.
@@ -55,8 +55,8 @@ Global handler lives in `AppShell.tsx` (capture phase, before Spotify's Mousetra
 
 | Key | Contents | Corruption behaviour |
 |---|---|---|
-| `cratelab.ui.prefs.v1` | accent, motion, contrast, onboarding-done, dismissed tips, recent commands, collapsed panels | `sanitizePreferences()` drops unknown keys and bad types, falls back to defaults |
-| `cratelab.ui.panels.v1` | panel sizes in px | non-finite / non-number values ignored, clamped on mount |
+| `dawgify.ui.prefs.v1` | accent, motion, contrast, onboarding-done, dismissed tips, recent commands, collapsed panels | `sanitizePreferences()` drops unknown keys and bad types, falls back to defaults |
+| `dawgify.ui.panels.v1` | panel sizes in px | non-finite / non-number values ignored, clamped on mount |
 
 Panel drags write sizes directly to CSS custom properties (`--cl-wave-h`, `--cl-help-w`) so
 the large AppShell tree does not re-render per pointer move.

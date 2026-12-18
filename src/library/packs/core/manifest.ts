@@ -3,7 +3,7 @@ import { ASSET_CATEGORIES, AssetType, DRUM_LANE_IDS, SampleAsset, SamplePack } f
 import { CORE_ASSET_DEFS, CORE_AUDIO } from "./generated";
 
 /**
- * The built-in, legally clean CrateLab Core pack.
+ * The built-in, legally clean DAWgify Core pack.
  *
  * Every WAV is original content synthesized by
  * `scripts/generate-library-audio.py` (see `src/library/packs/LICENSES.md`).
@@ -12,8 +12,8 @@ import { CORE_ASSET_DEFS, CORE_AUDIO } from "./generated";
  * inside Spotify with no asset server.
  */
 
-export const CORE_AUTHOR = "CrateLab";
-export const CORE_SOURCE = "Procedurally synthesized by CrateLab (scripts/generate-library-audio.py)";
+export const CORE_AUTHOR = "DAWgify";
+export const CORE_SOURCE = "Procedurally synthesized by DAWgify (scripts/generate-library-audio.py)";
 
 type CorePackKind = "drums" | "instruments" | "loops" | "fx" | "vocals";
 
@@ -27,36 +27,36 @@ const PACK_META: Record<
   }
 > = {
   drums: {
-    id: "cratelab-core-drums",
-    name: "CrateLab Core — Drum Kits",
+    id: "dawgify-core-drums",
+    name: "DAWgify Core — Drum Kits",
     description:
       "Six original drum kits (TR-808 Trap, TR-909 House, MPC60 Boom-Bap, Acoustic Room, Lo-Fi Tape, Stadium 808) with six lanes each: kick, 808 sub, snare, closed hat, open hat and perc.",
     tags: ["drums", "kits", "808", "909", "boom-bap", "lofi", "acoustic"],
   },
   instruments: {
-    id: "cratelab-core-instruments",
-    name: "CrateLab Core — Instruments",
+    id: "dawgify-core-instruments",
+    name: "DAWgify Core — Instruments",
     description:
       "42 melodic and bass one-shots: sub/reese/upright/FM/acid basses, Rhodes, Wurlitzer, Juno pads, bells, plucks, marimba, kalimba, brass, guitars and synth leads.",
     tags: ["one-shots", "bass", "keys", "pads", "plucks", "brass", "melodic"],
   },
   loops: {
-    id: "cratelab-core-loops",
-    name: "CrateLab Core — Loops",
+    id: "dawgify-core-loops",
+    name: "DAWgify Core — Loops",
     description:
       "Twelve original tempo-tagged loops: boom-bap, trap, house and lo-fi drums, Rhodes/Juno/Wurlitzer chord loops, sub and acid bass loops, a pluck melody, vocal chops and an ambient pad.",
     tags: ["loops", "drums", "chords", "bass", "melodic", "vocal"],
   },
   fx: {
-    id: "cratelab-core-fx",
-    name: "CrateLab Core — FX",
+    id: "dawgify-core-fx",
+    name: "DAWgify Core — FX",
     description:
       "Eighteen synthesized transition and texture effects: risers, downlifters, impacts, sub drops, reverse cymbal, tape stop, vinyl crackle, whooshes, glitches, drones and sparkles.",
     tags: ["fx", "riser", "impact", "transition", "texture", "foley"],
   },
   vocals: {
-    id: "cratelab-core-vocals",
-    name: "CrateLab Core — Vocal Chops",
+    id: "dawgify-core-vocals",
+    name: "DAWgify Core — Vocal Chops",
     description:
       "Twelve original formant-synthesized vocal chops: oohs, aahs, hums, hooks, stacked harmonies and two short riffs.",
     tags: ["vocals", "chops", "hooks", "harmony", "soul"],

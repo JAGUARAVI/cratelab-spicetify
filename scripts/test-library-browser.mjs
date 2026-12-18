@@ -18,7 +18,7 @@ import esbuild from "esbuild";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
-const workDir = path.join("/tmp/opencode", `cratelab-browser-test-${Date.now()}`);
+const workDir = path.join("/tmp/opencode", `dawgify-browser-test-${Date.now()}`);
 fs.mkdirSync(workDir, { recursive: true });
 
 const firefoxCheck = spawnSync("which", ["firefox"], { encoding: "utf8" });
@@ -40,7 +40,7 @@ await esbuild.build({
 });
 
 const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>CrateLab library browser tests</title>
+<html lang="en"><head><meta charset="utf-8"><title>DAWgify library browser tests</title>
 <style>html,body{margin:0;background:#0b0c10;color:#ddd;font-family:system-ui,sans-serif}</style>
 </head><body>
 <script type="module" src="/bundle.mjs"></script>

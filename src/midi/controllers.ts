@@ -3,7 +3,7 @@
  *
  * Mappings are plain data so they can be persisted, exported with a project or
  * shared by the agent bridge. A mapping says which CC (optionally on which
- * channel) drives which CrateLab parameter; "learn" simply creates one from the
+ * channel) drives which DAWgify parameter; "learn" simply creates one from the
  * next incoming CC.
  */
 
@@ -184,7 +184,7 @@ export const CONTROLLER_PRESETS: ControllerPreset[] = [
   {
     id: "generic",
     name: "Generic MIDI Controller",
-    vendor: "CrateLab",
+    vendor: "DAWgify",
     description:
       "Standard channel CCs: mod wheel controls the Tone macro, fader 7 the track level, expression, cutoff and resonance shape the instrument. Start here, then use Learn for device-specific knobs.",
     source: "MIDI 1.0 recommended practice (CC 1/7/10/11/71/74/91)",
@@ -193,7 +193,7 @@ export const CONTROLLER_PRESETS: ControllerPreset[] = [
   {
     id: "generic-mpe",
     name: "Generic MPE Controller",
-    vendor: "CrateLab",
+    vendor: "DAWgify",
     description:
       "Lower-zone MPE with 48-semitone per-note bend and channel pressure. Notes on member channels 2–16 become independent expressions; use with Seaboard/Linnstrument-style controllers.",
     source: "MPE specification (MIDI-CI / MPE 1.0): lower zone master ch 1, members 2–16",

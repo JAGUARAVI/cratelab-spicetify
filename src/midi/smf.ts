@@ -4,7 +4,7 @@
  * Supports format 0 (single multi-channel track), format 1 (song + tracks) and
  * tolerates format 2 (treated as a set of independent tracks). Reads PPQ time
  * division, running status, all channel voice messages relevant to note data,
- * and the meta events CrateLab produces/consumes: track name, tempo, time
+ * and the meta events DAWgify produces/consumes: track name, tempo, time
  * signature, marker/cue and end-of-track. Writes deterministic format 0/1 files
  * with an explicit tempo/time-signature conductor track.
  *

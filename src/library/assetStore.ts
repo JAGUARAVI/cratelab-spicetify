@@ -1,7 +1,7 @@
 import type { SampleAsset, SamplePack } from "./types";
 
 /**
- * IndexedDB persistence for the CrateLab library.
+ * IndexedDB persistence for the DAWgify library.
  *
  * Built-in packs live in the bundle and are never written to disk. Only
  * user-imported audio (blobs), their pack metadata, favorites and a waveform
@@ -24,7 +24,7 @@ export interface LibrarySnapshot {
   assets: StoredAsset[];
 }
 
-const DB_NAME = "cratelab_library_v1";
+const DB_NAME = "dawgify_library_v1";
 const DB_VERSION = 2;
 const STORE_PACKS = "packs";
 const STORE_ASSETS = "assets";
@@ -67,7 +67,7 @@ function openDb(): Promise<IDBDatabase> {
       settled = true;
       if (timer !== null) clearTimeout(timer);
       dbPromise = null;
-      reject(new LibraryStorageError("Could not open the CrateLab library database.", code, err));
+      reject(new LibraryStorageError("Could not open the DAWgify library database.", code, err));
     };
     timer = setTimeout(() => {
       fail(new Error("IndexedDB open timed out after 8s."), "blocked");

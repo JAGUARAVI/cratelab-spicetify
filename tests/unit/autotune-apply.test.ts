@@ -151,9 +151,9 @@ test("session mirror persists the corrected asset reference for reload/undo", ()
     name: "Auto-Tune persistence",
     savedAt: Date.now(),
     track: {
-      uri: "cratelab:autotune",
+      uri: "dawgify:autotune",
       name: "Auto-Tune Test",
-      artist: "CrateLab",
+      artist: "DAWgify",
       bpm: 120,
       key: "C Major",
       durationSec: corrected.duration,

@@ -1,6 +1,6 @@
 # Roadmap
 
-CrateLab 1.0 ships the complete local production loop: sample, arrange, mix,
+DAWgify 1.0 ships the complete local production loop: sample, arrange, mix,
 deliver and agent control inside Spotify Desktop.
 
 ## Shipped in 1.0

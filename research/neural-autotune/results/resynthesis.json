@@ -44,7 +44,7 @@
   "cases": [
     {
       "name": "owned-aah-c3-detuned40",
-      "note": "Owned CrateLab formant-synth vocal, shifted +40 cents with ffmpeg rubberband (formant-preserving).",
+      "note": "Owned DAWgify formant-synth vocal, shifted +40 cents with ffmpeg rubberband (formant-preserving).",
       "durationSec": 1.65,
       "sourceStableCents": 40.029218023850355,
       "sourceRegion": {
@@ -540,7 +540,7 @@
     },
     {
       "name": "owned-riff-amin-detuned40",
-      "note": "Owned CrateLab A-minor vocal riff, +40 cents. Two detuned voices in the source; YIN takes the subharmonic.",
+      "note": "Owned DAWgify A-minor vocal riff, +40 cents. Two detuned voices in the source; YIN takes the subharmonic.",
       "durationSec": 1.7,
       "sourceStableCents": 49.1695317592851,
       "sourceRegion": {

@@ -17,7 +17,7 @@ import os from "node:os";
 import path from "node:path";
 
 const root = process.cwd();
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cratelab-autotune-render-"));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dawgify-autotune-render-"));
 const bundlePath = path.join(tmp, "harness.js");
 const htmlPath = path.join(tmp, "index.html");
 const profilePath = path.join(tmp, "profile");
@@ -36,7 +36,7 @@ await esbuild.build({
 
 fs.writeFileSync(
   htmlPath,
-  `<!doctype html><html><head><meta charset="utf-8"><title>CrateLab Auto-Tune render test</title></head>
+  `<!doctype html><html><head><meta charset="utf-8"><title>DAWgify Auto-Tune render test</title></head>
 <body><script type="module" src="/harness.js"></script></body></html>`
 );
 

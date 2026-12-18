@@ -31,7 +31,7 @@ Common model:
 4. Audio clips only follow if they are in a time-stretch/tempo-follow mode.
 5. A fixed-tempo project is just a one-point tempo map.
 
-## CrateLab implementation
+## DAWgify implementation
 
 - `src/arrangement/tempoMap.ts`: typed points, normalization, tempo-at-beat,
   analytic beat↔seconds conversion, cumulative segments, seconds-per-beat,

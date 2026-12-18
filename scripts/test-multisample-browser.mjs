@@ -4,7 +4,7 @@
  *
  * Serves the built standalone bundle, opens `index.html?selftest=1` in headless
  * Chrome (which runs the actual OfflineAudioContext bounce) and reads the JSON
- * report the page writes into `#cratelab-selftest` over the DevTools protocol.
+ * report the page writes into `#dawgify-selftest` over the DevTools protocol.
  *
  * Requires Chrome/Chromium. `npm test` remains the dependency-free Node
  * harness; run this with `npm run test:browser`.
@@ -66,7 +66,7 @@ console.log(`Opening ${url}`);
 
 // Keep Chrome's profile on the tmpfs (never the root filesystem) and delete it
 // afterwards: repeated headless runs otherwise leave hundreds of MB behind.
-const profileDir = path.join("/tmp/opencode", `cratelab-chrome-selftest-${process.pid}`);
+const profileDir = path.join("/tmp/opencode", `dawgify-chrome-selftest-${process.pid}`);
 fs.mkdirSync(profileDir, { recursive: true });
 
 const proc = spawn(
@@ -168,8 +168,8 @@ function send(method, params = {}) {
 await send("Runtime.enable");
 
 const expression = `(() => {
-  if (window.__cratelabSelfTestReport) return JSON.stringify(window.__cratelabSelfTestReport);
-  const el = document.getElementById("cratelab-selftest");
+  if (window.__dawgifySelfTestReport) return JSON.stringify(window.__dawgifySelfTestReport);
+  const el = document.getElementById("dawgify-selftest");
   return el ? el.textContent : "";
 })()`;
 

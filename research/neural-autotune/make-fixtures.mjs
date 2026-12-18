@@ -42,7 +42,7 @@ function ffmpeg(args) {
   }
 }
 
-const ogg = path.join(os.tmpdir(), "cratelab-twinkle-source.ogg");
+const ogg = path.join(os.tmpdir(), "dawgify-twinkle-source.ogg");
 if (!fs.existsSync(ogg)) {
   console.log(`[fixtures] downloading ${TWINKLE.url}`);
   const response = await fetch(TWINKLE.url);
@@ -109,13 +109,13 @@ const manifest = {
     ...owned.map(([source, target]) => ({
       file: target,
       licence: "original",
-      author: "CrateLab",
+      author: "DAWgify",
       source: `src/library/packs/core/audio/vocals/${source}`,
       sourceSha256: sha256(
         path.join(root, "src", "library", "packs", "core", "audio", "vocals", source)
       ),
       sha256: sha256(path.join(fixtures, target)),
-      note: "Owned CrateLab formant-synthesized vocal, detuned +40 cents for the correction experiment.",
+      note: "Owned DAWgify formant-synthesized vocal, detuned +40 cents for the correction experiment.",
     })),
     {
       file: "twinkle-cc0-detuned40.wav",

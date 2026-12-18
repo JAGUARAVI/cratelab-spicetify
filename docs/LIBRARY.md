@@ -1,6 +1,6 @@
-# CrateLab Sample Library & Asset Platform
+# DAWgify Sample Library & Asset Platform
 
-CrateLab's library makes the DAW feel stocked and navigable: licensed original
+DAWgify's library makes the DAW feel stocked and navigable: licensed original
 packs, a searchable browser, auditioning, waveform previews, favorites,
 drag-to-load, drum-kit loading, local imports and a pack manager. It works
 fully offline inside Spotify because the built-in audio is embedded at build
@@ -18,7 +18,7 @@ time; user imports are stored locally in IndexedDB and never redistributed.
 - MCP tools: `list_sample_packs`, `search_samples`, `get_sample_info`,
   `load_sample`, `get_library_stats`.
 
-![CrateLab Sample Library](../docs/images/library.png)
+![DAWgify Sample Library](../docs/images/library.png)
 
 ---
 
@@ -56,7 +56,7 @@ src/library/
    through the same FX/voice path as Spotify captures and file imports.
 5. Drum kits are registered through `registerCustomDrumKit` (new in
    `DrumSynth.ts`) and appear in the existing kit selector as
-   `CrateLab <kit name>`.
+   `DAWgify <kit name>`.
 
 ### Asset identity
 
@@ -64,7 +64,7 @@ src/library/
   `core.drums.808-trap-kick`, `core.instruments.rhodes-c3`,
   `core.kits.909-house`).
 - User id format: `user.<pack>.<slug>` (unique; collisions get `-2`, `-3`…).
-- Pack id format: `cratelab-core-*` for built-ins, `user.*` for imports.
+- Pack id format: `dawgify-core-*` for built-ins, `user.*` for imports.
 - Favorites, MCP calls and future project references use these stable ids.
 
 ---
@@ -73,11 +73,11 @@ src/library/
 
 | Pack | Assets | Contents |
 |---|---|---|
-| `cratelab-core-drums` | 36 one-shots + 6 kits | TR-808 Trap, TR-909 House, MPC60 Boom-Bap, Acoustic Room, Lo-Fi Tape, Stadium 808 — each with kick, 808 sub, snare, closed hat, open hat and perc |
-| `cratelab-core-instruments` | 42 | 10 basses (sub, reese, upright, FM, acid, Moog, rubber, wobble, pluck, sine 808), 13 keys (Rhodes, Wurlitzer, Juno, organ, bells, celesta, mallet, music box, synth leads), 10 plucks/guitars (nylon, koto, harp, kalimba, marimba, pizzicato, guitar chord, muted, slide, reversed), 5 pads, 4 brass |
-| `cratelab-core-loops` | 12 | 4 drum loops (boom-bap 90, trap 140, house 124, lo-fi 84), 3 chord loops (Rhodes Fm9 90, Juno Cmaj7 100, Wurli Dm9 84), 2 bass loops (sub Fm 90, acid Gm 124), pluck melody Am 92, vocal chop loop 95, dusk pad 80 |
-| `cratelab-core-fx` | 18 | risers, downlifter, impact, sub drop, reverse cymbal, tape stop, vinyl crackle/pop, whoosh, air sweep, glitch stutter, laser, metal hit, heartbeat, dark drone, sparkle, shutter |
-| `cratelab-core-vocals` | 12 | ooh/aah/eh/mm/hey/yeah/oh chops, stacked ooh/aah harmonies, breathy ah, F-minor and A-minor riffs |
+| `dawgify-core-drums` | 36 one-shots + 6 kits | TR-808 Trap, TR-909 House, MPC60 Boom-Bap, Acoustic Room, Lo-Fi Tape, Stadium 808 — each with kick, 808 sub, snare, closed hat, open hat and perc |
+| `dawgify-core-instruments` | 42 | 10 basses (sub, reese, upright, FM, acid, Moog, rubber, wobble, pluck, sine 808), 13 keys (Rhodes, Wurlitzer, Juno, organ, bells, celesta, mallet, music box, synth leads), 10 plucks/guitars (nylon, koto, harp, kalimba, marimba, pizzicato, guitar chord, muted, slide, reversed), 5 pads, 4 brass |
+| `dawgify-core-loops` | 12 | 4 drum loops (boom-bap 90, trap 140, house 124, lo-fi 84), 3 chord loops (Rhodes Fm9 90, Juno Cmaj7 100, Wurli Dm9 84), 2 bass loops (sub Fm 90, acid Gm 124), pluck melody Am 92, vocal chop loop 95, dusk pad 80 |
+| `dawgify-core-fx` | 18 | risers, downlifter, impact, sub drop, reverse cymbal, tape stop, vinyl crackle/pop, whoosh, air sweep, glitch stutter, laser, metal hit, heartbeat, dark drone, sparkle, shutter |
+| `dawgify-core-vocals` | 12 | ooh/aah/eh/mm/hey/yeah/oh chops, stacked ooh/aah harmonies, breathy ah, F-minor and A-minor riffs |
 
 All audio is synthesized from scratch by
 [`scripts/generate-library-audio.py`](../scripts/generate-library-audio.py)
@@ -108,7 +108,7 @@ recomputes missing peaks from the decoded buffer.
 
 ## 3. Using the Library UI
 
-Open the **Library** tab in CrateLab.
+Open the **Library** tab in DAWgify.
 
 - **Sidebar** — filter by pack, category (Drums, Drum Kits, Bass, Keys &
   Melodic, Vocals, Loops, FX, Other), **Smart collections** (auto collections
@@ -123,7 +123,7 @@ Open the **Library** tab in CrateLab.
 - **Rows/cards** — play button auditions (loops/pads loop); clicking selects;
   double-click loads into the Sampler; the star toggles favorites; `Space`
   auditions and `F` favorites the focused row.
-- **Drag and drop** — drag a row anywhere into the CrateLab workspace to load it
+- **Drag and drop** — drag a row anywhere into the DAWgify workspace to load it
   into the Sampler, or drop it on one of the six **Drop on lane** targets to
   assign it to that drum lane.
 - **Detail panel** — large waveform, load/preview/WAV download, drum-lane
@@ -141,7 +141,7 @@ Open the **Library** tab in CrateLab.
   sliced into one-bar chops (`sliceByBpm`, 4 beats per slice).
 - **One-shot** → becomes a single named slice covering the whole file.
 - **Drum kit** → decodes all available lanes, registers
-  `CrateLab <kit name>` and switches the live drum bank.
+  `DAWgify <kit name>` and switches the live drum bank.
 - **Drum lane assign** → replaces only that lane in the live bank and sets the
   kit selector to `custom`.
 
@@ -288,7 +288,7 @@ client is initialized and inspect library stats before/after loading.
 
 Storage details:
 
-- Database `cratelab_library_v1` with stores `packs`, `assets` (blob + metadata,
+- Database `dawgify_library_v1` with stores `packs`, `assets` (blob + metadata,
   `packId` index) and `meta` (favorites, `peaks:<assetId>` cache).
 - Built-ins are never written to IndexedDB.
 - Object URLs for user blobs are cached and revoked on delete/download.
@@ -340,7 +340,7 @@ Performance notes:
 - **Library says "Loading…" forever** — IndexedDB may be blocked by another
   tab; reload. Built-ins should still appear once initialization completes.
 - **A sample will not preview** — open the detail panel; the notice bar shows
-  the decode error. Verify the file plays outside CrateLab and is WAV/MP3/OGG/
+  the decode error. Verify the file plays outside DAWgify and is WAV/MP3/OGG/
   FLAC/M4A/AIFF.
 - **Import says storage is full** — open Pack manager, delete unused imported
   packs ("Remove all imports" is available), then retry. Built-ins are
@@ -348,4 +348,4 @@ Performance notes:
 - **Dropping on a lane does nothing** — kits cannot be dropped on a single
   lane; drop a one-shot, or use the kit's detail panel "Load kit".
 - **Kit selector shows the old kit** — load the kit again; the selector lists
-  custom kits under `CrateLab <name>` / `custom`.
+  custom kits under `DAWgify <name>` / `custom`.

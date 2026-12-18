@@ -1,14 +1,14 @@
 {
-  "name": "cratelab-spicetify",
+  "name": "dawgify",
   "version": "1.0.0",
-  "description": "CrateLab - sampler, multi-track DAW, mix console and agent studio inside Spotify (Spicetify)",
+  "description": "DAWgify - sampler, multi-track DAW, mix console and agent studio inside Spotify (Spicetify)",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
     "dev": "node scripts/build.mjs --watch",
     "bridge": "node src/bridge/audio-capture-server.mjs",
-    "mcp": "node src/mcp/cratelab-mcp-server.mjs",
+    "mcp": "node src/mcp/dawgify-mcp-server.mjs",
     "install:spicetify": "bash scripts/install-spicetify.sh",
     "typecheck": "tsc --noEmit",
     "test": "node scripts/test.mjs && npm run test:library && npm run test:library:browser && npm run test:multisample && npm run test:instruments",

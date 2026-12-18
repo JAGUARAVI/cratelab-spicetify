@@ -21,7 +21,7 @@ if (!fs.existsSync(bundlePath)) {
   process.exit(1);
 }
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cratelab-analysis-ui-"));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dawgify-analysis-ui-"));
 const profilePath = path.join(tmp, "profile");
 fs.mkdirSync(profilePath, { recursive: true });
 
@@ -32,7 +32,7 @@ const html = `<!doctype html><html><head><meta charset="utf-8">
 <script>
   // Never talk to a live hub during the test: reroute the capture bridge to an
   // unreachable port so exports take the local download path.
-  window.__CRATELAB_SESSION_API__ = "http://127.0.0.1:1";
+  window.__DAWGIFY_SESSION_API__ = "http://127.0.0.1:1";
   (() => {
     const realFetch = window.fetch.bind(window);
     window.fetch = (input, init) => {

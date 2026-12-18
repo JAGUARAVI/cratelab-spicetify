@@ -88,7 +88,7 @@ function wavLooksValid(buf) {
 export function createRenderCacheStore(options = {}) {
   const dirPromise =
     typeof options.getDir === "function" ? options.getDir : () => process.cwd();
-  const envMax = Number(process.env.CRATELAB_RENDER_CACHE_BYTES || 0);
+  const envMax = Number(process.env.DAWGIFY_RENDER_CACHE_BYTES || 0);
   const maxBytes =
     Number.isFinite(options.maxBytes) && options.maxBytes > 0
       ? Math.floor(options.maxBytes)

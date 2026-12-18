@@ -124,8 +124,8 @@ async function main() {
     for (const lane of DRUM_LANES) {
       assert(drumSampleBank[lane.id], `lane ${lane.id} has a buffer`);
     }
-    assertEqual(getActiveDrumKitName(), `CrateLab TR-909 House`, "active kit name");
-    const byName = await libraryClient.loadDrumKitByName("CrateLab TR-909 House");
+    assertEqual(getActiveDrumKitName(), `DAWgify TR-909 House`, "active kit name");
+    const byName = await libraryClient.loadDrumKitByName("DAWgify TR-909 House");
     assert(byName, "kit restores by display name");
     assertEqual(byName.loaded, 6, "kit name restore loads six lanes");
     assertEqual(await libraryClient.loadDrumKitByName("not-a-library-kit"), null, "unknown kit name");
@@ -457,7 +457,7 @@ async function main() {
   });
 
   await test("manifest export/validate round-trip", async () => {
-    const json = libraryClient.exportPackManifest("cratelab-core-drums");
+    const json = libraryClient.exportPackManifest("dawgify-core-drums");
     const parsed = JSON.parse(json);
     assertEqual(parsed.assets.length, 42, "core drums assets exported");
     const validation = validateSamplePack(parsed);

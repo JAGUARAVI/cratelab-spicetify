@@ -1,7 +1,7 @@
 import type { DrumLaneId } from "../types";
 
 /**
- * CrateLab sample-library domain model.
+ * DAWgify sample-library domain model.
  *
  * The library is the single source of truth for every playable audio asset in
  * the app: built-in packs ship with the bundle (data URLs, no network), while
@@ -106,7 +106,7 @@ export interface SampleAsset {
   tags: string[];
   license: AssetLicense;
   author?: string;
-  /** Human-readable provenance, e.g. "Procedurally synthesized by CrateLab". */
+  /** Human-readable provenance, e.g. "Procedurally synthesized by DAWgify". */
   source?: string;
   sourceUrl?: string;
   description?: string;

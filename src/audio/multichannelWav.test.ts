@@ -96,7 +96,7 @@ describe("multichannel WAV encoding", () => {
     assert.equal(parsed.formatTag, 1);
     assert.equal(parsed.markers.length, 2);
     assert.deepEqual(parsed.markers.map((m) => [m.name, m.sample]), [["Intro", 128], ["Drop", 384]]);
-    assert.equal(parsed.info.ISFT, "CrateLab");
+    assert.equal(parsed.info.ISFT, "DAWgify");
     assert.match(parsed.bext?.codingHistory || "", /M=6ch/);
     assert.match(parsed.bext?.codingHistory || "", /W=24/);
     assert.match(parsed.bext?.codingHistory || "", /F=48000/);

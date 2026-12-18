@@ -1,8 +1,8 @@
 {
-  "name": "cratelab-neural-autotune-research",
+  "name": "dawgify-neural-autotune-research",
   "private": true,
   "type": "module",
-  "description": "Offline/browser research harness for neural Auto-Tune. Not part of the shipping CrateLab bundle.",
+  "description": "Offline/browser research harness for neural Auto-Tune. Not part of the shipping DAWgify bundle.",
   "dependencies": {
     "onnxruntime-node": "1.31.1",
     "onnxruntime-web": "1.31.1"

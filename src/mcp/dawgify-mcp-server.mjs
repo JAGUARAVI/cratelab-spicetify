@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * CrateLab MCP Server (Model Context Protocol — stdio JSON-RPC 2.0)
+ * DAWgify MCP Server (Model Context Protocol — stdio JSON-RPC 2.0)
  *
- * Full-featured AI Beatmaker & Producer MCP Server for CrateLab inside Spotify Desktop:
+ * Full-featured AI Beatmaker & Producer MCP Server for DAWgify inside Spotify Desktop:
  *  - Spotify Crate-Digging: search_spotify, play_spotify_track, control_spotify_playback, get_spotify_track_sections
  *  - AI Listening & DSP Ears: analyze_slices, listen_and_analyze (6-band spectrum, loudness, pitch, stereo width, mix notes + saved WAV path)
  *  - Sample Library: list_sample_packs, search_samples, get_sample_info, load_sample, get_library_stats
@@ -19,7 +19,7 @@
  *  - Mix Console & Mastering: set_channel_strip, set_master_strip, set_send_return, get_mix_report, A/B snapshots
  *  - Delivery: bounce_master, bounce_selection, export_stems (track/bus stems, WAV 16/24-bit)
  *  - Fusion Node FX & Live FX: apply_fx_preset, add_fx_node, update_fx_node, remove_fx_node, connect_fx_nodes, toggle_live_fx
- *  - MCP Resources & Prompts: cratelab://state, cratelab://fx-catalog, flip-spotify-track, live-fx-remix
+ *  - MCP Resources & Prompts: dawgify://state, dawgify://fx-catalog, flip-spotify-track, live-fx-remix
  */
 
 import readline from "node:readline";
@@ -29,12 +29,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const HUB_URL = process.env.CRATELAB_HUB_URL || "http://127.0.0.1:47891";
-const SERVER_INFO = { name: "cratelab-mcp", version: "2.1.0" };
+const HUB_URL = process.env.DAWGIFY_HUB_URL || "http://127.0.0.1:47891";
+const SERVER_INFO = { name: "dawgify-mcp", version: "2.1.0" };
 const PROTOCOL_VERSION = "2024-11-05";
 // Test/ops escape hatch: caps the per-command timeout so a wedged hub cannot
 // hold an agent call for the full two-minute audio-render window.
-const MAX_COMMAND_TIMEOUT_MS = Math.max(500, Number(process.env.CRATELAB_MCP_TIMEOUT_MS) || 120000);
+const MAX_COMMAND_TIMEOUT_MS = Math.max(500, Number(process.env.DAWGIFY_MCP_TIMEOUT_MS) || 120000);
 
 let hubSpawnAttempted = false;
 
@@ -50,7 +50,7 @@ async function ensureHubRunning() {
   if (hubSpawnAttempted) return false;
   hubSpawnAttempted = true;
 
-  // Try launching sibling audio-capture-server.mjs (works both in dist/cratelab/server/ and src/)
+  // Try launching sibling audio-capture-server.mjs (works both in dist/dawgify/server/ and src/)
   const candidates = [
     path.join(__dirname, "audio-capture-server.mjs"),
     path.resolve(__dirname, "../bridge/audio-capture-server.mjs"),
@@ -164,7 +164,7 @@ const TOOLS = [
 {
     name: "get_studio_state",
     description:
-      "Get the full live state of CrateLab inside Spotify: current track, BPM, key, all slices, active Fusion FX node graph, and DAW arrangement status.",
+      "Get the full live state of DAWgify inside Spotify: current track, BPM, key, all slices, active Fusion FX node graph, and DAW arrangement status.",
     inputSchema: { type: "object", properties: {} },
   },
 {
@@ -219,13 +219,13 @@ const TOOLS = [
   },
 {
     name: "sync_spotify_track",
-    description: "Sync CrateLab with the currently playing Spotify track's title, artist, BPM, and musical key.",
+    description: "Sync DAWgify with the currently playing Spotify track's title, artist, BPM, and musical key.",
     inputSchema: { type: "object", properties: {} },
   },
 {
     name: "capture_spotify_audio",
     description:
-      "Capture live lossless audio directly from Spotify playback for N seconds (optionally seeking first), load the waveform into CrateLab, and auto-slice it by BPM.",
+      "Capture live lossless audio directly from Spotify playback for N seconds (optionally seeking first), load the waveform into DAWgify, and auto-slice it by BPM.",
     inputSchema: {
       type: "object",
       properties: {
@@ -236,7 +236,7 @@ const TOOLS = [
   },
 {
     name: "load_demo_sample",
-    description: "Load the built-in lush Fm9 soul/vocal demo loop into CrateLab and auto-slice it.",
+    description: "Load the built-in lush Fm9 soul/vocal demo loop into DAWgify and auto-slice it.",
     inputSchema: {
       type: "object",
       properties: {
@@ -247,7 +247,7 @@ const TOOLS = [
 {
     name: "list_sample_packs",
     description:
-      "List every pack in the CrateLab sample library (built-in original packs plus local user imports) with license, author, asset counts and audio size. Use this to discover drums, instruments, loops, FX and vocal chops before loading them.",
+      "List every pack in the DAWgify sample library (built-in original packs plus local user imports) with license, author, asset counts and audio size. Use this to discover drums, instruments, loops, FX and vocal chops before loading them.",
     inputSchema: { type: "object", properties: {} },
   },
 {
@@ -273,7 +273,7 @@ const TOOLS = [
           enum: ["drums", "kits", "bass", "melodic", "vocals", "loops", "fx", "other"],
           description: "High-level category filter",
         },
-        packId: { type: "string", description: "Only search one pack (e.g. 'cratelab-core-drums')" },
+        packId: { type: "string", description: "Only search one pack (e.g. 'dawgify-core-drums')" },
         key: { type: "string", description: "Exact musical key or root note (e.g. 'F Minor', 'C3')" },
         bpmMin: { type: "number", description: "Minimum BPM (loops only; tempo-less one-shots are excluded)" },
         bpmMax: { type: "number", description: "Maximum BPM" },
@@ -299,7 +299,7 @@ const TOOLS = [
 {
     name: "load_sample",
     description:
-      "Load a library sample into CrateLab. Without `lane`: one-shots replace the sampler source as one chop and loops are sliced on the bar grid at their native BPM. With `lane`: assign the sample to that drum lane. Passing a drum-kit asset loads all six lanes and switches the live drum bank. Use search_samples first to find ids.",
+      "Load a library sample into DAWgify. Without `lane`: one-shots replace the sampler source as one chop and loops are sliced on the bar grid at their native BPM. With `lane`: assign the sample to that drum lane. Passing a drum-kit asset loads all six lanes and switches the live drum bank. Use search_samples first to find ids.",
     inputSchema: {
       type: "object",
       properties: {
@@ -431,7 +431,7 @@ const TOOLS = [
 {
     name: "listen_and_analyze",
     description:
-      "Render and LISTEN to what you are making! Computes a full DSP acoustic report (Peak/RMS dBFS, clipping check, crest factor, stereo width %, 6-band spectral energy balance from Sub to Air, spectral centroid, tonal summary, actionable mix notes) AND saves a real .wav file to /tmp/cratelab-renders/ (wavPath) so multimodal agents can directly inspect/listen to the audio.",
+      "Render and LISTEN to what you are making! Computes a full DSP acoustic report (Peak/RMS dBFS, clipping check, crest factor, stereo width %, 6-band spectral energy balance from Sub to Air, spectral centroid, tonal summary, actionable mix notes) AND saves a real .wav file to /tmp/dawgify-renders/ (wavPath) so multimodal agents can directly inspect/listen to the audio.",
     inputSchema: {
       type: "object",
       properties: {
@@ -441,7 +441,7 @@ const TOOLS = [
           description: "What to listen to: 'arrangement' (full beat: chops + FX + drums + synth), 'sample' (full sample through FX), or 'slice' (single chop through FX). Default 'arrangement'.",
         },
         sliceIndex: { type: "integer", minimum: 0, description: "Used when target='slice'" },
-        saveWav: { type: "boolean", description: "Save rendered WAV file to /tmp/cratelab-renders/ (default true)" },
+        saveWav: { type: "boolean", description: "Save rendered WAV file to /tmp/dawgify-renders/ (default true)" },
       },
     },
   },
@@ -850,7 +850,7 @@ const TOOLS = [
 {
     name: "verify_multisample_engine",
     description:
-      "End-to-end self-test inside the live CrateLab engine: synthesizes two tones, assigns them to two sampler tracks, renders the offline bounce (mix + one solo stem per track) and reports Goertzel power ratios proving both tracks play different audio. Does not modify the user's arrangement.",
+      "End-to-end self-test inside the live DAWgify engine: synthesizes two tones, assigns them to two sampler tracks, renders the offline bounce (mix + one solo stem per track) and reports Goertzel power ratios proving both tracks play different audio. Does not modify the user's arrangement.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1854,7 +1854,7 @@ const TOOLS = [
 {
     name: "set_playback_mode",
     description:
-      "Compatibility control for cached playback. CrateLab now uses hybrid playback automatically: cached sections play from the performance render while uncached sections continue through the live engine. 'performance' enables the available cached segments; 'live' temporarily disables them until the next cache update.",
+      "Compatibility control for cached playback. DAWgify now uses hybrid playback automatically: cached sections play from the performance render while uncached sections continue through the live engine. 'performance' enables the available cached segments; 'live' temporarily disables them until the next cache update.",
     inputSchema: {
       type: "object",
       required: ["mode"],
@@ -2175,7 +2175,7 @@ const TOOLS = [
 {
     name: "get_channel_layouts",
     description:
-      "List the multichannel/ambisonic layouts CrateLab can export: WAVE speaker masks, channel order and AmbiX ACN/SN3D orders. Also states that Dolby Atmos object authoring/certification is unavailable.",
+      "List the multichannel/ambisonic layouts DAWgify can export: WAVE speaker masks, channel order and AmbiX ACN/SN3D orders. Also states that Dolby Atmos object authoring/certification is unavailable.",
     inputSchema: { type: "object", properties: {} },
   },
 {
@@ -2221,7 +2221,7 @@ const TOOLS = [
 {
     name: "export_video_audio",
     description:
-      "Render audio for the loaded picture: 24-bit Broadcast-WAVE with a BWF time reference and cue points at every marker, plus a CSV/JSON frame sync sheet. CrateLab does not re-encode video. Fails with FEATURE_UNAVAILABLE when no video is loaded.",
+      "Render audio for the loaded picture: 24-bit Broadcast-WAVE with a BWF time reference and cue points at every marker, plus a CSV/JSON frame sync sheet. DAWgify does not re-encode video. Fails with FEATURE_UNAVAILABLE when no video is loaded.",
     inputSchema: {
       type: "object",
       properties: {
@@ -2339,7 +2339,7 @@ const TOOLS = [
 {
     name: "set_tab",
     description:
-      "Switch CrateLab's visible UI tab (sampler, library, sequencer, score, pro, mixer, fusion, or split).",
+      "Switch DAWgify's visible UI tab (sampler, library, sequencer, score, pro, mixer, fusion, or split).",
     inputSchema: {
       type: "object",
       required: ["tab"],
@@ -2704,7 +2704,7 @@ const TOOLS = [
   },
 {
     name: "list_saved_sessions",
-    description: "List named CrateLab persistent filesystem sessions (saved outside Spotify/IndexedDB) with version metadata (id, name, version, versionGroup, previousVersionId, savedAt, bars, bpm, hasAudio) plus grouped version stacks. Legacy same-name records are normalized into versions automatically.",
+    description: "List named DAWgify persistent filesystem sessions (saved outside Spotify/IndexedDB) with version metadata (id, name, version, versionGroup, previousVersionId, savedAt, bars, bpm, hasAudio) plus grouped version stacks. Legacy same-name records are normalized into versions automatically.",
     inputSchema: { type: "object", properties: {} },
   },
 {
@@ -2742,7 +2742,7 @@ const TOOLS = [
   },
 {
     name: "export_project_json",
-    description: "Export the current project as a .cratelab.json document (arrangement, tracks, clips, FX, mixer, markers, automation and optionally embedded base64 WAV assets). Returns JSON text and optionally writes it to outputPath via the MCP process.",
+    description: "Export the current project as a .dawgify.json document (arrangement, tracks, clips, FX, mixer, markers, automation and optionally embedded base64 WAV assets). Returns JSON text and optionally writes it to outputPath via the MCP process.",
     inputSchema: {
       type: "object",
       properties: {
@@ -2754,12 +2754,12 @@ const TOOLS = [
   },
 {
     name: "load_project_json",
-    description: "Load a .cratelab.json project document from a local filePath (read by the MCP process) or a JSON string. Restores tracks, assets, FX, mixer, automation and markers.",
+    description: "Load a .dawgify.json project document from a local filePath (read by the MCP process) or a JSON string. Restores tracks, assets, FX, mixer, automation and markers.",
     inputSchema: {
       type: "object",
       properties: {
-        filePath: { type: "string", description: "Local path to a .cratelab.json file" },
-        json: { type: "string", description: "Raw .cratelab.json text (alternative to filePath)" },
+        filePath: { type: "string", description: "Local path to a .dawgify.json file" },
+        json: { type: "string", description: "Raw .dawgify.json text (alternative to filePath)" },
       },
     },
   },
@@ -2848,7 +2848,7 @@ async function callHubCommand(action, args = {}, timeoutMs = 20000) {
     }
     return {
       ok: false,
-      error: `Cannot reach CrateLab Hub at ${HUB_URL}. Open CrateLab in Spotify Desktop and ensure cratelab-hub.service is running. Details: ${err.message}`,
+      error: `Cannot reach DAWgify Hub at ${HUB_URL}. Open DAWgify in Spotify Desktop and ensure dawgify-hub.service is running. Details: ${err.message}`,
     };
   } finally {
     clearTimeout(abortTimer);
@@ -2942,7 +2942,7 @@ async function handleRequest(req) {
       },
       serverInfo: SERVER_INFO,
       instructions:
-        "CrateLab MCP Rules: (1) ALWAYS pass explicit seekSeconds to play_spotify_track and capture_spotify_audio — Spotify resumes from the last pause/end timestamp if omitted. (2) Run isolate_stems(mode:'vocals') on any non-acapella sample so original drums never clash. (3) In set_arrangement events, ALWAYS use 'beatStart' (NOT 'startBeat'). (4) Lock BPM to varispeed phrase length and transpose 808/synth keys by 12*log2(playbackSpeed). (5) The hub routes each command to a single UI surface (Spotify Desktop preferred), so you do not need to close standalone windows. (6) Sampler tracks are multi-sample: use create_test_sample / assign_sample_to_track / add_sample_clip / list_track_samples. `legacy-main` is the main captured sample, so existing projects keep working. (7) Prefer the licensed built-in library (list_sample_packs / search_samples / load_sample). (8) MIDI: import_midi(filePath|dataBase64) maps GM percussion to drums and melodic tracks to NovaSynth; export_midi(outputPath) writes a format-1 file with tempo/meter/markers. (9) set_automation creates drawn envelopes (volume/pan/filterCutoff/send) that play live and in bounce_beat_wav. (10) Call get_capabilities and validate_project before planning or delivering; unavailable features fail closed with code=FEATURE_UNAVAILABLE. (11) Read resource cratelab://agent-guide for full workflow & pitfalls. (12) Sampler mappings: get_sampler_mapping / set_sampler_mapping / import_sampler_mapping / export_sampler_mapping edit velocity layers, round robin, key zones, crossfade loops, filter/LFO and pads; trigger_pad performs chord sets through the live mapping. (13) Performance: on heavy arrangements call render_performance_mix; cached sections are used automatically while uncached sections continue live, so no playback-mode switch is required. Cached playback is pre-master, so the live master strip still applies; freeze_track caches a track's source+channel strip pre-routing, keeping faders/pans/bus FX live. Use get_render_status to check per-chunk readiness and clear_render_cache to reclaim bytes; any edit invalidates the affected cache. (14) Composition: generate_chords writes deterministic, voice-led progressions to a synth track; extract_groove/apply_groove move real timing/velocity tables between tracks; probability is resolved deterministically per song step so bounced WAVs match live playback; all composition and automation edits are undoable. (15) Automation: set_automation_mode enables write/latch/touch/trim recording of live fader, pan, send and filter moves; automation clips repeat local-beat envelopes; macros, parameter links and the modulation matrix resolve identically live and in offline renders.",
+        "DAWgify MCP Rules: (1) ALWAYS pass explicit seekSeconds to play_spotify_track and capture_spotify_audio — Spotify resumes from the last pause/end timestamp if omitted. (2) Run isolate_stems(mode:'vocals') on any non-acapella sample so original drums never clash. (3) In set_arrangement events, ALWAYS use 'beatStart' (NOT 'startBeat'). (4) Lock BPM to varispeed phrase length and transpose 808/synth keys by 12*log2(playbackSpeed). (5) The hub routes each command to a single UI surface (Spotify Desktop preferred), so you do not need to close standalone windows. (6) Sampler tracks are multi-sample: use create_test_sample / assign_sample_to_track / add_sample_clip / list_track_samples. `legacy-main` is the main captured sample, so existing projects keep working. (7) Prefer the licensed built-in library (list_sample_packs / search_samples / load_sample). (8) MIDI: import_midi(filePath|dataBase64) maps GM percussion to drums and melodic tracks to NovaSynth; export_midi(outputPath) writes a format-1 file with tempo/meter/markers. (9) set_automation creates drawn envelopes (volume/pan/filterCutoff/send) that play live and in bounce_beat_wav. (10) Call get_capabilities and validate_project before planning or delivering; unavailable features fail closed with code=FEATURE_UNAVAILABLE. (11) Read resource dawgify://agent-guide for full workflow & pitfalls. (12) Sampler mappings: get_sampler_mapping / set_sampler_mapping / import_sampler_mapping / export_sampler_mapping edit velocity layers, round robin, key zones, crossfade loops, filter/LFO and pads; trigger_pad performs chord sets through the live mapping. (13) Performance: on heavy arrangements call render_performance_mix; cached sections are used automatically while uncached sections continue live, so no playback-mode switch is required. Cached playback is pre-master, so the live master strip still applies; freeze_track caches a track's source+channel strip pre-routing, keeping faders/pans/bus FX live. Use get_render_status to check per-chunk readiness and clear_render_cache to reclaim bytes; any edit invalidates the affected cache. (14) Composition: generate_chords writes deterministic, voice-led progressions to a synth track; extract_groove/apply_groove move real timing/velocity tables between tracks; probability is resolved deterministically per song step so bounced WAVs match live playback; all composition and automation edits are undoable. (15) Automation: set_automation_mode enables write/latch/touch/trim recording of live fader, pan, send and filter moves; automation clips repeat local-beat envelopes; macros, parameter links and the modulation matrix resolve identically live and in offline renders.",
     });
   }
 
@@ -2969,7 +2969,7 @@ async function handleRequest(req) {
             role: "user",
             content: {
               type: "text",
-              text: `Read cratelab://agent-guide first. Then find "${args.query || "beautiful female soul melody"}", play it with explicit seekSeconds using play_spotify_track, capture 14-18s with capture_spotify_audio(durationSeconds, seekSeconds), run isolate_stems(mode: "vocals") if the source has drums, place smooth phrase chops with edit_slice, lock varispeed + BPM + transposed key, design a ${args.style || "Don Toliver / Graduation"} Fusion FX chain, program a 16-20 bar Intro->Drop->Outro arrangement (using beatStart + mutedBars + multi-bar synthSteps), bounce_beat_wav, listen and refine!`,
+              text: `Read dawgify://agent-guide first. Then find "${args.query || "beautiful female soul melody"}", play it with explicit seekSeconds using play_spotify_track, capture 14-18s with capture_spotify_audio(durationSeconds, seekSeconds), run isolate_stems(mode: "vocals") if the source has drums, place smooth phrase chops with edit_slice, lock varispeed + BPM + transposed key, design a ${args.style || "Don Toliver / Graduation"} Fusion FX chain, program a 16-20 bar Intro->Drop->Outro arrangement (using beatStart + mutedBars + multi-bar synthSteps), bounce_beat_wav, listen and refine!`,
             },
           },
         ],
@@ -2996,25 +2996,25 @@ async function handleRequest(req) {
     return reply(id, {
       resources: [
         {
-          uri: "cratelab://state",
-          name: "Live CrateLab Studio State",
+          uri: "dawgify://state",
+          name: "Live DAWgify Studio State",
           description: "Current track, slices, Fusion FX graph, and DAW arrangement snapshot",
           mimeType: "application/json",
         },
         {
-          uri: "cratelab://fx-catalog",
+          uri: "dawgify://fx-catalog",
           name: "Fusion FX Node & Preset Catalog",
           description: "All 20 DSP FX node types, parameter ranges, and 1-click presets",
           mimeType: "application/json",
         },
         {
-          uri: "cratelab://agent-guide",
-          name: "CrateLab Producer Agent Guide & Common Pitfalls",
+          uri: "dawgify://agent-guide",
+          name: "DAWgify Producer Agent Guide & Common Pitfalls",
           description: "Essential MCP usage rules, seekSeconds discipline, AI vocal isolation, varispeed/BPM/key math, beatStart schema, capability errors, MIDI/automation/mixer workflows and mixing tips",
           mimeType: "text/markdown",
         },
         {
-          uri: "cratelab://tool-catalog",
+          uri: "dawgify://tool-catalog",
           name: "Live MCP Tool Catalog",
           description: "Generated from the running server: every tool name and description, grouped by domain",
           mimeType: "application/json",
@@ -3025,18 +3025,18 @@ async function handleRequest(req) {
 
   if (method === "resources/read") {
     const uri = params?.uri;
-    if (uri === "cratelab://fx-catalog") {
+    if (uri === "dawgify://fx-catalog") {
       return reply(id, {
         contents: [{ uri, mimeType: "application/json", text: JSON.stringify(FX_CATALOG, null, 2) }],
       });
     }
-    if (uri === "cratelab://state") {
+    if (uri === "dawgify://state") {
       const state = await fetchHubState();
       return reply(id, {
         contents: [{ uri, mimeType: "application/json", text: JSON.stringify(state, null, 2) }],
       });
     }
-    if (uri === "cratelab://tool-catalog") {
+    if (uri === "dawgify://tool-catalog") {
       return reply(id, {
         contents: [
           {
@@ -3054,9 +3054,9 @@ async function handleRequest(req) {
         ],
       });
     }
-    if (uri === "cratelab://agent-guide") {
+    if (uri === "dawgify://agent-guide") {
       const guideText = [
-        "# CrateLab MCP Agent Guide & Common Pitfalls",
+        "# DAWgify MCP Agent Guide & Common Pitfalls",
         "1. ALWAYS pass explicit `seekSeconds` to `play_spotify_track` AND `capture_spotify_audio` (Spotify resumes from last pause/end position if omitted).",
         "2. Check `uiConnected: true` via `get_studio_state`. The hub dispatches each command to exactly one UI (Spotify Desktop wins over a standalone `/app` popout), so you no longer need to close popout tabs; pass `target: \"web\"` only to deliberately drive a standalone window.",
         "3. Run `isolate_stems(mode: 'vocals')` on any full-mix sample so original drums never clash with DAW drums.",
@@ -3064,7 +3064,7 @@ async function handleRequest(req) {
         "5. Exact Varispeed Math: `speed = 2^(semitones/12)`, `newKey = origKey + semitones`, `BPM = 240 / ((sliceEnd - sliceStart) / speed)`.",
         "6. Build 16-20 bar songs using `mutedBars` on Drums/808 for Intro -> Drop 1 -> Drop 2 -> Outro dynamics, and use multi-bar `synthSteps` (`step: 0..63+`) & 32-step `drumGrid`.",
         "7. High-pass vocal FX around 240-290Hz, keep sub-808 tracks mono (`stereoWidth: 0`), widen pads (`stereoWidth: 1.5-1.8`), and ALWAYS listen to `bounce_beat_wav` / `listen_and_analyze` before finishing.",
-        "8. Prefer the licensed built-in library over re-capturing Spotify: `list_sample_packs` -> `search_samples` (type/category/BPM/tags) -> `get_sample_info` -> `load_sample`. Loading a drum-kit asset registers all six lanes; pass `lane` to load_sample to replace a single drum lane. All built-in audio is original CrateLab synthesis (license: original); user imports are local-only (`user-import`).",
+        "8. Prefer the licensed built-in library over re-capturing Spotify: `list_sample_packs` -> `search_samples` (type/category/BPM/tags) -> `get_sample_info` -> `load_sample`. Loading a drum-kit asset registers all six lanes; pass `lane` to load_sample to replace a single drum lane. All built-in audio is original DAWgify synthesis (license: original); user imports are local-only (`user-import`).",
         "9. Multi-sample engine: every sampler track owns a default `assetId`, its own chop bank (`track.slices`) and independent `SampleClip`s (`assetId`, `startBeat`, `endBeat`, `offsetSec`, `gain`, `fadeInSec`, `fadeOutSec`, `pitchSemitones`, `loop`, `reverse`). `legacy-main` is the old global buffer. `load_sample({sampleId, trackId})` loads a library sample onto a specific sampler track (loops are sliced on the bar grid, one-shots become one chop); `select_track({trackId})` makes any sampler track the active target for `auto_slice`, `edit_slice`, `batch_edit_slices`, `trigger_slice`, `analyze_slices` and `export_slice_wav`. `edit_slice` accepts `ordinal` (stable slice number) and `keyBinding` (single keyboard trigger); duplicates swap owners. Use `create_test_sample` + `assign_sample_to_track` + `add_sample_clip` for generated samples, `list_track_samples` to inspect assets/clips/cache, and `verify_multisample_engine` to prove two tracks render differently in mix + solo bounces.",
         "10. MIDI: `import_midi` reads a local `.mid` via `filePath` (format 0/1, any PPQ), maps channel 10 / GM drum notes onto the 6 drum lanes, creates a NovaSynth track per melodic channel (voice picked by register), applies tempo/meter/markers and grows the arrangement to fit (max 128 bars). `export_midi` writes a format-1 file with a conductor track (tempo, time signature, markers) and one track per arrangement track; sampler chops export as C1+sliceIndex notes.",
         "11. Automation: `set_automation` with `{trackId, param, points:[{beat,value,curve}]}` creates a drawn envelope for volume/pan/filterCutoff/send. Points use raw units (volume 0-1.4, pan -1..1, cutoff 40-18000 Hz, send 0-1). Drawn automation overrides LFO controllers for that parameter and is rendered identically in `bounce_beat_wav`.",
@@ -3073,9 +3073,9 @@ async function handleRequest(req) {
         "14. Sidechain pump: `set_channel_strip({trackId: bassId, comp:{enabled:true, sidechainTrackId: kickTrackId, sidechainDepth:0.6, sidechainRelease:0.18, mix:1}})`. Parallel compression: `comp.mix` around 0.4 with makeup.",
         "15. Routing: create nested buses with `add_group_bus` (optionally `parentId`), then route with `set_routing_connection({sourceId, targetId:'master'|groupId, gain, tap})`. VCAs: `add_vca`/`update_vca` with `memberIds`. Drum multi-out: `set_drum_lane_output`. Inspect delays/audibility with `get_routing`.",
         "16. Delay compensation: set `latencySamples` on `set_channel_strip` for external/look-ahead processors (track or group id). The mixer materializes that delay and compensates every shorter serial/parallel/nested path; `get_routing().pdc` reports the resulting sample delays.",
-        "17. Delivery: `export_stems(scope:'both')` for track + bus stems, `bounce_master` for the limited master, `bounce_selection` for a range. `export_audio` writes WAV 16/24-bit or 32-bit float, lossless FLAC 16/24-bit, Ogg Opus and AAC where the browser exposes a codec, with dither, metadata, true-peak limiting and LUFS normalisation; MP3 returns FEATURE_UNAVAILABLE (no royalty-free in-browser encoder). Hub-online renders land in the CrateLab renders folder.",
+        "17. Delivery: `export_stems(scope:'both')` for track + bus stems, `bounce_master` for the limited master, `bounce_selection` for a range. `export_audio` writes WAV 16/24-bit or 32-bit float, lossless FLAC 16/24-bit, Ogg Opus and AAC where the browser exposes a codec, with dither, metadata, true-peak limiting and LUFS normalisation; MP3 returns FEATURE_UNAVAILABLE (no royalty-free in-browser encoder). Hub-online renders land in the DAWgify renders folder.",
         "18. Capabilities & QA: call `get_capabilities` before planning. Features that are absent return `code: FEATURE_UNAVAILABLE` and never mutate state; do not retry them. Use `get_runtime_stats` after `stop_audio` to verify voices and graph nodes return to baseline, and `validate_project` before a bounce or hand-off. `get_project_summary`, `get_automation`, `list_markers` and `list_templates` are read-only.",
-        "19. Sessions and project files: `list_saved_sessions` returns flat sessions plus version groups. `save_named_session({name})` saves a new version automatically when the name already exists (v1, v2, ...); `load_named_session({id})` or `{name, version?}` (latest by default) restores audio, tracks, clips, FX, mixer, automation and markers; `delete_named_session({id})` or `{name, version?|allVersions?}` deletes individual versions or a whole group. Saved sessions live on disk in the CrateLab session folder (default ~/CrateLabSessions) and survive Spotify updates/IndexedDB wipes; legacy same-name sessions are normalized into versions and legacy IndexedDB records are imported read-only on boot without touching their audio. `export_project_json({outputPath?, includeAudio?, includeData?})` writes/returns a `.cratelab.json` document; `load_project_json({filePath|json})` restores one.",
+        "19. Sessions and project files: `list_saved_sessions` returns flat sessions plus version groups. `save_named_session({name})` saves a new version automatically when the name already exists (v1, v2, ...); `load_named_session({id})` or `{name, version?}` (latest by default) restores audio, tracks, clips, FX, mixer, automation and markers; `delete_named_session({id})` or `{name, version?|allVersions?}` deletes individual versions or a whole group. Saved sessions live on disk in the DAWgify session folder (default ~/DAWgifySessions) and survive Spotify updates/IndexedDB wipes; legacy same-name sessions are normalized into versions and legacy IndexedDB records are imported read-only on boot without touching their audio. `export_project_json({outputPath?, includeAudio?, includeData?})` writes/returns a `.dawgify.json` document; `load_project_json({filePath|json})` restores one.",
         "20. Performance & render cache: on a heavy arrangement run `render_performance_mix({mode:'full'|'sections', quality:'draft'|'studio', chunkBars, wait})`; cached sections are used automatically while uncached sections render live. Cached playback is pre-master and the live master strip still applies. `set_playback_mode` remains available for compatibility, but no manual mode switch is required. `get_render_status` shows live-vs-performance playback, render progress, per-beat-chunk cache readiness, quality, cache bytes, errors and frozen tracks. `freeze_track({trackId})` caches that track's source + channel strip pre-routing, so faders, pans and bus FX stay live; `unfreeze_track({trackId})` returns it to live synthesis. `clear_render_cache` stops cached playback and reclaims bytes. Any edit invalidates the affected cache.",
         "21. Tempo map: `get_tempo_map` / `set_tempo_map({bpm, points:[{beat,bpm,curve:'step'|'linear'}], clear})` control the global variable-BPM map (one point at beat 0 = fixed tempo). Note timing stays beat-based; sampler/drum/synth events, metronome, swing and note gates follow the map, and MIDI export writes tempo events at map points. Audio clips are NOT automatically time-stretched in this phase: their playback rate never changes, so changing tempo does not warp the source audio (clip beat bounds gate how much audio is used).",
         "22. Patterns & scenes: `create_pattern({trackId, fromTrack})` snapshots the current track into a named pattern; `add_pattern_clip` places it on the arrangement with loop/gain/velocity/transpose overrides; `set_pattern_automation` draws pattern-local envelopes that override track automation while the clip plays. `create_scene`/`update_scene` fill a launcher grid (`slot.trackId = patternId`), `set_launcher_quantize` controls launch timing, `set_follow_action` transitions after N bars, and `launch_scene`/`launch_scene_slot`/`stop_clip`/`stop_all_clips` schedule at the quantum. `set_performance_mode({enabled:true})` makes only launched slots sound. `capture_scene` snapshots the playhead. All pattern/scene data persists in named sessions and project JSON, and pattern automation is rendered identically in bounces.",
@@ -3085,7 +3085,7 @@ async function handleRequest(req) {
         "26. Composition: `get_chord_track` / `set_chord_track` manage the project chord track (key, scale, events as symbols or root/quality, reusable chord sets, pad perform). `generate_chords` writes a deterministic, voice-led progression from a preset or scale degrees to a synth track; `detect_chords` reads sustained notes back into chord events. Note tools: `arpeggiate`, `strum_notes`, `note_repeat`, `quantize_notes` (strength + swing), `humanize_notes` (seeded), `set_note_expression` (probability/ratchet/flam/swing) and `fit_notes_to_scale`. Grooves: `list_grooves`, `extract_groove`, `apply_groove` (synth notes or drum grids). `set_drum_dynamics` controls per-step velocity, probability and micro-timing. All expression is deterministic per absolute song step so bounced WAVs match live playback.",
         "27. Automation modes, clips, macros and modulation: `set_automation_mode` selects read/write/latch/touch/trim recording for live fader/pan/send/filter moves. `set_automation_clip` creates repeating local-beat automation blocks (override drawn lanes inside their range). `create_macro`/`set_macro`/`remove_macro` map one knob to track parameter ranges (linear/log); `set_mod_route` routes an LFO or macro into a parameter with add/multiply/replace; `link_parameter` makes one parameter follow another. `get_automation` returns all of these, and `validate_project` checks track references and ranges.",
         "28. Score & notation: `get_score` returns the engraved score derived from the arrangement (or the unapplied editor draft) with tempo, meter, key, parts and warnings; `includeNotes:true` adds every note. `export_score({format:'musicxml'|'midi'|'svg'})` downloads/saves and returns base64; MusicXML 4.0 round-trips through MuseScore/Finale/Dorico, and the MIDI path is the same SMF writer used by `export_midi`. Apply edits in the Score tab before relying on them in the arrangement.",
-        "29. Video sync: import the picture in Pro → Video (local file, no upload). `get_video_state` reports the clip, measured/default fps, offset, frame/timecode sync plan (including variable-tempo projects) and markers; `set_video_sync` changes offset/fps/mute/volume. `export_video_audio` renders a 24-bit Broadcast-WAVE mix with BWF time reference + cue points and CSV/JSON frame sheets; CrateLab does not re-encode picture. Unavailable video returns FEATURE_UNAVAILABLE.",
+        "29. Video sync: import the picture in Pro → Video (local file, no upload). `get_video_state` reports the clip, measured/default fps, offset, frame/timecode sync plan (including variable-tempo projects) and markers; `set_video_sync` changes offset/fps/mute/volume. `export_video_audio` renders a 24-bit Broadcast-WAVE mix with BWF time reference + cue points and CSV/JSON frame sheets; DAWgify does not re-encode picture. Unavailable video returns FEATURE_UNAVAILABLE.",
         "30. Multichannel/ambisonic: `get_channel_layouts` lists supported masks and AmbiX orders; `export_multichannel({layout:'5.1'|'7.1'|'5.1.4'|'7.1.4'|'quad'|'ambisonic-1..3', bitDepth:16|24|32})` renders a real WAVE_FORMAT_EXTENSIBLE file with the correct mask (ambisonic files use mask 0, ACN/SN3D). Speaker layouts are a matrix upmix from the stereo master. Dolby Atmos object authoring/certification is NOT available; do not claim it.",
         "31. Loops & controllers: `list_loops` and `load_loop({id|name})` operate on the local loop library only (no marketplace). `list_controller_presets` reports editable MIDI maps; Web MIDI access itself needs a user gesture in Pro → Controllers.",
         "32. Sample intelligence: `analyze_sample` (or pass an `assetId`) returns BPM/beat grid, key, monophonic notes (audio-to-MIDI), drum lanes, groove, tags and role; results are stored and power `get_sample_analysis`, `get_smart_collections`, `find_duplicate_samples`, `find_similar_samples` and `export_analysis_midi`. Analysis is local and deterministic for stored audio.",
@@ -3307,8 +3307,8 @@ rl.on("line", async (line) => {
     const req = JSON.parse(trimmed);
     await handleRequest(req);
   } catch (err) {
-    process.stderr.write(`[CrateLab MCP] Parse error: ${err.message}\n`);
+    process.stderr.write(`[DAWgify MCP] Parse error: ${err.message}\n`);
   }
 });
 
-process.stderr.write("[CrateLab MCP] Server v2.1 started on stdio.\n");
+process.stderr.write("[DAWgify MCP] Server v2.1 started on stdio.\n");

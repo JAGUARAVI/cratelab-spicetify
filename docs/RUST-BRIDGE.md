@@ -1,8 +1,8 @@
-> **ARCHIVED / NOT ACTIVE:** The custom Rust backend, native plugin hosting and native audio bridge are not part of the current CrateLab roadmap. See `docs/BACKGROUND-FEATURE-PLAN.md` for the Spotify-native plan. Preserve this document for historical/reference only.
+> **ARCHIVED / NOT ACTIVE:** The custom Rust backend, native plugin hosting and native audio bridge are not part of the current DAWgify roadmap. See `docs/BACKGROUND-FEATURE-PLAN.md` for the Spotify-native plan. Preserve this document for historical/reference only.
 
-# CrateLab Rust native bridge
+# DAWgify Rust native bridge
 
-CrateLab stays a Spicetify/Spotify custom app. The Rust bridge is a native local
+DAWgify stays a Spicetify/Spotify custom app. The Rust bridge is a native local
 companion that unlocks what Chromium/CEF cannot do: low-latency multi-channel
 audio I/O, native plugin hosting, sample-accurate MIDI/link, heavy DSP,
 high-quality time-stretch, native analysis, encoders and large sample streaming.
@@ -43,15 +43,15 @@ engine.
 ```
 rust/Cargo.toml
 rust/crates/
-  cratelab-protocol   shared serde JSON/binary protocol, IDs, capabilities
-  cratelab-bridge     HTTP/WS daemon, config, auth, process lifecycle
-  cratelab-audio      cpal engine, graph, transport, recording, monitoring
-  cratelab-capture    PipeWire/Pulse Spotify capture and live-FX routing
-  cratelab-dsp        resampling, time-stretch, pitch, EQ/dynamics, pitch detect
-  cratelab-plugins    CLAP/VST3/AU host, scan, state, parameter automation
-  cratelab-analysis  BPM/key/onset/audio-to-MIDI/similarity/stem helpers
-  cratelab-encode     WAV/FLAC/MP3/AAC/OGG, dither, metadata
-  cratelab-midi       native MIDI, clock, MPE, Ableton Link
+  dawgify-protocol   shared serde JSON/binary protocol, IDs, capabilities
+  dawgify-bridge     HTTP/WS daemon, config, auth, process lifecycle
+  dawgify-audio      cpal engine, graph, transport, recording, monitoring
+  dawgify-capture    PipeWire/Pulse Spotify capture and live-FX routing
+  dawgify-dsp        resampling, time-stretch, pitch, EQ/dynamics, pitch detect
+  dawgify-plugins    CLAP/VST3/AU host, scan, state, parameter automation
+  dawgify-analysis  BPM/key/onset/audio-to-MIDI/similarity/stem helpers
+  dawgify-encode     WAV/FLAC/MP3/AAC/OGG, dither, metadata
+  dawgify-midi       native MIDI, clock, MPE, Ableton Link
 ```
 
 ## Real-time rules

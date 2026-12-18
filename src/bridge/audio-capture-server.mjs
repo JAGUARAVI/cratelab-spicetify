@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /**
- * CrateLab Local Audio Capture & AI Agent Hub (Linux PipeWire / PulseAudio)
+ * DAWgify Local Audio Capture & AI Agent Hub (Linux PipeWire / PulseAudio)
  *
  * 1. Captures Spotify audio cleanly at 48kHz 16-bit stereo PCM -> WAV
  * 2. Real-Time Live FX Insert Routing: isolates Spotify's native playback stream
- *    onto a dedicated silent null-sink (`cratelab_spotify_tap`) while CrateLab's
+ *    onto a dedicated silent null-sink (`dawgify_spotify_tap`) while DAWgify's
  *    Web Audio output plays to your speakers — 100% zero feedback & zero dry bleed!
- * 3. Acts as the real-time SSE + HTTP command hub between the CrateLab MCP Server
- *    and the live CrateLab UI running inside Spotify Desktop (or browser preview).
+ * 3. Acts as the real-time SSE + HTTP command hub between the DAWgify MCP Server
+ *    and the live DAWgify UI running inside Spotify Desktop (or browser preview).
  */
 
 import http from "node:http";
@@ -19,14 +19,14 @@ import crypto from "node:crypto";
 import { createSessionStore } from "./session-store.mjs";
 import { createRenderCacheStore } from "./render-cache-store.mjs";
 
-const PORT = Number(process.env.CRATELAB_PORT || 47891);
+const PORT = Number(process.env.DAWGIFY_PORT || 47891);
 const sessionStore = createSessionStore();
 const renderCacheStore = createRenderCacheStore({ getDir: () => sessionStore.dir });
-const ALLOW_ANY_LOCAL_ORIGIN = process.env.CRATELAB_ALLOW_LOCAL_ORIGINS === "1";
+const ALLOW_ANY_LOCAL_ORIGIN = process.env.DAWGIFY_ALLOW_LOCAL_ORIGINS === "1";
 
 const SAMPLE_RATE = 48000;
 const CHANNELS = 2;
-const TAP_SINK_NAME = "cratelab_spotify_tap";
+const TAP_SINK_NAME = "dawgify_spotify_tap";
 
 function runCmd(cmd) {
   return execSync(cmd, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -57,7 +57,7 @@ function detectCaptureBackend() {
 
 /**
  * Parses `pactl list sink-inputs` and returns ONLY Spotify's native music playback
- * stream(s) (`application.name = "Spotify"`), excluding CrateLab's Web Audio stream
+ * stream(s) (`application.name = "Spotify"`), excluding DAWgify's Web Audio stream
  * (`application.name = "Chromium"`).
  */
 function findSpotifyMusicSinkInputs() {
@@ -112,12 +112,12 @@ function ensureTapSink() {
 
   try {
     const modId = runCmd(
-      `pactl load-module module-null-sink sink_name=${TAP_SINK_NAME} sink_properties=device.description=CrateLab_Spotify_Tap`
+      `pactl load-module module-null-sink sink_name=${TAP_SINK_NAME} sink_properties=device.description=DAWgify_Spotify_Tap`
     );
     tapModuleId = modId || "loaded";
     return true;
   } catch (err) {
-    console.error("[CrateLab Hub] Failed to create null sink:", err.message);
+    console.error("[DAWgify Hub] Failed to create null sink:", err.message);
     return false;
   }
 }
@@ -323,7 +323,7 @@ function startRecording() {
   activeProc.stdout.on("data", (chunk) => pcmChunks.push(chunk));
   activeProc.stderr.on("data", () => {});
   activeProc.on("error", (err) => {
-    console.error("[CrateLab Hub] Capture error:", err.message);
+    console.error("[DAWgify Hub] Capture error:", err.message);
   });
 }
 
@@ -400,12 +400,12 @@ const server = http.createServer(async (req, res) => {
   const requestOrigin = req.headers.origin;
   if (!hostHeaderAllowed(req)) {
     res.writeHead(403, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: false, error: "CrateLab Hub only accepts loopback requests." }));
+    res.end(JSON.stringify({ ok: false, error: "DAWgify Hub only accepts loopback requests." }));
     return;
   }
   if (!originAllowed(requestOrigin)) {
     res.writeHead(403, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: false, error: "Origin not allowed for the local CrateLab Hub." }));
+    res.end(JSON.stringify({ ok: false, error: "Origin not allowed for the local DAWgify Hub." }));
     return;
   }
   if (requestOrigin && requestOrigin !== "null") {
@@ -500,8 +500,8 @@ const server = http.createServer(async (req, res) => {
   }
 
   // Feedback-free Real-Time Live FX PCM Stream:
-  // Isolates Spotify's music stream into a silent null-sink (`cratelab_spotify_tap`)
-  // and monitors ONLY that null-sink, while CrateLab plays processed audio to your real speakers.
+  // Isolates Spotify's music stream into a silent null-sink (`dawgify_spotify_tap`)
+  // and monitors ONLY that null-sink, while DAWgify plays processed audio to your real speakers.
   if (url.pathname === "/stream/live" && req.method === "GET") {
     if (detected.backend !== "parec") {
       res.writeHead(500, { "Content-Type": "application/json" });
@@ -595,7 +595,7 @@ const server = http.createServer(async (req, res) => {
       // Don't leave a caller waiting the full timeout when the only UI closed.
       if (sseClients.size === 0 && pendingCommands.size > 0) {
         rejectPendingCommands(
-          "The CrateLab UI disconnected before answering. Reopen CrateLab inside Spotify Desktop."
+          "The DAWgify UI disconnected before answering. Reopen DAWgify inside Spotify Desktop."
         );
       }
     };
@@ -643,9 +643,9 @@ const server = http.createServer(async (req, res) => {
       const chunks = [];
       for await (const c of req) chunks.push(c);
       const buf = Buffer.concat(chunks);
-      const outDir = path.join(os.tmpdir(), "cratelab-renders");
+      const outDir = path.join(os.tmpdir(), "dawgify-renders");
       fs.mkdirSync(outDir, { recursive: true });
-      const rawName = url.searchParams.get("filename") || `cratelab_${Date.now()}.wav`;
+      const rawName = url.searchParams.get("filename") || `dawgify_${Date.now()}.wav`;
       const safeName = rawName.replace(/[^a-zA-Z0-9._-]/g, "_");
       const outPath = path.join(outDir, safeName);
       fs.writeFileSync(outPath, buf);
@@ -658,8 +658,8 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // --- Pro Drum Kits Static Server (~/.config/spicetify/CustomApps/cratelab/kits) ---
-  const KITS_DIR = path.join(os.homedir(), ".config", "spicetify", "CustomApps", "cratelab", "kits");
+  // --- Pro Drum Kits Static Server (~/.config/spicetify/CustomApps/dawgify/kits) ---
+  const KITS_DIR = path.join(os.homedir(), ".config", "spicetify", "CustomApps", "dawgify", "kits");
 
   if (url.pathname === "/kits" && req.method === "GET") {
     try {
@@ -706,7 +706,7 @@ const server = http.createServer(async (req, res) => {
       ".config",
       "spicetify",
       "CustomApps",
-      "cratelab",
+      "dawgify",
       "ai-venv",
       "bin",
       "audio-separator"
@@ -722,7 +722,7 @@ const server = http.createServer(async (req, res) => {
       const chunks = [];
       for await (const c of req) chunks.push(c);
       const wavBuf = Buffer.concat(chunks);
-      const workDir = path.join(os.tmpdir(), `cratelab-sep-${Date.now()}`);
+      const workDir = path.join(os.tmpdir(), `dawgify-sep-${Date.now()}`);
       fs.mkdirSync(workDir, { recursive: true });
       const inPath = path.join(workDir, "input.wav");
       fs.writeFileSync(inPath, wavBuf);
@@ -807,7 +807,7 @@ const server = http.createServer(async (req, res) => {
         JSON.stringify({
           ok: false,
           error:
-            "No CrateLab UI is currently connected. Open CrateLab inside Spotify Desktop (or open index.html in a browser) while the bridge is running.",
+            "No DAWgify UI is currently connected. Open DAWgify inside Spotify Desktop (or open index.html in a browser) while the bridge is running.",
         })
       );
       return;
@@ -837,7 +837,7 @@ const server = http.createServer(async (req, res) => {
       if (sent === 0) {
         pendingCommands.delete(id);
         res.writeHead(503, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: false, error: "No CrateLab UI accepted the command." }));
+        res.end(JSON.stringify({ ok: false, error: "No DAWgify UI accepted the command." }));
         return;
       }
       const result = await resultPromise;
@@ -865,7 +865,7 @@ const server = http.createServer(async (req, res) => {
     res.end(
       JSON.stringify({
         ok: false,
-        error: "Session storage can only be modified by CrateLab inside Spotify or the hub's own /app page.",
+        error: "Session storage can only be modified by DAWgify inside Spotify or the hub's own /app page.",
       })
     );
     return;
@@ -1039,7 +1039,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "PUT") {
       try {
-        const rawMeta = req.headers["x-cratelab-cache-meta"];
+        const rawMeta = req.headers["x-dawgify-cache-meta"];
         if (!rawMeta || typeof rawMeta !== "string") {
           throw new Error("Missing X-Cratelab-Cache-Meta header.");
         }
@@ -1123,8 +1123,8 @@ process.on("SIGINT", handleShutdown);
 process.on("SIGTERM", handleShutdown);
 
 server.listen(PORT, "127.0.0.1", () => {
-  console.log(`[CrateLab Hub] Listening on http://127.0.0.1:${PORT}`);
-  console.log(`[CrateLab Hub] Audio Capture: ${detected.backend} (${detected.source || "none"})`);
-  console.log(`[CrateLab Hub] Live FX: Isolated null-sink insert routing enabled (zero feedback)`);
-  console.log(`[CrateLab Hub] Persistent sessions: ${sessionStore.dir}`);
+  console.log(`[DAWgify Hub] Listening on http://127.0.0.1:${PORT}`);
+  console.log(`[DAWgify Hub] Audio Capture: ${detected.backend} (${detected.source || "none"})`);
+  console.log(`[DAWgify Hub] Live FX: Isolated null-sink insert routing enabled (zero feedback)`);
+  console.log(`[DAWgify Hub] Persistent sessions: ${sessionStore.dir}`);
 });

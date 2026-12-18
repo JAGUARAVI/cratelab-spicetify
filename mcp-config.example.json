@@ -1,9 +1,9 @@
 {
   "mcpServers": {
-    "cratelab": {
+    "dawgify": {
       "command": "node",
       "args": [
-        "/home/you/.config/spicetify/CustomApps/cratelab/server/cratelab-mcp-server.mjs"
+        "/home/you/.config/spicetify/CustomApps/dawgify/server/dawgify-mcp-server.mjs"
       ]
     }
   }

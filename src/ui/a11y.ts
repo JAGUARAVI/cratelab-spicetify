@@ -19,7 +19,7 @@ function ensureRegion(kind: "polite" | "assertive"): HTMLElement | null {
   el.setAttribute("role", kind === "assertive" ? "alert" : "status");
   el.setAttribute("aria-live", kind);
   el.setAttribute("aria-atomic", "true");
-  el.setAttribute("data-cratelab-live", "true");
+  el.setAttribute("data-dawgify-live", "true");
   el.style.cssText = REGION_STYLE;
   document.body.appendChild(el);
   return el;

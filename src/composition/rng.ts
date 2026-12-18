@@ -32,7 +32,7 @@ export type Seed = number | string;
 function seedValue(seed: Seed | undefined): number {
   if (typeof seed === "number" && Number.isFinite(seed)) return seed >>> 0;
   if (typeof seed === "string") return hashString(seed);
-  return hashString("cratelab");
+  return hashString("dawgify");
 }
 
 export interface Rng {

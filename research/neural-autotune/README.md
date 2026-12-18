@@ -1,6 +1,6 @@
 # Neural Auto-Tune research harness
 
-This directory is **not** part of the CrateLab production bundle. It holds the
+This directory is **not** part of the DAWgify production bundle. It holds the
 offline/browser research dependencies, audited model downloads, real fixtures
 and measurement scripts for the feature-flagged neural Auto-Tune path in
 `src/autotune/neural/`.
@@ -39,7 +39,7 @@ All files are SHA-256 pinned in `src/autotune/neural/models.ts` and in
 
 `fixtures/manifest.json` records the source, licence and SHA-256 of every WAV:
 
-- `aah-c3-detuned40.wav`, `riff-amin-detuned40.wav` — owned CrateLab
+- `aah-c3-detuned40.wav`, `riff-amin-detuned40.wav` — owned DAWgify
   formant-synthesized vocals, shifted +40 cents with
   `ffmpeg rubberband=pitch=1.023373892` (formant-preserving, duration kept).
 - `twinkle-cc0-12s.wav`, `twinkle-cc0-detuned40.wav` — CC0 recording by

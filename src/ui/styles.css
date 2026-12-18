@@ -1,4 +1,4 @@
-/* CrateLab — Professional Spicetify Lucid (Fluent Acrylic + Restrained Pro Audio UI) */
+/* DAWgify — Professional Spicetify Lucid (Fluent Acrylic + Restrained Pro Audio UI) */
 
 :root {
   --cl-accent: var(--spice-button, #1ed760);
@@ -23,7 +23,7 @@
 .cl-root {
   position: relative;
   container-type: inline-size;
-  container-name: cratelab;
+  container-name: dawgify;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -8691,7 +8691,7 @@
    when the whole desktop window is wide, so media queries alone are not
    enough. These mirror the responsive shell and add a one-row scrollable
    control strip for very narrow studio panels. */
-@container cratelab (max-width: 1000px) {
+@container dawgify (max-width: 1000px) {
   .cl-topbar {
     align-items: stretch;
   }
@@ -8733,7 +8733,7 @@
   }
 }
 
-@container cratelab (max-width: 720px) {
+@container dawgify (max-width: 720px) {
   .cl-control-strip {
     flex-wrap: nowrap;
     align-items: center;
@@ -8849,7 +8849,7 @@
   justify-content: flex-start;
 }
 
-@container cratelab (max-width: 720px) {
+@container dawgify (max-width: 720px) {
   .cl-topbar {
     gap: 6px;
     padding: 7px 8px;
@@ -8894,14 +8894,14 @@
 /* Keep the sticky transport to one scrollable row in a narrow custom-app
    panel. Wrapping it into three rows would make the sticky header taller than
    the timeline it is supposed to leave visible. */
-@container cratelab (max-width: 720px) {
+@container dawgify (max-width: 720px) {
 }
 
 
 /* Narrow-panel polish: fit the six workspace tabs, keep the sample toggle
    separate from the tablist, and make the one-row sticky transport's overflow
    visible instead of silently clipping. */
-@container cratelab (max-width: 720px) {
+@container dawgify (max-width: 720px) {
   .cl-tab {
     padding: 4px 8px;
     font-size: 11px;
@@ -9010,7 +9010,7 @@
 /* Adaptive timeline gutter: keep the arrangement lanes usable in a narrow
    custom-app panel by sharing a narrower track-header column between the ruler
    and track rows, and dropping secondary header sliders. */
-@container cratelab (max-width: 1000px) {
+@container dawgify (max-width: 1000px) {
   .cl-daw-wrap {
     --cl-track-gutter: clamp(210px, 38cqi, 395px);
   }
@@ -9019,7 +9019,7 @@
   }
 }
 
-@container cratelab (max-width: 720px) {
+@container dawgify (max-width: 720px) {
   .cl-daw-wrap {
     --cl-track-gutter: clamp(190px, 42cqi, 300px);
   }
@@ -9033,14 +9033,14 @@
   }
 }
 
-@container cratelab (max-width: 480px) {
+@container dawgify (max-width: 480px) {
   .cl-track-hdr .cl-select {
     display: none;
   }
 }
 
 
-@container cratelab (max-width: 1000px) {
+@container dawgify (max-width: 1000px) {
   .cl-control-strip {
     padding-right: 18px;
     mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent);
@@ -9207,7 +9207,7 @@
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055);
 }
 
-@container cratelab (max-width: 1000px) {
+@container dawgify (max-width: 1000px) {
   .cl-transport-row {
     flex-wrap: nowrap;
     overflow-x: auto;
@@ -9222,7 +9222,7 @@
 }
 
 
-@container cratelab (max-width: 1000px) {
+@container dawgify (max-width: 1000px) {
   .cl-transport-row {
     padding-right: 18px;
     mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent);
@@ -14502,7 +14502,7 @@
 }
 
 /* Responsive: pro panels inside the narrow Spotify container. */
-@container cratelab (max-width: 980px) {
+@container dawgify (max-width: 980px) {
   .cl-score-body,
   .cl-loops-body {
     grid-template-columns: minmax(0, 1fr);
@@ -14520,7 +14520,7 @@
   }
 }
 
-@container cratelab (max-width: 620px) {
+@container dawgify (max-width: 620px) {
   .cl-score-toolbar,
   .cl-video-toolbar,
   .cl-loops-filters {

@@ -288,7 +288,7 @@ export function scoreToSvg(score: Score, options: ScoreSvgOptions = {}): string 
 
   // Footer.
   out.push(
-    `<text x="${layout.width - 32}" y="${layout.height - 16}" font-family="Georgia, serif" font-size="9" fill="${color}" opacity="0.5" text-anchor="end">CrateLab · ${escapeXml(beatLabel(0, score.timeSignature))}–${escapeXml(
+    `<text x="${layout.width - 32}" y="${layout.height - 16}" font-family="Georgia, serif" font-size="9" fill="${color}" opacity="0.5" text-anchor="end">DAWgify · ${escapeXml(beatLabel(0, score.timeSignature))}–${escapeXml(
       beatLabel(score.bars * ((score.timeSignature.numerator * 4) / score.timeSignature.denominator), score.timeSignature)
     )}</text>`
   );

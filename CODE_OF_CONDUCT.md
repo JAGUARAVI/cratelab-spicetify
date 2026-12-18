@@ -2,7 +2,7 @@
 
 ## Our pledge
 
-We want CrateLab to be a welcoming project for musicians, producers,
+We want DAWgify to be a welcoming project for musicians, producers,
 designers and developers of every background and experience level.
 
 ## Expected behaviour

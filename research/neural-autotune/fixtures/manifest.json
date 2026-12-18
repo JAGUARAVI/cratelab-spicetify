@@ -14,20 +14,20 @@
     {
       "file": "aah-c3-detuned40.wav",
       "licence": "original",
-      "author": "CrateLab",
+      "author": "DAWgify",
       "source": "src/library/packs/core/audio/vocals/aah-c3.wav",
       "sourceSha256": "da93810b05be1b1a698cd118f699eb9cce81bbe8ab9b0267bd81413d4213acb0",
       "sha256": "f28a0f751090a646b0f87ee4a903ae503a59472c459000b7d1ea9aba29c140fc",
-      "note": "Owned CrateLab formant-synthesized vocal, detuned +40 cents for the correction experiment."
+      "note": "Owned DAWgify formant-synthesized vocal, detuned +40 cents for the correction experiment."
     },
     {
       "file": "riff-amin-detuned40.wav",
       "licence": "original",
-      "author": "CrateLab",
+      "author": "DAWgify",
       "source": "src/library/packs/core/audio/vocals/riff-amin.wav",
       "sourceSha256": "44b2257f227a2972685b2045d67df9fec9ad01b851638df5dcdc8b8721a6c8bf",
       "sha256": "bbbc4b7ff3ea3174ad47548a75983f37f8f664ba6c0b141e1e6056f76ffb9b3b",
-      "note": "Owned CrateLab formant-synthesized vocal, detuned +40 cents for the correction experiment."
+      "note": "Owned DAWgify formant-synthesized vocal, detuned +40 cents for the correction experiment."
     },
     {
       "file": "twinkle-cc0-detuned40.wav",

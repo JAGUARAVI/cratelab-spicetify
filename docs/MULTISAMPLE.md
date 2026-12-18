@@ -1,6 +1,6 @@
 # Multi-Sample Clip Engine
 
-CrateLab used to have exactly one decoded `AudioBuffer` for the whole project:
+DAWgify used to have exactly one decoded `AudioBuffer` for the whole project:
 every sampler track played the same sample. The multi-sample engine removes that
 limit. Sampler tracks own a **default sample asset**, and the arrangement can
 hold independent **sample clips**, each referencing its own asset with its own
@@ -76,7 +76,7 @@ grid without re-rendering the sample.
 | `src/ui/SampleClipLane.tsx` | Clip lane + clip inspector |
 | `src/ui/DawSequencer.tsx` | Track sample selector, drop targets, clip lane, inspector |
 | `src/store/persistence.ts` | Schema v4 (`assets`, `assetAudio`) + mirror rules |
-| `src/mcp/cratelab-mcp-server.mjs` | `assign_sample_to_track`, `add_sample_clip`, `list_track_samples`, `create_test_sample`, `verify_multisample_engine` |
+| `src/mcp/dawgify-mcp-server.mjs` | `assign_sample_to_track`, `add_sample_clip`, `list_track_samples`, `create_test_sample`, `verify_multisample_engine` |
 
 ---
 
@@ -130,7 +130,7 @@ samples simultaneously.
   - validates clips, dropping only unusable entries;
   - creates placeholder metadata for clip/track asset ids that are referenced
     but missing, so the arrangement does not lose clips.
-- Older `.cratelab.json` files and IndexedDB v3 sessions load unchanged; their
+- Older `.dawgify.json` files and IndexedDB v3 sessions load unchanged; their
   chop events keep playing the legacy buffer.
 - Session/IndexedDB saves include metadata **and decoded audio** for independent
   assets (`assetAudio`), so a multi-sample project restores its sound. The
@@ -144,7 +144,7 @@ samples simultaneously.
 
 1. Select a sampler track. Its header shows a **sample selector** (default
    `Main Sample` = `legacy-main`).
-2. Drag a sample card (library MIME `application/x-cratelab-asset`), a plain
+2. Drag a sample card (library MIME `application/x-dawgify-asset`), a plain
    asset id, or an audio file:
    - onto the **track header** → assigns the track's default sample (and, on an
      empty track, also places a clip at the playhead),
@@ -174,7 +174,7 @@ badge, and a hatched pattern for looped clips.
 | `list_track_samples` | Tracks → default asset + clips; all assets + cache usage |
 | `verify_multisample_engine` | Render two generated tones as two tracks and report mix/solo spectral proof (`live: true` also plays/captures the realtime transport) |
 
-`get_studio_state` / `cratelab://state` now include `assets`, `assetCache`, and
+`get_studio_state` / `dawgify://state` now include `assets`, `assetCache`, and
 per-track `assetId`, `assetName` and `clips`. `update_daw_track` accepts
 `assetId`, `clips` and `clearClips`.
 
@@ -254,7 +254,7 @@ npm run test:engine   # builds, then runs headless Chrome against index.html?sel
 ```
 
 `scripts/test-multisample-browser.mjs` serves the built standalone bundle to
-headless Chrome over the DevTools protocol (never the CrateLab hub), runs
+headless Chrome over the DevTools protocol (never the DAWgify hub), runs
 `runMultiSampleSelfTest` **and** `runMultiSampleLiveTest`, and fails the process
 unless both pass. The live half records the realtime transport for 1.8 s per
 pass (clip mix, solo A, solo B, chop mix; with a short retry for MediaRecorder
@@ -282,7 +282,7 @@ per-clip assets.
   types and re-exports the runtime contract from `src/samples/assetContract.ts`.
   The engine imports `ProjectAsset` and `AssetDragPayload` from that contract, so
   the manifest/store can evolve without breaking clip persistence. Drag parsing
-  accepts any `application/x-cratelab*` MIME, `text/plain` ids and OS audio
+  accepts any `application/x-dawgify*` MIME, `text/plain` ids and OS audio
   files, and both `assetId`/`id` fields.
 - **AudioBuffer across contexts**: decoded buffers are created in the live
   context and reused by `OfflineAudioContext` (permitted by Web Audio; sample

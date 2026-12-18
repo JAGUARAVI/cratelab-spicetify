@@ -74,7 +74,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
   const [truePeakDb, setTruePeakDb] = useState<number>(-1);
   const [dither, setDither] = useState<DitherMode>("tpdf");
   const [title, setTitle] = useState(projectName);
-  const [artist, setArtist] = useState("CrateLab");
+  const [artist, setArtist] = useState("DAWgify");
   const [album, setAlbum] = useState("");
   const [comment, setComment] = useState("");
   const [genre, setGenre] = useState("");
@@ -158,7 +158,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
           album,
           comment,
           genre,
-          copyright: `© ${new Date().getFullYear()} ${artist || "CrateLab"}`,
+          copyright: `© ${new Date().getFullYear()} ${artist || "DAWgify"}`,
         }),
       };
       const result = await onExport({

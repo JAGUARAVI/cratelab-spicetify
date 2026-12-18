@@ -4,7 +4,7 @@
   "sampleRate": 32000,
   "bitsPerSample": 16,
   "channels": 1,
-  "note": "Real CC0 recordings, edited for CrateLab. Regenerate with scripts/build-instrument-content.py.",
+  "note": "Real CC0 recordings, edited for DAWgify. Regenerate with scripts/build-instrument-content.py.",
   "files": [
     {
       "key": "bagpipe.G4",

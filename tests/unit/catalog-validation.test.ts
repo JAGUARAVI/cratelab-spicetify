@@ -67,10 +67,10 @@ test("built-in catalogue is internally consistent and licensed", () => {
 });
 
 test("pack summaries expose counts, audio and licence metadata", () => {
-  const drums = CORE_PACKS.find((p) => p.id === "cratelab-core-drums");
+  const drums = CORE_PACKS.find((p) => p.id === "dawgify-core-drums");
   assert.ok(drums);
   assert.equal(drums!.license, "original");
-  assert.equal(drums!.author, "CrateLab");
+  assert.equal(drums!.author, "DAWgify");
   assert.equal(drums!.assets.length, 42); // 6 kits + 36 one-shots
   assert.equal(Object.keys(drums!.audio || {}).length, 36);
   assert.equal(drums!.builtin, true);
@@ -78,7 +78,7 @@ test("pack summaries expose counts, audio and licence metadata", () => {
 });
 
 test("kit lane maps resolve only to their own generated one-shots", () => {
-  const drums = CORE_PACKS.find((p) => p.id === "cratelab-core-drums")!;
+  const drums = CORE_PACKS.find((p) => p.id === "dawgify-core-drums")!;
   const kit = drums.assets.find((a) => a.type === "drumkit");
   assert.ok(kit);
   const lanes = getCoreKitLaneMap(kit!.id);

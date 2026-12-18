@@ -3,7 +3,7 @@ import { DEFAULT_TIME_SIGNATURE, TimeSignature } from "../types";
 /**
  * Meter helpers shared by the transport, sequencer, piano roll and MIDI I/O.
  *
- * CrateLab stores musical time in *beats* (quarter notes). A bar contains
+ * DAWgify stores musical time in *beats* (quarter notes). A bar contains
  * `numerator * 4 / denominator` beats, so 4/4 = 4 beats, 3/4 = 3 beats,
  * 6/8 = 3 beats and 7/8 = 3.5 beats. The 16th-note grid uses
  * `beatsPerBar * 4` steps per bar (4/4 = 16 steps, 6/8 = 12 steps).

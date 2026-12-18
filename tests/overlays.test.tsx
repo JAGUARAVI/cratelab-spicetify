@@ -141,7 +141,7 @@ test("onboarding tour renders its first step and controls", async () => {
   const html = await render(
     React.createElement(OnboardingTour, { open: true, onClose: () => {}, reducedMotion: true })
   );
-  assert.ok(html.includes("Welcome to CrateLab"));
+  assert.ok(html.includes("Welcome to DAWgify"));
   assert.ok(html.includes('aria-modal="true"'));
   assert.ok(html.includes("cl-tour-progress"));
   assert.ok(html.includes("Step"));

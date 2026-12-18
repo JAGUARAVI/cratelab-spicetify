@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import * as ReactDOMClient from "react-dom/client";
 import { AppShell } from "./ui/AppShell";
+import { migrateLegacyIndexedDatabases, migrateLegacyLocalStorageBrandKeys } from "./store/brandMigration";
 import cssText from "./ui/styles.css";
 
 /**
@@ -8,18 +9,20 @@ import cssText from "./ui/styles.css";
  * Navigating to Home/Search/Library unmounts that route tree, which would
  * destroy the studio, stop playback and disconnect the Hub.
  *
- * To keep CrateLab alive across Spotify navigation we own a single persistent
+ * To keep DAWgify alive across Spotify navigation we own a single persistent
  * DOM container + React root outside the route tree. `PersistentSlot` only
- * moves that container into the current route slot while CrateLab is visible
+ * moves that container into the current route slot while DAWgify is visible
  * and parks it offscreen (still mounted, still playing) when the user visits
  * another Spotify tab.
  */
 
+migrateLegacyLocalStorageBrandKeys();
+
 function injectStyles() {
   if (typeof document === "undefined") return;
-  if (document.getElementById("cratelab-styles")) return;
+  if (document.getElementById("dawgify-styles")) return;
   const style = document.createElement("style");
-  style.id = "cratelab-styles";
+  style.id = "dawgify-styles";
   style.textContent = cssText;
   document.head.appendChild(style);
 }
@@ -31,7 +34,7 @@ let rootInstance: { unmount?: () => void } | null = null;
 function ensureParkingLot(): HTMLDivElement {
   if (parkingLot && parkingLot.isConnected) return parkingLot;
   const el = document.createElement("div");
-  el.id = "cratelab-parking";
+  el.id = "dawgify-parking";
   el.setAttribute("aria-hidden", "true");
   el.style.cssText = [
     "position:fixed",
@@ -55,7 +58,7 @@ function ensureMounted(): HTMLDivElement | null {
   if (mountedContainer) return mountedContainer;
 
   const container = document.createElement("div");
-  container.id = "cratelab-persistent-root";
+  container.id = "dawgify-persistent-root";
   container.style.cssText = "width:100%;height:100%;min-height:0;display:flex;flex-direction:column;";
   ensureParkingLot().appendChild(container);
   mountedContainer = container;
@@ -69,11 +72,17 @@ function ensureMounted(): HTMLDivElement | null {
   if (typeof createRoot === "function") {
     const root = createRoot(container);
     rootInstance = root;
-    root.render(React.createElement(AppShell));
+    // Wait for the one-time legacy IndexedDB copy before any library/loop/video
+    // module can open the new database names.
+    void migrateLegacyIndexedDatabases().finally(() => {
+      if (mountedContainer === container) root.render(React.createElement(AppShell));
+    });
   } else if (spicetifyDom && typeof spicetifyDom.render === "function") {
     // Older Spicetify ReactDOM fallback (legacy renderer). Still keeps the tree
     // mounted because we never unmount from this root on route changes.
-    spicetifyDom.render(React.createElement(AppShell), container);
+    void migrateLegacyIndexedDatabases().finally(() => {
+      spicetifyDom.render(React.createElement(AppShell), container);
+    });
     rootInstance = {
       unmount: () => {
         try {
@@ -83,8 +92,8 @@ function ensureMounted(): HTMLDivElement | null {
     };
   } else {
     // Last-resort diagnostic if the host runtime is unexpectedly missing ReactDOM.
-    container.textContent = "CrateLab could not initialise its React runtime.";
-    console.error("[CrateLab] ReactDOM runtime not available");
+    container.textContent = "DAWgify could not initialise its React runtime.";
+    console.error("[DAWgify] ReactDOM runtime not available");
   }
   return container;
 }
@@ -98,7 +107,7 @@ const PersistentSlot: React.FC = () => {
     if (!container || !slot) return;
     if (container.parentNode !== slot) slot.appendChild(container);
     return () => {
-      // Route is leaving CrateLab. Park the live tree instead of unmounting it
+      // Route is leaving DAWgify. Park the live tree instead of unmounting it
       // so audio playback, transport, selected tab and Hub connection survive.
       if (container.parentNode && container.parentNode !== parkingLot) {
         try {

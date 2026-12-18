@@ -116,9 +116,9 @@ test("stableSerialize handles Date, Map, Set, undefined, NaN and cycles determin
 });
 
 test("hashString and renderFingerprint are deterministic and value-sensitive", () => {
-  assert.equal(hashString("cratelab"), hashString("cratelab"));
-  assert.notEqual(hashString("cratelab"), hashString("CrateLab"));
-  assert.match(hashString("cratelab"), /^[0-9a-f]{16}$/);
+  assert.equal(hashString("dawgify"), hashString("dawgify"));
+  assert.notEqual(hashString("dawgify"), hashString("DAWgify"));
+  assert.match(hashString("dawgify"), /^[0-9a-f]{16}$/);
 
   const left = { bpm: 120, track: { id: "t1", gain: 0.5 } };
   const right = { track: { gain: 0.5, id: "t1" }, bpm: 120 };

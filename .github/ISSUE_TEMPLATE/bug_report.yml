@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a reproducible problem in CrateLab
+description: Report a reproducible problem in DAWgify
 title: "[Bug]: "
 labels: [bug]
 body:
@@ -20,7 +20,7 @@ body:
     attributes:
       label: Steps to reproduce
       placeholder: |
-        1. Open CrateLab in Spotify
+        1. Open DAWgify in Spotify
         2. Load ...
         3. Click ...
     validations:
@@ -40,7 +40,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: CrateLab version or commit
+      label: DAWgify version or commit
       placeholder: v1.0.0 / commit hash
     validations:
       required: true

@@ -21,7 +21,7 @@ import {
   type AutotuneMidiSnapSettings,
 } from "../autotune/midi";
 
-export const MIDI_MAPPING_STORAGE_KEY = "cratelab_midi_mappings_v1";
+export const MIDI_MAPPING_STORAGE_KEY = "dawgify_midi_mappings_v1";
 
 type StorageLike = Pick<Storage, "getItem" | "setItem">;
 

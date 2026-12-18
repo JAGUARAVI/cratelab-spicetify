@@ -1,9 +1,9 @@
-# Background feature plan — Spotify-native CrateLab
+# Background feature plan — Spotify-native DAWgify
 
 Status: delivered in the complete-roadmap integration (C1–C8; see
 `docs/COMPLETE-SPOTIFY-PLAN.md`). The custom Rust audio backend, native plugin
 host, driver-level I/O and native desktop bridge are **not** part of this plan.
-CrateLab stays a Spicetify/Spotify Web Audio product.
+DAWgify stays a Spicetify/Spotify Web Audio product.
 
 ## Completion status
 

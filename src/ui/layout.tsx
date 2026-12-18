@@ -18,7 +18,7 @@ interface PanelRegistration {
 const registry = new Map<string, PanelRegistration>();
 
 /** Fired after a layout reset so mounted handles can re-read their defaults. */
-export const PANEL_RESET_EVENT = "cratelab:panels-reset";
+export const PANEL_RESET_EVENT = "dawgify:panels-reset";
 
 function setVar(cssVar: string, value: number) {
   if (typeof document === "undefined") return;

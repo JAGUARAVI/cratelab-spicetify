@@ -38,7 +38,7 @@ export function exportMappingJson(mapping: SamplerMapping): string {
   const clean = sanitizeSamplerMapping(mapping) ?? createEmptyMapping();
   return JSON.stringify(
     {
-      format: "cratelab-sampler-mapping",
+      format: "dawgify-sampler-mapping",
       version: clean.version,
       enabled: clean.enabled,
       defaultKey: clean.defaultKey,
@@ -79,7 +79,7 @@ export function exportMappingSfz(
     }
   }
   const lines: string[] = [
-    "// CrateLab sampler mapping (SFZ)",
+    "// DAWgify sampler mapping (SFZ)",
     "// pads/chord sets are preserved in the JSON export; SFZ carries regions.",
   ];
   for (const zone of clean.zones) {

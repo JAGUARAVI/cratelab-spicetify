@@ -94,7 +94,7 @@ const cases: CaseSpec[] = [
     key: 0,
     scale: "major",
     annotations: [{ startSec: 0.05, endSec: 1.45, midi: 48 }],
-    note: "Owned CrateLab formant-synth vocal, shifted +40 cents with ffmpeg rubberband (formant-preserving).",
+    note: "Owned DAWgify formant-synth vocal, shifted +40 cents with ffmpeg rubberband (formant-preserving).",
   },
   {
     name: "owned-riff-amin-detuned40",
@@ -106,7 +106,7 @@ const cases: CaseSpec[] = [
       { startSec: 0.35, endSec: 0.69, midi: 60 },
       { startSec: 0.78, endSec: 1.06, midi: 64 },
     ],
-    note: "Owned CrateLab A-minor vocal riff, +40 cents. Two detuned voices in the source; YIN takes the subharmonic.",
+    note: "Owned DAWgify A-minor vocal riff, +40 cents. Two detuned voices in the source; YIN takes the subharmonic.",
   },
   {
     name: "public-domain-twinkle-detuned40",

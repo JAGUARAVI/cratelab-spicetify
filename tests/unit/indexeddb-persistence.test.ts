@@ -22,6 +22,7 @@ import {
   SavedSessionMeta,
 } from "../../src/store/persistence";
 import { createDefaultDawTracks } from "../../src/audio/DawTransport";
+import { LEGACY_SESSION_DB_NAME } from "../../src/store/brandMigration";
 
 let hub: ChildProcess | null = null;
 let hubUrl = "";
@@ -188,9 +189,9 @@ function session(id: string, savedAt: number, name = "Session"): FullDawSession 
     name,
     savedAt,
     track: {
-      uri: "cratelab:demo",
+      uri: "dawgify:demo",
       name: "Demo",
-      artist: "CrateLab",
+      artist: "DAWgify",
       bpm: 96,
       key: "F Minor",
       durationSec: 8,
@@ -223,16 +224,16 @@ function session(id: string, savedAt: number, name = "Session"): FullDawSession 
 
 before(async () => {
   originalIndexedDB = (globalThis as any).indexedDB;
-  storeDir = fs.mkdtempSync(path.join(os.tmpdir(), "cratelab-store-test-"));
+  storeDir = fs.mkdtempSync(path.join(os.tmpdir(), "dawgify-store-test-"));
   const port = await freePort();
   hubUrl = `http://127.0.0.1:${port}`;
   hub = spawn(process.execPath, [path.join(process.cwd(), "src", "bridge", "audio-capture-server.mjs")], {
     env: {
       ...process.env,
-      CRATELAB_PORT: String(port),
-      CRATELAB_SESSION_DIR: storeDir,
-      CRATELAB_CONFIG_PATH: path.join(storeDir, "test-config.json"),
-      CRATELAB_ALLOW_LOCAL_ORIGINS: "1",
+      DAWGIFY_PORT: String(port),
+      DAWGIFY_SESSION_DIR: storeDir,
+      DAWGIFY_CONFIG_PATH: path.join(storeDir, "test-config.json"),
+      DAWGIFY_ALLOW_LOCAL_ORIGINS: "1",
     },
     stdio: "ignore",
   });
@@ -431,7 +432,7 @@ test("legacy IndexedDB-only sessions import read-only and normalize versions on 
   (globalThis as any).localStorage = storage;
   const mock = new MockIndexedDB();
   (globalThis as any).indexedDB = mock;
-  const dbReq = mock.open("cratelab_studio_db_v1");
+  const dbReq = mock.open(LEGACY_SESSION_DB_NAME);
   dbReq.onupgradeneeded = () => {
     dbReq.result!.createObjectStore("sessions", { keyPath: "id" });
   };
@@ -478,7 +479,7 @@ test("legacy IndexedDB-only sessions import read-only and normalize versions on 
 test("changing storage folder copies existing sessions without deleting the old folder", async () => {
   assert.equal(await saveSessionRecord(session("move-me", 1_000, "Move Me")), true);
   const oldDir = storeDir;
-  const nextDir = fs.mkdtempSync(path.join(os.tmpdir(), "cratelab-store-next-"));
+  const nextDir = fs.mkdtempSync(path.join(os.tmpdir(), "dawgify-store-next-"));
   try {
     const info = await setSessionStorageDir(nextDir, { copyExisting: true });
     assert.equal(info.dir, nextDir);

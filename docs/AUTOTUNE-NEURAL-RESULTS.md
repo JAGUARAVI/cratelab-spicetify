@@ -96,7 +96,7 @@ directory unless a caller has checked the flag.
 
 PC-NSF deserves a specific note: the `openvpi/vocoders` **repository code is
 AGPL-3.0**, while the release statement places the **weights** under
-CC BY-NC-SA 4.0. CrateLab uses only the ONNX weights and does not copy or link
+CC BY-NC-SA 4.0. DAWgify uses only the ONNX weights and does not copy or link
 the AGPL source. Both the non-commercial restriction and the code/weight
 distinction are recorded in `models.ts` and in the fetched
 `PC-NSF-WEIGHTS-LICENSE.txt`.
@@ -130,7 +130,7 @@ Fixtures:
 
 - Controlled harmonic tones with 5.5 Hz ±25-cent vibrato for exact frame-level
   ground truth (test signals, not product audio).
-- Owned CrateLab formant-synthesized vocals with known score notes:
+- Owned DAWgify formant-synthesized vocals with known score notes:
   `aah-c3` (C3), `breathy-ah-c4` (C4), `riff-amin` (A3/C4/E4),
   `riff-fmin` (F3/G#3/C4).
 - Public-domain/CC0 real singing: 12 s of “Twinkle Twinkle Little Star” by
@@ -337,14 +337,14 @@ What the measurements predict, to be verified by ear:
 ## Packaging and feature flag
 
 - Default OFF. Enable explicitly with
-  `globalThis.__CRATELAB_NEURAL_AUTOTUNE__ = true`,
-  `?cratelabNeuralAutotune=1`, or the localStorage key
-  `cratelab.neural-autotune.enabled`.
+  `globalThis.__DAWGIFY_NEURAL_AUTOTUNE__ = true`,
+  `?dawgifyNeuralAutotune=1`, or the localStorage key
+  `dawgify.neural-autotune.enabled`.
 - Non-commercial weights additionally require
-  `cratelab.neural-autotune.allow-noncommercial` / the corresponding global.
-- The production build was checked: `dist/cratelab/index.js` is 23,531,813 B and
+  `dawgify.neural-autotune.allow-noncommercial` / the corresponding global.
+- The production build was checked: `dist/dawgify/index.js` is 23,531,813 B and
   contains **0** occurrences of `SwiftF0`, `onnxruntime` or
-  `cratelab.neural-autotune`. The 135 KB SwiftF0 model and 56 MB vocoders are
+  `dawgify.neural-autotune`. The 135 KB SwiftF0 model and 56 MB vocoders are
   research assets only.
 - `npm run test:autotune:neural` loads ONNX Runtime Web and the models; it is
   intentionally not part of `npm test`/`verify`.

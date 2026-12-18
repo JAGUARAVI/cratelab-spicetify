@@ -1,4 +1,4 @@
-# Complete Spotify-native CrateLab plan
+# Complete Spotify-native DAWgify plan
 
 Goal: finish the remaining Spotify/Web Audio roadmap. No Rust/native audio
 backend, no VST/CLAP/native plugin host, no cloud collaboration. Preserve the

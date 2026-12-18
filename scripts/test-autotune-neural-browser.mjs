@@ -114,7 +114,7 @@ const server = http.createServer((req, res) => {
   };
   if (pathname === "/" || pathname === "/index.html") {
     return send(
-      `<!doctype html><html><head><meta charset="utf-8"><title>CrateLab neural Auto-Tune research</title></head>
+      `<!doctype html><html><head><meta charset="utf-8"><title>DAWgify neural Auto-Tune research</title></head>
 <body><pre id="out">running…</pre>
 <script type="module" src="/harness.js"></script></body></html>`,
       "text/html"

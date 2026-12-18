@@ -10,8 +10,8 @@ dist/
 *.log
 .DS_Store
 *.wav
-*.cratelab.json
-# Built-in sample-library audio (original CrateLab synthesis) is committed
+*.dawgify.json
+# Built-in sample-library audio (original DAWgify synthesis) is committed
 !src/library/packs/**/*.wav
 # Real, licensed creative-FX impulse responses are committed with provenance
 !src/assets/creative-fx/ir/*.wav

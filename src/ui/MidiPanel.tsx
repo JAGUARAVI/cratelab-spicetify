@@ -359,7 +359,7 @@ const MidiPanel: React.FC<MidiPanelProps> = ({
             Follow start / stop / continue
           </label>
           <p className="cl-instrument-note">
-            Web MIDI delivers clock bytes but no scheduling callback. CrateLab derives the tempo
+            Web MIDI delivers clock bytes but no scheduling callback. DAWgify derives the tempo
             from pulse spacing and starts the transport on START; it is not a sample-accurate
             slave clock.
           </p>

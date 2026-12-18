@@ -5,7 +5,7 @@ import { notationSegmentsForNote } from "./scoreLayout";
 
 /**
  * MusicXML 4.0 (partwise) export. This is a real interchange document for
- * MuseScore/Sibelius/Finale/Dorico, not a CrateLab-only dump: divisions, key,
+ * MuseScore/Sibelius/Finale/Dorico, not a DAWgify-only dump: divisions, key,
  * meter, clefs, voices, ties, markers and percussion parts are all encoded.
  */
 
@@ -49,7 +49,7 @@ export function scoreToMusicXml(score: Score, options: MusicXmlOptions = {}): st
   xml.push('<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">');
   xml.push('<score-partwise version="4.0">');
   xml.push("  <work>");
-  xml.push(`    <work-title>${escapeXml(score.title || "CrateLab Score")}</work-title>`);
+  xml.push(`    <work-title>${escapeXml(score.title || "DAWgify Score")}</work-title>`);
   xml.push("  </work>");
   if (options.composer || score.subtitle) {
     xml.push("  <identification>");
@@ -59,7 +59,7 @@ export function scoreToMusicXml(score: Score, options: MusicXmlOptions = {}): st
     if (score.subtitle) {
       xml.push(`    <rights>${escapeXml(score.subtitle)}</rights>`);
     }
-    xml.push('    <encoding><software>CrateLab</software></encoding>');
+    xml.push('    <encoding><software>DAWgify</software></encoding>');
     xml.push("  </identification>");
   }
   xml.push("  <part-list>");

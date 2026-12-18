@@ -1,13 +1,13 @@
 # Notices and credits
 
-CrateLab is MIT-licensed software. That licence covers the source code and the
+DAWgify is MIT-licensed software. That licence covers the source code and the
 original built-in sample audio; it does **not** cover the third-party demo
 recording in `docs/demo/`.
 
 ## Built-in audio
 
-- **CrateLab Core packs** (`src/library/packs/core/audio/`): 120 WAV files,
-  procedurally synthesized for CrateLab by `scripts/generate-library-audio.py`.
+- **DAWgify Core packs** (`src/library/packs/core/audio/`): 120 WAV files,
+  procedurally synthesized for DAWgify by `scripts/generate-library-audio.py`.
   License: `original`. No third-party recordings, commercial sample packs, or
   Spotify captures are bundled.
 - **Instrument library** (`src/instruments/content/audio/`): 65 WAV files cut
@@ -24,7 +24,7 @@ recording in `docs/demo/`.
 ## Demo audio
 
 `docs/demo/les_fleurs_user_tweaked_demo.mp3` and
-`docs/demo/user-tweaked-les-fleurs.wav` are CrateLab bounces of a user session
+`docs/demo/user-tweaked-les-fleurs.wav` are DAWgify bounces of a user session
 that samples **Minnie Riperton — “Les Fleurs”**. They are documentation demos
 only:
 
@@ -36,7 +36,7 @@ See `docs/demo/README.md` for details.
 
 ## Third-party software
 
-CrateLab runs inside Spotify Desktop through [Spicetify](https://spicetify.app/).
+DAWgify runs inside Spotify Desktop through [Spicetify](https://spicetify.app/).
 The build uses React, React DOM, TypeScript and esbuild under their respective
 licences. Spotify, Spicetify and the sampled recording are not affiliated with
 this project.

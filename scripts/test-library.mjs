@@ -14,7 +14,7 @@ import esbuild from "esbuild";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
-const outfile = path.join("/tmp/opencode", `cratelab-library-test-${Date.now()}.mjs`);
+const outfile = path.join("/tmp/opencode", `dawgify-library-test-${Date.now()}.mjs`);
 
 await esbuild.build({
   entryPoints: [path.join(__dirname, "library-smoke-entry.ts")],
@@ -62,7 +62,7 @@ const allAssets = CORE_PACKS.flatMap((p) => p.assets);
 const audioAssets = allAssets.filter((a) => a.type !== "drumkit");
 const byType = (t) => allAssets.filter((a) => a.type === t).length;
 
-console.log("CrateLab library smoke tests");
+console.log("DAWgify library smoke tests");
 
 test("five built-in packs ship", () => {
   assert.equal(CORE_PACKS.length, 5);
@@ -112,7 +112,7 @@ test("committed audio stays under the 30 MB budget", () => {
 test("every asset has complete original-license provenance", () => {
   for (const asset of allAssets) {
     assert.equal(asset.license, "original", asset.id);
-    assert.equal(asset.author, "CrateLab", asset.id);
+    assert.equal(asset.author, "DAWgify", asset.id);
     assert.ok(asset.source && asset.source.length > 10, asset.id);
     assert.ok(asset.source.includes("synthes"), `${asset.id} source`);
     assert.ok(asset.tags.length > 0, `${asset.id} tags`);
@@ -204,7 +204,7 @@ test("every WAV is valid 16-bit 44.1 kHz audio with real signal", () => {
 });
 
 test("library MCP tools are declared and handled", () => {
-  const mcp = fs.readFileSync(path.join(root, "src/mcp/cratelab-mcp-server.mjs"), "utf8");
+  const mcp = fs.readFileSync(path.join(root, "src/mcp/dawgify-mcp-server.mjs"), "utf8");
   const app = fs.readFileSync(path.join(root, "src/ui/AppShell.tsx"), "utf8");
   const tools = [
     "list_sample_packs",
