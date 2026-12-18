@@ -14,7 +14,7 @@ Branch: `feature/complete-integration`
 | C1 | sampler | feature/complete-sampler | ses_d77681145ffeX0GGuTW0JQfOxs | running |
 | C2 | patterns-routing | feature/complete-patterns-routing | ses_d77681144ffeI0iL7PTaLtAcm6 | ✅ dadbea2 |
 | C3 | composition-automation | feature/complete-composition-automation | ses_d77681142ffeFQMTvkZphqtppc | running |
-| C4 | dynamics-fx | feature/complete-dynamics-fx | ses_d7768112cffezOge68oJj8tuMj | running |
+| C4 | dynamics-fx | feature/complete-dynamics-fx | ses_d7768112cffezOge68oJj8tuMj | ✅ 2c70c5a |
 | C5 | instruments-midi | feature/complete-instruments-midi | ses_d77681128ffewvps9LsEDK4rsV | running |
 | C6 | analysis-export | feature/complete-analysis-export | ses_d77681122ffedYVrK00PpQqXu9 | running |
 | C7 | takes-comping | feature/complete-takes-comping | ses_d77681120ffenP2QcpY3vsF5po | running |
