@@ -16,12 +16,11 @@ Branch: `feature/complete-integration`
 | C3 | composition-automation | feature/complete-composition-automation | ses_d77681142ffeFQMTvkZphqtppc | ✅ 752f0c5 |
 | C4 | dynamics-fx | feature/complete-dynamics-fx | ses_d7768112cffezOge68oJj8tuMj | ✅ 2c70c5a |
 | C5 | instruments-midi | feature/complete-instruments-midi | ses_d77681128ffewvps9LsEDK4rsV | ✅ 3d452bc |
-| C6 | analysis-export | feature/complete-analysis-export | ses_d77681122ffedYVrK00PpQqXu9 | running |
+| C6 | analysis-export | feature/complete-analysis-export | ses_d77681122ffedYVrK00PpQqXu9 | ✅ 97016c8 |
 | C7 | takes-comping | feature/complete-takes-comping | ses_d77681120ffenP2QcpY3vsF5po | ✅ bede63f |
-| C8 | pro-extras | feature/complete-pro-extras | ses_d7768111fffeW3z4KfFuJT21eG | running |
+| C8 | pro-extras | feature/complete-pro-extras | ses_d7768111fffeW3z4KfFuJT21eG | ✅ ad216af |
 
 ## Integration
 
-C2 merged into `feature/complete-integration`; tsc + 445 Node tests pass.
-Next merges: C1, C3-C8. Resolve shared-file conflicts, then full verify and
-install only when the user permits.
+All workstreams C1-C8 are merged into `feature/complete-integration`.
+Integration is under full verification now; install only when the user permits.
