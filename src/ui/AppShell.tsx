@@ -13,6 +13,7 @@ import {
   disposeLiveTrackBus,
   LiveTrackBus,
   quantizeBeat,
+  type LiveMidiNoteHandle,
 } from "../audio/DawTransport";
 import {
   getDrumPresetGrid,
@@ -207,6 +208,23 @@ import {
 import { parseSmf, writeSmf } from "../midi/smf";
 import { buildArrangementSmf, planMidiImport } from "../midi/arrangementMidi";
 import { base64ToBytes, bytesToBase64, saveMidiViaBridge } from "../midi/midiBridge";
+import MidiPanel from "./MidiPanel";
+import {
+  MidiRouter,
+  midiMappingStore,
+  startWebMidiInput,
+  type MidiClockState,
+  type MidiExpression,
+  type MidiInputDevice,
+  type MidiInputHandle,
+  type MidiPlayedNote,
+  type MidiPlayedNoteOff,
+  type MidiRouterSink,
+} from "../midi";
+import { snapAutotuneMidiNote } from "../autotune/midi";
+import { defaultTrackInstrument } from "../instruments/resolve";
+import { instrumentForMidiProgram } from "../instruments/midi";
+import { prepareInstrumentTracks } from "../instruments/engine";
 import { ARRANGEMENT_TEMPLATES, findTemplate } from "../arrangement/templates";
 import {
   clampBars,
@@ -429,6 +447,11 @@ export const AppShell: React.FC = () => {
     () => new URLSearchParams(window.location.search).get("track") || "trk-sampler-1"
   );
   const [activeSamplerTrackId, setActiveSamplerTrackId] = useState<string | null>(null);
+  const [midiPanelOpen, setMidiPanelOpen] = useState(false);
+  const [midiEnabled, setMidiEnabled] = useState(false);
+  const [midiDevices, setMidiDevices] = useState<MidiInputDevice[]>([]);
+  const [midiStatus, setMidiStatus] = useState("MIDI input is off");
+  const [midiClockState, setMidiClockState] = useState<MidiClockState | null>(null);
   const [drumKit, setDrumKit] = useState<string>("trap-808");
   const [isIsolating, setIsIsolating] = useState(false);
   const [loopRegion, setLoopRegion] = useState<LoopRegion>({ enabled: false, startBeat: 0, endBeat: 16 });
@@ -924,6 +947,27 @@ export const AppShell: React.FC = () => {
   const agentClientRef = useRef<AgentBridgeClient | null>(null);
   const seqTimersRef = useRef<number[]>([]);
   const dawTransportRef = useRef<DawTransport | null>(null);
+  const midiRouterRef = useRef<MidiRouter | null>(null);
+  const midiInputRef = useRef<MidiInputHandle | null>(null);
+  const midiVoicesRef = useRef(
+    new Map<string, { handle: LiveMidiNoteHandle | null; channel: number; samplerVoiceKey?: string }>()
+  );
+  const midiTransportActionsRef = useRef<{
+    play: () => void;
+    stop: () => void;
+    record: () => void;
+    tapTempo: () => void;
+    loop: () => void;
+  }>({
+    play: () => undefined,
+    stop: () => undefined,
+    record: () => undefined,
+    tapTempo: () => undefined,
+    loop: () => undefined,
+  });
+  const midiClockUiRef = useRef({ at: 0, bpm: 0 });
+  const midiControlQueueRef = useRef<Array<{ trackId: string; update: (track: DawTrack) => DawTrack }>>([]);
+  const midiControlFrameRef = useRef<number | null>(null);
   const lastDawUiRef = useRef(0);
   const defaultFxBusIdRef = useRef("fx-1");
   const lastFxMirrorRef = useRef<{ busId: string; graph: FxGraphState } | null>(null);
@@ -971,6 +1015,41 @@ export const AppShell: React.FC = () => {
       flashStatus(`Library preload failed: ${String((err as Error)?.message || err)}`);
     });
   }, [flashStatus]);
+
+  // Decode the samples behind every assigned instrument as soon as the session
+  // is restored (or an instrument/preset is assigned), so the first note is not
+  // late. Keyed by instrument identity so MIDI CC / fader edits do not retrigger
+  // loading on every drag frame.
+  const instrumentPreloadKey = dawTracks
+    .filter((candidate) => candidate.instrument && candidate.instrument.enabled !== false)
+    .map((candidate) => {
+      const inst = candidate.instrument!;
+      const grainSource =
+        typeof inst.params?.grainSource === "string" ? inst.params.grainSource : "";
+      return `${inst.instrumentId}:${inst.presetId}:${grainSource}`;
+    })
+    .join("|");
+  useEffect(() => {
+    const instrumentTracks = dawTracks.filter(
+      (candidate) => candidate.instrument && candidate.instrument.enabled !== false
+    );
+    if (instrumentTracks.length === 0) return;
+    let cancelled = false;
+    const ctx = audioEngine.ensureContext();
+    prepareInstrumentTracks(ctx, instrumentTracks)
+      .then((results) => {
+        if (cancelled) return;
+        const failure = results.find((result) => result.error);
+        if (failure) flashStatus(`Instrument content failed: ${failure.error}`);
+      })
+      .catch((error) => {
+        if (!cancelled) flashStatus(`Instrument content failed: ${String(error)}`);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [instrumentPreloadKey, flashStatus]);
 
   const refreshAssetList = useCallback(() => {
     setProjectAssetList(projectAssets.list());
@@ -2765,6 +2844,32 @@ export const AppShell: React.FC = () => {
     }
   }, [isRecordingPattern, flashStatus]);
 
+  const handleToggleLoop = useCallback(() => {
+    setLoopRegion((lr) => ({ ...lr, enabled: !lr.enabled }));
+  }, []);
+
+  // MIDI transport buttons call the same handlers as the UI, through a ref so
+  // the router never captures a stale callback.
+  useEffect(() => {
+    midiTransportActionsRef.current = {
+      play: () => {
+        if (!dawTransportRef.current?.isRunning()) handleToggleDawPlay();
+      },
+      stop: () => {
+        if (dawTransportRef.current?.isRunning()) handleStopRewind();
+      },
+      record: handleToggleRecordPattern,
+      tapTempo: handleTapTempo,
+      loop: handleToggleLoop,
+    };
+  }, [
+    handleToggleDawPlay,
+    handleStopRewind,
+    handleToggleRecordPattern,
+    handleTapTempo,
+    handleToggleLoop,
+  ]);
+
   // --- Multi-sample clip engine -------------------------------------------
   /** Decodes a dropped file into a *new* asset (never touches the main buffer). */
   const importSampleFile = useCallback(
@@ -3319,6 +3424,8 @@ export const AppShell: React.FC = () => {
       const synthPlans = plan.synthTracks;
       if (synthTarget && synthPlans.length === 1 && mode === "replace") {
         synthTarget.synthSteps = synthPlans[0].steps;
+        const instrumentId = instrumentForMidiProgram(synthPlans[0].program);
+        if (instrumentId) synthTarget.instrument = defaultTrackInstrument(instrumentId);
         if (!synthTarget.name || /^Synth \d+$/.test(synthTarget.name)) synthTarget.name = synthPlans[0].name;
       } else {
         if (mode === "replace" && synthPlans.length > 0) {
@@ -3335,6 +3442,8 @@ export const AppShell: React.FC = () => {
           created.synthVoice = voice;
           created.synthSteps = sp.steps;
           created.muted = false;
+          const instrumentId = instrumentForMidiProgram(sp.program);
+          if (instrumentId) created.instrument = defaultTrackInstrument(instrumentId);
           nextTracks.push(created);
         });
       }
@@ -5060,56 +5169,339 @@ export const AppShell: React.FC = () => {
     return () => document.removeEventListener("click", onClick);
   }, []);
 
-  // Web MIDI Support
+  // MIDI controllers: one router per enabled session. Notes play the selected
+  // synth/instrument track (or the selected sampler chromatically), CCs drive
+  // the persisted mapping, and clock/transport follow external hardware.
   useEffect(() => {
-    if (!navigator.requestMIDIAccess) return;
-    let midiAccess: MIDIAccess | null = null;
+    if (!midiEnabled) {
+      midiInputRef.current?.stop();
+      midiInputRef.current = null;
+      midiRouterRef.current = null;
+      for (const voice of midiVoicesRef.current.values()) {
+        voice.handle?.release();
+      }
+      midiVoicesRef.current.clear();
+      setMidiDevices([]);
+      setMidiStatus("MIDI input is off");
+      return;
+    }
 
-    const onMessage = (ev: MIDIMessageEvent) => {
-      const data = ev.data;
-      if (!data || data.length < 3) return;
-      const [status, note, vel] = data;
-      const cmd = status & 0xf0;
-      if (cmd === 0x90 && vel > 0) {
-        if (playMode === "chromatic" && selectedSlice) {
-          audioEngine.triggerSlice(selectedSlice, {
-            chromaticOffset: note - 60,
-            velocity: vel / 127,
-            voiceKey: `midi:${activeSamplerIdRef.current || "main"}:${note}`,
-            buffer: activeBufferRef.current ?? undefined,
+    const queueTrackUpdate = (trackId: string, update: (track: DawTrack) => DawTrack) => {
+      midiControlQueueRef.current.push({ trackId, update });
+      if (midiControlFrameRef.current !== null) return;
+      const flush = () => {
+        midiControlFrameRef.current = null;
+        const queued = midiControlQueueRef.current;
+        if (queued.length === 0) return;
+        midiControlQueueRef.current = [];
+        setDawTracks((prev) => {
+          let next = prev;
+          for (const item of queued) {
+            next = next.map((track) =>
+              track.id === item.trackId ? item.update(track) : track
+            );
+          }
+          return next;
+        });
+      };
+      midiControlFrameRef.current =
+        typeof requestAnimationFrame === "function"
+          ? requestAnimationFrame(flush)
+          : (setTimeout(flush, 16) as unknown as number);
+    };
+
+    const selectedTrack = (): DawTrack | null => {
+      const state = latestRef.current;
+      return (
+        state.dawTracks.find((track) => track.id === state.selectedTrackId) ||
+        state.dawTracks.find((track) => track.type === "synth") ||
+        null
+      );
+    };
+
+    const playMidiNote = (note: MidiPlayedNote) => {
+      const track = selectedTrack();
+      if (!track) {
+        flashStatus("MIDI: add a synth or instrument track first");
+        return;
+      }
+      const previous = midiVoicesRef.current.get(note.id);
+      previous?.handle?.release();
+      if (previous?.samplerVoiceKey) {
+        audioEngine.releaseVoice(previous.samplerVoiceKey, "gate");
+      }
+
+      if (track.type === "synth") {
+        const handle =
+          dawTransportRef.current?.triggerLiveMidiNote(
+            track.id,
+            note.midi,
+            note.velocity
+          ) || null;
+        if (!handle) return;
+        handle.setBendCents(note.bendCents);
+        handle.setPressure(note.pressure);
+        midiVoicesRef.current.set(note.id, { handle, channel: note.channel });
+        return;
+      }
+
+      if (track.type === "drums") {
+        dawTransportRef.current?.triggerLiveDrumNote(
+          track.id,
+          note.sourceMidi,
+          note.velocity
+        );
+        midiVoicesRef.current.set(note.id, { handle: null, channel: note.channel });
+        return;
+      }
+
+      if (track.type === "sampler") {
+        const state = latestRef.current;
+        const trackSlices =
+          Array.isArray(track.slices) && track.slices.length > 0
+            ? track.slices
+            : state.slices;
+        if (trackSlices.length === 0) return;
+        const selectedSlice =
+          state.playMode === "chromatic"
+            ? trackSlices.find((slice) => slice.id === state.selectedSliceId) || trackSlices[0]
+            : trackSlices[((note.sourceMidi - 36) % trackSlices.length + trackSlices.length) % trackSlices.length];
+        if (!selectedSlice) return;
+        const buffer = projectAssets.getBuffer(track.assetId || LEGACY_ASSET_ID) || state.buffer;
+        const voiceKey = `midi:${track.id}:${note.sourceMidi}`;
+        audioEngine.triggerSlice(selectedSlice, {
+          chromaticOffset: state.playMode === "chromatic" ? note.midi - 60 : 0,
+          velocity: note.velocity,
+          voiceKey,
+          buffer: buffer ?? undefined,
+        });
+        midiVoicesRef.current.set(note.id, {
+          handle: null,
+          channel: note.channel,
+          samplerVoiceKey: voiceKey,
+        });
+      }
+    };
+
+    const releaseMidiNote = (note: MidiPlayedNoteOff) => {
+      const voice = midiVoicesRef.current.get(note.id);
+      if (!voice) return;
+      voice.handle?.release();
+      if (voice.samplerVoiceKey) audioEngine.releaseVoice(voice.samplerVoiceKey, "gate");
+      midiVoicesRef.current.delete(note.id);
+    };
+
+    const applyExpression = (update: MidiExpression) => {
+      const voices: Array<[string, { handle: LiveMidiNoteHandle | null; channel: number }]> = [];
+      if (update.id) {
+        const voice = midiVoicesRef.current.get(update.id);
+        if (voice) voices.push([update.id, voice]);
+      } else {
+        for (const [id, voice] of midiVoicesRef.current) {
+          if (voice.channel === update.channel) voices.push([id, voice]);
+        }
+      }
+      for (const [, voice] of voices) {
+        if (!voice.handle) continue;
+        if (update.bendCents !== undefined) voice.handle.setBendCents(update.bendCents);
+        if (update.pressure !== undefined) voice.handle.setPressure(update.pressure);
+        if (update.timbre !== undefined) voice.handle.setTimbre(update.timbre);
+      }
+    };
+
+    const applyControl: MidiRouterSink["control"] = (mapping, value) => {
+      const target = mapping.target;
+      if (target.kind === "transport") return;
+      const track = selectedTrack();
+      if (!track) return;
+      if (target.kind === "macro") {
+        if (!track.instrument) return;
+        queueTrackUpdate(track.id, (current) => {
+          if (!current.instrument) return current;
+          return {
+            ...current,
+            instrument: {
+              ...current.instrument,
+              macros: {
+                ...current.instrument.macros,
+                [target.macroId]: Math.max(0, Math.min(1, value)),
+              },
+            },
+          };
+        });
+        return;
+      }
+      if (target.kind === "instrumentParam") {
+        if (track.instrument) {
+          queueTrackUpdate(track.id, (current) => {
+            if (!current.instrument) return current;
+            return {
+              ...current,
+              instrument: {
+                ...current.instrument,
+                params: { ...(current.instrument.params || {}), [target.param]: value },
+              },
+            };
+          });
+        } else if (track.synthPatch && target.param in track.synthPatch) {
+          queueTrackUpdate(track.id, (current) => ({
+            ...current,
+            synthPatch: { ...(current.synthPatch || {}), [target.param]: value } as DawTrack["synthPatch"],
+          }));
+        }
+        return;
+      }
+      if (target.param === "volume") {
+        queueTrackUpdate(track.id, (current) => ({
+          ...current,
+          volume: Math.max(0, Math.min(1.5, value)),
+        }));
+      } else if (target.param === "pan") {
+        queueTrackUpdate(track.id, (current) => ({
+          ...current,
+          pan: Math.max(-1, Math.min(1, value)),
+        }));
+      } else if (target.param === "send") {
+        queueTrackUpdate(track.id, (current) => ({
+          ...current,
+          fxSendLevel: Math.max(0, Math.min(1, value)),
+          sendToFx: value > 0.001 || current.sendToFx,
+        }));
+      } else if (target.param === "fxSendLevel") {
+        queueTrackUpdate(track.id, (current) => ({
+          ...current,
+          fxSendLevel: Math.max(0, Math.min(1, value)),
+        }));
+      } else if (target.param === "filterCutoff") {
+        if (track.instrument) {
+          queueTrackUpdate(track.id, (current) => {
+            if (!current.instrument) return current;
+            return {
+              ...current,
+              instrument: {
+                ...current.instrument,
+                params: { ...(current.instrument.params || {}), filterCutoff: value },
+              },
+            };
           });
         } else {
-          const idx = (note - 36 + 128) % Math.max(1, slices.length);
-          const s = slices[idx];
-          if (s) audioEngine.triggerSlice(s, {
-            velocity: vel / 127,
-            voiceKey: `midi:${activeSamplerIdRef.current || "main"}:${note}`,
-            buffer: activeBufferRef.current ?? undefined,
-          });
+          queueTrackUpdate(track.id, (current) => ({
+            ...current,
+            synthPatch: {
+              ...(current.synthPatch || {}),
+              filterCutoff: Math.max(40, Math.min(18000, value)),
+            } as DawTrack["synthPatch"],
+          }));
         }
-      } else if (cmd === 0x80 || (cmd === 0x90 && vel === 0)) {
-        audioEngine.releaseVoice(`midi:${note}`, "gate");
       }
     };
 
-    navigator
-      .requestMIDIAccess()
-      .then((access) => {
-        midiAccess = access;
-        for (const input of access.inputs.values()) {
-          input.onmidimessage = onMessage;
-        }
-      })
-      .catch(() => {});
+    const handleTransport = (action: MidiRouterSink["transport"] extends never ? never : string) => {
+      const actions = midiTransportActionsRef.current;
+      if (action === "play") actions.play();
+      else if (action === "stop") actions.stop();
+      else if (action === "record") actions.record();
+      else if (action === "tapTempo") actions.tapTempo();
+      else if (action === "loop") actions.loop();
+    };
+
+    const handleClock = (state: MidiClockState) => {
+      const config = midiMappingStore.snapshot().clock;
+      const now = performance.now();
+      if (now - midiClockUiRef.current.at > 200 || Math.abs(state.bpm - midiClockUiRef.current.bpm) > 0.4) {
+        midiClockUiRef.current = { at: now, bpm: state.bpm };
+        setMidiClockState(state);
+      }
+      if (!config.followBpm || !state.confident || state.bpm <= 0) return;
+      const nextBpm = Math.max(
+        config.minBpm,
+        Math.min(config.maxBpm, Math.round(state.bpm * 10) / 10)
+      );
+      if (Math.abs(nextBpm - latestRef.current.projectBpm) < 0.4) return;
+      setProjectBpm(nextBpm);
+      setTempoMapStateRaw(null);
+      audioEngine.setBpm(nextBpm, latestRef.current.fxGraph);
+    };
+
+    const router = new MidiRouter({
+      store: midiMappingStore,
+      sink: {
+        noteOn: playMidiNote,
+        noteOff: releaseMidiNote,
+        expression: applyExpression,
+        control: applyControl,
+        transport: (action) => handleTransport(action),
+        clock: (state, event) => {
+          handleClock(state);
+          if (event.type === "songPosition" && midiMappingStore.snapshot().clock.followTransport) {
+            const beat = Math.max(0, state.beatsSinceStart);
+            dawTransportRef.current?.seekToBeat(beat);
+            playheadStore.set(beat, stepInBar(beat, latestRef.current.timeSignature));
+          }
+        },
+        programChange: (program) => {
+          const track = selectedTrack();
+          if (!track?.instrument) return;
+          const instrumentId = instrumentForMidiProgram(program);
+          if (!instrumentId) return;
+          queueTrackUpdate(track.id, (current) => ({
+            ...current,
+            instrument: defaultTrackInstrument(instrumentId),
+          }));
+        },
+      },
+      snapNote: (midi) => {
+        const state = midiMappingStore.snapshot();
+        if (!state.snapNotes) return midi;
+        return snapAutotuneMidiNote(midi, state.snapSettings, { midi });
+      },
+    });
+    midiRouterRef.current = router;
+
+    const input = startWebMidiInput({
+      onMessage: (data, timestamp, device) => {
+        router.handle(data, timestamp, device.name);
+      },
+      onDevicesChanged: (devices) => {
+        setMidiDevices(devices);
+        setMidiStatus(
+          devices.length === 0
+            ? "MIDI on · waiting for a controller"
+            : `${devices.length} MIDI input${devices.length === 1 ? "" : "s"} connected`
+        );
+      },
+      onReady: (devices) => {
+        setMidiDevices(devices);
+        setMidiStatus(
+          devices.length === 0
+            ? "MIDI on · waiting for a controller"
+            : `${devices.length} MIDI input${devices.length === 1 ? "" : "s"} connected`
+        );
+      },
+      onError: (message) => {
+        setMidiStatus(message);
+        flashStatus(message);
+      },
+    });
+    midiInputRef.current = input;
 
     return () => {
-      if (midiAccess) {
-        for (const input of midiAccess.inputs.values()) {
-          input.onmidimessage = null;
+      input.stop();
+      midiInputRef.current = null;
+      midiRouterRef.current = null;
+      if (midiControlFrameRef.current !== null) {
+        if (typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(midiControlFrameRef.current);
         }
+        midiControlFrameRef.current = null;
       }
+      for (const voice of midiVoicesRef.current.values()) {
+        voice.handle?.release();
+        if (voice.samplerVoiceKey) audioEngine.releaseVoice(voice.samplerVoiceKey, "gate");
+      }
+      midiVoicesRef.current.clear();
     };
-  }, [playMode, slices, selectedSlice]);
+  }, [midiEnabled, flashStatus]);
 
   // Slice operations
   const insertSliceAt = (timeSec: number) => {
@@ -8890,6 +9282,14 @@ export const AppShell: React.FC = () => {
               <button className="cl-btn" onClick={() => void handleExportMidi()} title="Export the arrangement as a Standard MIDI File">
                 Export MIDI
               </button>
+              <button
+                className="cl-btn"
+                onClick={() => setMidiPanelOpen(true)}
+                title="MIDI CC learn, MPE, controller presets, monitor and clock sync"
+                aria-haspopup="dialog"
+              >
+                MIDI Controllers
+              </button>
             </div>
           </details>
           <span className="cl-capture-sep" aria-hidden="true" />
@@ -8909,6 +9309,16 @@ export const AppShell: React.FC = () => {
           >
             <IconCommand size={12} /> Commands
             <kbd className="cl-btn-kbd">{isMac ? "⌘K" : "Ctrl K"}</kbd>
+          </button>
+
+          <button
+            className={`cl-btn ${midiEnabled ? "cl-btn-active" : ""}`}
+            onClick={() => setMidiPanelOpen(true)}
+            aria-haspopup="dialog"
+            title="MIDI controllers, CC learn, MPE and clock sync"
+          >
+            MIDI
+            {midiDevices.length > 0 ? <span className="cl-midi-count">{midiDevices.length}</span> : null}
           </button>
 
           <button
@@ -9852,6 +10262,26 @@ export const AppShell: React.FC = () => {
           </div>
         )}
       </div>
+
+      {midiPanelOpen && (
+      <MidiPanel
+        onClose={() => setMidiPanelOpen(false)}
+        devices={midiDevices}
+        status={midiStatus}
+        enabled={midiEnabled}
+        onToggleEnabled={() => {
+          setMidiEnabled((value) => {
+            const next = !value;
+            setMidiStatus(next ? "Requesting MIDI access…" : "MIDI input is off");
+            return next;
+          });
+        }}
+        selectedTrackName={
+          dawTracks.find((track) => track.id === selectedTrackId)?.name || undefined
+        }
+        clockState={midiClockState}
+      />
+      )}
 
       <HelpPanel
         open={helpOpen}

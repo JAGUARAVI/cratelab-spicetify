@@ -1,4 +1,5 @@
 import type { SampleClip } from "./samples/clipModel";
+import type { TrackInstrumentState } from "./instruments/types";
 
 export type { SampleClip } from "./samples/clipModel";
 export type { TempoCurve, TempoMap, TempoPoint } from "./arrangement/tempoMap";
@@ -337,6 +338,12 @@ export interface DawTrack {
   synthVoice?: SynthVoiceType;
   synthPatch?: SynthPatch;
   synthSteps?: SynthStep[];
+  /**
+   * Sampled/wavetable/granular/FM instrument assigned to this synth track.
+   * When present and enabled it replaces NovaSynth for playback, while the
+   * synth fields stay intact so the user can switch back without losing work.
+   */
+  instrument?: TrackInstrumentState;
 }
 
 // --- Mixer / mastering ---

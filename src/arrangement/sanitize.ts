@@ -11,6 +11,7 @@ import {
   TimeSignature,
 } from "../types";
 import { MAX_BARS, MIN_BARS } from "../audio/timing";
+import { ensureInstrumentState } from "../instruments/resolve";
 import { beatsPerBar, normalizeTimeSignature } from "./meter";
 import { normalizeTempoMap } from "./tempoMap";
 
@@ -136,6 +137,16 @@ export function sanitizeLoadedArrangement(input: LoadedArrangementInput): Saniti
         ...next,
         synthSteps: next.synthSteps.map((s) => sanitizeSynthStep(s)),
       };
+    }
+    if (next.type === "synth" && next.instrument) {
+      const instrument = ensureInstrumentState(next.instrument);
+      // A track whose instrument/preset was deleted from the library keeps its
+      // NovaSynth data and simply loses the dangling instrument assignment.
+      next = instrument
+        ? { ...next, instrument }
+        : { ...next, instrument: undefined };
+    } else if (next.type !== "synth" && next.instrument) {
+      next = { ...next, instrument: undefined };
     }
     return next;
   });

@@ -13,6 +13,8 @@ dist/
 !src/library/packs/**/*.wav
 # Small generated test fixtures are committed so clean checkouts can audit
 !tests/fixtures/*.wav
+# Real CC0 instrument recordings are part of the engine content
+!src/instruments/content/audio/**/*.wav
 # Scratch profiles and generated fixtures
 tests/.tmp/
 

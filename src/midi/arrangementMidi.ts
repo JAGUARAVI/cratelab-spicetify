@@ -1,6 +1,7 @@
 import { DrumLaneId, DrumStepGrid, Marker, SynthStep, TimeSignature, DawTrack, SequencerEvent } from "../types";
 import { beatsPerBar, normalizeTimeSignature, stepsPerBar, totalBeats } from "../arrangement/meter";
 import { DEFAULT_PPQ, SmfFile, SmfMarker, SmfNote, SmfTrack } from "./smf";
+import { midiProgramForTrackInstrument } from "../instruments/midi";
 
 /**
  * Arrangement <-> MIDI mapping for CrateLab.
@@ -202,10 +203,15 @@ export function buildArrangementSmf(state: MidiExportState): MidiExportResult {
     }
     const mutedBars = new Set(state.respectMute === false ? [] : track.mutedBars || []);
     const notes: SmfNote[] = [];
+    const programChanges: SmfTrack["programChanges"] = [];
     let ch = GM_DRUM_CHANNEL;
     if (track.type !== "drums") {
       ch = allocChannel();
       melodicChannelCount += 1;
+      const program = midiProgramForTrackInstrument(track.instrument);
+      if (program !== undefined) {
+        programChanges.push({ tick: 0, channel: ch, program: Math.max(0, Math.min(127, Math.round(program))) });
+      }
     }
 
     if (track.type === "sampler") {
@@ -272,7 +278,7 @@ export function buildArrangementSmf(state: MidiExportState): MidiExportResult {
       tempos: [],
       timeSignatures: [],
       markers: [],
-      programChanges: [],
+      programChanges,
     });
     trackNotes[track.name || track.id] = notes.length;
   }
@@ -307,7 +313,7 @@ export interface MidiImportPlan {
   timeSignature?: TimeSignature;
   bars: number;
   markers: { beat: number; name: string; kind: "marker" | "section" }[];
-  synthTracks: { name: string; steps: SynthStep[]; channel: number }[];
+  synthTracks: { name: string; steps: SynthStep[]; channel: number; program?: number }[];
   drumTracks: { name: string; grid: DrumStepGrid; bars: number }[];
   warnings: string[];
   stats: { notes: number; importedNotes: number; droppedNotes: number; tracks: number };
@@ -482,10 +488,21 @@ export function planMidiImport(file: SmfFile, options: MidiImportOptions = {}): 
       const name =
         track.name ||
         (synthTracks.length === 0 ? "Imported MIDI" : `Imported MIDI ${synthTracks.length + 1}`);
+      // Program changes can live on the same track (format 1) or on a shared
+      // conductor/merged track (format 0): search both, earliest tick first.
+      const programChangesForChannel = [
+        ...track.programChanges.filter((pc) => pc.channel === channel),
+        ...file.tracks
+          .filter((candidate) => candidate !== track)
+          .flatMap((candidate) => candidate.programChanges.filter((pc) => pc.channel === channel)),
+      ].sort((a, b) => a.tick - b.tick);
       synthTracks.push({
         name,
         channel,
         steps: Array.from(dedupe.values()).sort((a, b) => a.step - b.step || a.midi - b.midi),
+        ...(programChangesForChannel.length > 0
+          ? { program: programChangesForChannel[0].program }
+          : {}),
       });
     }
   }
