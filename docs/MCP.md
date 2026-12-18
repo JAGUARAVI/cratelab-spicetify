@@ -11,12 +11,13 @@ single connected UI surface (Spotify Desktop or the standalone popout).
 | Capability and project introspection | `get_capabilities`, `get_project_summary`, `get_runtime_stats`, `validate_project`, `get_studio_state` |
 | Spotify | `search_spotify`, `play_spotify_track`, `control_spotify_playback`, `get_spotify_track_sections`, `sync_spotify_track`, `capture_spotify_audio` |
 | Library | `list_sample_packs`, `search_samples`, `get_sample_info`, `load_sample`, `get_library_stats` |
+| Sample intelligence | `analyze_sample`, `get_sample_analysis`, `get_smart_collections`, `find_duplicate_samples`, `find_similar_samples`, `export_analysis_midi` |
 | Sampling and slices | `load_demo_sample`, `analyze_slices`, `listen_and_analyze`, `auto_slice`, `edit_slice`, `batch_edit_slices`, `trigger_slice`, `play_sequence`, `export_slice_wav` |
 | Arrangement | `add_daw_track`, `select_track`, `update_daw_track`, `remove_daw_track`, `assign_sample_to_track`, `add_sample_clip`, `list_track_samples`, `create_test_sample`, `verify_multisample_engine`, `set_arrangement`, `set_drum_pattern`, `set_synth_pattern`, `set_groove` |
 | Sessions and project files | `list_saved_sessions`, `save_named_session`, `load_named_session`, `delete_named_session`, `export_project_json`, `load_project_json` |
 | MIDI | `import_midi`, `export_midi` |
 | Automation and markers | `set_automation`, `get_automation`, `add_marker`, `list_markers`, `remove_marker`, `set_time_signature`, `set_count_in`, `set_clip_fades` |
-| Mixer and delivery | `set_channel_strip`, `set_master_strip`, `set_send_return`, `get_mix_report`, `export_stems`, `bounce_master`, `bounce_selection`, `create_mix_snapshot`, `recall_mix_snapshot`, `bounce_beat_wav` |
+| Mixer and delivery | `set_channel_strip`, `set_master_strip`, `set_send_return`, `get_mix_report`, `export_stems`, `bounce_master`, `bounce_selection`, `create_mix_snapshot`, `recall_mix_snapshot`, `bounce_beat_wav`, `export_audio` (WAV/FLAC/Ogg Opus/AAC; MP3 returns `FEATURE_UNAVAILABLE`) |
 | Performance and render cache | `get_render_status`, `render_performance_mix`, `set_playback_mode`, `clear_render_cache`, `freeze_track`, `unfreeze_track` |
 | Templates | `list_templates`, `apply_template` |
 | FX and modulation | `toggle_live_fx`, `apply_fx_preset`, `add_fx_node`, `update_fx_node`, `remove_fx_node`, `select_fx_bus`, `update_fx_bus`, `add_fx_bus`, `remove_fx_bus`, `add_mod_controller`, `update_mod_controller`, `remove_mod_controller`, `connect_fx_nodes` |

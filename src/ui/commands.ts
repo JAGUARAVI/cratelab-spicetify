@@ -38,7 +38,7 @@ export interface CommandDef {
 }
 
 export interface CommandContext {
-  activeTab: "sampler" | "library" | "sequencer" | "fusion" | "split" | "mixer";
+  activeTab: "sampler" | "library" | "analyze" | "sequencer" | "fusion" | "split" | "mixer";
   setTab: (tab: "sampler" | "library" | "sequencer" | "fusion" | "split" | "mixer") => void;
 
   isPlaying: boolean;

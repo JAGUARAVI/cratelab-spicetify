@@ -94,6 +94,11 @@ import {
   resolveRenderConcurrency,
 } from "../audio/ParallelRender";
 import { encodeWav, renderSliceToWav, triggerDownload } from "../audio/WavExporter";
+import { analysisToMidi } from "../analysis/toMidi";
+import { analyzeSample } from "../analysis/analyze";
+import { describeAnalysis, type SampleAnalysis } from "../analysis/types";
+import { exportAudio, type ExportAudioOptions, type ExportReport } from "../audio/export/exportAudio";
+import { MP3_BLOCKER, probeCapabilities, type CapabilityReport } from "../audio/export/codecs";
 import { AgentBridgeClient } from "../bridge/agentBridge";
 import { libraryClient } from "../library/libraryClient";
 import { SampleBrowser } from "../library/SampleBrowser";
@@ -242,6 +247,8 @@ import {
 } from "./Icons";
 import { EditableNumber } from "./EditableNumber";
 import { Mixer, MixerExportOptions } from "./Mixer";
+import { AnalysisPanel } from "./AnalysisPanel";
+import { ExportDialog } from "./ExportDialog";
 import { resetPanelLayout, ResizeHandle } from "./layout";
 import { NodeEditor } from "./NodeEditor";
 import { OnboardingTour } from "./OnboardingTour";
@@ -268,7 +275,14 @@ import {
 } from "./uiPreferences";
 import { WaveformCanvas } from "./WaveformCanvas";
 
-type WorkspaceTab = "sampler" | "library" | "sequencer" | "fusion" | "split" | "mixer";
+type WorkspaceTab =
+  | "sampler"
+  | "library"
+  | "analyze"
+  | "sequencer"
+  | "fusion"
+  | "split"
+  | "mixer";
 
 /** Fresh default FX return buses (also used when applying a template). */
 function createDefaultFxBuses(): FxBus[] {
@@ -355,6 +369,13 @@ export const AppShell: React.FC = () => {
     bars: [],
   });
   const [buffer, setBuffer] = useState<AudioBuffer | null>(null);
+  const [loadedAssetId, setLoadedAssetId] = useState<string | null>(null);
+  const [sampleAnalysis, setSampleAnalysis] = useState<SampleAnalysis | null>(null);
+  const [analysisBusy, setAnalysisBusy] = useState(false);
+  const [analysisProgress, setAnalysisProgress] = useState<{ done: number; total: number } | null>(null);
+  const [libraryVersion, setLibraryVersion] = useState(0);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [capabilityReport, setCapabilityReport] = useState<CapabilityReport | null>(null);
   const [slices, setSlices] = useState<Slice[]>([]);
   const [selectedSliceId, setSelectedSliceId] = useState<string | null>(null);
   const [activeSliceIds, setActiveSliceIds] = useState<Set<string>>(new Set());
@@ -368,7 +389,15 @@ export const AppShell: React.FC = () => {
   );
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(() => {
     const q = new URLSearchParams(window.location.search).get("tab");
-    if (q === "sequencer" || q === "fusion" || q === "sampler" || q === "split" || q === "library" || q === "mixer") {
+    if (
+      q === "sequencer" ||
+      q === "fusion" ||
+      q === "sampler" ||
+      q === "split" ||
+      q === "library" ||
+      q === "mixer" ||
+      q === "analyze"
+    ) {
       return q;
     }
     return "sampler";
@@ -400,7 +429,11 @@ export const AppShell: React.FC = () => {
   const samplePanelCollapsed = prefs.collapsed["sample.panel"] ?? false;
   const cachePanelOpen = prefs.collapsed["sequencer.cachePanel"] === false;
   const [autoSampleHidden, setAutoSampleHidden] = useState(
-    () => activeTab === "sequencer" || activeTab === "mixer" || activeTab === "fusion"
+    () =>
+      activeTab === "sequencer" ||
+      activeTab === "mixer" ||
+      activeTab === "fusion" ||
+      activeTab === "analyze"
   );
   const prevWorkspaceTabRef = useRef<WorkspaceTab>(activeTab);
   const samplePanelHidden = samplePanelCollapsed || autoSampleHidden;
@@ -3499,6 +3532,195 @@ export const AppShell: React.FC = () => {
     [bridgeOnline]
   );
 
+  // --- Sample intelligence & delivery -------------------------------------
+  const bumpLibraryVersion = useCallback(() => setLibraryVersion((v) => v + 1), []);
+
+  const analyzeCurrentSample = useCallback(async () => {
+    if (analysisBusy) return;
+    setAnalysisBusy(true);
+    try {
+      let analysis: SampleAnalysis | null = null;
+      if (loadedAssetId && libraryClient.getAsset(loadedAssetId)) {
+        analysis = await libraryClient.analyzeAsset(loadedAssetId);
+      } else if (buffer) {
+        const channels: Float32Array[] = [];
+        for (let c = 0; c < buffer.numberOfChannels; c++) channels.push(buffer.getChannelData(c));
+        analysis = analyzeSample({ sampleRate: buffer.sampleRate, channels });
+      }
+      if (!analysis) {
+        flashStatus("Load a sample before analysing");
+        return;
+      }
+      setSampleAnalysis(analysis);
+      bumpLibraryVersion();
+      flashStatus(
+        `Analysed: ${analysis.bpm ? `${analysis.bpm.toFixed(1)} BPM` : "tempo unclear"} · ${
+          analysis.key?.name ?? "key unclear"
+        } · ${analysis.tags.slice(0, 4).join(", ")}`
+      );
+    } catch (err) {
+      flashStatus(`⚠ Analysis failed: ${String((err as Error)?.message || err)}`);
+    } finally {
+      setAnalysisBusy(false);
+    }
+  }, [analysisBusy, buffer, loadedAssetId, bumpLibraryVersion, flashStatus]);
+
+  const analyzeLibrarySamples = useCallback(async () => {
+    if (analysisBusy) return;
+    setAnalysisBusy(true);
+    try {
+      await libraryClient.init();
+      const ids = libraryClient.unanalyzedAssetIds();
+      if (ids.length === 0) {
+        flashStatus("Every library asset is already analysed");
+        return;
+      }
+      const result = await libraryClient.analyzeAssets(ids, {
+        onProgress: (done, total) => setAnalysisProgress({ done, total }),
+      });
+      bumpLibraryVersion();
+      flashStatus(
+        `Analysed ${result.analyzed} sample${result.analyzed === 1 ? "" : "s"}${
+          result.failed.length ? ` — ${result.failed.length} failed` : ""
+        }`
+      );
+    } catch (err) {
+      flashStatus(`⚠ Library analysis failed: ${String((err as Error)?.message || err)}`);
+    } finally {
+      setAnalysisProgress(null);
+      setAnalysisBusy(false);
+    }
+  }, [analysisBusy, bumpLibraryVersion, flashStatus]);
+
+  const applyDetectedBpm = useCallback(
+    (bpm: number) => {
+      const next = clampProjectBpm(bpm);
+      setProjectBpm(next);
+      flashStatus(`Project tempo set to ${next.toFixed(2)} BPM from analysis`);
+    },
+    [flashStatus]
+  );
+
+  const applyDetectedKey = useCallback(
+    (name: string) => {
+      setTrack((prev) => ({ ...prev, key: name }));
+      flashStatus(`Project key tagged ${name}`);
+    },
+    [flashStatus]
+  );
+
+  const sliceToDetectedGrid = useCallback(async () => {
+    if (!sampleAnalysis?.bpm) {
+      flashStatus("Analyse the sample to detect a grid first");
+      return;
+    }
+    let source: AudioBuffer | null = buffer;
+    if (!source && loadedAssetId) {
+      try {
+        source = await libraryClient.getAudioBuffer(loadedAssetId);
+      } catch {
+        source = null;
+      }
+    }
+    if (!source) {
+      flashStatus("Load a sample before slicing");
+      return;
+    }
+    const beatsPerBar = sampleAnalysis.beatGrid?.beatsPerBar ?? 4;
+    const next = sliceByBpm(source.duration, sampleAnalysis.bpm, beatsPerBar, layout, 32);
+    const keyed = reassignKeyBindings(next, layout);
+    setSlices(keyed);
+    setSelectedSliceId(keyed[0]?.id ?? null);
+    flashStatus(
+      `Sliced on the detected ${sampleAnalysis.bpm.toFixed(1)} BPM grid (${keyed.length} chops)`
+    );
+  }, [buffer, loadedAssetId, sampleAnalysis, layout, flashStatus]);
+
+  const exportAnalysisMidi = useCallback(() => {
+    if (!sampleAnalysis) {
+      flashStatus("Analyse a sample before exporting MIDI");
+      return;
+    }
+    try {
+      const result = analysisToMidi(sampleAnalysis, {
+        bpm: sampleAnalysis.bpm ?? projectBpm,
+        quantizeBeats: 0.25,
+      });
+      const base = sanitizeFileName(track.name || "CrateLab");
+      triggerDownload(
+        new Blob([result.bytes as unknown as BlobPart], { type: "audio/midi" }),
+        `${base}_${Math.round(result.bpm)}bpm_analysis.mid`
+      );
+      flashStatus(
+        `MIDI exported: ${result.noteCount} notes, ${result.drumCount} drum hits${
+          result.quantized ? " (quantised)" : ""
+        }`
+      );
+    } catch (err) {
+      flashStatus(`⚠ MIDI export failed: ${String((err as Error)?.message || err)}`);
+    }
+  }, [sampleAnalysis, projectBpm, track.name, flashStatus, sanitizeFileName]);
+
+  const sendMelodyToSynth = useCallback(() => {
+    if (!sampleAnalysis || sampleAnalysis.notes.length === 0) {
+      flashStatus("No melody detected to send");
+      return;
+    }
+    const bpm = sampleAnalysis.bpm ?? projectBpm;
+    const stepsPerSecond = (bpm / 60) * 4;
+    const steps = sampleAnalysis.notes.slice(0, 64).map((note) => ({
+      step: Math.max(0, Math.round(note.startSec * stepsPerSecond)),
+      midi: note.midi,
+      velocity: Math.max(0.1, Math.min(1, note.velocity / 127)),
+      lengthSteps: Math.max(1, Math.round(note.durationSec * stepsPerSecond)),
+    }));
+    const created = createNewDawTrack("synth", dawRef.current.tracks.length, "Analysed Melody");
+    const withSteps = { ...created, synthSteps: steps, volume: 0.8 };
+    setDawTracks((prev) => [...prev, withSteps]);
+    setSelectedTrackId(withSteps.id);
+    flashStatus(`Created a synth track with ${steps.length} analysed notes`);
+  }, [sampleAnalysis, projectBpm, flashStatus]);
+
+  const handleExportDelivery = useCallback(
+    async (opts: ExportAudioOptions): Promise<ExportReport> => {
+      const st = dawRef.current;
+      let channels: Float32Array[] = [];
+      let rate = 44100;
+      if (st.tracks.length > 0) {
+        flashStatus("Rendering the arrangement for delivery…");
+        const sourceBuf = projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer;
+        const rendered = await renderArrangementAudio(sourceBuf, fxGraph, st, {
+          mix: ensureMixState(mix, st.tracks),
+          applyMaster: true,
+          includeReturns: true,
+          playbackActive: Boolean(isDawPlayingRef.current),
+        });
+        rate = rendered.buffer.sampleRate;
+        for (let c = 0; c < rendered.buffer.numberOfChannels; c++) {
+          channels.push(rendered.buffer.getChannelData(c));
+        }
+      } else if (buffer) {
+        rate = buffer.sampleRate;
+        for (let c = 0; c < buffer.numberOfChannels; c++) channels.push(buffer.getChannelData(c));
+      } else {
+        throw new Error("Nothing to export — load a sample or add tracks first.");
+      }
+      const result = await exportAudio(channels, rate, opts);
+      const saved = await saveRenderBlob(result.blob, result.filename);
+      flashStatus(
+        `${result.filename} exported · ${result.report.truePeakDb.toFixed(2)} dBTP${saved ? ` → ${saved}` : ""}`
+      );
+      return result.report;
+    },
+    [buffer, fxGraph, mix, saveRenderBlob, flashStatus]
+  );
+
+  const probeExportFormats = useCallback(async (rate: number) => {
+    const report = await probeCapabilities(rate);
+    setCapabilityReport(report);
+    return report;
+  }, []);
+
   const handleExportMaster = useCallback(
     async (opts: MixerExportOptions) => {
       const st = dawRef.current;
@@ -5036,7 +5258,7 @@ export const AppShell: React.FC = () => {
     prevWorkspaceTabRef.current = activeTab;
     const sampleTab = (tab: WorkspaceTab) => tab === "sampler" || tab === "split";
     const arrangementTab = (tab: WorkspaceTab) =>
-      tab === "sequencer" || tab === "mixer" || tab === "fusion";
+      tab === "sequencer" || tab === "mixer" || tab === "fusion" || tab === "analyze";
     if (sampleTab(previous) && arrangementTab(activeTab)) {
       if (!(prefs.collapsed["sample.panel"] ?? false)) setAutoSampleHidden(true);
     } else if (sampleTab(activeTab)) {
@@ -5405,7 +5627,8 @@ export const AppShell: React.FC = () => {
     selectedTrackId,
     drumKit,
     quantize,
-
+    loadedAssetId,
+    sampleAnalysis,
     mix,
   });
   latestRef.current = {
@@ -5438,7 +5661,8 @@ export const AppShell: React.FC = () => {
     selectedTrackId,
     drumKit,
     quantize,
-
+    loadedAssetId,
+    sampleAnalysis,
     mix,
   };
 
@@ -5455,6 +5679,7 @@ export const AppShell: React.FC = () => {
       // Register the library asset in the project registry so this track can
       // keep playing/editing its own chopped sample independently. The global
       // `buffer` remains the legacy-main sample for old projects.
+      setLoadedAssetId(asset.id);
       projectAssets.registerBuffer(
         {
           assetId: asset.id,
@@ -7539,6 +7764,199 @@ export const AppShell: React.FC = () => {
             return summary;
           }
 
+          case "analyze_sample": {
+            const assetId = args.assetId
+              ? String(args.assetId)
+              : args.useCurrentSample === false
+              ? null
+              : cur.loadedAssetId;
+            let analysis: SampleAnalysis;
+            if (assetId && libraryClient.getAsset(assetId)) {
+              analysis = await libraryClient.analyzeAsset(assetId, {
+                skipNotes: args.skipNotes === true,
+                skipDrums: args.skipDrums === true,
+                skipKey: args.skipKey === true,
+              });
+            } else if (cur.buffer) {
+              const channels: Float32Array[] = [];
+              for (let c = 0; c < cur.buffer.numberOfChannels; c++) channels.push(cur.buffer.getChannelData(c));
+              analysis = analyzeSample(
+                { sampleRate: cur.buffer.sampleRate, channels },
+                { skipNotes: args.skipNotes === true, skipDrums: args.skipDrums === true, skipKey: args.skipKey === true }
+              );
+            } else {
+              throw new Error("No sample loaded: pass assetId or load a sample first.");
+            }
+            setSampleAnalysis(analysis);
+            bumpLibraryVersion();
+            flashStatus(`MCP: analysed ${analysis.bpm ? analysis.bpm.toFixed(1) + " BPM" : "sample"}`);
+            return {
+              assetId: assetId ?? null,
+              summary: describeAnalysis(analysis),
+              analysis,
+            };
+          }
+
+          case "get_sample_analysis": {
+            const assetId = String(args.assetId || cur.loadedAssetId || "");
+            const stored = assetId ? libraryClient.getAnalysis(assetId) : cur.sampleAnalysis;
+            if (!stored) {
+              return {
+                ok: false,
+                code: "NOT_ANALYZED",
+                error: assetId
+                  ? `No stored analysis for '${assetId}'. Run analyze_sample first.`
+                  : "No sample analysis available. Run analyze_sample first.",
+              };
+            }
+            return {
+              assetId: assetId || null,
+              summary: describeAnalysis(stored),
+              analysis: args.full === true ? stored : { ...stored, drumHits: stored.drumHits.slice(0, 32), notes: stored.notes.slice(0, 64) },
+            };
+          }
+
+          case "get_smart_collections": {
+            await libraryClient.init();
+            const collections = libraryClient.autoCollections().map((match) => ({
+              id: match.collection.id,
+              name: match.collection.name,
+              description: match.collection.description,
+              count: match.items.length,
+              assetIds: match.items.map((item) => item.id).slice(0, 200),
+            }));
+            return { analyzed: libraryClient.getAnalysisStats().analyzed, collections };
+          }
+
+          case "find_duplicate_samples": {
+            await libraryClient.init();
+            const groups = libraryClient.findDuplicates();
+            return {
+              groups: groups.map((group) => ({
+                hash: group.hash,
+                exact: group.exact,
+                near: group.near.map((n) => ({ id: n.id, score: Number(n.score.toFixed(4)) })),
+              })),
+            };
+          }
+
+          case "find_similar_samples": {
+            const assetId = String(args.assetId || cur.loadedAssetId || "");
+            if (!assetId) throw new Error("Pass assetId (or load a library sample) to find similar samples.");
+            if (!libraryClient.getAnalysis(assetId)) {
+              await libraryClient.analyzeAsset(assetId);
+            }
+            const matches = libraryClient.findSimilar(assetId, typeof args.limit === "number" ? args.limit : 8);
+            return {
+              assetId,
+              matches: matches.map((match) => ({
+                assetId: match.id,
+                name: libraryClient.getAsset(match.id)?.name ?? match.id,
+                score: Number(match.score.toFixed(4)),
+              })),
+            };
+          }
+
+          case "export_analysis_midi": {
+            const assetId = String(args.assetId || cur.loadedAssetId || "");
+            const analysis =
+              (assetId ? libraryClient.getAnalysis(assetId) : null) || cur.sampleAnalysis;
+            if (!analysis) throw new Error("Analyse a sample first (analyze_sample).");
+            const result = analysisToMidi(analysis, {
+              bpm: typeof args.bpm === "number" ? args.bpm : analysis.bpm ?? cur.projectBpm,
+              quantizeBeats: typeof args.quantizeBeats === "number" ? args.quantizeBeats : 0.25,
+              melody: args.melody !== false,
+              drums: args.drums !== false,
+            });
+            const safeName = (cur.track.name || "CrateLab").replace(/[^a-z0-9]+/gi, "_");
+            const filename = String(args.filename || `${safeName}_${Math.round(result.bpm)}bpm_analysis.mid`);
+            if (args.download === true) {
+              triggerDownload(new Blob([result.bytes as unknown as BlobPart], { type: "audio/midi" }), filename);
+            }
+            return {
+              filename,
+              bpm: result.bpm,
+              noteCount: result.noteCount,
+              drumCount: result.drumCount,
+              quantized: result.quantized,
+              dataBase64: bytesToBase64(result.bytes),
+            };
+          }
+
+          case "export_audio": {
+            const format = String(args.format || "wav24");
+            const allowed = ["wav16", "wav24", "wav32f", "flac16", "flac24", "ogg", "aac", "mp3"];
+            if (!allowed.includes(format)) {
+              throw new Error(`Unsupported export format '${format}'. Use one of: ${allowed.join(", ")}.`);
+            }
+            if (format === "mp3") {
+              return { ok: false, code: "FEATURE_UNAVAILABLE", error: MP3_BLOCKER };
+            }
+            if ((format === "ogg" || format === "aac") && !args.allowRealtime) {
+              const caps = await probeCapabilities(cur.buffer?.sampleRate ?? 44100);
+              const cap = caps.capabilities.find((c) => c.format === format);
+              if (!cap?.available || cap.realtime) {
+                return {
+                  ok: false,
+                  code: "FEATURE_UNAVAILABLE",
+                  error: cap?.reason || `${format} encoding is not available in this browser session.`,
+                };
+              }
+            }
+            const st = dawRef.current;
+            let channels: Float32Array[] = [];
+            let rate = 44100;
+            if (st.tracks.length > 0) {
+              const rendered = await queueHeavyRender(() =>
+                renderArrangementAudio(projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer, cur.fxGraph, st, {
+                  mix: ensureMixState(cur.mix, st.tracks),
+                  applyMaster: true,
+                  includeReturns: true,
+                  playbackActive: Boolean(isDawPlayingRef.current),
+                })
+              );
+              rate = rendered.buffer.sampleRate;
+              for (let c = 0; c < rendered.buffer.numberOfChannels; c++) channels.push(rendered.buffer.getChannelData(c));
+            } else if (cur.buffer) {
+              rate = cur.buffer.sampleRate;
+              for (let c = 0; c < cur.buffer.numberOfChannels; c++) channels.push(cur.buffer.getChannelData(c));
+            } else {
+              throw new Error("Nothing to export — load a sample or add tracks first.");
+            }
+            const safeName = (cur.track.name || "CrateLab").replace(/[^a-z0-9]+/gi, "_");
+            const meta = (args.metadata && typeof args.metadata === "object" ? args.metadata : {}) as Record<string, string>;
+            const result = await exportAudio(channels, rate, {
+              format: format as ExportAudioOptions["format"],
+              bitrate: typeof args.bitrate === "number" ? args.bitrate : undefined,
+              normalize: args.normalize === "peak" || args.normalize === "lufs" ? args.normalize : "off",
+              targetLufs: typeof args.targetLufs === "number" ? args.targetLufs : undefined,
+              truePeakDb: typeof args.truePeakDb === "number" ? args.truePeakDb : -1,
+              dither: args.dither === "none" || args.dither === "shaped" || args.dither === "tpdf" ? args.dither : "tpdf",
+              metadata: {
+                title: typeof meta.title === "string" ? meta.title : cur.track.name || "CrateLab Export",
+                artist: typeof meta.artist === "string" ? meta.artist : cur.track.artist || "CrateLab",
+                album: typeof meta.album === "string" ? meta.album : undefined,
+                comment: typeof meta.comment === "string" ? meta.comment : undefined,
+                genre: typeof meta.genre === "string" ? meta.genre : undefined,
+                date: typeof meta.date === "string" ? meta.date : undefined,
+                copyright: typeof meta.copyright === "string" ? meta.copyright : undefined,
+              },
+              filename: String(args.filename || `${safeName}_${cur.projectBpm}bpm.${format === "flac16" || format === "flac24" ? "flac" : format === "ogg" ? "ogg" : format === "aac" ? "aac" : "wav"}`),
+            });
+            let savedPath: string | null = null;
+            if (args.download !== false) {
+              savedPath = await saveRenderBlob(result.blob, result.filename);
+            }
+            flashStatus(`MCP: exported ${result.filename} (${result.report.truePeakDb.toFixed(2)} dBTP)`);
+            return {
+              filename: result.filename,
+              mimeType: result.mimeType,
+              savedPath,
+              report: result.report,
+              dataBase64: args.includeData === true ? bytesToBase64(result.bytes) : undefined,
+            };
+          }
+
           case "bounce_master": {
             const format = args.format === "wav24" ? "wav24" : "wav16";
             const normalizeMode =
@@ -9259,6 +9677,19 @@ export const AppShell: React.FC = () => {
           </button>
           <button
             role="tab"
+            id="cl-tab-analyze"
+            data-tab="analyze"
+            aria-selected={activeTab === "analyze"}
+            aria-controls="cl-workspace-panel"
+            tabIndex={activeTab === "analyze" ? 0 : -1}
+            className={`cl-tab ${activeTab === "analyze" ? "active" : ""}`}
+            onClick={() => setActiveTab("analyze")}
+            title="Sample intelligence — BPM, beat grid, key, notes, groove, tags and collections"
+          >
+            <IconWave size={13} /> Analyze
+          </button>
+          <button
+            role="tab"
             id="cl-tab-sequencer"
             data-tab="sequencer"
             aria-selected={activeTab === "sequencer"}
@@ -9311,6 +9742,15 @@ export const AppShell: React.FC = () => {
           <button
             type="button"
             className="cl-btn cl-btn-xs"
+            data-testid="open-export"
+            onClick={() => setExportOpen(true)}
+            title="Delivery — export WAV, FLAC, Ogg Opus or AAC with dither, metadata and true-peak safety"
+          >
+            <IconDownload size={12} /> Export
+          </button>
+          <button
+            type="button"
+            className="cl-btn cl-btn-xs"
             aria-expanded={!samplePanelHidden}
             onClick={() => {
               if (autoSampleHidden) {
@@ -9357,6 +9797,27 @@ export const AppShell: React.FC = () => {
             onDrumLaneLoaded={handleLibraryLaneLoaded}
             onStatus={flashStatus}
             projectBpm={projectBpm}
+          />
+        )}
+
+        {activeTab === "analyze" && (
+          <AnalysisPanel
+            buffer={buffer}
+            assetId={loadedAssetId}
+            trackName={track.name || "Current sample"}
+            projectBpm={projectBpm}
+            analysis={sampleAnalysis}
+            busy={analysisBusy}
+            progress={analysisProgress}
+            libraryVersion={libraryVersion}
+            onAnalyze={analyzeCurrentSample}
+            onAnalyzeLibrary={analyzeLibrarySamples}
+            onApplyBpm={applyDetectedBpm}
+            onApplyKey={applyDetectedKey}
+            onSliceToGrid={sliceToDetectedGrid}
+            onExportMidi={exportAnalysisMidi}
+            onSendMelody={sendMelodyToSynth}
+            onStatus={flashStatus}
           />
         )}
 
@@ -9885,6 +10346,23 @@ export const AppShell: React.FC = () => {
       />
 
       <ShortcutSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+      <ExportDialog
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        capabilities={capabilityReport}
+        onProbe={probeExportFormats}
+        projectName={track.name || "CrateLab Project"}
+        projectBpm={projectBpm}
+        projectKey={track.key || "—"}
+        sampleRate={
+          typeof window !== "undefined" && audioEngine.getContext()
+            ? audioEngine.getContext()!.sampleRate
+            : 44100
+        }
+        onExport={handleExportDelivery}
+        onStatus={flashStatus}
+      />
 
       <OnboardingTour
         open={tourOpen}

@@ -261,6 +261,7 @@ export const SampleBrowser: React.FC<SampleBrowserProps> = ({
   const [sort, setSort] = useState<LibrarySort>("relevance");
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [selectedId, setSelectedId] = useState<string>("");
+  const [collectionId, setCollectionId] = useState<string | null>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
@@ -354,11 +355,27 @@ export const SampleBrowser: React.FC<SampleBrowserProps> = ({
     [packId, category, typeFilter, keyFilter, favoritesOnly, tagFilter, bpmMin, bpmMax, sort]
   );
 
+  // Auto-collections derived from stored sample analyses (BPM, key, role...).
+  const collections = useMemo(() => {
+    void version;
+    return libraryClient.autoCollections();
+  }, [version]);
+
+  const activeCollection = useMemo(
+    () => collections.find((match) => match.collection.id === collectionId) || null,
+    [collections, collectionId]
+  );
+
   // version is intentionally read so client mutations re-run the memo.
   const assets = useMemo(() => {
     void version;
-    return libraryClient.searchSamples(query, filter);
-  }, [query, filter, version]);
+    const list = libraryClient.searchSamples(query, filter);
+    if (!collectionId) return list;
+    const match = collections.find((entry) => entry.collection.id === collectionId);
+    if (!match) return [];
+    const allowed = new Set(match.items.map((item) => item.id));
+    return list.filter((asset) => allowed.has(asset.id));
+  }, [query, filter, version, collectionId, collections]);
 
   const packs = useMemo(() => {
     void version;
@@ -773,6 +790,33 @@ export const SampleBrowser: React.FC<SampleBrowserProps> = ({
         </div>
         </div>
 
+        {collections.length > 0 && (
+          <div className="cl-lib-side-section">
+            <div className="cl-lib-section-label">Smart collections</div>
+            <button
+              className={`cl-lib-nav ${collectionId === null ? "active" : ""}`}
+              onClick={() => setCollectionId(null)}
+              title="Show all samples again"
+            >
+              <span>All collections</span>
+              <span className="cl-lib-nav-count">{stats.totalAssets}</span>
+            </button>
+            {collections.map((match) => (
+              <button
+                key={match.collection.id}
+                className={`cl-lib-nav ${collectionId === match.collection.id ? "active" : ""}`}
+                onClick={() =>
+                  setCollectionId(collectionId === match.collection.id ? null : match.collection.id)
+                }
+                title={match.collection.description}
+              >
+                <span>{match.collection.name}</span>
+                <span className="cl-lib-nav-count">{match.items.length}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
         <div className="cl-lib-side-actions">
           <button className="cl-lib-btn cl-lib-btn-primary" onClick={() => fileInputRef.current?.click()}>
             <IconUpload /> Import files
@@ -1161,9 +1205,23 @@ export const SampleBrowser: React.FC<SampleBrowserProps> = ({
                     <span className="cl-lib-badge">{typeLabel(asset.type)}</span>
                   </span>
                   <span className="cl-lib-col-meta">
-                    {asset.bpm ? <span className="cl-lib-badge bpm">{asset.bpm}</span> : null}
-                    {asset.key ? <span className="cl-lib-badge key">{asset.key}</span> : null}
-                    {!asset.bpm && !asset.key ? <span className="cl-lib-dim">—</span> : null}
+                    {(() => {
+                      const analysis = libraryClient.getAnalysis(asset.id);
+                      const bpm = asset.bpm ?? (analysis?.bpm ? Math.round(analysis.bpm) : undefined);
+                      const key = asset.key ?? analysis?.key?.name;
+                      return (
+                        <>
+                          {bpm ? <span className="cl-lib-badge bpm">{bpm}</span> : null}
+                          {key ? <span className="cl-lib-badge key">{key}</span> : null}
+                          {analysis ? (
+                            <span className="cl-lib-badge" title={`Analysed: ${analysis.tags.join(", ")}`}>
+                              {analysis.role}
+                            </span>
+                          ) : null}
+                          {!bpm && !key && !analysis ? <span className="cl-lib-dim">—</span> : null}
+                        </>
+                      );
+                    })()}
                   </span>
                   <span className="cl-lib-col-len">{formatDuration(asset.durationSec)}</span>
                   <span className="cl-lib-col-fav">

@@ -78,6 +78,21 @@ export const AGENT_CAPABILITIES: Record<string, Capability> = {
     available: true,
     detail: "Voice/FX-graph/heap census for leak checks (get_runtime_stats).",
   },
+  sampleIntelligence: {
+    available: true,
+    detail:
+      "BPM/beat-grid (downbeat, meter, confidence, alternatives), key (Krumhansl-Kessler major/minor + tuning + mode-ambiguity), monophonic audio-to-MIDI notes, drum lane transcription, groove/swing extraction, loudness/spectral summary, auto tags and role. Analyse single samples or the whole library; results persist per asset.",
+  },
+  smartCollections: {
+    available: true,
+    detail:
+      "Automatic smart collections derived from stored analyses (loops, one-shots, drum families, bass/keys/pads/vocals/fx, tempo bands, keys, bright/dark, swung, mono/wide), plus harmonic/timbral similarity and exact/near duplicate detection.",
+  },
+  deliveryFormats: {
+    available: true,
+    detail:
+      "In-browser delivery: WAV 16/24-bit PCM and 32-bit float, FLAC 16/24-bit (bit-exact encoder verified against the reference flac decoder), Ogg Opus and AAC-LC where the browser exposes a codec; true-peak limiting, BS.1770 LUFS normalisation, TPDF/noise-shaped dither, WAV LIST/INFO + FLAC VORBIS_COMMENT metadata, presets and batch naming. MP3 is unavailable (no royalty-free in-browser encoder; LAME is LGPL and not vendored) and fails closed with FEATURE_UNAVAILABLE.",
+  },
 };
 
 export function capabilitySnapshot() {
