@@ -42,6 +42,9 @@ Worktree `composition-automation`, branch `feature/complete-composition-automati
 
 ### C4 — Dynamics, metering and creative FX
 Worktree `dynamics-fx`, branch `feature/complete-dynamics-fx`.
+Status: complete on the branch — see `docs/DYNAMICS.md` and
+`docs/CREATIVE-FX.md`; verified with typecheck/build/unit/browser render,
+creative live/offline parity, licence audit and benchmark gates.
 - Dynamic EQ, multiband comp, transient shaper, de-esser, gate/expander,
   advanced limiter/mastering.
 - Spectrum, phase correlation, mid/side, dynamic-range and per-band metering.

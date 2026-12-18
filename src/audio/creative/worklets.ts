@@ -130,7 +130,7 @@ const WORKLET_NODE_TYPES = new Set<string>([
 /** True when a graph contains one or more AudioWorklet-backed nodes. */
 export function graphNeedsCreativeWorklets(graph: FxGraphState | null | undefined): boolean {
   if (!graph) return false;
-  return graph.nodes.some((node) => WORKLET_NODE_TYPES.has(node.type));
+  return graph.nodes.some((node) => !node.bypassed && WORKLET_NODE_TYPES.has(node.type));
 }
 
 /** True when a single node type is AudioWorklet-backed. */
