@@ -5938,6 +5938,247 @@
   margin-top: 2px;
 }
 
+/* --- Group buses, VCAs and routing matrix (W7) --- */
+.cl-mixer-vcas {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.cl-mix-group-strip {
+  border: 1px solid color-mix(in srgb, var(--cl-strip-color, #7dd3fc) 45%, #1e293b);
+  background: linear-gradient(180deg, rgba(30, 41, 59, 0.6), rgba(15, 23, 42, 0.75));
+}
+
+.cl-mix-group-name {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--cl-text);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 3px;
+}
+
+.cl-mix-group-name:focus {
+  outline: none;
+  border-color: rgba(56, 189, 248, 0.6);
+  background: rgba(15, 23, 42, 0.8);
+}
+
+.cl-mix-close {
+  border: none;
+  background: transparent;
+  color: var(--cl-text-dim);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+}
+
+.cl-mix-close:hover {
+  color: #f87171;
+}
+
+.cl-mix-vca {
+  width: 92px;
+  flex: 0 0 92px;
+  border: 1px solid color-mix(in srgb, var(--cl-strip-color, #fbbf24) 45%, #1e293b);
+  border-radius: 6px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.cl-mix-vca-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+}
+
+.cl-mix-vca-gain {
+  width: 100%;
+}
+
+.cl-mix-vca-fader {
+  width: 100%;
+  accent-color: var(--cl-strip-color, #fbbf24);
+}
+
+.cl-mix-vca-flags {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cl-mix-vca-count {
+  margin-left: auto;
+  font-size: 9px;
+  color: var(--cl-text-dim);
+}
+
+.cl-mix-vca-members summary {
+  cursor: pointer;
+  font-size: 9px;
+  color: var(--cl-text-dim);
+}
+
+.cl-mix-vca-member-list {
+  max-height: 150px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 3px;
+  font-size: 9px;
+}
+
+.cl-mix-vca-member-list label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cl-routing {
+  margin: 10px 0 4px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.5);
+  padding: 8px;
+  min-width: 0;
+}
+
+.cl-routing-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--cl-text);
+  margin-bottom: 6px;
+}
+
+.cl-routing-hint {
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--cl-text-dim);
+  font-size: 9px;
+}
+
+.cl-routing-matrix-wrap {
+  overflow-x: auto;
+}
+
+.cl-routing-matrix {
+  border-collapse: collapse;
+  font-size: 9px;
+  min-width: 100%;
+}
+
+.cl-routing-matrix th,
+.cl-routing-matrix td {
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  padding: 2px 4px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.cl-routing-matrix thead th {
+  color: var(--cl-text-dim);
+  font-weight: 600;
+  background: rgba(30, 41, 59, 0.55);
+}
+
+.cl-routing-matrix tbody th {
+  text-align: left;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+
+.cl-routing-matrix tr.group-row th {
+  color: #7dd3fc;
+}
+
+.cl-routing-matrix td.disabled {
+  opacity: 0.35;
+}
+
+.cl-routing-cell {
+  width: 58px;
+  text-align: center;
+}
+
+.cl-routing-na {
+  color: var(--cl-text-dim);
+  font-size: 9px;
+}
+
+.cl-routing-clear {
+  padding: 1px 5px;
+  font-size: 8px;
+}
+
+.cl-routing-lanes {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cl-routing-lanes-head {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--cl-text);
+}
+
+.cl-routing-lane-track {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: rgba(30, 41, 59, 0.4);
+}
+
+.cl-routing-lane-name {
+  width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.cl-routing-lane-row {
+  display: grid;
+  grid-template-columns: 62px 130px 58px;
+  align-items: center;
+  gap: 4px;
+  font-size: 9px;
+  color: var(--cl-text-dim);
+}
+
+.cl-routing-lane-row select {
+  font-size: 9px;
+}
+
+.cl-routing-lane-gain {
+  width: 58px;
+  text-align: center;
+}
+
 .cl-chip.active {
   background: rgba(56, 189, 248, 0.22);
   border-color: rgba(56, 189, 248, 0.55);

@@ -6,7 +6,11 @@
  * summary back to the runner over HTTP.
  */
 import {
+  buildGroupRoutingGraph,
+  buildTrackRoutingGraph,
+  createChannelChain,
   createDefaultMixState,
+  defaultChannelStrip,
   ensureMixState,
   measureLoudness,
   renderArrangementAudio,
@@ -14,9 +18,11 @@ import {
   renderTrackFreezeAudio,
   renderTrackStem,
 } from "../src/audio/MixerEngine";
+import { computeRoutingPlan } from "../src/audio/routing";
 import { encodeWavPcm, renderSliceToWav } from "../src/audio/WavExporter";
 import { extractSidechainHits } from "../src/audio/mixUtils";
-import { DawTrack, MixState, Slice } from "../src/types";
+import { createPattern, makePatternClip } from "../src/patterns/model";
+import { DawTrack, LauncherScene, MixState, Slice } from "../src/types";
 import type { ArrangementState } from "../src/audio/DawTransport";
 
 type Result = { name: string; ok: boolean; detail: string };
@@ -275,6 +281,10 @@ async function main() {
   await testParallelRender(source);
   await testParallelClipBoundary(source);
   await testTempoMapRender();
+  await testNestedGroupStemsAndPdc();
+  await testPatternClipRender();
+  await testPatternMultiOutRender();
+  await testLauncherPerformanceRender();
 
   await fetch("/result", {
     method: "POST",
@@ -1080,6 +1090,172 @@ async function testTempoMapRender() {
   });
 }
 
+async function testPatternClipRender() {
+  await run("pattern clips render at their song beats and loop in bounces", async () => {
+    const track = baseTrack({
+      id: "pattern-synth",
+      type: "synth",
+      synthVoice: "moog808",
+      synthSteps: [{ step: 0, midi: 60, velocity: 1, lengthSteps: 1 }],
+    });
+    const pattern = createPattern(track, { name: "Pattern 1" });
+    track.patterns = [pattern];
+    track.patternClips = [makePatternClip(track.id, pattern.id, 2, 10, { loop: true })];
+    const mix = ensureMixState(undefined, [track]);
+    const st = arrangement([track], mix, 3);
+    const rendered = await renderArrangementAudio(null, { nodes: [], connections: [] } as any, st, {
+      applyMaster: false,
+      tailSeconds: 0,
+      sampleRate: SR,
+    });
+    const before = rmsOf(rendered.buffer, 0.5, 0.85);
+    const first = rmsOf(rendered.buffer, 0.95, 1.15);
+    // Pattern length is one bar: the next pass starts at beat 6 (3.0 s).
+    const between = rmsOf(rendered.buffer, 1.9, 2.1);
+    const looped = rmsOf(rendered.buffer, 2.95, 3.15);
+    const ok = before < 0.002 && first > 0.01 && between < 0.002 && looped > 0.01;
+    record(
+      "pattern clips render at their song beats and loop in bounces",
+      ok,
+      `before=${before.toFixed(4)} first=${first.toFixed(4)} between=${between.toFixed(
+        4
+      )} loop=${looped.toFixed(4)}`
+    );
+  });
+}
+
+async function testPatternMultiOutRender() {
+  await run("pattern drum lanes render through multi-out groups", async () => {
+    const grid = emptyGrid();
+    grid.kick[0] = true;
+    const drums = baseTrack({ id: "pat-drums", type: "drums", drumGrid: grid, volume: 0 });
+    const pattern = createPattern(drums, { name: "Kick" });
+    drums.patterns = [pattern];
+    drums.patternClips = [makePatternClip(drums.id, pattern.id, 0, 8, { loop: true })];
+    const mix = ensureMixState(
+      {
+        ...createDefaultMixState([drums]),
+        routing: {
+          groups: [
+            { id: "g-drums", name: "Drum Bus", color: "#fff", volume: 1, pan: 0, stereoWidth: 1, muted: false, solo: false },
+          ],
+          vcas: [],
+          connections: [
+            { id: "g-out", sourceId: "g-drums", targetId: "master", gain: 1, tap: "postFader" },
+          ],
+          laneConnections: [
+            { id: "kick-out", trackId: drums.id, lane: "kick", targetId: "g-drums", gain: 1 },
+          ],
+        },
+      },
+      [drums]
+    );
+    const st = arrangement([drums], mix, 2);
+    const opts = {
+      applyMaster: false,
+      includeReturns: false,
+      bypassOutputHighpass: true,
+      tailSeconds: 0,
+      sampleRate: SR,
+    } as const;
+    const full = await renderArrangementAudio(null, { nodes: [], connections: [] } as any, st, opts);
+    const groupStem = await renderArrangementAudio(null, { nodes: [], connections: [] } as any, st, {
+      ...opts,
+      groupStemId: "g-drums",
+    });
+    const trackStem = await renderArrangementAudio(null, { nodes: [], connections: [] } as any, st, {
+      ...opts,
+      trackIds: [drums.id],
+    });
+    const faderUp = [baseTrack({ ...drums, volume: 1 })];
+    const faderMix = ensureMixState(
+      {
+        ...createDefaultMixState(faderUp),
+        routing: mix.routing,
+      },
+      faderUp
+    );
+    const faderState = arrangement(faderUp, faderMix, 2);
+    const faderFull = await renderArrangementAudio(
+      null,
+      { nodes: [], connections: [] } as any,
+      faderState,
+      opts
+    );
+    // One kick per bar at beats 0 and 4 (0 s and 2 s at 120 BPM).
+    const fullEarly = rmsOf(full.buffer, 0.0, 0.18);
+    const fullLater = rmsOf(full.buffer, 1.98, 2.16);
+    const groupEnergy = rmsOf(groupStem.buffer);
+    const trackEnergy = rmsOf(trackStem.buffer);
+    const faderEnergy = rmsOf(faderFull.buffer);
+    const ok =
+      fullEarly > 0.002 &&
+      fullLater > 0.002 &&
+      groupEnergy > 0.002 &&
+      trackEnergy > 0.002 &&
+      Math.abs(faderEnergy - rmsOf(full.buffer)) < 0.002;
+    record(
+      "pattern drum lanes render through multi-out groups",
+      ok,
+      `kick=${fullEarly.toFixed(4)}/${fullLater.toFixed(
+        4
+      )} group=${groupEnergy.toFixed(4)} track=${trackEnergy.toFixed(4)} faderΔ=${Math.abs(
+        faderEnergy - rmsOf(full.buffer)
+      ).toFixed(4)}`
+    );
+  });
+}
+
+async function testLauncherPerformanceRender() {
+  await run("scene launches render sample-accurately through the tempo map", async () => {
+    const track = baseTrack({
+      id: "scene-synth",
+      type: "synth",
+      synthVoice: "moog808",
+      synthSteps: [{ step: 0, midi: 60, velocity: 1, lengthSteps: 1 }],
+    });
+    const pattern = createPattern(track, { name: "Scene Pattern" });
+    track.patterns = [pattern];
+    const scene: LauncherScene = {
+      id: "scene-1",
+      name: "Scene 1",
+      slots: { [track.id]: { trackId: track.id, patternId: pattern.id } },
+    };
+    const mix = ensureMixState(undefined, [track]);
+    const st = {
+      ...arrangement([track], mix, 3),
+      tempoMap: [
+        { beat: 0, bpm: 120, curve: "step" as const },
+        { beat: 4, bpm: 60, curve: "step" as const },
+      ],
+      launcher: { scenes: [scene], quantizeBeats: 4, performanceMode: true },
+      launcherPerformance: {
+        quantizeBeats: 4,
+        performanceMode: true,
+        events: [
+          { atBeat: 4, kind: "launch" as const, trackId: track.id, sceneId: scene.id, patternId: pattern.id },
+          { atBeat: 6, kind: "stop" as const, trackId: track.id },
+        ],
+      },
+    };
+    const rendered = await renderArrangementAudio(null, { nodes: [], connections: [] } as any, st, {
+      applyMaster: false,
+      tailSeconds: 0,
+      sampleRate: SR,
+    });
+    // Beat 4 lands at 2.000 s (4 beats @120); beat 6 adds 2 beats @60 = 2 s.
+    const early = rmsOf(rendered.buffer, 1.5, 1.85);
+    const landed = rmsOf(rendered.buffer, 1.98, 2.18);
+    const afterStop = rmsOf(rendered.buffer, 4.2, 4.5);
+    const ok = early < 0.002 && landed > 0.01 && afterStop < 0.002;
+    record(
+      "scene launches render sample-accurately through the tempo map",
+      ok,
+      `early=${early.toFixed(4)} launch@2s=${landed.toFixed(4)} afterStop=${afterStop.toFixed(4)}`
+    );
+  });
+}
+
 function sourceClipBuffer(): AudioBuffer {
   const ctx = new OfflineAudioContext(2, Math.ceil(0.5 * SR), SR);
   const buf = ctx.createBuffer(2, Math.ceil(0.5 * SR), SR);
@@ -1088,6 +1264,273 @@ function sourceClipBuffer(): AudioBuffer {
     for (let i = 0; i < data.length; i++) data[i] = 0.3 * Math.sin((2 * Math.PI * 220 * i) / SR);
   }
   return buf;
+}
+
+function impulseAsset(seconds = 0.2, impulseSample = 240, amplitude = 1): AudioBuffer {
+  const ctx = new OfflineAudioContext(2, Math.ceil(seconds * SR), SR);
+  const buffer = ctx.createBuffer(2, Math.ceil(seconds * SR), SR);
+  for (let ch = 0; ch < 2; ch++) buffer.getChannelData(ch)[impulseSample] = amplitude;
+  return buffer;
+}
+
+function impulseSlice(): Slice {
+  const s = slice("Impulse", 0, 0, 0.1);
+  s.gain = 1;
+  s.attack = 0.0005;
+  s.release = 0.01;
+  s.sustain = 1;
+  return s;
+}
+
+function impulseTrack(id: string): DawTrack {
+  return baseTrack({
+    id,
+    type: "sampler",
+    assetId: "impulse-asset",
+    slices: [impulseSlice()],
+    events: [
+      {
+        id: `${id}-ev`,
+        sliceIndex: 0,
+        beatStart: 0,
+        durationBeats: 0.25,
+        chromaticOffset: 0,
+        velocity: 1,
+      },
+    ],
+  });
+}
+
+function peakOf(buffer: AudioBuffer): { index: number; amp: number } {
+  let index = 0;
+  let amp = 0;
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const data = buffer.getChannelData(ch);
+    for (let i = 0; i < data.length; i++) {
+      const a = Math.abs(data[i]);
+      if (a > amp) {
+        amp = a;
+        index = i;
+      }
+    }
+  }
+  return { index, amp };
+}
+
+function energyAround(buffer: AudioBuffer, center: number, radius: number): { window: number; total: number } {
+  let window = 0;
+  let total = 0;
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const data = buffer.getChannelData(ch);
+    for (let i = 0; i < data.length; i++) {
+      const e = data[i] * data[i];
+      total += e;
+      if (i >= center - radius && i <= center + radius) window += e;
+    }
+  }
+  return { window, total };
+}
+
+async function testNestedGroupStemsAndPdc() {
+  const asset = impulseAsset();
+  const resolveAssetBuffer = (id: string) => (id === "impulse-asset" ? asset : null);
+  const graph = { nodes: [], connections: [] } as any;
+  const tracks = [impulseTrack("pdc-a"), impulseTrack("pdc-b")];
+  const mix = ensureMixState(
+    {
+      ...createDefaultMixState(tracks),
+      routing: {
+        groups: [
+          { id: "g-inner", name: "Inner", color: "#fff", volume: 1, pan: 0, stereoWidth: 1, muted: false, solo: false },
+          { id: "g-outer", name: "Outer", color: "#fff", volume: 1, pan: 0, stereoWidth: 1, muted: false, solo: false },
+        ],
+        vcas: [],
+        connections: [
+          { id: "a-inner", sourceId: "pdc-a", targetId: "g-inner", gain: 1, tap: "postFader" },
+          { id: "b-inner", sourceId: "pdc-b", targetId: "g-inner", gain: 0.8, tap: "postFader" },
+          { id: "inner-outer", sourceId: "g-inner", targetId: "g-outer", gain: 1, tap: "postFader" },
+          { id: "outer-master", sourceId: "g-outer", targetId: "master", gain: 1, tap: "postFader" },
+        ],
+        laneConnections: [],
+      },
+    },
+    tracks
+  );
+  const st = arrangement(tracks, mix, 2);
+
+  await run("track stems sum through nested groups", async () => {
+    const opts = {
+      applyMaster: false,
+      includeReturns: false,
+      bypassOutputHighpass: true,
+      tailSeconds: 0.05,
+      resolveAssetBuffer,
+    } as const;
+    const combined = await renderArrangementAudio(null, graph, st, { ...opts });
+    const stemA = await renderArrangementAudio(null, graph, st, { ...opts, trackIds: ["pdc-a"] });
+    const stemB = await renderArrangementAudio(null, graph, st, { ...opts, trackIds: ["pdc-b"] });
+    let maxDiff = 0;
+    let sumEnergy = 0;
+    let combinedEnergy = 0;
+    for (let ch = 0; ch < combined.buffer.numberOfChannels; ch++) {
+      const c = combined.buffer.getChannelData(ch);
+      const a = stemA.buffer.getChannelData(ch);
+      const b = stemB.buffer.getChannelData(ch);
+      for (let i = 0; i < c.length; i++) {
+        const sum = (a[i] || 0) + (b[i] || 0);
+        maxDiff = Math.max(maxDiff, Math.abs(c[i] - sum));
+        sumEnergy += sum * sum;
+        combinedEnergy += c[i] * c[i];
+      }
+    }
+    const ok = maxDiff < 1e-3 && Math.abs(sumEnergy - combinedEnergy) < 1e-3 && combinedEnergy > 1e-6;
+    record(
+      "track stems sum through nested groups",
+      ok,
+      `maxDiff=${maxDiff.toExponential(2)} energy=${sumEnergy.toFixed(4)}/${combinedEnergy.toFixed(4)}`
+    );
+  });
+
+  // Mixed latency: direct path 256, grouped path 64 (track) + 96 (group strip).
+  // After PDC both impulses must land on the same sample and the direct peak
+  // must be delayed by the grouped path's 96-sample tail.
+  const alignedTracks = [impulseTrack("lat-direct"), impulseTrack("lat-grouped")];
+  const alignedMix = ensureMixState(
+    {
+      ...createDefaultMixState(alignedTracks),
+      routing: {
+        groups: [{ id: "g-lat", name: "Latency Bus", color: "#fff", volume: 1, pan: 0, stereoWidth: 1, muted: false, solo: false }],
+        vcas: [],
+        connections: [
+          { id: "direct-master", sourceId: "lat-direct", targetId: "master", gain: 1, tap: "postFader" },
+          { id: "grouped-bus", sourceId: "lat-grouped", targetId: "g-lat", gain: 1, tap: "postFader" },
+          { id: "lat-master", sourceId: "g-lat", targetId: "master", gain: 1, tap: "postFader" },
+        ],
+        laneConnections: [],
+      },
+    },
+    alignedTracks
+  );
+  alignedMix.strips["lat-direct"].latencySamples = 256;
+  alignedMix.strips["lat-grouped"].latencySamples = 64;
+  alignedMix.strips["g-lat"].latencySamples = 96;
+  // Neutral EQ removes IIR phase shift so the test measures PDC delay alignment
+  // rather than the strip filters' legitimate group delay.
+  for (const id of ["lat-direct", "lat-grouped", "g-lat"]) {
+    alignedMix.strips[id].eq.enabled = false;
+  }
+  const alignedState = arrangement(alignedTracks, alignedMix, 1);
+
+  await run("PDC phase-aligns mixed latency paths", async () => {
+    const plan = computeRoutingPlan(alignedTracks, alignedMix);
+    const expected = 240 + plan.totalLatencySamples;
+    const rendered = await renderArrangementAudio(null, graph, alignedState, {
+      applyMaster: false,
+      includeReturns: false,
+      bypassOutputHighpass: true,
+      tailSeconds: 0.02,
+      sampleRate: SR,
+      resolveAssetBuffer,
+    });
+    const peak = peakOf(rendered.buffer);
+    const { window, total } = energyAround(rendered.buffer, expected, 10);
+    const ratio = total > 0 ? window / total : 0;
+    const stemOpts = {
+      applyMaster: false,
+      includeReturns: false,
+      bypassOutputHighpass: true,
+      tailSeconds: 0.02,
+      sampleRate: SR,
+      resolveAssetBuffer,
+    } as const;
+    const directOnly = await renderArrangementAudio(null, graph, alignedState, {
+      ...stemOpts,
+      trackIds: ["lat-direct"],
+    });
+    const groupedOnly = await renderArrangementAudio(null, graph, alignedState, {
+      ...stemOpts,
+      trackIds: ["lat-grouped"],
+    });
+    const directPeak = peakOf(directOnly.buffer);
+    const groupedPeak = peakOf(groupedOnly.buffer);
+    const ok =
+      plan.totalLatencySamples === 256 &&
+      Math.abs(peak.index - expected) <= 3 &&
+      peak.amp > 0.9 &&
+      ratio > 0.85;
+    record(
+      "PDC phase-aligns mixed latency paths",
+      ok,
+      `latency=${plan.totalLatencySamples} peak=${peak.index}/${expected} direct=${directPeak.index} grouped=${groupedPeak.index} amp=${peak.amp.toFixed(2)} energy=${(ratio * 100).toFixed(1)}% delays=${JSON.stringify(
+        Array.from(plan.delaysByConnectionId.entries())
+      )}`
+    );
+  });
+
+  await run("live routing graph matches offline PDC alignment", async () => {
+    const plan = computeRoutingPlan(alignedTracks, alignedMix);
+    const manual = new OfflineAudioContext(2, Math.ceil(0.06 * SR), SR);
+    const masterIn = manual.createGain();
+    masterIn.connect(manual.destination);
+    const inputs = new Map<string, GainNode>();
+    for (const group of plan.routing.groups) inputs.set(group.id, manual.createGain());
+    const resolveTarget = (targetId: string): AudioNode =>
+      targetId === "master" ? masterIn : inputs.get(targetId) ?? masterIn;
+    // Builds the exact live group/track graph builders in an offline context.
+    for (const group of plan.routing.groups) {
+      buildGroupRoutingGraph(manual, {
+        group,
+        strip: alignedMix.strips[group.id] || defaultChannelStrip(group.id),
+        vcaGain: plan.vcaGain.get(group.id) ?? 1,
+        audible: plan.audibleGroups.has(group.id),
+        connections: plan.connectionsBySource.get(group.id) ?? [],
+        delays: plan.delaysByConnectionId,
+        resolveTarget,
+        input: inputs.get(group.id),
+        withMeter: false,
+      });
+    }
+    const manualAsset = impulseAsset(0.05);
+    for (const track of alignedTracks) {
+      const strip = alignedMix.strips[track.id] || defaultChannelStrip(track.id);
+      const vca = plan.vcaGain.get(track.id) ?? 1;
+      const chain = createChannelChain(manual, strip, false, track.volume * vca);
+      buildTrackRoutingGraph(manual, chain, {
+        volume: track.volume * vca,
+        pan: track.pan,
+        stereoWidth: track.stereoWidth ?? 1,
+        send: 1,
+        fxBus: null,
+        connections: plan.connectionsBySource.get(track.id) ?? [],
+        delays: plan.delaysByConnectionId,
+        resolveTarget,
+      });
+      const src = manual.createBufferSource();
+      src.buffer = manualAsset;
+      src.connect(chain.input);
+      src.start(0);
+    }
+    const liveGraph = await manual.startRendering();
+    const offline = await renderArrangementAudio(null, graph, alignedState, {
+      applyMaster: false,
+      includeReturns: false,
+      bypassOutputHighpass: true,
+      tailSeconds: 0.02,
+      sampleRate: SR,
+      resolveAssetBuffer,
+    });
+    const livePeak = peakOf(liveGraph);
+    const offlinePeak = peakOf(offline.buffer);
+    const ok =
+      Math.abs(livePeak.index - offlinePeak.index) <= 2 &&
+      Math.abs(livePeak.index - (240 + plan.totalLatencySamples)) <= 3 &&
+      livePeak.amp > 0.5;
+    record(
+      "live routing graph matches offline PDC alignment",
+      ok,
+      `live=${livePeak.index} offline=${offlinePeak.index} expected=${240 + plan.totalLatencySamples}`
+    );
+  });
 }
 
 main().catch((err) => {

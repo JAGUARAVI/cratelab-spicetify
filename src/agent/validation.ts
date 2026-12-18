@@ -4,6 +4,7 @@ import {
   FxBus,
   LauncherState,
   LoopRegion,
+  MixRouting,
   ModController,
   ProjectMarker,
   QuantizeGrid,
@@ -20,6 +21,7 @@ export interface ProjectValidationInput {
   slices: Slice[];
   tracks: DawTrack[];
   fxBuses: FxBus[];
+  routing?: MixRouting;
   controllers: ModController[];
   automation?: AutomationLane[];
   markers?: ProjectMarker[];
@@ -51,6 +53,9 @@ export interface ProjectValidationResult {
     markers: number;
     controllers: number;
     fxBuses: number;
+    groups: number;
+    vcas: number;
+    routingConnections: number;
     bars: number;
     bpm: number;
     tempoPoints: number;
@@ -76,6 +81,13 @@ export function validateProjectState(input: ProjectValidationInput): ProjectVali
   const controllers = Array.isArray(input.controllers) ? input.controllers : [];
   const automation = Array.isArray(input.automation) ? input.automation : [];
   const markers = Array.isArray(input.markers) ? input.markers : [];
+  const routing = input.routing;
+  const groups = Array.isArray(routing?.groups) ? routing!.groups : [];
+  const vcas = Array.isArray(routing?.vcas) ? routing!.vcas : [];
+  const routingConnections = Array.isArray(routing?.connections) ? routing!.connections : [];
+  const laneConnections = Array.isArray(routing?.laneConnections)
+    ? routing!.laneConnections
+    : [];
   const bars = Number(input.bars);
   const bpm = Number(input.bpm);
   const totalBeats = totalBeatsForBars(bars);
@@ -288,6 +300,106 @@ export function validateProjectState(input: ProjectValidationInput): ProjectVali
     }
   });
 
+  const groupIds = new Set<string>();
+  for (const group of groups) {
+    if (!group.id) {
+      errors.push({ code: "GROUP_ID_MISSING", message: "Group bus has no id" });
+      continue;
+    }
+    if (groupIds.has(group.id)) {
+      errors.push({ code: "GROUP_ID_DUPLICATE", message: `Duplicate group id '${group.id}'` });
+      continue;
+    }
+    if (ids.has(group.id) || group.id === "master") {
+      errors.push({
+        code: "GROUP_ID_CONFLICT",
+        message: `Group id '${group.id}' collides with a track/master id`,
+      });
+      continue;
+    }
+    groupIds.add(group.id);
+  }
+
+  const routingTargetExists = (id: string): boolean => id === "master" || groupIds.has(id);
+  const groupEdges = new Map<string, string[]>();
+  for (const id of groupIds) groupEdges.set(id, []);
+  for (const connection of routingConnections) {
+    if (!ids.has(connection.sourceId) && !groupIds.has(connection.sourceId)) {
+      errors.push({
+        code: "ROUTING_SOURCE_MISSING",
+        message: `Routing connection ${connection.id} has missing source '${connection.sourceId}'`,
+      });
+      continue;
+    }
+    if (!routingTargetExists(connection.targetId)) {
+      errors.push({
+        code: "ROUTING_TARGET_MISSING",
+        message: `Routing connection ${connection.id} targets missing bus '${connection.targetId}'`,
+        trackId: connection.sourceId,
+      });
+      continue;
+    }
+    if (connection.sourceId === connection.targetId) {
+      errors.push({
+        code: "ROUTING_SELF_LOOP",
+        message: `Routing connection ${connection.id} routes '${connection.sourceId}' into itself`,
+        trackId: connection.sourceId,
+      });
+      continue;
+    }
+    if (groupIds.has(connection.sourceId) && connection.targetId !== "master") {
+      groupEdges.get(connection.sourceId)!.push(connection.targetId);
+    }
+  }
+  const groupReaches = (from: string, to: string, seen = new Set<string>()): boolean => {
+    if (from === to) return true;
+    if (seen.has(from)) return false;
+    seen.add(from);
+    return (groupEdges.get(from) ?? []).some((next) => groupReaches(next, to, seen));
+  };
+  for (const [from, targets] of groupEdges) {
+    for (const to of targets) {
+      if (from !== to && groupReaches(to, from)) {
+        errors.push({
+          code: "ROUTING_GROUP_CYCLE",
+          message: `Group routing cycle: '${from}' -> '${to}' feeds back into '${from}'`,
+        });
+        break;
+      }
+    }
+  }
+
+  for (const vca of vcas) {
+    for (const memberId of vca.memberIds || []) {
+      if (!ids.has(memberId) && !groupIds.has(memberId)) {
+        errors.push({
+          code: "VCA_MEMBER_MISSING",
+          message: `VCA '${vca.name}' contains missing member '${memberId}'`,
+        });
+      }
+    }
+  }
+
+  let laneCount = 0;
+  for (const lane of laneConnections) {
+    laneCount++;
+    const track = tracks.find((t) => t.id === lane.trackId);
+    if (!track || track.type !== "drums") {
+      errors.push({
+        code: "LANE_ROUTING_TRACK_MISSING",
+        message: `Drum lane output references non-drum track '${lane.trackId}'`,
+        trackId: lane.trackId,
+      });
+    }
+    if (!routingTargetExists(lane.targetId)) {
+      errors.push({
+        code: "LANE_ROUTING_TARGET_MISSING",
+        message: `Drum lane output targets missing bus '${lane.targetId}'`,
+        trackId: lane.trackId,
+      });
+    }
+  }
+
   for (const lane of automation) {
     if (!ids.has(lane.trackId)) {
       errors.push({
@@ -392,6 +504,9 @@ export function validateProjectState(input: ProjectValidationInput): ProjectVali
       markers: markers.length,
       controllers: controllers.length,
       fxBuses: fxBuses.length,
+      groups: groupIds.size,
+      vcas: vcas.length,
+      routingConnections: routingConnections.length + laneCount,
       bars: Number.isFinite(bars) ? bars : 0,
       bpm: Number.isFinite(bpm) ? bpm : 0,
       tempoPoints: tempoMap.length,

@@ -80,11 +80,21 @@ import {
   mixerEngine,
   renderArrangementAudio,
   renderBusStem,
+  renderGroupStem,
   renderMasterMix,
   renderTrackFreezeAudio,
   renderTrackStem,
   resolveEffectiveFxBusId,
 } from "../audio/MixerEngine";
+import {
+  computeRoutingPlan,
+  createMixGroup,
+  createMixVca,
+  newLaneRoutingConnectionId,
+  newRoutingConnectionId,
+  normalizeMixRouting,
+  routingTopologySignature,
+} from "../audio/routing";
 import { blobToBytes, createZip } from "../audio/ZipWriter";
 import {
   isParallelRenderSupported,
@@ -191,7 +201,9 @@ import {
   MasterStrip,
   MixExportOptions,
   MixReturn,
+  MixRouting,
   MixState,
+  MixVca,
   ModController,
   ModControllerParam,
   ModControllerWave,
@@ -1672,6 +1684,7 @@ export const AppShell: React.FC = () => {
     ? `${liveSampler.id}:${liveSampler.fxBusId || ""}:${liveSampler.sendToFx ? 1 : 0}:${liveSampler.stereoWidth ?? 1}`
     : "";
   const busIdKey = fxBuses.map((b) => b.id).join(",");
+  const groupTopologyKey = mix.routing ? routingTopologySignature(mix.routing) : "";
   const manualBusRef = useRef<LiveTrackBus | null>(null);
 
   // Keep the live multi-bus graph in sync with the bus rack. Offline bounce
@@ -1706,14 +1719,34 @@ export const AppShell: React.FC = () => {
     const masterDest = audioEngine.getMasterOutput();
     if (!masterDest) return;
     const fxTarget = target !== masterDest ? target : null;
+    const current = latestRef.current;
+    const plan = computeRoutingPlan(current.dawTracks, current.mix);
+    const rebuiltGroups = mixerEngine.syncLiveGroups(
+      ctx,
+      masterDest,
+      plan.routing,
+      current.mix.strips,
+      plan
+    );
+    void rebuiltGroups;
+    const strip = current.mix.strips[sampler.id] || defaultChannelStrip(sampler.id);
     const bus = createLiveTrackBus(
       ctx,
       masterDest,
       fxTarget,
-      sampler.volume,
+      sampler.volume * (plan.vcaGain.get(sampler.id) ?? 1),
       sampler.pan,
       sampler.stereoWidth ?? 1,
-      fxTarget ? 1 : 1
+      fxTarget ? 1 : 0,
+      strip,
+      sampler.id,
+      `manual:${sampler.id}`,
+      plan.connectionsBySource.get(sampler.id) ?? [],
+      plan.delaysByConnectionId,
+      (targetId) =>
+        targetId === "master"
+          ? masterDest
+          : mixerEngine.getLiveGroupInput(targetId) ?? masterDest
     );
     manualBusRef.current = bus;
     audioEngine.setDefaultDest(bus.input);
@@ -1726,7 +1759,7 @@ export const AppShell: React.FC = () => {
     // tearing down the chain. FX graph param edits reuse the same bus input, so
     // only the bus count participates here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [busIdKey, projectBpm, samplerRoutingKey]);
+  }, [busIdKey, projectBpm, samplerRoutingKey, groupTopologyKey]);
 
   // Keep the performance bus level/pan and channel strip in sync with the mix.
   useEffect(() => {
@@ -1736,9 +1769,19 @@ export const AppShell: React.FC = () => {
     const ctx = audioEngine.getContext();
     if (!ctx) return;
     const at = ctx.currentTime;
-    bus.input.gain.setTargetAtTime(Math.max(0, Math.min(1.5, sampler.volume)), at, 0.02);
+    const strip = mix.strips[sampler.id] || defaultChannelStrip(sampler.id);
+    const plan = computeRoutingPlan(dawTracks, mix);
+    const volume = Math.max(
+      0,
+      Math.min(1.5, sampler.volume * (plan.vcaGain.get(sampler.id) ?? 1))
+    );
+    bus.routingConnections = plan.connectionsBySource.get(sampler.id) ?? [];
+    bus.routingDelays = plan.delaysByConnectionId;
+    bus.node.gain.setTargetAtTime(volume, at, 0.02);
     bus.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, sampler.pan)), at, 0.02);
-  }, [mix.strips, dawTracks]);
+    bus.stripRef = strip;
+    mixerEngine.getLiveChannel(ctx, sampler.id, strip, volume, bus.channelKey);
+  }, [mix, dawTracks]);
 
   // Guard against a stale active bus id (e.g. a restored session whose active
   // bus was later removed): edits would otherwise be mirrored into no bus at all.
@@ -4004,6 +4047,16 @@ export const AppShell: React.FC = () => {
     }));
   }, []);
 
+  const handleChangeRouting = useCallback((routing: MixRouting) => {
+    setMix((prev) => {
+      const normalized = normalizeMixRouting(routing, dawRef.current.tracks);
+      return ensureMixState(
+        { ...prev, routing: normalized, activeSnapshotId: null },
+        dawRef.current.tracks
+      );
+    });
+  }, []);
+
   const handleChangeMaster = useCallback((patch: Partial<MasterStrip>) => {
     setMix((prev) => ({
       ...prev,
@@ -4058,6 +4111,7 @@ export const AppShell: React.FC = () => {
             strips: snapshot.strips,
             master: snapshot.master,
             returns: snapshot.returns || prev.returns,
+            routing: snapshot.routing ?? prev.routing,
           },
           dawRef.current.tracks
         );
@@ -4066,6 +4120,7 @@ export const AppShell: React.FC = () => {
           strips: restored.strips,
           master: { ...snapshot.master },
           returns: restored.returns,
+          routing: restored.routing,
           activeSnapshotId: snapshot.id,
         };
       });
@@ -4149,7 +4204,13 @@ export const AppShell: React.FC = () => {
   );
 
   const handleExportStems = useCallback(
-    async (opts: MixerExportOptions & { scope: "tracks" | "buses" | "both"; busId?: string }) => {
+    async (
+      opts: MixerExportOptions & {
+        scope: "tracks" | "buses" | "groups" | "both" | "all";
+        busId?: string;
+        groupId?: string;
+      }
+    ) => {
       const st = dawRef.current;
       if (st.tracks.length === 0) {
         flashStatus("No tracks to export");
@@ -4196,7 +4257,7 @@ export const AppShell: React.FC = () => {
         await new Promise<void>((resolve) => setTimeout(resolve, 25));
       };
 
-      if (opts.scope !== "buses") {
+      if (opts.scope !== "buses" && opts.scope !== "groups") {
         for (let i = 0; i < st.tracks.length; i++) {
           const t = st.tracks[i];
           flashStatus(`Rendering stem ${i + 1}/${st.tracks.length}: ${t.name}…`);
@@ -4207,7 +4268,7 @@ export const AppShell: React.FC = () => {
         }
       }
 
-      if (opts.scope !== "tracks") {
+      if (opts.scope === "buses" || opts.scope === "both" || opts.scope === "all") {
         const buses = st.fxBuses || [];
         for (const bus of buses) {
           if (opts.busId && bus.id !== opts.busId) continue;
@@ -4219,6 +4280,25 @@ export const AppShell: React.FC = () => {
           const stemName = uniqueName(`${base}_Bus_${sanitizeFileName(bus.name)}.wav`);
           await collectStem(stemName, () =>
             renderBusStem(sourceBuf, fxGraph, st, bus.id, opts)
+          );
+        }
+      }
+
+      if (opts.scope === "groups" || opts.scope === "all") {
+        const plan = computeRoutingPlan(st.tracks, st.mix ?? ensureMixState(undefined, st.tracks));
+        // Export top-level group stems. Nested group processing is included in
+        // its parent stem; exporting every nested bus would double-count when
+        // the stems are summed.
+        for (const group of plan.routing.groups) {
+          if (opts.groupId && group.id !== opts.groupId) continue;
+          const outputs = plan.connectionsBySource.get(group.id) ?? [];
+          const topLevel = outputs.some((c) => c.targetId === "master");
+          if (!topLevel) continue;
+          if ((plan.tracksByGroup.get(group.id) ?? []).length === 0) continue;
+          flashStatus(`Rendering group stem "${group.name}"…`);
+          const stemName = uniqueName(`${base}_Group_${sanitizeFileName(group.name)}.wav`);
+          await collectStem(stemName, () =>
+            renderGroupStem(sourceBuf, fxGraph, st, group.id, opts)
           );
         }
       }
@@ -6319,6 +6399,7 @@ export const AppShell: React.FC = () => {
             savedAt: snap.savedAt,
           })),
           strips: s.mix.strips,
+          routing: s.mix.routing,
         },
       },
     };
@@ -8610,8 +8691,9 @@ export const AppShell: React.FC = () => {
 
           case "set_channel_strip": {
             const trackId = String(args.trackId || "");
-            if (!cur.dawTracks.some((t) => t.id === trackId)) {
-              throw new Error(`Track '${trackId}' not found.`);
+            const isGroup = (cur.mix.routing?.groups || []).some((g) => g.id === trackId);
+            if (!isGroup && !cur.dawTracks.some((t) => t.id === trackId)) {
+              throw new Error(`Track or group '${trackId}' not found.`);
             }
             const prev = cur.mix.strips[trackId] || normalizeChannelStrip(undefined, trackId);
             const num = (v: unknown, fallback: number) =>
@@ -8620,6 +8702,7 @@ export const AppShell: React.FC = () => {
               ...prev,
               inputTrimDb: num(args.inputTrimDb, prev.inputTrimDb),
               outputTrimDb: num(args.outputTrimDb, prev.outputTrimDb),
+              latencySamples: num(args.latencySamples, prev.latencySamples ?? 0),
               eq: {
                 ...prev.eq,
                 ...(args.eq && typeof args.eq === "object" ? args.eq : {}),
@@ -8668,6 +8751,381 @@ export const AppShell: React.FC = () => {
             }));
             flashStatus(`MCP: updated channel strip for ${trackId}`);
             return { trackId, strip };
+          }
+
+          case "get_routing": {
+            const plan = computeRoutingPlan(cur.dawTracks, cur.mix);
+            const record = (map: Map<string, number>) =>
+              Object.fromEntries(Array.from(map.entries()).sort(([a], [b]) => a.localeCompare(b)));
+            return {
+              groups: plan.routing.groups,
+              vcas: plan.routing.vcas,
+              connections: plan.routing.connections,
+              laneConnections: plan.routing.laneConnections,
+              effective: {
+                soloActive: plan.soloActive,
+                audibleTracks: Array.from(plan.audibleTracks).sort(),
+                audibleGroups: Array.from(plan.audibleGroups).sort(),
+                vcaGain: record(plan.vcaGain),
+              },
+              pdc: {
+                totalLatencySamples: plan.totalLatencySamples,
+                sourceLatencySamples: record(plan.sourceLatencySamples),
+                groupInputLatencySamples: record(plan.groupInputLatencySamples),
+                groupOutputLatencySamples: record(plan.groupOutputLatencySamples),
+                connectionDelays: record(plan.delaysByConnectionId),
+                laneDelays: record(plan.delaysByLaneConnectionId),
+              },
+            };
+          }
+
+          case "add_group_bus": {
+            const name = String(args.name || "").trim();
+            if (!name) throw new Error("add_group_bus requires a name.");
+            const currentRouting = cur.mix.routing || {
+              groups: [],
+              vcas: [],
+              connections: [],
+              laneConnections: [],
+            };
+            const group = createMixGroup(name, undefined, {
+              color: typeof args.color === "string" ? args.color : undefined,
+              volume: finiteArg(args.volume, 1),
+              pan: finiteArg(args.pan, 0),
+              stereoWidth: finiteArg(args.stereoWidth, 1),
+              muted: args.muted === true,
+              solo: args.solo === true,
+            });
+            const connections = [...currentRouting.connections];
+            const parentRaw = args.parentId;
+            if (typeof parentRaw === "string" && parentRaw && parentRaw !== "master") {
+              if (!currentRouting.groups.some((g) => g.id === parentRaw)) {
+                throw new Error(`Parent group '${parentRaw}' not found.`);
+              }
+              connections.push({
+                id: newRoutingConnectionId(),
+                sourceId: group.id,
+                targetId: parentRaw,
+                gain: 1,
+                tap: "postFader",
+              });
+            }
+            const normalized = normalizeMixRouting(
+              {
+                ...currentRouting,
+                groups: [...currentRouting.groups, group],
+                connections,
+              },
+              cur.dawTracks
+            );
+            setMix((prev) =>
+              ensureMixState(
+                { ...prev, routing: normalized, activeSnapshotId: null },
+                dawRef.current.tracks
+              )
+            );
+            flashStatus(`MCP: added group "${group.name}"`);
+            return { group, routing: normalized };
+          }
+
+          case "update_group_bus": {
+            const groupId = String(args.groupId || args.id || "");
+            const currentRouting = cur.mix.routing;
+            const group = currentRouting?.groups.find((g) => g.id === groupId);
+            if (!currentRouting || !group) {
+              throw new Error(`Group '${groupId}' not found.`);
+            }
+            const patched = {
+              ...group,
+              ...(typeof args.name === "string" ? { name: args.name } : {}),
+              ...(typeof args.color === "string" ? { color: args.color } : {}),
+              ...(typeof args.volume === "number" ? { volume: args.volume } : {}),
+              ...(typeof args.pan === "number" ? { pan: args.pan } : {}),
+              ...(typeof args.stereoWidth === "number" ? { stereoWidth: args.stereoWidth } : {}),
+              ...(typeof args.muted === "boolean" ? { muted: args.muted } : {}),
+              ...(typeof args.solo === "boolean" ? { solo: args.solo } : {}),
+            };
+            let connections = currentRouting.connections;
+            if ("parentId" in args) {
+              const parent = args.parentId;
+              if (parent !== null && parent !== "master" && typeof parent !== "string") {
+                throw new Error("parentId must be a group id, 'master' or null.");
+              }
+              if (typeof parent === "string" && parent && parent !== "master") {
+                if (!currentRouting.groups.some((g) => g.id === parent)) {
+                  throw new Error(`Parent group '${parent}' not found.`);
+                }
+              }
+              connections = connections.filter((c) => c.sourceId !== groupId);
+              if (typeof parent === "string" && parent && parent !== "master") {
+                connections = [
+                  ...connections,
+                  {
+                    id: newRoutingConnectionId(),
+                    sourceId: groupId,
+                    targetId: parent,
+                    gain: 1,
+                    tap: "postFader",
+                  },
+                ];
+              }
+            }
+            const normalized = normalizeMixRouting(
+              {
+                ...currentRouting,
+                groups: currentRouting.groups.map((g) => (g.id === groupId ? patched : g)),
+                connections,
+              },
+              cur.dawTracks
+            );
+            setMix((prev) => ({
+              ...prev,
+              routing: normalized,
+              activeSnapshotId: null,
+            }));
+            flashStatus(`MCP: updated group "${patched.name}"`);
+            return { group: normalized.groups.find((g) => g.id === groupId), routing: normalized };
+          }
+
+          case "remove_group_bus": {
+            const groupId = String(args.groupId || args.id || "");
+            const currentRouting = cur.mix.routing;
+            if (!currentRouting?.groups.some((g) => g.id === groupId)) {
+              throw new Error(`Group '${groupId}' not found.`);
+            }
+            const normalized = normalizeMixRouting(
+              {
+                ...currentRouting,
+                groups: currentRouting.groups.filter((g) => g.id !== groupId),
+                connections: currentRouting.connections.filter(
+                  (c) => c.sourceId !== groupId && c.targetId !== groupId
+                ),
+                laneConnections: currentRouting.laneConnections.filter(
+                  (c) => c.targetId !== groupId
+                ),
+              },
+              cur.dawTracks
+            );
+            setMix((prev) =>
+              ensureMixState(
+                { ...prev, routing: normalized, activeSnapshotId: null },
+                dawRef.current.tracks
+              )
+            );
+            flashStatus(`MCP: removed group ${groupId}`);
+            return { removed: groupId, routing: normalized };
+          }
+
+          case "add_vca": {
+            const name = String(args.name || "").trim();
+            if (!name) throw new Error("add_vca requires a name.");
+            const currentRouting = cur.mix.routing || {
+              groups: [],
+              vcas: [],
+              connections: [],
+              laneConnections: [],
+            };
+            const vca = createMixVca(name, undefined, {
+              gainDb: finiteArg(args.gainDb, 0),
+              color: typeof args.color === "string" ? args.color : undefined,
+              muted: args.muted === true,
+              solo: args.solo === true,
+              memberIds: Array.isArray(args.memberIds) ? (args.memberIds as string[]) : [],
+            });
+            const normalized = normalizeMixRouting(
+              { ...currentRouting, vcas: [...currentRouting.vcas, vca] },
+              cur.dawTracks
+            );
+            setMix((prev) => ({ ...prev, routing: normalized, activeSnapshotId: null }));
+            flashStatus(`MCP: added VCA "${vca.name}"`);
+            return { vca: normalized.vcas.find((v) => v.id === vca.id), routing: normalized };
+          }
+
+          case "update_vca": {
+            const vcaId = String(args.vcaId || args.id || "");
+            const currentRouting = cur.mix.routing;
+            const vca = currentRouting?.vcas.find((v) => v.id === vcaId);
+            if (!currentRouting || !vca) throw new Error(`VCA '${vcaId}' not found.`);
+            const patch: Partial<MixVca> = {
+              ...(typeof args.name === "string" ? { name: args.name } : {}),
+              ...(typeof args.color === "string" ? { color: args.color } : {}),
+              ...(typeof args.gainDb === "number" ? { gainDb: args.gainDb } : {}),
+              ...(typeof args.muted === "boolean" ? { muted: args.muted } : {}),
+              ...(typeof args.solo === "boolean" ? { solo: args.solo } : {}),
+              ...(Array.isArray(args.memberIds) ? { memberIds: args.memberIds as string[] } : {}),
+            };
+            const normalized = normalizeMixRouting(
+              {
+                ...currentRouting,
+                vcas: currentRouting.vcas.map((v) => (v.id === vcaId ? { ...v, ...patch } : v)),
+              },
+              cur.dawTracks
+            );
+            setMix((prev) => ({ ...prev, routing: normalized, activeSnapshotId: null }));
+            return { vca: normalized.vcas.find((v) => v.id === vcaId), routing: normalized };
+          }
+
+          case "remove_vca": {
+            const vcaId = String(args.vcaId || args.id || "");
+            const currentRouting = cur.mix.routing;
+            if (!currentRouting?.vcas.some((v) => v.id === vcaId)) {
+              throw new Error(`VCA '${vcaId}' not found.`);
+            }
+            const normalized = normalizeMixRouting(
+              { ...currentRouting, vcas: currentRouting.vcas.filter((v) => v.id !== vcaId) },
+              cur.dawTracks
+            );
+            setMix((prev) => ({ ...prev, routing: normalized, activeSnapshotId: null }));
+            return { removed: vcaId, routing: normalized };
+          }
+
+          case "set_routing_connection": {
+            const sourceId = String(args.sourceId || "");
+            const targetId = String(args.targetId || "");
+            const currentRouting = cur.mix.routing || {
+              groups: [],
+              vcas: [],
+              connections: [],
+              laneConnections: [],
+            };
+            const isTrack = cur.dawTracks.some((t) => t.id === sourceId);
+            const isGroup = currentRouting.groups.some((g) => g.id === sourceId);
+            if (!isTrack && !isGroup) throw new Error(`Source '${sourceId}' not found.`);
+            if (targetId !== "master" && !currentRouting.groups.some((g) => g.id === targetId)) {
+              throw new Error(`Target '${targetId}' not found.`);
+            }
+            if (sourceId === targetId) throw new Error("A bus cannot route into itself.");
+            if (sourceId === "master") throw new Error("Master is not a routing source.");
+            const existing = currentRouting.connections.find(
+              (c) => c.sourceId === sourceId && c.targetId === targetId
+            );
+            const gain =
+              typeof args.gain === "number" && Number.isFinite(args.gain)
+                ? Math.max(0, Math.min(1.5, args.gain))
+                : existing?.gain ?? 1;
+            const tap =
+              args.tap === "preFader" || args.tap === "postFader"
+                ? args.tap
+                : existing?.tap ?? "postFader";
+            const connection = {
+              id: existing?.id || newRoutingConnectionId(),
+              sourceId,
+              targetId,
+              gain,
+              tap: isGroup ? "postFader" : tap,
+            };
+            const normalized = normalizeMixRouting(
+              {
+                ...currentRouting,
+                connections: [
+                  ...currentRouting.connections.filter(
+                    (c) => !(c.sourceId === sourceId && c.targetId === targetId)
+                  ),
+                  connection,
+                ],
+              },
+              cur.dawTracks
+            );
+            if (
+              !normalized.connections.some(
+                (c) => c.sourceId === sourceId && c.targetId === targetId
+              )
+            ) {
+              throw new Error(
+                "That connection would create a group feedback loop and was rejected."
+              );
+            }
+            setMix((prev) => ({ ...prev, routing: normalized, activeSnapshotId: null }));
+            return {
+              connection: normalized.connections.find(
+                (c) => c.sourceId === sourceId && c.targetId === targetId
+              ),
+              routing: normalized,
+            };
+          }
+
+          case "remove_routing_connection": {
+            const connectionId = String(args.connectionId || "");
+            const sourceId = String(args.sourceId || "");
+            const targetId = String(args.targetId || "");
+            if (!connectionId && (!sourceId || !targetId)) {
+              throw new Error("Provide connectionId or both sourceId and targetId.");
+            }
+            const currentRouting = cur.mix.routing || {
+              groups: [],
+              vcas: [],
+              connections: [],
+              laneConnections: [],
+            };
+            const removed = currentRouting.connections.filter((c) =>
+              connectionId
+                ? c.id === connectionId
+                : c.sourceId === sourceId && c.targetId === targetId
+            );
+            if (removed.length === 0) throw new Error("Routing connection not found.");
+            const normalized = normalizeMixRouting(
+              {
+                ...currentRouting,
+                connections: currentRouting.connections.filter(
+                  (c) => !removed.some((r) => r.id === c.id)
+                ),
+              },
+              cur.dawTracks
+            );
+            setMix((prev) => ({ ...prev, routing: normalized, activeSnapshotId: null }));
+            return { removed: removed.map((c) => c.id), routing: normalized };
+          }
+
+          case "set_drum_lane_output": {
+            const trackId = String(args.trackId || "");
+            const lane = String(args.lane || "");
+            const validLanes = ["kick", "sub808", "snare", "hatClosed", "hatOpen", "perc"];
+            const track = cur.dawTracks.find((t) => t.id === trackId);
+            if (!track || track.type !== "drums") {
+              throw new Error(`Drum track '${trackId}' not found.`);
+            }
+            if (!validLanes.includes(lane)) {
+              throw new Error(`Invalid drum lane '${lane}'.`);
+            }
+            const targetId = typeof args.targetId === "string" ? args.targetId : "";
+            const currentRouting = cur.mix.routing || {
+              groups: [],
+              vcas: [],
+              connections: [],
+              laneConnections: [],
+            };
+            if (targetId && targetId !== "master" && !currentRouting.groups.some((g) => g.id === targetId)) {
+              throw new Error(`Target '${targetId}' not found.`);
+            }
+            const rest = currentRouting.laneConnections.filter(
+              (c) => !(c.trackId === trackId && c.lane === lane)
+            );
+            if (targetId) {
+              const gain =
+                typeof args.gain === "number" && Number.isFinite(args.gain)
+                  ? Math.max(0, Math.min(1.5, args.gain))
+                  : 1;
+              rest.push({
+                id: newLaneRoutingConnectionId(),
+                trackId,
+                lane: lane as DrumLaneId,
+                targetId,
+                gain,
+              });
+            }
+            const normalized = normalizeMixRouting(
+              { ...currentRouting, laneConnections: rest },
+              cur.dawTracks
+            );
+            setMix((prev) => ({ ...prev, routing: normalized, activeSnapshotId: null }));
+            return {
+              trackId,
+              lane,
+              targetId: targetId || null,
+              laneConnections: normalized.laneConnections.filter(
+                (c) => c.trackId === trackId && c.lane === lane
+              ),
+            };
           }
 
           case "set_master_strip": {
@@ -8754,10 +9212,14 @@ export const AppShell: React.FC = () => {
           }
 
           case "export_stems": {
-            const scope = (args.scope === "buses" || args.scope === "both" ? args.scope : "tracks") as
-              | "tracks"
-              | "buses"
-              | "both";
+            const scope = (
+              args.scope === "buses" ||
+              args.scope === "groups" ||
+              args.scope === "both" ||
+              args.scope === "all"
+                ? args.scope
+                : "tracks"
+            ) as "tracks" | "buses" | "groups" | "both" | "all";
             const format = args.format === "wav24" ? "wav24" : "wav16";
             const normalizeMode =
               args.normalize === "peak" || args.normalize === "lufs" ? args.normalize : "off";
@@ -8769,6 +9231,7 @@ export const AppShell: React.FC = () => {
               fadeInSec: typeof args.fadeInSec === "number" ? args.fadeInSec : 0,
               fadeOutSec: typeof args.fadeOutSec === "number" ? args.fadeOutSec : 0,
               ...(args.busId ? { busId: String(args.busId) } : {}),
+              ...(args.groupId ? { groupId: String(args.groupId) } : {}),
             })) || {
               count: 0,
               savedPaths: [],
@@ -9050,6 +9513,7 @@ export const AppShell: React.FC = () => {
                   strips: snapshot.strips,
                   master: snapshot.master,
                   returns: snapshot.returns || prev.returns,
+                  routing: snapshot.routing ?? prev.routing,
                 },
                 dawRef.current.tracks
               );
@@ -9058,6 +9522,7 @@ export const AppShell: React.FC = () => {
                 strips: restored.strips,
                 master: { ...snapshot.master },
                 returns: restored.returns,
+                routing: restored.routing,
                 activeSnapshotId: snapshot.id,
               };
             });
@@ -9126,6 +9591,16 @@ export const AppShell: React.FC = () => {
                 clips: t.clips?.length || 0,
               })),
               fxBuses: cur.fxBuses.map((b) => ({ id: b.id, name: b.name, muted: b.muted, nodes: b.graph.nodes.length })),
+              routing: (() => {
+                const plan = computeRoutingPlan(cur.dawTracks, cur.mix);
+                return {
+                  groups: plan.routing.groups.map((g) => ({ id: g.id, name: g.name, volume: g.volume, muted: g.muted, solo: g.solo })),
+                  vcas: plan.routing.vcas.map((v) => ({ id: v.id, name: v.name, gainDb: v.gainDb, members: v.memberIds.length })),
+                  connections: plan.routing.connections.length,
+                  laneConnections: plan.routing.laneConnections.length,
+                  pdcLatencySamples: plan.totalLatencySamples,
+                };
+              })(),
               controllers: cur.controllers.length,
               automationLanes: cur.automation.length,
               markers: cur.markers.length,
@@ -9141,6 +9616,7 @@ export const AppShell: React.FC = () => {
               slices: cur.slices,
               tracks: cur.dawTracks,
               fxBuses: cur.fxBuses,
+              routing: cur.mix.routing,
               controllers: cur.controllers,
               automation: cur.automation,
               markers: cur.markers,
@@ -10635,6 +11111,7 @@ export const AppShell: React.FC = () => {
             onSelectTrack={setSelectedTrackId}
             onUpdateTrack={handleMixerUpdateTrack}
             onChangeStrip={handleChangeStrip}
+            onChangeRouting={handleChangeRouting}
             onChangeMaster={handleChangeMaster}
             onChangeReturn={handleChangeReturn}
             onCaptureSnapshot={handleCaptureMixSnapshot}

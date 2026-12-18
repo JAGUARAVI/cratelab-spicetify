@@ -45,6 +45,8 @@ export interface PatternRenderOptions {
   perBar: number;
   /** Destination gain node for this track (already routed/fader-controlled). */
   destination: AudioNode;
+  /** Optional multi-out lane tap: returns the lane's matrix input when routed. */
+  laneDestination?: (lane: DrumLaneId) => AudioNode | null;
   /** Voice key prefix so repeat renders cannot collide. */
   voicePrefix: string;
 }
@@ -63,8 +65,10 @@ export function schedulePatternSourcesOffline(
     for (const { hit, atBeat } of patternHitsInRange(source, fromBeat, toBeat)) {
       if (opts.mutedBars.has(Math.floor(atBeat / Math.max(1, opts.perBar)))) continue;
       const params = opts.paramsAtBeat(atBeat);
-      if (params.volume <= 0.005) continue;
-      const t = opts.schedule ? scheduleSecondsBetween(opts.schedule, fromBeat, atBeat) : 0;
+      // Multi-out drum lanes bypass the instrument fader, so a zeroed fader
+      // must not silence a lane that has its own matrix destination.
+      if (hit.kind !== "drums" && params.volume <= 0.005) continue;
+      const t = scheduleSecondsBetween(opts.schedule, fromBeat, atBeat);
       if (hit.kind === "slice" && track.type === "sampler") {
         scheduled += scheduleSliceHit(ctx, track, source, hit.event, atBeat, t, fromBeat, opts);
       } else if (hit.kind === "drums" && track.type === "drums") {
@@ -77,7 +81,9 @@ export function schedulePatternSourcesOffline(
           Math.min(2, 0.9 * source.gain * source.velocityScale)
         );
         for (const lane of hit.lanes as DrumLaneId[]) {
-          triggerDrumVoice(ctx, opts.destination, lane, when, velocity);
+          const laneDest = opts.laneDestination?.(lane) ?? null;
+          if (!laneDest && params.volume <= 0.005) continue;
+          triggerDrumVoice(ctx, laneDest ?? opts.destination, lane, when, velocity);
         }
         scheduled++;
       } else if (hit.kind === "synth" && track.type === "synth") {

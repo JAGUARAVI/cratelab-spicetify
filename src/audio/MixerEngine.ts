@@ -2,27 +2,36 @@ import {
   AutomationLane,
   ChannelStrip,
   DawTrack,
+  DrumLaneId,
   FxGraphState,
   MasterStrip,
   MixExportOptions,
   MixFormat,
+  MixGroup,
   MixNormalizeMode,
   MixReturn,
+  MixRouting,
   MixSnapshot,
   MixState,
   ModController,
+  RoutingConnection,
 } from "../types";
+import {
+  MAX_CHANNEL_LATENCY_SAMPLES,
+  ResolvedRoutingConnection,
+  RoutingPlan,
+  computeRoutingPlan,
+  defaultMixRouting,
+  normalizeMixRouting,
+  routingTopologySignature,
+  trackReachesGroup,
+} from "./routing";
 import { DRUM_LANES, triggerDrumVoice, triggerSynthVoice } from "./DrumSynth";
 import { generateReverbIR } from "./ImpulseGen";
 import { NodeGraphEngine } from "./NodeGraphEngine";
 import { pitchModFromStep, resetSynthGlideState } from "./ProSynthEngine";
 import { encodeWavForFormat } from "./WavExporter";
-import {
-  extractSidechainHits,
-  getActiveTracks,
-  getSynthPatternSteps,
-  routeTrackOutputSplit,
-} from "./mixUtils";
+import { extractSidechainHits, getSynthPatternSteps } from "./mixUtils";
 import { resolveTrackParams } from "../automation/automation";
 import { projectAssets } from "../samples/assetRegistry";
 import { resolveClipPlay } from "../samples/clipScheduler";
@@ -173,6 +182,7 @@ export function defaultChannelStrip(trackId: string): ChannelStrip {
       sidechainRelease: 0.18,
     },
     sends: { reverb: 0, delay: 0 },
+    latencySamples: 0,
   };
 }
 
@@ -223,6 +233,7 @@ export function createDefaultMixState(tracks: DawTrack[]): MixState {
     returns: defaultMixReturns(),
     snapshots: [],
     activeSnapshotId: null,
+    routing: defaultMixRouting(),
   };
 }
 
@@ -270,6 +281,9 @@ export function normalizeChannelStrip(
       reverb: clamp01(numOr(sends.reverb, d.sends.reverb)),
       delay: clamp01(numOr(sends.delay, d.sends.delay)),
     },
+    latencySamples: Math.round(
+      clamp(numOr(partial.latencySamples, d.latencySamples ?? 0), 0, MAX_CHANNEL_LATENCY_SAMPLES)
+    ),
   };
 }
 
@@ -311,9 +325,10 @@ export function normalizeMixReturn(
   };
 }
 
-/** Guarantees every current track has a strip and removed tracks are pruned. */
+/** Guarantees every current track/group has a strip and removed ids are pruned. */
 export function ensureMixState(mix: MixState | undefined, tracks: DawTrack[]): MixState {
   const base = mix || createDefaultMixState(tracks);
+  const routing = normalizeMixRouting(base.routing, tracks);
   const strips: Record<string, ChannelStrip> = {};
   const trackIds = new Set(tracks.map((t) => t.id));
   for (const t of tracks) {
@@ -323,6 +338,11 @@ export function ensureMixState(mix: MixState | undefined, tracks: DawTrack[]): M
       strip.comp.sidechainTrackId = null;
     }
     strips[t.id] = strip;
+  }
+  // Group buses own a first-class channel strip too (trim/EQ/comp/sends/latency).
+  for (const group of routing.groups) {
+    if (strips[group.id]) continue;
+    strips[group.id] = normalizeChannelStrip(base.strips?.[group.id], group.id);
   }
   const fallbackReturns = defaultMixReturns();
   const returns = fallbackReturns.map((fb) => {
@@ -335,6 +355,7 @@ export function ensureMixState(mix: MixState | undefined, tracks: DawTrack[]): M
     returns,
     snapshots: Array.isArray(base.snapshots) ? base.snapshots : [],
     activeSnapshotId: base.activeSnapshotId ?? null,
+    routing,
   };
 }
 
@@ -374,6 +395,7 @@ export function captureMixSnapshot(
     strips: JSON.parse(JSON.stringify(normalized.strips)),
     master: { ...normalized.master },
     returns: JSON.parse(JSON.stringify(normalized.returns)),
+    routing: JSON.parse(JSON.stringify(normalized.routing ?? defaultMixRouting())),
   };
 }
 
@@ -402,6 +424,11 @@ export function createChannelChain(
   trackVolume = 1
 ): ChannelChain {
   const input = ctx.createGain();
+  // Declared insert latency is materialized here so PDC can align shorter
+  // parallel paths against a real delay instead of a claimed one. The delay node
+  // is created lazily so zero-latency strips keep the historical node graph.
+  let insertDelay: DelayNode | null = null;
+  let insertLatencySec = 0;
   const low = ctx.createBiquadFilter();
   low.type = "lowshelf";
   low.frequency.value = 120;
@@ -454,7 +481,50 @@ export function createChannelChain(
   analyser.smoothingTimeConstant = 0.4;
   if (withMeter) output.connect(analyser);
 
-  const nodes: AudioNode[] = [input, low, mid, high, duck, comp, dry, wet, output, sendReverb, sendDelay, analyser];
+  const nodes: AudioNode[] = [
+    input,
+    low,
+    mid,
+    high,
+    duck,
+    comp,
+    dry,
+    wet,
+    output,
+    sendReverb,
+    sendDelay,
+    analyser,
+  ];
+
+  /** Wires/unwires the declared insert-latency delay node in place. */
+  const applyInsertLatency = (seconds: number) => {
+    const next = clamp(seconds, 0, 5);
+    if (Math.abs(next - insertLatencySec) < 1e-9) return;
+    if (next <= 1e-9) {
+      if (insertDelay) {
+        try {
+          input.disconnect(insertDelay);
+          insertDelay.disconnect(low);
+        } catch {}
+        input.connect(low);
+        const index = nodes.indexOf(insertDelay);
+        if (index >= 0) nodes.splice(index, 1);
+        insertDelay = null;
+      }
+      insertLatencySec = 0;
+      return;
+    }
+    if (!insertDelay) {
+      insertDelay = ctx.createDelay(5.0);
+      try {
+        input.disconnect(low);
+      } catch {}
+      input.connect(insertDelay).connect(low);
+      nodes.push(insertDelay);
+    }
+    insertDelay.delayTime.value = next;
+    insertLatencySec = next;
+  };
 
   const chain: ChannelChain = {
     input,
@@ -476,6 +546,7 @@ export function createChannelChain(
       const mix = c.enabled ? clamp01(c.mix) : 0;
       const values = {
         input: dbToGain(s.inputTrimDb),
+        latency: clamp((s.latencySamples ?? 0) / Math.max(1, ctx.sampleRate), 0, 5),
         output: dbToGain(s.outputTrimDb),
         low: s.eq.enabled ? s.eq.low : 0,
         mid: s.eq.enabled ? s.eq.mid : 0,
@@ -496,6 +567,7 @@ export function createChannelChain(
       const last = lastApplied;
       wireCompressor(c.enabled);
       if (values.input !== last.input) setParam(ctx, input.gain, values.input);
+      if (values.latency !== last.latency) applyInsertLatency(values.latency);
       if (values.output !== last.output) setParam(ctx, output.gain, values.output);
       if (values.low !== last.low) setParam(ctx, low.gain, values.low);
       if (values.mid !== last.mid) setParam(ctx, mid.gain, values.mid);
@@ -524,6 +596,7 @@ export function createChannelChain(
 
   let lastApplied: {
     input: number;
+    latency: number;
     output: number;
     low: number;
     mid: number;
@@ -540,6 +613,7 @@ export function createChannelChain(
     sendDelay: number;
   } = {
     input: NaN,
+    latency: NaN,
     output: NaN,
     low: NaN,
     mid: NaN,
@@ -558,6 +632,363 @@ export function createChannelChain(
 
   chain.update(strip, trackVolume);
   return chain;
+}
+
+// ---------------------------------------------------------------------------
+// Routing matrix graph builders (shared by live transport and offline renderer)
+// ---------------------------------------------------------------------------
+
+function wireStereoWidth(
+  ctx: BaseAudioContext,
+  source: AudioNode,
+  width: number
+): { terminal: AudioNode; nodes: AudioNode[] } {
+  const w = clamp(width, 0, 2);
+  if (Math.abs(w - 1) < 0.03) return { terminal: source, nodes: [] };
+  const splitter = ctx.createChannelSplitter(2);
+  const merger = ctx.createChannelMerger(2);
+  const sameGain = (1 + w) * 0.5;
+  const crossGain = (1 - w) * 0.5;
+  const lToL = ctx.createGain();
+  lToL.gain.value = sameGain;
+  const rToL = ctx.createGain();
+  rToL.gain.value = crossGain;
+  const lToR = ctx.createGain();
+  lToR.gain.value = crossGain;
+  const rToR = ctx.createGain();
+  rToR.gain.value = sameGain;
+  source.connect(splitter);
+  splitter.connect(lToL, 0).connect(merger, 0, 0);
+  splitter.connect(rToL, 1).connect(merger, 0, 0);
+  splitter.connect(lToR, 0).connect(merger, 0, 1);
+  splitter.connect(rToR, 1).connect(merger, 0, 1);
+  return { terminal: merger, nodes: [splitter, merger, lToL, rToL, lToR, rToR] };
+}
+
+export interface RoutingConnectionTap {
+  connectionId: string;
+  gain: GainNode;
+  delay: DelayNode | null;
+  lastGain?: number;
+  lastDelaySamples?: number;
+}
+
+export interface TrackRoutingGraph {
+  /** Destination for new voices (the channel chain input). */
+  input: GainNode;
+  fader: GainNode;
+  panner: StereoPannerNode;
+  dryGain: GainNode | null;
+  wetGain: GainNode | null;
+  connections: RoutingConnectionTap[];
+  nodes: AudioNode[];
+  /** True when the cached width network matches the requested width. */
+  width: number;
+}
+
+export interface TrackRoutingGraphOptions {
+  volume: number;
+  pan: number;
+  stereoWidth: number;
+  send: number;
+  fxBus: AudioNode | null;
+  connections: ResolvedRoutingConnection[];
+  delays: Map<string, number>;
+  resolveTarget: (targetId: string) => AudioNode;
+}
+
+/**
+ * Builds the post-strip routing network: fader -> pan -> width -> one gain/delay
+ * tap per matrix connection (plus the FX send split). Used identically by live
+ * playback and the offline bounce.
+ */
+export function buildTrackRoutingGraph(
+  ctx: BaseAudioContext,
+  channel: ChannelChain,
+  opts: TrackRoutingGraphOptions
+): TrackRoutingGraph {
+  const volume = clamp(opts.volume, 0, 1.5);
+  const pan = clamp(opts.pan, -1, 1);
+  const send = clamp01(opts.send);
+  const fader = ctx.createGain();
+  fader.gain.value = volume;
+  const panner = ctx.createStereoPanner();
+  panner.pan.value = pan;
+
+  const width = clamp(opts.stereoWidth, 0, 2);
+  const widthNet = wireStereoWidth(ctx, panner, width);
+  channel.output.connect(fader).connect(panner);
+  const terminal = widthNet.terminal;
+
+  let dryGain: GainNode | null = null;
+  let wetGain: GainNode | null = null;
+  if (opts.fxBus) {
+    dryGain = ctx.createGain();
+    dryGain.gain.value = 1 - send;
+    wetGain = ctx.createGain();
+    wetGain.gain.value = send;
+    terminal.connect(dryGain);
+    terminal.connect(wetGain).connect(opts.fxBus);
+  }
+
+  const nodes: AudioNode[] = [fader, panner, ...widthNet.nodes];
+  if (dryGain) nodes.push(dryGain);
+  if (wetGain) nodes.push(wetGain);
+
+  const connections: RoutingConnectionTap[] = [];
+  for (const connection of opts.connections) {
+    const sourceNode =
+      connection.tap === "preFader" ? channel.output : dryGain ?? terminal;
+    const gain = ctx.createGain();
+    gain.gain.value = clamp(connection.gain, 0, 1.5);
+    let delay: DelayNode | null = null;
+    const delaySamples = Math.max(0, opts.delays.get(connection.id) ?? 0);
+    let tail: AudioNode = gain;
+    if (delaySamples > 0) {
+      delay = ctx.createDelay(5.0);
+      delay.delayTime.value = Math.min(5, delaySamples / Math.max(1, ctx.sampleRate));
+      gain.connect(delay);
+      tail = delay;
+      nodes.push(delay);
+    }
+    sourceNode.connect(gain);
+    tail.connect(opts.resolveTarget(connection.targetId));
+    nodes.push(gain);
+    connections.push({
+      connectionId: connection.id,
+      gain,
+      delay,
+      lastGain: clamp(connection.gain, 0, 1.5),
+      lastDelaySamples: delaySamples,
+    });
+  }
+
+  return {
+    input: channel.input,
+    fader,
+    panner,
+    dryGain,
+    wetGain,
+    connections,
+    nodes,
+    width,
+  };
+}
+
+/** Applies live fader/pan/send and matrix-gain changes in place. */
+export function updateTrackRoutingGraph(
+  graph: TrackRoutingGraph,
+  opts: Pick<TrackRoutingGraphOptions, "volume" | "pan" | "send" | "connections" | "delays">,
+  at: number,
+  timeConstant = 0.012
+) {
+  const t = Math.max(0, at);
+  graph.fader.gain.setTargetAtTime(clamp(opts.volume, 0, 1.5), t, timeConstant);
+  graph.panner.pan.setTargetAtTime(clamp(opts.pan, -1, 1), t, timeConstant);
+  const send = clamp01(opts.send);
+  if (graph.dryGain) graph.dryGain.gain.setTargetAtTime(1 - send, t, timeConstant);
+  if (graph.wetGain) graph.wetGain.gain.setTargetAtTime(send, t, timeConstant);
+  updateRoutingConnectionTaps(graph, opts.connections, opts.delays, t, timeConstant);
+}
+
+/** Updates matrix gain/PDC-delay nodes only when their target value changed. */
+export function updateRoutingConnectionTaps(
+  graph: { connections: RoutingConnectionTap[] },
+  connections: Array<{ id: string; gain: number }>,
+  delays: Map<string, number>,
+  at: number,
+  timeConstant = 0.012
+) {
+  const t = Math.max(0, at);
+  const byId = new Map(connections.map((c) => [c.id, c]));
+  for (const tap of graph.connections) {
+    const connection = byId.get(tap.connectionId);
+    if (!connection) continue;
+    const gain = clamp(connection.gain, 0, 1.5);
+    if (gain !== tap.lastGain) {
+      tap.gain.gain.setTargetAtTime(gain, t, timeConstant);
+      tap.lastGain = gain;
+    }
+    if (tap.delay) {
+      const samples = Math.max(0, delays.get(connection.id) ?? 0);
+      if (samples !== tap.lastDelaySamples) {
+        tap.delay.delayTime.setTargetAtTime(
+          Math.min(5, samples / Math.max(1, tap.delay.context.sampleRate)),
+          t,
+          0.001
+        );
+        tap.lastDelaySamples = samples;
+      }
+    }
+  }
+}
+
+export interface GroupRoutingGraph {
+  input: GainNode;
+  chain: ChannelChain;
+  fader: GainNode;
+  panner: StereoPannerNode;
+  analyser: AnalyserNode | null;
+  connections: RoutingConnectionTap[];
+  nodes: AudioNode[];
+  width: number;
+}
+
+export interface GroupRoutingGraphOptions {
+  group: MixGroup;
+  strip: ChannelStrip;
+  vcaGain: number;
+  audible: boolean;
+  connections: ResolvedRoutingConnection[];
+  delays: Map<string, number>;
+  resolveTarget: (targetId: string) => AudioNode;
+  /** Optional pre-created input so nested groups can be wired in any order. */
+  input?: GainNode;
+  withMeter?: boolean;
+}
+
+/**
+ * Builds a group summing bus: input -> group strip -> fader (VCA/mute) -> pan ->
+ * width -> matrix taps. Group connection taps each carry their own PDC delay so
+ * a bus that fans out to differently-latent parents stays aligned.
+ */
+export function buildGroupRoutingGraph(
+  ctx: BaseAudioContext,
+  opts: GroupRoutingGraphOptions
+): GroupRoutingGraph {
+  const input = opts.input ?? ctx.createGain();
+  const effectiveVolume =
+    clamp(opts.group.volume, 0, 1.5) *
+    clamp(opts.vcaGain, 0, 4) *
+    (opts.audible ? 1 : 0);
+  const chain = createChannelChain(ctx, opts.strip, false, effectiveVolume);
+  input.connect(chain.input);
+
+  const fader = ctx.createGain();
+  fader.gain.value = effectiveVolume;
+  const panner = ctx.createStereoPanner();
+  panner.pan.value = clamp(opts.group.pan, -1, 1);
+  const width = clamp(opts.group.stereoWidth ?? 1, 0, 2);
+  chain.output.connect(fader).connect(panner);
+  const widthNet = wireStereoWidth(ctx, panner, width);
+  const terminal = widthNet.terminal;
+
+  let analyser: AnalyserNode | null = null;
+  if (opts.withMeter) {
+    analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    analyser.smoothingTimeConstant = 0.4;
+    terminal.connect(analyser);
+  }
+
+  const nodes: AudioNode[] = [input, chain.input, chain.output, fader, panner, ...widthNet.nodes];
+  if (analyser) nodes.push(analyser);
+  const connections: RoutingConnectionTap[] = [];
+  for (const connection of opts.connections) {
+    const gain = ctx.createGain();
+    gain.gain.value = clamp(connection.gain, 0, 1.5);
+    let delay: DelayNode | null = null;
+    const delaySamples = Math.max(0, opts.delays.get(connection.id) ?? 0);
+    let tail: AudioNode = gain;
+    if (delaySamples > 0) {
+      delay = ctx.createDelay(5.0);
+      delay.delayTime.value = Math.min(5, delaySamples / Math.max(1, ctx.sampleRate));
+      gain.connect(delay);
+      tail = delay;
+      nodes.push(delay);
+    }
+    terminal.connect(gain);
+    tail.connect(opts.resolveTarget(connection.targetId));
+    nodes.push(gain);
+    connections.push({
+      connectionId: connection.id,
+      gain,
+      delay,
+      lastGain: clamp(connection.gain, 0, 1.5),
+      lastDelaySamples: delaySamples,
+    });
+  }
+
+  return {
+    input,
+    chain,
+    fader,
+    panner,
+    analyser,
+    connections,
+    nodes,
+    width,
+  };
+}
+
+export function updateGroupRoutingGraph(
+  graph: GroupRoutingGraph,
+  group: MixGroup,
+  strip: ChannelStrip,
+  vcaGain: number,
+  audible: boolean,
+  connections: ResolvedRoutingConnection[],
+  delays: Map<string, number>,
+  at: number
+) {
+  const t = Math.max(0, at);
+  const effectiveVolume =
+    clamp(group.volume, 0, 1.5) * clamp(vcaGain, 0, 4) * (audible ? 1 : 0);
+  graph.chain.update(strip, effectiveVolume);
+  graph.fader.gain.setTargetAtTime(effectiveVolume, t, 0.012);
+  graph.panner.pan.setTargetAtTime(clamp(group.pan, -1, 1), t, 0.012);
+  updateRoutingConnectionTaps(graph, connections, delays, t, 0.012);
+}
+
+export interface LaneRoutingGraph {
+  input: GainNode;
+  nodes: AudioNode[];
+}
+
+/**
+ * Multi-out drum lane tap: voices go straight into this bus and fan out to the
+ * matrix destinations, bypassing the parent instrument fader (standard multi-out
+ * behavior). PDC delays come from the routing plan.
+ */
+export function buildLaneRoutingGraph(
+  ctx: BaseAudioContext,
+  connections: Array<{ id: string; gain: number; targetId: string }>,
+  delays: Map<string, number>,
+  resolveTarget: (targetId: string) => AudioNode
+): LaneRoutingGraph {
+  const input = ctx.createGain();
+  const nodes: AudioNode[] = [input];
+  for (const connection of connections) {
+    const gain = ctx.createGain();
+    gain.gain.value = clamp(connection.gain, 0, 1.5);
+    let tail: AudioNode = gain;
+    const delaySamples = Math.max(0, delays.get(connection.id) ?? 0);
+    if (delaySamples > 0) {
+      const delay = ctx.createDelay(5.0);
+      delay.delayTime.value = Math.min(5, delaySamples / Math.max(1, ctx.sampleRate));
+      gain.connect(delay);
+      nodes.push(delay);
+      tail = delay;
+    }
+    input.connect(gain);
+    tail.connect(resolveTarget(connection.targetId));
+    nodes.push(gain);
+  }
+  return { input, nodes };
+}
+
+export function disposeRoutingGraph(graph: {
+  nodes: AudioNode[];
+  chain?: ChannelChain;
+}) {
+  try {
+    graph.chain?.dispose();
+  } catch {}
+  for (const node of graph.nodes) {
+    try {
+      node.disconnect();
+    } catch {}
+  }
 }
 
 /** Schedules one sidechain duck on a channel's gain param (shared live/offline). */
@@ -1098,6 +1529,8 @@ export interface RenderArrangementOptions {
   trackIds?: string[];
   /** Render only tracks routed to this FX return bus. */
   busId?: string;
+  /** Render the subtree feeding one group bus (group stem). */
+  groupStemId?: string;
   startBeat?: number;
   endBeat?: number;
   /**
@@ -1299,7 +1732,7 @@ function resolveRenderPlan(
     resolveAsset: opts.resolveAssetBuffer ?? ((id: string) => projectAssets.getBuffer(id)),
     applyMaster: opts.applyMaster !== false,
     includeReturns: opts.includeReturns !== false,
-    ignoreMuteSolo: opts.ignoreMuteSolo ?? Boolean(opts.trackIds || opts.busId),
+    ignoreMuteSolo: opts.ignoreMuteSolo ?? Boolean(opts.trackIds || opts.busId || opts.groupStemId),
   };
 }
 
@@ -1409,7 +1842,11 @@ async function renderArrangementAudioSingle(
     );
   }
 
-  // Track selection (stems / bus / full mix).
+  // Group/VCA/matrix resolution. Computed before track selection so stems,
+  // bounces and live playback share exact gains and PDC delays.
+  const routingPlan = computeRoutingPlan(state.tracks, mix);
+
+  // Track selection (stems / bus / group stem / full mix).
   let renderTracks = state.tracks;
   if (opts.trackIds && opts.trackIds.length > 0) {
     const wanted = new Set(opts.trackIds);
@@ -1418,7 +1855,13 @@ async function renderArrangementAudioSingle(
   if (opts.busId) {
     renderTracks = renderTracks.filter((t) => resolveTrackBusId(t, state) === opts.busId);
   }
-  if (!ignoreMuteSolo) renderTracks = getActiveTracks(renderTracks);
+  if (opts.groupStemId) {
+    const groupId = opts.groupStemId;
+    renderTracks = renderTracks.filter((t) => trackReachesGroup(routingPlan, t.id, groupId));
+  }
+  if (!ignoreMuteSolo) {
+    renderTracks = renderTracks.filter((t) => routingPlan.audibleTracks.has(t.id));
+  }
 
   // Master FX graph (legacy single graph) is only needed when a track falls
   // back to it; compiling every bus for a one-track stem wastes CPU/time.
@@ -1463,12 +1906,48 @@ async function renderArrangementAudioSingle(
     renderTracks.some((t) => {
       const s = mix.strips[t.id];
       return s && Math.max(s.sends.reverb, s.sends.delay) > 0.001;
+    }) ||
+    routingPlan.routing.groups.some((g) => {
+      const s = mix.strips[g.id];
+      return s && Math.max(s.sends.reverb, s.sends.delay) > 0.001;
     });
   if (needReturns) {
     for (const r of mix.returns) {
       const chain = createSendReturnChain(offline, r);
       chain.output.connect(masterIn);
       returnChains.set(r.id, chain);
+    }
+  }
+
+  // Nested group buses. Inputs are created first so any parent/child order can
+  // be wired; each group's own strip latency is inside createChannelChain and
+  // its outgoing matrix edges carry PDC compensation delays.
+  const groupInputs = new Map<string, GainNode>();
+  for (const group of routingPlan.routing.groups) {
+    groupInputs.set(group.id, offline.createGain());
+  }
+  const resolveRouteTarget = (targetId: string): AudioNode =>
+    targetId === "master" ? masterIn : groupInputs.get(targetId) ?? masterIn;
+  const groupGraphs = new Map<string, GroupRoutingGraph>();
+  if (!preRouting) {
+    for (const group of routingPlan.routing.groups) {
+      const graph = buildGroupRoutingGraph(offline, {
+        group,
+        strip: mix.strips[group.id] || defaultChannelStrip(group.id),
+        vcaGain: routingPlan.vcaGain.get(group.id) ?? 1,
+        audible: ignoreMuteSolo || routingPlan.audibleGroups.has(group.id),
+        connections: routingPlan.connectionsBySource.get(group.id) ?? [],
+        delays: routingPlan.delaysByConnectionId,
+        resolveTarget: resolveRouteTarget,
+        input: groupInputs.get(group.id),
+      });
+      if (needReturns) {
+        const verb = returnChains.get("verb");
+        const delay = returnChains.get("delay");
+        if (verb) graph.chain.sendReverb.connect(verb.input);
+        if (delay) graph.chain.sendDelay.connect(delay.input);
+      }
+      groupGraphs.set(group.id, graph);
     }
   }
 
@@ -1523,7 +2002,10 @@ async function renderArrangementAudioSingle(
   };
 
   for (const track of renderTracks) {
-    if (track.volume <= 0.005 && !ignoreMuteSolo) continue;
+    // A zeroed instrument fader silences the main output but must not kill
+    // multi-out lanes, which deliberately bypass the instrument fader.
+    const hasLaneOut = (routingPlan.laneConnectionsByTrack.get(track.id)?.size || 0) > 0;
+    if (track.volume <= 0.005 && !ignoreMuteSolo && !hasLaneOut) continue;
     const mutedBars = new Set(track.mutedBars || []);
     const busId = resolveTrackBusId(track, state);
     const busDef = (state.fxBuses || []).find((b) => b.id === busId);
@@ -1538,21 +2020,23 @@ async function renderArrangementAudioSingle(
         : null;
 
     const strip = mix.strips[track.id] || defaultChannelStrip(track.id);
-    const chain = createChannelChain(offline, strip, false, track.volume);
-    let routed: ReturnType<typeof routeTrackOutputSplit> | null = null;
+    const vcaGain = routingPlan.vcaGain.get(track.id) ?? 1;
+    const effectiveVolume = Math.max(0, Math.min(1.5, track.volume * vcaGain));
+    const chain = createChannelChain(offline, strip, false, effectiveVolume);
+    let routed: TrackRoutingGraph | null = null;
     if (preRouting) {
       chain.output.connect(masterIn);
     } else {
-      routed = routeTrackOutputSplit(
-        offline,
-        masterIn,
-        busNode,
-        track.volume,
-        track.pan,
-        track.stereoWidth ?? 1,
-        track.fxSendLevel ?? 1
-      );
-      chain.output.connect(routed.node);
+      routed = buildTrackRoutingGraph(offline, chain, {
+        volume: effectiveVolume,
+        pan: track.pan,
+        stereoWidth: track.stereoWidth ?? 1,
+        send: track.fxSendLevel ?? 1,
+        fxBus: busNode,
+        connections: routingPlan.connectionsBySource.get(track.id) ?? [],
+        delays: routingPlan.delaysByConnectionId,
+        resolveTarget: resolveRouteTarget,
+      });
       if (needReturns) {
         const verb = returnChains.get("verb");
         const delay = returnChains.get("delay");
@@ -1610,8 +2094,8 @@ async function renderArrangementAudioSingle(
       const lastDly = { value: NaN };
       const writeAtBeat = (beat: number, t: number, first: boolean) => {
         const params = resolveTrackParams(track, beat, trackCtrls, trackLanes);
-        const volume = Math.max(0.0001, params.volume);
-        writeParam(routed.node.gain, volume, t, first, lastVol, autoVolume);
+        const volume = Math.max(0.0001, Math.min(1.5, params.volume * vcaGain));
+        writeParam(routed.fader.gain, volume, t, first, lastVol, autoVolume);
         writeParam(
           routed.panner.pan,
           Math.max(-1, Math.min(1, params.pan)),
@@ -1678,6 +2162,26 @@ async function renderArrangementAudioSingle(
       }
     }
 
+    // Multi-out lane graphs must exist for both legacy grids and pattern
+    // hits, so build them before either source schedules audio.
+    const laneGraphs = new Map<DrumLaneId, LaneRoutingGraph>();
+    if (!preRouting) {
+      const byLane = routingPlan.laneConnectionsByTrack.get(track.id);
+      if (byLane) {
+        for (const [lane, connections] of byLane) {
+          laneGraphs.set(
+            lane,
+            buildLaneRoutingGraph(
+              offline,
+              connections,
+              routingPlan.delaysByLaneConnectionId,
+              resolveRouteTarget
+            )
+          );
+        }
+      }
+    }
+
     const patternSources = patternSourcesByTrack.get(track.id) || [];
     if (patternSources.length > 0) {
       const patternBuffer =
@@ -1701,6 +2205,7 @@ async function renderArrangementAudioSingle(
         mutedBars,
         perBar: beatsPerBar(state.timeSignature),
         destination: chain.input,
+        laneDestination: (lane) => laneGraphs.get(lane)?.input ?? null,
         voicePrefix: "render-pattern",
       });
     } else if (performanceMode) {
@@ -1825,7 +2330,13 @@ async function renderArrangementAudioSingle(
           const arr = track.drumGrid[lane.id];
           if (!arr || arr.length === 0 || mutedSet.has(lane.id)) continue;
           if (arr[s % arr.length]) {
-            triggerDrumVoice(offline, chain.input, lane.id, t, 0.9);
+            triggerDrumVoice(
+              offline,
+              laneGraphs.get(lane.id)?.input ?? chain.input,
+              lane.id,
+              t,
+              0.9
+            );
           }
         }
       }
@@ -1883,6 +2394,7 @@ async function renderArrangementAudioSingle(
       eng.dispose();
     } catch {}
   }
+  for (const graph of groupGraphs.values()) disposeRoutingGraph(graph);
   for (const r of returnChains.values()) r.dispose();
   masterChain?.dispose();
 
@@ -1995,7 +2507,10 @@ async function renderArrangementAudioParallel(
   // Multi-sample clips are re-triggered at a chunk start when they cross a
   // boundary. Keep boundaries out of clips so a clip is rendered by exactly one
   // chunk and its tail is not duplicated during stitching.
-  const activeTracks = plan.ignoreMuteSolo ? state.tracks : getActiveTracks(state.tracks);
+  const routingPlan = computeRoutingPlan(state.tracks, plan.mix);
+  const activeTracks = plan.ignoreMuteSolo
+    ? state.tracks
+    : state.tracks.filter((t) => routingPlan.audibleTracks.has(t.id));
   const clipRanges: RenderRange[] = [];
   for (const track of activeTracks) {
     for (const clip of track.clips || []) {
@@ -2301,6 +2816,37 @@ export async function renderBusStem(
   };
 }
 
+/** Bounces the whole subtree that feeds a group bus (group stem). */
+export async function renderGroupStem(
+  sourceBuffer: AudioBuffer | null,
+  fxGraph: FxGraphState,
+  state: ArrangementState,
+  groupId: string,
+  opts: MixExportOptions & { includeMaster?: boolean } = {}
+): Promise<MixRenderResult> {
+  const format = formatFromOptions(opts);
+  const rendered = await renderArrangementAudio(
+    sourceBuffer,
+    fxGraph,
+    state,
+    renderOptionsFromExport(opts, {
+      groupStemId: groupId,
+      applyMaster: Boolean(opts.includeMaster),
+      includeReturns: true,
+      ignoreMuteSolo: true,
+    })
+  );
+  return {
+    blob: encodeRenderedMix(rendered, format),
+    report: rendered.report,
+    normalizeGainDb: rendered.normalizeGainDb,
+    format,
+    startBeat: rendered.startBeat,
+    endBeat: rendered.endBeat,
+    durationSec: rendered.report.durationSec,
+  };
+}
+
 export interface MixReportTrack {
   id: string;
   name: string;
@@ -2312,6 +2858,27 @@ export interface MixReportTrack {
   solo: boolean;
   bus: string;
   strip: ChannelStrip;
+  /** Outputs from the routing matrix (implicit master included). */
+  outputs: Array<{ id: string; targetId: string; gain: number; tap: string }>;
+  vcaGain: number;
+}
+
+export interface MixReportRouting {
+  groups: MixGroup[];
+  vcas: MixRouting["vcas"];
+  connections: RoutingConnection[];
+  laneConnections: MixRouting["laneConnections"];
+  pdc: {
+    totalLatencySamples: number;
+    sourceLatencySamples: Record<string, number>;
+    groupInputLatencySamples: Record<string, number>;
+    groupOutputLatencySamples: Record<string, number>;
+    connectionDelays: Record<string, number>;
+    laneDelays: Record<string, number>;
+  };
+  audibleTracks: string[];
+  audibleGroups: string[];
+  soloActive: boolean;
 }
 
 export interface MixReport {
@@ -2323,6 +2890,7 @@ export interface MixReport {
   returns: MixReturn[];
   snapshots: Array<{ id: string; name: string; savedAt: number }>;
   activeSnapshotId: string | null;
+  routing: MixReportRouting;
   loudness?: LoudnessReport;
   normalizeGainDb?: number;
   notes: string[];
@@ -2334,9 +2902,12 @@ export function describeMix(
   loudness?: LoudnessReport
 ): MixReport {
   const normalized = ensureMixState(mix ?? state.mix, state.tracks);
+  const plan = computeRoutingPlan(state.tracks, normalized);
   const bpm = Math.max(40, Math.min(240, state.bpm || 94));
   const totalBeats = state.bars * 4;
   const schedule = createTempoSchedule(state.tempoMap, bpm, totalBeats);
+  const toRecord = (map: Map<string, number>) =>
+    Object.fromEntries(Array.from(map.entries()).sort(([a], [b]) => a.localeCompare(b)));
   return {
     bpm,
     bars: state.bars,
@@ -2354,16 +2925,42 @@ export function describeMix(
       solo: t.solo,
       bus: resolveTrackBusId(t, state),
       strip: normalized.strips[t.id] || defaultChannelStrip(t.id),
+      outputs: (plan.connectionsBySource.get(t.id) ?? []).map((c) => ({
+        id: c.id,
+        targetId: c.targetId,
+        gain: c.gain,
+        tap: c.tap,
+      })),
+      vcaGain: plan.vcaGain.get(t.id) ?? 1,
     })),
     master: normalized.master,
     returns: normalized.returns,
     snapshots: normalized.snapshots.map((s) => ({ id: s.id, name: s.name, savedAt: s.savedAt })),
     activeSnapshotId: normalized.activeSnapshotId,
+    routing: {
+      groups: plan.routing.groups,
+      vcas: plan.routing.vcas,
+      connections: plan.routing.connections,
+      laneConnections: plan.routing.laneConnections,
+      pdc: {
+        totalLatencySamples: plan.totalLatencySamples,
+        sourceLatencySamples: toRecord(plan.sourceLatencySamples),
+        groupInputLatencySamples: toRecord(plan.groupInputLatencySamples),
+        groupOutputLatencySamples: toRecord(plan.groupOutputLatencySamples),
+        connectionDelays: toRecord(plan.delaysByConnectionId),
+        laneDelays: toRecord(plan.delaysByLaneConnectionId),
+      },
+      audibleTracks: Array.from(plan.audibleTracks).sort(),
+      audibleGroups: Array.from(plan.audibleGroups).sort(),
+      soloActive: plan.soloActive,
+    },
     loudness,
     notes: [
       "LUFS-I follows ITU-R BS.1770-4 with absolute (-70 LUFS) and relative (-10 LU) gating.",
       "True peak is a 4x cubic-oversampled estimate, not a certified dBTP meter.",
       "MP3 is not offered: no zero-dependency encoder is bundled; delivery is WAV 16/24-bit.",
+      "PDC delays every shorter path to the longest insert/group chain; total latency is reported in samples.",
+      "Implicit connections are unity post-fader routes to master for sources with no explicit matrix cell.",
     ],
   };
 }
@@ -2379,6 +2976,8 @@ export interface LiveChannelLevel {
 
 export interface LiveMixMeters {
   channels: Record<string, LiveChannelLevel>;
+  /** Group bus meters, keyed by group id. */
+  groups: Record<string, LiveChannelLevel>;
   master: {
     peakDb: number;
     rmsDb: number;
@@ -2389,6 +2988,9 @@ export interface LiveMixMeters {
 
 class MixerEngine {
   private liveChannels = new Map<string, { trackId: string; chain: ChannelChain }>();
+  private liveGroups = new Map<string, GroupRoutingGraph>();
+  private liveGroupSignature = "";
+  private liveGroupDestination: AudioNode | null = null;
   private sendInputs = new Map<string, GainNode>();
   private returnChains = new Map<string, SendReturnChain>();
   private returnDestination: AudioNode | null = null;
@@ -2433,6 +3035,89 @@ class MixerEngine {
     if (!entry) return;
     entry.chain.dispose();
     this.liveChannels.delete(key);
+  }
+
+  /**
+   * Builds/updates the live nested group bus graph. Topology changes rebuild;
+   * fader/pan/mute/VCA/strip/connection-gain/PDC changes update in place.
+   * Returns true when the graph was rebuilt (callers must then re-create track
+   * buses that referenced the old group inputs).
+   */
+  syncLiveGroups(
+    ctx: AudioContext,
+    destination: AudioNode,
+    routing: MixRouting,
+    strips: Record<string, ChannelStrip>,
+    plan: RoutingPlan
+  ): boolean {
+    const signature = routingTopologySignature(routing);
+    let rebuilt = false;
+    if (signature !== this.liveGroupSignature || destination !== this.liveGroupDestination) {
+      this.disposeLiveGroups();
+      this.liveGroupDestination = destination;
+      this.liveGroupSignature = signature;
+      rebuilt = true;
+
+      const inputs = new Map<string, GainNode>();
+      for (const group of routing.groups) inputs.set(group.id, ctx.createGain());
+      const resolveTarget = (targetId: string): AudioNode =>
+        targetId === "master" ? destination : inputs.get(targetId) ?? destination;
+      for (const group of routing.groups) {
+        const graph = buildGroupRoutingGraph(ctx, {
+          group,
+          strip: strips[group.id] || defaultChannelStrip(group.id),
+          vcaGain: plan.vcaGain.get(group.id) ?? 1,
+          audible: plan.audibleGroups.has(group.id),
+          connections: plan.connectionsBySource.get(group.id) ?? [],
+          delays: plan.delaysByConnectionId,
+          resolveTarget,
+          input: inputs.get(group.id),
+          withMeter: true,
+        });
+        graph.chain.sendReverb.connect(this.getSendInput(ctx, "verb"));
+        graph.chain.sendDelay.connect(this.getSendInput(ctx, "delay"));
+        this.ensureSendConnected("verb");
+        this.ensureSendConnected("delay");
+        this.liveGroups.set(group.id, graph);
+      }
+    }
+
+    const at = ctx.currentTime;
+    for (const group of routing.groups) {
+      const graph = this.liveGroups.get(group.id);
+      if (!graph) continue;
+      updateGroupRoutingGraph(
+        graph,
+        group,
+        strips[group.id] || defaultChannelStrip(group.id),
+        plan.vcaGain.get(group.id) ?? 1,
+        plan.audibleGroups.has(group.id),
+        plan.connectionsBySource.get(group.id) ?? [],
+        plan.delaysByConnectionId,
+        at
+      );
+    }
+    return rebuilt;
+  }
+
+  getLiveGroupInput(groupId: string): AudioNode | null {
+    return this.liveGroups.get(groupId)?.input ?? null;
+  }
+
+  getLiveGroupAnalysers(): Array<[string, AnalyserNode]> {
+    const out: Array<[string, AnalyserNode]> = [];
+    for (const [id, graph] of this.liveGroups) {
+      if (graph.analyser) out.push([id, graph.analyser]);
+    }
+    return out;
+  }
+
+  disposeLiveGroups() {
+    for (const graph of this.liveGroups.values()) disposeRoutingGraph(graph);
+    this.liveGroups.clear();
+    this.liveGroupSignature = "";
+    this.liveGroupDestination = null;
+    this.resetMeters();
   }
 
   getSendInput(ctx: AudioContext, returnId: string): GainNode {
@@ -2553,6 +3238,15 @@ class MixerEngine {
         rmsDb: Number(gainToDb(this.meterRms || 1e-9).toFixed(1)),
       };
     }
+    const groups: Record<string, LiveChannelLevel> = {};
+    for (const [groupId, graph] of this.liveGroups) {
+      if (!graph.analyser) continue;
+      this.readAnalyser(graph.analyser);
+      groups[groupId] = {
+        peakDb: Number(gainToDb(this.meterPeak || 1e-9).toFixed(1)),
+        rmsDb: Number(gainToDb(this.meterRms || 1e-9).toFixed(1)),
+      };
+    }
     let peakDb = -120;
     let rmsDb = -120;
     let momentaryLufs = -70;
@@ -2594,6 +3288,7 @@ class MixerEngine {
     const integratedEnergy = this.liveEnergyBlocks > 0 ? this.liveEnergySum / this.liveEnergyBlocks : 0;
     return {
       channels,
+      groups,
       master: {
         peakDb,
         rmsDb,

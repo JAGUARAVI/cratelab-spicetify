@@ -1309,9 +1309,10 @@ const TOOLS = [
       type: "object",
       required: ["trackId"],
       properties: {
-        trackId: { type: "string" },
+        trackId: { type: "string", description: "Track id or group bus id" },
         inputTrimDb: { type: "number", minimum: -24, maximum: 12 },
         outputTrimDb: { type: "number", minimum: -24, maximum: 12 },
+        latencySamples: { type: "number", minimum: 0, maximum: 96000, description: "Declared insert/process latency in samples; PDC compensates every shorter path" },
         eq: {
           type: "object",
           properties: {
@@ -1359,6 +1360,159 @@ const TOOLS = [
         sidechainRelease: { type: "number", minimum: 0.03, maximum: 1.2 },
         reverbSend: { type: "number", minimum: 0, maximum: 1 },
         delaySend: { type: "number", minimum: 0, maximum: 1 },
+      },
+    },
+  },
+{
+    name: "get_routing",
+    description:
+      "Return the routing matrix: group buses, VCAs, per-source connections, drum multi-out lanes, effective solo/mute audibility and the PDC compensation delays (in samples) for every path.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+    },
+  },
+{
+    name: "add_group_bus",
+    description:
+      "Create a nested group bus (trim/EQ/comp/sends/in-latency live on its channel strip). Optionally route its output to a parent group or master.",
+    inputSchema: {
+      type: "object",
+      required: ["name"],
+      properties: {
+        name: { type: "string" },
+        parentId: { type: ["string", "null"], description: "Parent group id or 'master'/null" },
+        color: { type: "string" },
+        volume: { type: "number", minimum: 0, maximum: 1.5 },
+        pan: { type: "number", minimum: -1, maximum: 1 },
+        stereoWidth: { type: "number", minimum: 0, maximum: 2 },
+        muted: { type: "boolean" },
+        solo: { type: "boolean" },
+      },
+    },
+  },
+{
+    name: "update_group_bus",
+    description:
+      "Update a group bus: name/color, fader, pan, width, mute/solo and its parent destination. Setting parentId replaces the group's outgoing matrix connection and rejects feedback cycles.",
+    inputSchema: {
+      type: "object",
+      required: ["groupId"],
+      properties: {
+        groupId: { type: "string" },
+        id: { type: "string", description: "Alias for groupId" },
+        name: { type: "string" },
+        parentId: { type: ["string", "null"], description: "Parent group id or 'master'/null" },
+        color: { type: "string" },
+        volume: { type: "number", minimum: 0, maximum: 1.5 },
+        pan: { type: "number", minimum: -1, maximum: 1 },
+        stereoWidth: { type: "number", minimum: 0, maximum: 2 },
+        muted: { type: "boolean" },
+        solo: { type: "boolean" },
+      },
+    },
+  },
+{
+    name: "remove_group_bus",
+    description:
+      "Delete a group bus and every matrix/lane connection that references it. Tracks left without explicit outputs return to the legacy unity master route.",
+    inputSchema: {
+      type: "object",
+      required: ["groupId"],
+      properties: {
+        groupId: { type: "string" },
+        id: { type: "string", description: "Alias for groupId" },
+      },
+    },
+  },
+{
+    name: "add_vca",
+    description:
+      "Create a VCA fader that scales the faders of its member tracks/groups (and carries mute/solo) without an audio path.",
+    inputSchema: {
+      type: "object",
+      required: ["name"],
+      properties: {
+        name: { type: "string" },
+        gainDb: { type: "number", minimum: -60, maximum: 12 },
+        memberIds: { type: "array", items: { type: "string" } },
+        color: { type: "string" },
+        muted: { type: "boolean" },
+        solo: { type: "boolean" },
+      },
+    },
+  },
+{
+    name: "update_vca",
+    description:
+      "Update a VCA's name, gain, mute/solo and member track/group ids. Unknown member ids are dropped.",
+    inputSchema: {
+      type: "object",
+      required: ["vcaId"],
+      properties: {
+        vcaId: { type: "string" },
+        id: { type: "string", description: "Alias for vcaId" },
+        name: { type: "string" },
+        gainDb: { type: "number", minimum: -60, maximum: 12 },
+        memberIds: { type: "array", items: { type: "string" } },
+        color: { type: "string" },
+        muted: { type: "boolean" },
+        solo: { type: "boolean" },
+      },
+    },
+  },
+{
+    name: "remove_vca",
+    description: "Delete a VCA. Member faders return to their own values.",
+    inputSchema: {
+      type: "object",
+      required: ["vcaId"],
+      properties: {
+        vcaId: { type: "string" },
+        id: { type: "string", description: "Alias for vcaId" },
+      },
+    },
+  },
+{
+    name: "set_routing_connection",
+    description:
+      "Set one routing-matrix cell: route a track or group into master/a group with a linear gain (0..1.5) and optional pre/post-fader tap. Gain 0 explicitly silences that source path instead of falling back to master.",
+    inputSchema: {
+      type: "object",
+      required: ["sourceId", "targetId"],
+      properties: {
+        sourceId: { type: "string" },
+        targetId: { type: "string", description: "Group id or 'master'" },
+        gain: { type: "number", minimum: 0, maximum: 1.5 },
+        tap: { type: "string", enum: ["preFader", "postFader"] },
+      },
+    },
+  },
+{
+    name: "remove_routing_connection",
+    description:
+      "Remove a matrix cell by connection id, or by sourceId + targetId. When a source has no connections left it falls back to a unity master route.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        connectionId: { type: "string" },
+        sourceId: { type: "string" },
+        targetId: { type: "string" },
+      },
+    },
+  },
+{
+    name: "set_drum_lane_output",
+    description:
+      "Route one drum instrument lane (kick/sub808/snare/hatClosed/hatOpen/perc) to master or a group bus as a multi-out channel, or pass targetId='' to return the lane to the main instrument bus.",
+    inputSchema: {
+      type: "object",
+      required: ["trackId", "lane"],
+      properties: {
+        trackId: { type: "string" },
+        lane: { type: "string", enum: ["kick", "sub808", "snare", "hatClosed", "hatOpen", "perc"] },
+        targetId: { type: "string", description: "Group id, 'master', or empty string to clear" },
+        gain: { type: "number", minimum: 0, maximum: 1.5 },
       },
     },
   },
@@ -1417,8 +1571,9 @@ const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        scope: { type: "string", enum: ["tracks", "buses", "both"] },
+        scope: { type: "string", enum: ["tracks", "buses", "groups", "both", "all"] },
         busId: { type: "string", description: "Limit bus stem export to one FX bus id" },
+        groupId: { type: "string", description: "Limit group stem export to one group bus id" },
         format: { type: "string", enum: ["wav16", "wav24"] },
         normalize: { type: "string", enum: ["off", "peak", "lufs"] },
         targetLufs: { type: "number", minimum: -24, maximum: -6 },
@@ -2144,12 +2299,14 @@ async function handleRequest(req) {
         "12. Structure: `add_marker` (`kind: 'section'` for colored bands), `set_time_signature`, `set_count_in`, `set_clip_fades` (gain + fadeInBeats/fadeOutBeats per clip), and `apply_template` for complete starter arrangements.",
         "13. Mix console: set faders via `update_daw_track`, tone/dynamics via `set_channel_strip` (EQ3, compressor, parallel `comp.mix`, sends), and master via `set_master_strip`. Use `get_mix_report(render:true)` to check LUFS-I / true peak before delivery.",
         "14. Sidechain pump: `set_channel_strip({trackId: bassId, comp:{enabled:true, sidechainTrackId: kickTrackId, sidechainDepth:0.6, sidechainRelease:0.18, mix:1}})`. Parallel compression: `comp.mix` around 0.4 with makeup.",
-        "15. Delivery: `export_stems(scope:'both')` for track + bus stems, `bounce_master` for the limited master, `bounce_selection` for a range. WAV 16/24-bit only (no bundled MP3 encoder). Hub-online renders land in the CrateLab renders folder.",
-        "16. Capabilities & QA: call `get_capabilities` before planning. Features that are absent return `code: FEATURE_UNAVAILABLE` and never mutate state; do not retry them. Use `get_runtime_stats` after `stop_audio` to verify voices and graph nodes return to baseline, and `validate_project` before a bounce or hand-off. `get_project_summary`, `get_automation`, `list_markers` and `list_templates` are read-only.",
-        "17. Sessions and project files: `list_saved_sessions` returns flat sessions plus version groups. `save_named_session({name})` saves a new version automatically when the name already exists (v1, v2, ...); `load_named_session({id})` or `{name, version?}` (latest by default) restores audio, tracks, clips, FX, mixer, automation and markers; `delete_named_session({id})` or `{name, version?|allVersions?}` deletes individual versions or a whole group. Saved sessions live on disk in the CrateLab session folder (default ~/CrateLabSessions) and survive Spotify updates/IndexedDB wipes; legacy same-name sessions are normalized into versions and legacy IndexedDB records are imported read-only on boot without touching their audio. `export_project_json({outputPath?, includeAudio?, includeData?})` writes/returns a `.cratelab.json` document; `load_project_json({filePath|json})` restores one.",
-        "18. Performance & render cache: on a heavy arrangement run `render_performance_mix({mode:'full'|'sections', quality:'draft'|'studio', chunkBars, wait})`; cached sections are used automatically while uncached sections render live. Cached playback is pre-master and the live master strip still applies. `set_playback_mode` remains available for compatibility, but no manual mode switch is required. `get_render_status` shows live-vs-performance playback, render progress, per-beat-chunk cache readiness, quality, cache bytes, errors and frozen tracks. `freeze_track({trackId})` caches that track's source + channel strip pre-routing, so faders, pans and bus FX stay live; `unfreeze_track({trackId})` returns it to live synthesis. `clear_render_cache` stops cached playback and reclaims bytes. Any edit invalidates the affected cache.",
-        "19. Tempo map: `get_tempo_map` / `set_tempo_map({bpm, points:[{beat,bpm,curve:'step'|'linear'}], clear})` control the global variable-BPM map (one point at beat 0 = fixed tempo). Note timing stays beat-based; sampler/drum/synth events, metronome, swing and note gates follow the map, and MIDI export writes tempo events at map points. Audio clips are NOT automatically time-stretched in this phase: their playback rate never changes, so changing tempo does not warp the source audio (clip beat bounds gate how much audio is used).",
-        "20. Patterns & scenes: `create_pattern({trackId, fromTrack})` snapshots the current track into a named pattern; `add_pattern_clip` places it on the arrangement with loop/gain/velocity/transpose overrides; `set_pattern_automation` draws pattern-local envelopes that override track automation while the clip plays. `create_scene`/`update_scene` fill a launcher grid (`slot.trackId = patternId`), `set_launcher_quantize` controls launch timing, `set_follow_action` transitions after N bars, and `launch_scene`/`launch_scene_slot`/`stop_clip`/`stop_all_clips` schedule at the quantum. `set_performance_mode({enabled:true})` makes only launched slots sound. `capture_scene` snapshots the playhead. All pattern/scene data persists in named sessions and project JSON, and pattern automation is rendered identically in bounces.",
+        "15. Routing: create nested buses with `add_group_bus` (optionally `parentId`), then route with `set_routing_connection({sourceId, targetId:'master'|groupId, gain, tap})`. VCAs: `add_vca`/`update_vca` with `memberIds`. Drum multi-out: `set_drum_lane_output`. Inspect delays/audibility with `get_routing`.",
+        "16. Delay compensation: set `latencySamples` on `set_channel_strip` for external/look-ahead processors (track or group id). The mixer materializes that delay and compensates every shorter serial/parallel/nested path; `get_routing().pdc` reports the resulting sample delays.",
+        "17. Delivery: `export_stems(scope:'both')` for track + bus stems, `bounce_master` for the limited master, `bounce_selection` for a range. WAV 16/24-bit only (no bundled MP3 encoder). Hub-online renders land in the CrateLab renders folder.",
+        "18. Capabilities & QA: call `get_capabilities` before planning. Features that are absent return `code: FEATURE_UNAVAILABLE` and never mutate state; do not retry them. Use `get_runtime_stats` after `stop_audio` to verify voices and graph nodes return to baseline, and `validate_project` before a bounce or hand-off. `get_project_summary`, `get_automation`, `list_markers` and `list_templates` are read-only.",
+        "19. Sessions and project files: `list_saved_sessions` returns flat sessions plus version groups. `save_named_session({name})` saves a new version automatically when the name already exists (v1, v2, ...); `load_named_session({id})` or `{name, version?}` (latest by default) restores audio, tracks, clips, FX, mixer, automation and markers; `delete_named_session({id})` or `{name, version?|allVersions?}` deletes individual versions or a whole group. Saved sessions live on disk in the CrateLab session folder (default ~/CrateLabSessions) and survive Spotify updates/IndexedDB wipes; legacy same-name sessions are normalized into versions and legacy IndexedDB records are imported read-only on boot without touching their audio. `export_project_json({outputPath?, includeAudio?, includeData?})` writes/returns a `.cratelab.json` document; `load_project_json({filePath|json})` restores one.",
+        "20. Performance & render cache: on a heavy arrangement run `render_performance_mix({mode:'full'|'sections', quality:'draft'|'studio', chunkBars, wait})`; cached sections are used automatically while uncached sections render live. Cached playback is pre-master and the live master strip still applies. `set_playback_mode` remains available for compatibility, but no manual mode switch is required. `get_render_status` shows live-vs-performance playback, render progress, per-beat-chunk cache readiness, quality, cache bytes, errors and frozen tracks. `freeze_track({trackId})` caches that track's source + channel strip pre-routing, so faders, pans and bus FX stay live; `unfreeze_track({trackId})` returns it to live synthesis. `clear_render_cache` stops cached playback and reclaims bytes. Any edit invalidates the affected cache.",
+        "21. Tempo map: `get_tempo_map` / `set_tempo_map({bpm, points:[{beat,bpm,curve:'step'|'linear'}], clear})` control the global variable-BPM map (one point at beat 0 = fixed tempo). Note timing stays beat-based; sampler/drum/synth events, metronome, swing and note gates follow the map, and MIDI export writes tempo events at map points. Audio clips are NOT automatically time-stretched in this phase: their playback rate never changes, so changing tempo does not warp the source audio (clip beat bounds gate how much audio is used).",
+        "22. Patterns & scenes: `create_pattern({trackId, fromTrack})` snapshots the current track into a named pattern; `add_pattern_clip` places it on the arrangement with loop/gain/velocity/transpose overrides; `set_pattern_automation` draws pattern-local envelopes that override track automation while the clip plays. `create_scene`/`update_scene` fill a launcher grid (`slot.trackId = patternId`), `set_launcher_quantize` controls launch timing, `set_follow_action` transitions after N bars, and `launch_scene`/`launch_scene_slot`/`stop_clip`/`stop_all_clips` schedule at the quantum. `set_performance_mode({enabled:true})` makes only launched slots sound. `capture_scene` snapshots the playhead. All pattern/scene data persists in named sessions and project JSON, and pattern automation is rendered identically in bounces.",
       ].join("\n");
       return reply(id, {
         contents: [{ uri, mimeType: "text/markdown", text: guideText }],
