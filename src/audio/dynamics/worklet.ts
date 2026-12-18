@@ -30,20 +30,54 @@ export function buildDynamicsWorkletSource(): string {
 "use strict";
 const __createDynamicsDsp = (${factorySource});
 const __factory = __createDynamicsDsp();
+function __evalAutomation(lane, time) {
+  const points = lane.points;
+  if (!points || points.length === 0) return null;
+  if (time <= points[0].time) return points[0].value;
+  const last = points[points.length - 1];
+  if (time >= last.time) return last.value;
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    if (time >= a.time && time <= b.time) {
+      if (b.curve === "hold") return a.value;
+      const span = Math.max(1e-9, b.time - a.time);
+      const t = (time - a.time) / span;
+      return a.value + (b.value - a.value) * t;
+    }
+  }
+  return last.value;
+}
 class CrateLabDynamicsProcessor extends AudioWorkletProcessor {
   constructor(options) {
     super();
     const opts = (options && options.processorOptions) || {};
     this.kind = opts.kind || "limiter";
-    this.dsp = __factory.create(this.kind, sampleRate, opts.params || {});
+    this.baseParams = opts.params || {};
+    this.automation = opts.automation || [];
+    this.dsp = __factory.create(this.kind, sampleRate, this.baseParams);
     this.frameCount = 0;
     this.meterEvery = Math.max(128, Math.round(sampleRate * 0.03));
     this.port.onmessage = (event) => {
       const data = event && event.data;
       if (!data) return;
-      if (data.type === "params") this.dsp.setParams(data.params || {});
-      else if (data.type === "reset") this.dsp.reset();
+      if (data.type === "params") {
+        this.baseParams = data.params || {};
+        this.dsp.setParams(this.baseParams);
+      } else if (data.type === "reset") this.dsp.reset();
     };
+  }
+  applyAutomation() {
+    if (this.automation.length === 0) return;
+    const time = currentFrame / sampleRate;
+    const next = {};
+    for (const key in this.baseParams) next[key] = this.baseParams[key];
+    for (let i = 0; i < this.automation.length; i++) {
+      const lane = this.automation[i];
+      const value = __evalAutomation(lane, time);
+      if (value !== null) next[lane.param] = value;
+    }
+    this.dsp.setParams(next);
   }
   process(inputs, outputs) {
     const output = (outputs && outputs[0]) || [];
@@ -51,6 +85,7 @@ class CrateLabDynamicsProcessor extends AudioWorkletProcessor {
     const outR = output[1] || outL;
     if (!outL) return true;
     const frames = outL.length;
+    this.applyAutomation();
     const input = (inputs && inputs[0]) || [];
     const inL = input[0];
     const inR = input[1] || inL;
@@ -142,11 +177,28 @@ function base64Utf8(text: string): string {
   return "";
 }
 
+export interface DynamicsAutomationPoint {
+  time: number;
+  value: number;
+  curve: "linear" | "hold";
+}
+
+export interface DynamicsAutomationLane {
+  param: string;
+  points: DynamicsAutomationPoint[];
+}
+
 export interface CreateDynamicsNodeOptions {
   kind: DynamicsKind;
   params: DynamicsParams;
   /** 2 = stereo processing (default). */
   channelCount?: number;
+  /**
+   * Offline-render parameter automation in context seconds. The processor
+   * evaluates these per render quantum so an automated dynamics parameter uses
+   * the same lane values as the live transport without needing AudioParams.
+   */
+  automation?: DynamicsAutomationLane[];
 }
 
 /**
@@ -178,6 +230,7 @@ export function createDynamicsNode(
     processorOptions: {
       kind: options.kind,
       params: options.params,
+      automation: options.automation ?? [],
     },
   });
 }

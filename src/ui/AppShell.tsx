@@ -246,6 +246,7 @@ import { EditableNumber } from "./EditableNumber";
 import { Mixer, MixerExportOptions } from "./Mixer";
 import { resetPanelLayout, ResizeHandle } from "./layout";
 import { NodeEditor } from "./NodeEditor";
+import { effectiveNodeParamsAtBeat } from "../audio/creative/fxAutomation";
 import { OnboardingTour } from "./OnboardingTour";
 import { isOverlayOpen } from "./overlayLock";
 import { PadKeyboard } from "./PadKeyboard";
@@ -1603,6 +1604,17 @@ export const AppShell: React.FC = () => {
     audioEngine.syncFxBuses(fxBuses, projectBpm);
   }, [fxBuses, projectBpm]);
 
+  // Native-only failures must be visible: a creative node that cannot run
+  // never falls back to a dry passthrough.
+  useEffect(() => {
+    audioEngine.onCreativeFxError = (error) => {
+      flashStatus(`Creative FX unavailable: ${error.message}`);
+    };
+    return () => {
+      audioEngine.onCreativeFxError = undefined;
+    };
+  }, [flashStatus]);
+
   useEffect(() => {
     const sampler = dawRef.current.tracks.find((t) => t.type === "sampler");
     if (manualBusRef.current) {
@@ -1815,6 +1827,25 @@ export const AppShell: React.FC = () => {
         // Written to an external store instead of React state: only the small
         // playhead leaves subscribe, so playback no longer re-renders the shell.
         playheadStore.set(beat, step16);
+
+        // Apply drawn FX-node automation on the same transport tick. Only
+        // parameters with an enabled lane are written, and the graph engine
+        // ignores unchanged values, so this is cheap during normal playback.
+        const live = latestRef.current;
+        const applyGraphAutomation = (
+          graph: FxGraphState,
+          busId: string | null
+        ) => {
+          if (!graph.paramAutomation || graph.paramAutomation.length === 0) return;
+          for (const node of graph.nodes) {
+            const params = effectiveNodeParamsAtBeat(node, graph, beat);
+            if (params === node.params) continue;
+            if (busId) audioEngine.updateBusNodeParams(busId, node.id, params);
+            else audioEngine.updateNodeParams(node.id, params);
+          }
+        };
+        applyGraphAutomation(live.fxGraph, null);
+        for (const bus of live.fxBuses) applyGraphAutomation(bus.graph, bus.id);
       }
     );
     dawTransportRef.current = transport;
@@ -9962,6 +9993,7 @@ export const AppShell: React.FC = () => {
             <NodeEditor
               graph={fxGraph}
               activeBusId={activeFxBusId}
+              totalBeats={dawBars * beatsPerBar(timeSignature)}
               onGraphChange={handleGraphChange}
               onParamChange={handleGraphParamChange}
             />

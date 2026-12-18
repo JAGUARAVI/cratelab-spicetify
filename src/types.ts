@@ -56,9 +56,24 @@ export type NodeType =
   | "deesser"
   | "gate"
   | "limiter"
-  | "mastering";
+  | "mastering"
+  | "convolution"
+  | "tape"
+  | "console"
+  | "amp"
+  | "bitcrusher"
+  | "vocoder"
+  | "pitchcorrect"
+  | "granular"
+  | "spectral";
 
-export type NodeCategory = "routing" | "space" | "tone" | "character" | "dynamics";
+export type NodeCategory =
+  | "routing"
+  | "space"
+  | "tone"
+  | "character"
+  | "dynamics"
+  | "creative";
 
 export interface FxNodeData {
   id: string;
@@ -78,9 +93,30 @@ export interface FxConnection {
   toPort: number; // 0 = main in, 1 = secondary in (for mixer)
 }
 
+/**
+ * Drawn automation for a single FX-node parameter. Points are song beats and
+ * raw parameter values (the same range the inspector slider exposes).
+ */
+export interface FxParamAutomationPoint {
+  id: string;
+  beat: number;
+  value: number;
+  curve: "linear" | "hold";
+}
+
+export interface FxParamAutomationLane {
+  id: string;
+  nodeId: string;
+  param: string;
+  enabled: boolean;
+  points: FxParamAutomationPoint[];
+}
+
 export interface FxGraphState {
   nodes: FxNodeData[];
   connections: FxConnection[];
+  /** Optional per-node parameter automation; absent in older sessions. */
+  paramAutomation?: FxParamAutomationLane[];
 }
 
 export interface TrackMetadata {

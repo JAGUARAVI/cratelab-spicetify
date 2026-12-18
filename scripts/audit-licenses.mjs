@@ -33,7 +33,7 @@ const SKIP_DIRS = new Set([
   "renders",
 ]);
 const ASSET_LICENSES = new Set(["CC0-1.0", "public-domain", "original", "user-import"]);
-const FILE_LICENSES = new Set([...ASSET_LICENSES, "documentation-demo"]);
+const FILE_LICENSES = new Set([...ASSET_LICENSES, "MIT", "documentation-demo"]);
 const DRUM_LANES = new Set(["kick", "sub808", "snare", "hatClosed", "hatOpen", "perc"]);
 
 const errors = [];

@@ -15,6 +15,7 @@ import {
 import { DRUM_LANES, triggerDrumVoice, triggerSynthVoice } from "./DrumSynth";
 import { generateReverbIR } from "./ImpulseGen";
 import { NodeGraphEngine } from "./NodeGraphEngine";
+import { ensureCreativeWorklets, graphNeedsCreativeWorklets } from "./creative/worklets";
 import { pitchModFromStep, resetSynthGlideState } from "./ProSynthEngine";
 import { encodeWavForFormat } from "./WavExporter";
 import {
@@ -1473,14 +1474,19 @@ async function renderArrangementAudioSingle(
     sr
   );
 
-  // Dynamics nodes and the master true-peak limiter run as real AudioWorklets.
-  // Install the module before compiling any graph; a missing worklet surfaces
-  // a typed render error instead of silently bypassing the processors.
+  // Dynamics nodes, the master true-peak limiter and creative time/pitch nodes
+  // all run as real AudioWorklets. Install the modules before compiling any
+  // graph; a missing worklet surfaces a typed render error instead of silently
+  // bypassing the processors or rendering the dry signal.
   const needsDynamics =
     (applyMaster && Boolean(mix.master.truePeakLimiter)) ||
     graphUsesDynamicsNodes(fxGraph) ||
     (state.fxBuses || []).some((bus) => graphUsesDynamicsNodes(bus.graph));
+  const needsCreative =
+    graphNeedsCreativeWorklets(fxGraph) ||
+    (state.fxBuses || []).some((bus) => graphNeedsCreativeWorklets(bus.graph));
   if (needsDynamics) await ensureDynamicsWorklet(offline);
+  if (needsCreative) await ensureCreativeWorklets(offline);
 
   // Portamento state is module-level (shared with live playback). Reset it so a
   // render is deterministic instead of gliding the first note from the previous.
@@ -1548,7 +1554,7 @@ async function renderArrangementAudioSingle(
 
   const fxEngine = new NodeGraphEngine(offline);
   if (needsMainFx) {
-    fxEngine.compile(fxGraph, bpm);
+    fxEngine.compile(fxGraph, bpm, { startBeat: renderStartBeat });
     fxEngine.output.connect(masterIn);
   }
 
@@ -1557,7 +1563,7 @@ async function renderArrangementAudioSingle(
     for (const b of state.fxBuses || []) {
       if (!usedBusIds.has(b.id)) continue;
       const eng = new NodeGraphEngine(offline);
-      eng.compile(b.graph, bpm);
+      eng.compile(b.graph, bpm, { startBeat: renderStartBeat });
       const bg = offline.createGain();
       bg.gain.value = b.muted ? 0 : Math.max(0, Math.min(1.4, b.volume ?? 1));
       eng.output.connect(bg).connect(masterIn);

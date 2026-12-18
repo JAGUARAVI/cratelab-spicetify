@@ -1,5 +1,6 @@
 import { FxGraphState, MixFormat, Slice } from "../types";
 import { NodeGraphEngine } from "./NodeGraphEngine";
+import { ensureCreativeWorklets, graphNeedsCreativeWorklets } from "./creative/worklets";
 import { getSliceBuffer } from "./bufferUtils";
 import { ensureDynamicsWorklet, graphUsesDynamicsNodes } from "./dynamics/worklet";
 
@@ -149,6 +150,7 @@ export async function renderSliceToWav(
   const offline = new OfflineAudioContext(2, Math.max(1, Math.ceil(totalSec * sr)), sr);
 
   if (graphUsesDynamicsNodes(fxGraph)) await ensureDynamicsWorklet(offline);
+  if (graphNeedsCreativeWorklets(fxGraph)) await ensureCreativeWorklets(offline);
 
   const graphEngine = new NodeGraphEngine(offline);
   graphEngine.compile(fxGraph, bpm);

@@ -21,6 +21,7 @@ export const FX_CATEGORY_LABELS: Record<NodeCategory, string> = {
   tone: "Filters & Tone",
   character: "Character & Grit",
   dynamics: "Dynamics",
+  creative: "Creative & Pitch",
 };
 
 export const FX_CATEGORY_ORDER: NodeCategory[] = [
@@ -29,6 +30,7 @@ export const FX_CATEGORY_ORDER: NodeCategory[] = [
   "tone",
   "character",
   "dynamics",
+  "creative",
 ];
 
 export const FX_MANUAL_ENTRIES: Record<NodeType, FxManualEntry> = {
@@ -224,6 +226,83 @@ export const FX_MANUAL_ENTRIES: Record<NodeType, FxManualEntry> = {
       "The limiter reports gain reduction and output dBTP to the inspector.",
     ],
   },
+  convolution: {
+    summary: "Convolution reverb loaded with real measured impulse responses.",
+    use: "Place a source in an actual hotel ballroom, the Pantheon, a metal plate or a spring tank. IR Length shortens the captured tail; Damping and Low Cut shape it after convolution.",
+    tips: [
+      "These are real captures, not generated noise. Pre-Delay keeps the dry transient clear before the room speaks.",
+      "For a send, set Wet Mix high and use the bus fader; for an insert, 20–35% is usually plenty.",
+      "Shorten IR Length for a tighter room and less CPU; the tail is truncated with a click-free fade.",
+    ],
+  },
+  tape: {
+    summary: "Tape saturation with head bump, HF loss and wow/flutter.",
+    use: "Warm up drums and buses, add harmonic density, or emulate a worn cassette.",
+    tips: [
+      "Drive sets the nonlinear amount; the output is compensated so the level stays usable.",
+      "Wow and Flutter modulate a real delay line — keep them tiny for glue, larger for lo-fi wobble.",
+    ],
+  },
+  console: {
+    summary: "Console-style preamp saturation with transformer weight and air.",
+    use: "Add iron/transformer color, gentle low-mid weight and a lifted top on a bus or vocal.",
+    tips: [
+      "Transformer adds low-end weight; Air adds a high shelf after the nonlinear stage.",
+      "Blend with Wet Mix for parallel console grit instead of committing the whole signal.",
+    ],
+  },
+  amp: {
+    summary: "Guitar/bass amp simulator with a real 4x12 cabinet IR.",
+    use: "Turn a DI or sampler output into an amplified tone: input gain → tube preamp → tone stack → power-amp clip → cabinet convolution.",
+    tips: [
+      "The 4x12 IR is a real SM57 capture of a Vintage-30 cabinet; Direct / No Cab is useful for bass or when you will add your own cab.",
+      "Lower Input Gain for clean edge, raise it and pull Mid for high-gain sounds. Master controls the output level.",
+      "Amp output is loud; trim with Master before the bus fader.",
+    ],
+  },
+  bitcrusher: {
+    summary: "Bit-depth quantisation plus sample-rate reduction and dither.",
+    use: "8-bit grit, telephone bandwidth, digital dust and glitch textures.",
+    tips: [
+      "Sample Divide lowers the effective sample rate; Bit Depth sets the quantisation steps.",
+      "Raise Dither to soften the quantisation noise instead of leaving hard stair-steps.",
+    ],
+  },
+  vocoder: {
+    summary: "Two-input channel vocoder with a real filter bank.",
+    use: "Input 0 is the carrier (synth/noise), input 1 is the modulator (voice). Leave input 1 unpatched to self-vocode the carrier for a robotic tone.",
+    tips: [
+      "More bands = more intelligible, fewer bands = chunkier and more robotic.",
+      "Formant Shift moves the carrier bands without moving the modulator envelopes; use it to fit a voice to a different register.",
+    ],
+  },
+  pitchcorrect: {
+    summary: "YIN pitch detection with scale snap and real pitch shifting.",
+    use: "Correct a vocal or instrument to a key/scale, or hard-tune it as an effect. The node reports the detected pitch and target note.",
+    tips: [
+      "Strength blends the correction; Speed sets how quickly the shifter follows. High speed + full strength gives the classic instant snap.",
+      "Tolerance ignores small deviations so natural vibrato survives. Chromatic disables scale snapping.",
+      "Pitch correction is monophonic: polyphonic material will produce unstable detection.",
+    ],
+  },
+  granular: {
+    summary: "Stereo granular cloud with grain size, density, pitch and spray.",
+    use: "Turn sustained material into clouds, stutters, octave shimmer and texture.",
+    tips: [
+      "Position scans the rolling buffer; lower values reach further back in time.",
+      "Short grains + high density = stutter; long grains + low density = smeared cloud.",
+      "Spray randomises grain start times for a wider, less periodic cloud.",
+    ],
+  },
+  spectral: {
+    summary: "STFT spectral freeze, smear, robot phase and spectral shift.",
+    use: "Freeze a moment into a pad, smear transients into air, flatten phase for a robot voice, or shift the spectrum by semitones.",
+    tips: [
+      "Freeze blends the held spectrum; at 100% the input’s spectrum is frozen (output still evolves through overlap-add).",
+      "Larger FFT sizes are smoother and more latent; 512 is snappier for rhythmic material.",
+      "Spectral Shift moves energy by semitones without changing duration — great for octave ghosts.",
+    ],
+  },
 };
 
 export interface FxManualRecipe {
@@ -261,6 +340,21 @@ export const FX_MANUAL_RECIPES: FxManualRecipe[] = [
     name: "Stereo fix",
     steps:
       "Input → Vocal / Mid-Side → 3-Band EQ → Master Out. Raise Center until the vocal sits, then widen Sides carefully.",
+  },
+  {
+    name: "Real room send",
+    steps:
+      "Input → IR Convolution (Royal Ballroom), Wet Mix 100%, Return Gain 1 → Master Out. Feed it from a bus send and keep the dry track fader untouched so the room stays behind the source.",
+  },
+  {
+    name: "Hard-tune vocal",
+    steps:
+      "Input → Pitch Correction (Key of the song, Major/Minor, Strength 100%, Speed 0.8, Tolerance 5¢) → Console Preamp → Master Out. Open the inspector’s Pitch Report to confirm the detected/target note.",
+  },
+  {
+    name: "Granular texture",
+    steps:
+      "Input → Granular Cloud (Position 0.6, Size 100 ms, Density 24, Spray 0.25) → IR Convolution (Vintage Plate, 30%) → Master Out. Automate Position or Wet Mix for evolving clouds.",
   },
 ];
 

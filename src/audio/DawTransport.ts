@@ -28,6 +28,7 @@ import {
 import { extractSidechainHits } from "./mixUtils";
 import { pitchModFromStep, resetSynthGlideState } from "./ProSynthEngine";
 import { NodeGraphEngine } from "./NodeGraphEngine";
+import { ensureCreativeWorklets, graphNeedsCreativeWorklets } from "./creative/worklets";
 import { encodeWav } from "./WavExporter";
 import { buildMasterChain } from "./masterSpec";
 import { ensureDynamicsWorklet, graphUsesDynamicsNodes } from "./dynamics/worklet";
@@ -2141,14 +2142,16 @@ export async function bounceArrangementToWav(
 
   const offline = new OfflineAudioContext(2, Math.ceil((loopDuration + tailSec) * sr), sr);
 
-  // Install dynamics worklets before any graph compiles (typed error if the
-  // host cannot run them; never a silent bypass).
-  if (
+  // Install worklet modules before any graph compiles (typed error if the host
+  // cannot run them; never a silent bypass).
+  const needsDynamics =
     graphUsesDynamicsNodes(fxGraph) ||
-    (state.fxBuses || []).some((bus) => graphUsesDynamicsNodes(bus.graph))
-  ) {
-    await ensureDynamicsWorklet(offline);
-  }
+    (state.fxBuses || []).some((bus) => graphUsesDynamicsNodes(bus.graph));
+  const needsCreative =
+    graphNeedsCreativeWorklets(fxGraph) ||
+    (state.fxBuses || []).some((bus) => graphNeedsCreativeWorklets(bus.graph));
+  if (needsDynamics) await ensureDynamicsWorklet(offline);
+  if (needsCreative) await ensureCreativeWorklets(offline);
 
   // Portamento state is module-level (shared with live playback). Reset it so a
   // bounce is deterministic instead of gliding the first note from the previous

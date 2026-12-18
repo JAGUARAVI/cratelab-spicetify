@@ -30,6 +30,7 @@ await esbuild.build({
   target: ["node20"],
   external: ["onnxruntime-node"],
   sourcemap: "inline",
+  loader: { ".wav": "dataurl", ".css": "text" },
   logLevel: "warning",
 });
 const result = spawnSync(process.execPath, [outfile, ...entries.slice(1)], {

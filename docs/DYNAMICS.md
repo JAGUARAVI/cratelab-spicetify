@@ -133,9 +133,10 @@ to the direct kernel path, which is the live/offline parity gate.
 - The limiter's ceiling is a true-peak target with a conservative internal
   margin; extremely dense material may reduce 0.3–0.8 dB more than the displayed
   ceiling to guarantee dBTP.
-- Processors do not yet draw automation lanes for their own parameters; their
-  parameters are exposed as standard FX params and update in place, which is the
-  same path an automation lane would drive. (Track-level automation remains the
-  existing volume/pan/filter/send model.)
+- Processors expose their parameters as standard FX params. Drawn FX-parameter
+  automation is supported: live playback applies the lane on the transport tick,
+  while offline renders pass a beat-to-second timeline into the dynamics
+  worklet, which evaluates it per render quantum (about 2.7 ms at 48 kHz).
+  Track-level automation remains the existing volume/pan/filter/send model.
 - Latency compensation between parallel FX paths is W7 (routing/PDC); this
   workstream reports and exposes the limiter latency for that workstream.
