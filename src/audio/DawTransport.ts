@@ -41,6 +41,14 @@ import {
 } from "./routing";
 import { extractSidechainHits } from "./mixUtils";
 import { pitchModFromStep, resetSynthGlideState } from "./ProSynthEngine";
+import {
+  prepareInstrumentTracks,
+  resetInstrumentPlaybackState,
+  triggerInstrumentNote,
+  type InstrumentVoiceResult,
+} from "../instruments/engine";
+import { InstrumentError } from "../instruments/errors";
+import { midiNoteToDrumLane } from "../midi/arrangementMidi";
 import { NodeGraphEngine } from "./NodeGraphEngine";
 import { ensureCreativeWorklets, graphNeedsCreativeWorklets } from "./creative/worklets";
 import { encodeWav } from "./WavExporter";
@@ -774,6 +782,24 @@ export interface CachedPlaybackDescriptor {
  * Supports scrubbing/seeking to any beat, draggable Loop Region, MPC Swing, Metronome,
  * Per-Bar Playlist Clips (mutedBars), Multi-Bar Synth/Drum patterns, and NovaSynth.
  */
+/** Handle for one held live MIDI note. */
+export interface LiveMidiNoteHandle {
+  trackId: string;
+  midi: number;
+  /** AudioContext time the note-on was scheduled at. */
+  startedAt: number;
+  /** Natural end of the scheduled voice (release still cuts earlier). */
+  releaseAt: number;
+  /** Per-note pitch bend in cents (MPE / pitch wheel). */
+  setBendCents: (cents: number) => void;
+  /** Per-note pressure 0..1 (channel/poly aftertouch, MPE pressure). */
+  setPressure: (value: number) => void;
+  /** Per-note timbre 0..1 (MPE slide / CC 74) as a filter offset. */
+  setTimbre: (value: number) => void;
+  /** Note-off. Safe to call more than once. */
+  release: (atTime?: number) => void;
+}
+
 export class DawTransport {
   private running = false;
   private startCtxTime = 0;
@@ -1453,6 +1479,179 @@ export class DawTransport {
 
   isRunning(): boolean {
     return this.running;
+  }
+
+  /**
+   * Plays a GM drum note (36 kick, 38 snare, 42 closed hat …) on a drum track
+   * with the same bus/routing as sequenced drums. Returns false when the note
+   * is not mapped to a CrateLab lane.
+   */
+  triggerLiveDrumNote(trackId: string, midi: number, velocity = 0.9): boolean {
+    const lane = midiNoteToDrumLane(midi);
+    if (!lane) return false;
+    const st = this.getState();
+    const track = st.tracks.find((candidate) => candidate.id === trackId);
+    if (!track || track.type !== "drums") return false;
+    if (track.muted) return false;
+    if (st.tracks.some((candidate) => candidate.solo) && !track.solo) return false;
+    if (track.mutedDrums?.includes(lane)) return false;
+    const ctx = audioEngine.ensureContext();
+    const masterDest = audioEngine.getMasterOutput();
+    if (!masterDest) return false;
+    const routing = this.resolveBus(
+      track,
+      st,
+      masterDest,
+      audioEngine.getFxInput() || masterDest
+    );
+    const params = resolveTrackParams(
+      track,
+      this.playheadBeat,
+      this.getTrackControllers(st.controllers, track.id),
+      this.getTrackLanes(st.automation, track.id)
+    );
+    const bus = this.getLiveTrackBus(
+      ctx,
+      track,
+      routing,
+      params,
+      ctx.currentTime,
+      st.mix?.strips?.[track.id]
+    );
+    triggerDrumVoice(ctx, bus, lane, ctx.currentTime, Math.max(0.01, Math.min(1, velocity)));
+    return true;
+  }
+
+  /**
+   * Plays a held MIDI note on a track using the same routing, channel strip and
+   * instrument resolver as sequenced playback. Returns a live handle so MIDI
+   * note-off, pitch bend and aftertouch can shape the note while it sounds.
+   * Returns null when the track cannot currently be heard (missing/muted/solo).
+   */
+  triggerLiveMidiNote(
+    trackId: string,
+    midi: number,
+    velocity = 0.8
+  ): LiveMidiNoteHandle | null {
+    const st = this.getState();
+    const track = st.tracks.find((candidate) => candidate.id === trackId);
+    if (!track || track.type !== "synth") return null;
+    if (track.muted) return null;
+    if (st.tracks.some((candidate) => candidate.solo) && !track.solo) return null;
+    const ctx = audioEngine.ensureContext();
+    const masterDest = audioEngine.getMasterOutput();
+    if (!masterDest) return null;
+    const routing = this.resolveBus(
+      track,
+      st,
+      masterDest,
+      audioEngine.getFxInput() || masterDest
+    );
+    const beat = this.playheadBeat;
+    const params = resolveTrackParams(
+      track,
+      beat,
+      this.getTrackControllers(st.controllers, track.id),
+      this.getTrackLanes(st.automation, track.id)
+    );
+    const bus = this.getLiveTrackBus(
+      ctx,
+      track,
+      routing,
+      params,
+      ctx.currentTime,
+      st.mix?.strips?.[track.id]
+    );
+    const noteMidi = Math.max(0, Math.min(127, Math.round(midi)));
+    const instrument = track.instrument;
+    const now = ctx.currentTime;
+
+    if (instrument && instrument.enabled !== false) {
+      let voice: InstrumentVoiceResult;
+      try {
+        voice = triggerInstrumentNote(ctx, bus, instrument, {
+          midi: noteMidi,
+          velocity: Math.max(0.01, Math.min(1, velocity)),
+          // Long gate: MIDI note-off releases the expression stage explicitly.
+          durationSec: 120,
+          startTime: now,
+          trackKey: `midi:${track.id}`,
+        });
+      } catch (error) {
+        if (error instanceof InstrumentError && error.code === "content-not-loaded") {
+          void prepareInstrumentTracks(ctx, [track], { throwOnError: false });
+        } else {
+          throw error;
+        }
+        return null;
+      }
+      let pressure = 0.5;
+      let bendCents = 0;
+      const handle: LiveMidiNoteHandle = {
+        trackId: track.id,
+        midi: noteMidi,
+        startedAt: now,
+        releaseAt: voice.endTime,
+        setBendCents: (cents: number) => {
+          bendCents = Math.max(-2400, Math.min(2400, cents));
+          voice.control.detune.setTargetAtTime(bendCents, ctx.currentTime, 0.008);
+        },
+        setPressure: (value: number) => {
+          pressure = Math.max(0, Math.min(1, value));
+          voice.control.gain.setTargetAtTime(0.55 + pressure * 0.65, ctx.currentTime, 0.012);
+        },
+        setTimbre: (value: number) => {
+          const timbre = Math.max(0, Math.min(1, value));
+          voice.control.timbre.setTargetAtTime((timbre - 0.5) * 9000, ctx.currentTime, 0.02);
+        },
+        release: (atTime?: number) => {
+          voice.control.release(atTime ?? ctx.currentTime, 0.12);
+        },
+      };
+      return handle;
+    }
+
+    // NovaSynth fallback: a gate node around the normal synth voice gives MIDI
+    // note-off a real envelope without changing the NovaSynth DSP path.
+    const gate = ctx.createGain();
+    gate.gain.value = 1;
+    gate.connect(bus);
+    triggerSynthVoice(
+      ctx,
+      gate,
+      noteMidi,
+      track.synthVoice || "moog808",
+      120,
+      now,
+      Math.max(0.01, Math.min(1, velocity)),
+      track.synthPatch,
+      `midi:${track.id}`,
+      undefined
+    );
+    let released = false;
+    return {
+      trackId: track.id,
+      midi: noteMidi,
+      startedAt: now,
+      releaseAt: now + 120,
+      setBendCents: () => {},
+      setPressure: () => {},
+      setTimbre: () => {},
+      release: (atTime?: number) => {
+        if (released) return;
+        released = true;
+        const at = atTime ?? ctx.currentTime;
+        gate.gain.cancelScheduledValues(at);
+        gate.gain.setValueAtTime(gate.gain.value, at);
+        gate.gain.linearRampToValueAtTime(0.0001, at + 0.08);
+        const timer = setTimeout(() => {
+          try {
+            gate.disconnect();
+          } catch {}
+        }, 140) as unknown as { unref?: () => void };
+        if (typeof timer.unref === "function") timer.unref();
+      },
+    };
   }
 
   /** True while the metronome count-in is still ticking before bar 1. */
@@ -2848,18 +3047,45 @@ export class DawTransport {
             0.08,
             scheduleSecondsBetween(schedule, songBeat, songBeat + lengthBeats)
           );
-          triggerSynthVoice(
-            ctx,
-            trackBus,
-            note.midi,
-            voice,
-            durSec,
-            stepTime,
-            note.velocity,
-            modPatch,
-            track.id,
-            pitchModFromStep(note)
-          );
+          if (track.instrument && track.instrument.enabled !== false) {
+            try {
+              triggerInstrumentNote(
+                ctx,
+                trackBus,
+                track.instrument,
+                {
+                  midi: note.midi,
+                  velocity: note.velocity,
+                  durationSec: durSec,
+                  startTime: stepTime,
+                  trackKey: track.id,
+                },
+                { params: { filterCutoff: cutoff } }
+              );
+            } catch (error) {
+              // A note fired before its samples finished decoding: start the
+              // real load and let the UI show the loading state. Any other
+              // instrument failure is a genuine error and must surface.
+              if (error instanceof InstrumentError && error.code === "content-not-loaded") {
+                void prepareInstrumentTracks(ctx, [track], { throwOnError: false });
+              } else {
+                throw error;
+              }
+            }
+          } else {
+            triggerSynthVoice(
+              ctx,
+              trackBus,
+              note.midi,
+              voice,
+              durSec,
+              stepTime,
+              note.velocity,
+              modPatch,
+              track.id,
+              pitchModFromStep(note)
+            );
+          }
         }
       }
     }
@@ -2934,6 +3160,7 @@ export async function bounceArrangementToWav(
   // bounce is deterministic instead of gliding the first note from the previous
   // bounce's last pitch.
   resetSynthGlideState();
+  resetInstrumentPlaybackState();
 
   // Compile main FX graph, then attach the shared master chain (20 Hz DC
   // blocker -> brickwall limiter) exactly as live playback does.
@@ -2991,6 +3218,11 @@ export async function bounceArrangementToWav(
     patternSourcesByTrack,
     totalBeats
   );
+
+  // Instrument samples must be decoded before the offline graph is built. A
+  // missing/failed sample is a hard error: the bounce must never render a
+  // silently empty instrument track.
+  await prepareInstrumentTracks(offline, activeTracks, { throwOnError: true, pin: false });
 
   for (const track of activeTracks) {
     const hasVolumeLane = effectiveLanes.some(
@@ -3365,18 +3597,34 @@ export async function bounceArrangementToWav(
               0.08,
               scheduleSecondsBetween(schedule, beat, beat + lengthBeats)
             );
-            triggerSynthVoice(
-              offline,
-              trackGain,
-              note.midi,
-              voice,
-              durSec,
-              t,
-              note.velocity,
-              modPatch,
-              `bounce:${track.id}`,
-              pitchModFromStep(note)
-            );
+            if (track.instrument && track.instrument.enabled !== false) {
+              triggerInstrumentNote(
+                offline,
+                trackGain,
+                track.instrument,
+                {
+                  midi: note.midi,
+                  velocity: note.velocity,
+                  durationSec: durSec,
+                  startTime: t,
+                  trackKey: `bounce:${track.id}`,
+                },
+                { params: { filterCutoff: cutoff } }
+              );
+            } else {
+              triggerSynthVoice(
+                offline,
+                trackGain,
+                note.midi,
+                voice,
+                durSec,
+                t,
+                note.velocity,
+                modPatch,
+                `bounce:${track.id}`,
+                pitchModFromStep(note)
+              );
+            }
           }
         }
       }

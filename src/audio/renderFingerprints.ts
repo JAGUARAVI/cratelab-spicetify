@@ -14,6 +14,7 @@ import {
 import { isConstantTempoMap } from "../arrangement/tempoMap";
 import { tempoMapSignatureFull, tempoMapSignatureThrough } from "../arrangement/tempoScheduling";
 import { renderFingerprint } from "./RenderCache";
+import { instrumentFingerprint } from "../instruments/resolve";
 
 export interface RenderFingerprintState {
   bpm: number;
@@ -76,6 +77,18 @@ function routingPayload(routing: MixRouting | undefined): unknown {
 }
 
 /**
+ * Adds the resolved instrument fingerprint to a track payload. It includes the
+ * library/content version in addition to the raw state, so changing a preset
+ * or upgrading bundled samples invalidates the same render cache entries as the
+ * synth path.
+ */
+function withInstrumentVersion<T extends { instrument?: unknown }>(track: T): T {
+  const instrument = (track as { instrument?: Parameters<typeof instrumentFingerprint>[0] }).instrument;
+  const fingerprint = instrumentFingerprint(instrument);
+  return fingerprint ? ({ ...track, instrumentEngine: fingerprint } as T) : track;
+}
+
+/**
  * Fingerprint for a full/section performance-mix render. Master-strip changes
  * are intentionally omitted because performance caches render pre-master and
  * play through the live master chain.
@@ -94,7 +107,7 @@ export function performanceRenderFingerprint(state: RenderFingerprintState): str
     playbackSpeed: state.playbackSpeed,
     drumKit: state.drumKit,
     projectSlices: state.slices,
-    tracks: state.tracks.map((track) => ({ ...track, freeze: undefined })),
+    tracks: state.tracks.map((track) => withInstrumentVersion({ ...track, freeze: undefined })),
     fxBuses: state.fxBuses,
     fxGraph: state.fxGraph,
     controllers: state.controllers,
@@ -122,7 +135,7 @@ function sourceTrack(track: DawTrack): Record<string, unknown> {
     color: _color,
     ...source
   } = track;
-  return source;
+  return withInstrumentVersion(source);
 }
 
 /**
@@ -393,7 +406,7 @@ export function performanceSectionFingerprint(
     endBeat: rawEnd,
     lookBehindBeats: lookBehind,
     projectSlices: samplerUsed ? state.slices : [],
-    tracks: projectedTracks,
+    tracks: projectedTracks.map((track) => withInstrumentVersion(track)),
     fxBuses: hasContent ? state.fxBuses : [],
     fxGraph: hasContent ? state.fxGraph : { nodes: [], connections: [] },
     controllers: (state.controllers || []).filter((ctrl) => includedTrackIds.has(ctrl.targetTrackId)),

@@ -18,16 +18,16 @@
       "optional": true
     },
     {
-      "path": "tests/fixtures/multisample-220hz.wav",
+      "path": "research/neural-autotune/fixtures/aah-c3-detuned40.wav",
       "license": "original",
-      "source": "Generated sine tone fixture for multi-sample tests",
+      "source": "src/library/packs/core/audio/vocals/aah-c3.wav, +40 cents via ffmpeg rubberband=pitch=1.023373892 (research fixture)",
       "author": "CrateLab",
       "redistributable": true
     },
     {
-      "path": "tests/fixtures/multisample-660hz.wav",
+      "path": "research/neural-autotune/fixtures/riff-amin-detuned40.wav",
       "license": "original",
-      "source": "Generated sine tone fixture for multi-sample tests",
+      "source": "src/library/packs/core/audio/vocals/riff-amin.wav, +40 cents via ffmpeg rubberband=pitch=1.023373892 (research fixture)",
       "author": "CrateLab",
       "redistributable": true
     },
@@ -46,16 +46,536 @@
       "redistributable": true
     },
     {
-      "path": "research/neural-autotune/fixtures/aah-c3-detuned40.wav",
+      "path": "src/instruments/content/audio/bagpipe/A4.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Ethnic/bagpipe.html — A4_31.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (60 ms crossfade)",
+      "author": "Gilles Sadowski (FreePats); bagpipe by Remy Dubois and Olle Geris",
+      "redistributable": true,
+      "sha256": "06af2d3f6d6b7ca481847a98f71100e90b136bc33c55b1964316d8383250aaf8"
+    },
+    {
+      "path": "src/instruments/content/audio/bagpipe/B4.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Ethnic/bagpipe.html — B4_31.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (60 ms crossfade)",
+      "author": "Gilles Sadowski (FreePats); bagpipe by Remy Dubois and Olle Geris",
+      "redistributable": true,
+      "sha256": "c303daa7b777ecfb88f0cd56102b43658d16de3824c74190394094f22aab42b0"
+    },
+    {
+      "path": "src/instruments/content/audio/bagpipe/C5.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Ethnic/bagpipe.html — C5_32.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (60 ms crossfade)",
+      "author": "Gilles Sadowski (FreePats); bagpipe by Remy Dubois and Olle Geris",
+      "redistributable": true,
+      "sha256": "477e8a335346d0b1f6caea58c21ffa213abb08f375418e04b6dc502e30f78e47"
+    },
+    {
+      "path": "src/instruments/content/audio/bagpipe/G4.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Ethnic/bagpipe.html — G4_31.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (60 ms crossfade)",
+      "author": "Gilles Sadowski (FreePats); bagpipe by Remy Dubois and Olle Geris",
+      "redistributable": true,
+      "sha256": "adf0ed9bc377cd433ac245e42a94324614a45add00d2685e6611b9ec8572c8a9"
+    },
+    {
+      "path": "src/instruments/content/audio/cello/A2.hard.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — susvib_A2_v3_1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "9fcf3de9a063200d6661b647b0ec4e256e505cc4486dc814761db766cb33af5c"
+    },
+    {
+      "path": "src/instruments/content/audio/cello/A2.soft.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — susvib_A2_v1_1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "6d9e05bb761017486a7f3f78c99663db358dc8713f9046fe280b845237d60fc8"
+    },
+    {
+      "path": "src/instruments/content/audio/cello/D2.hard.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — susvib_D2_v3_1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "4c4c16d1e0b8b0a636130d2a70bf238156ba3adca49e033382ace681215379c9"
+    },
+    {
+      "path": "src/instruments/content/audio/cello/D2.soft.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — susvib_D2_v1_1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "6b53d6f52dd432d283e038398bb7766278e013f4a4aab4e91bea0855767e4f96"
+    },
+    {
+      "path": "src/instruments/content/audio/cello/G1.hard.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — susvib_G1_v3_1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "9cd9e7386b4ee86bcdfdfd298af2cc4f6355327e64ed9878bea379e5a37eb732"
+    },
+    {
+      "path": "src/instruments/content/audio/cello/G1.soft.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — susvib_G1_v1_1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "d29c9676cf19a7dfea1b7ae4dc1558ecdc08f18ee311ae9e9ae807a7968231f4"
+    },
+    {
+      "path": "src/instruments/content/audio/guitar/A2.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Guitar/acoustic-guitar.html — A2.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "e3917c78810077ba8a0e81455f2a3ec1834b3afa2901ef7f34f2dc4fe63c5306"
+    },
+    {
+      "path": "src/instruments/content/audio/guitar/D3.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Guitar/acoustic-guitar.html — D3.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "f1e912b871b3517c94ca393da0f83bb49f3fed8785ec9755670ff4fa9b93120e"
+    },
+    {
+      "path": "src/instruments/content/audio/guitar/E2.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Guitar/acoustic-guitar.html — E2.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "cbade816528357957d1483d6f8e0a5806324df5d12e93bf0d729a77072a55140"
+    },
+    {
+      "path": "src/instruments/content/audio/guitar/E4.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Guitar/acoustic-guitar.html — E4.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "363a76c83753b1adab96c258cfc9b514225d812025f579b71a301348f2782c54"
+    },
+    {
+      "path": "src/instruments/content/audio/guitar/G3.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Guitar/acoustic-guitar.html — G3.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "71a1b3903891c74b72d0e6b1aed78d82893de1adba0670575bbe679a2b0b3628"
+    },
+    {
+      "path": "src/instruments/content/audio/horn/A2.hard.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — MOHorn_sus_A2_v3_1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "d3a8e13af780313926c9d7ba618b050b17c6e0f50f6e17dfb5b2918c018a203f"
+    },
+    {
+      "path": "src/instruments/content/audio/horn/A2.soft.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — MOHorn_sus_A2_v1_1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "19388db887b3105a1ece272c2c06711f09c9db9c8d6bbe499f58419ffe6cfdda"
+    },
+    {
+      "path": "src/instruments/content/audio/horn/C3.hard.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — MOHorn_sus_C3_v3_1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "6bb2db6fceb935f870ad8e8efae6bd0c283b850de4144a66cb28d0619aa17a45"
+    },
+    {
+      "path": "src/instruments/content/audio/horn/C3.soft.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — MOHorn_sus_C3_v1_1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "4e7c50b152fb6c19f5d09e3b50167dd51265a9eb2b3beec9490acae04e7cb183"
+    },
+    {
+      "path": "src/instruments/content/audio/horn/D2.hard.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — MOHorn_sus_D2_v3_1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "44c4274d2870617c6d39ceb968be38484550ecb9ff3b6331f36c416cf9554190"
+    },
+    {
+      "path": "src/instruments/content/audio/horn/D2.soft.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — MOHorn_sus_D2_v1_1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "6ccdcdc399f623f96dd91dc8210e5c98d0fc62dc5b4d37dba02c0b529ff64aea"
+    },
+    {
+      "path": "src/instruments/content/audio/horn/F2.hard.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — MOHorn_sus_F2_v3_1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "9450e7f614c238f7f583f10b33035ec13614ea670e2c895011f7165c027fa43b"
+    },
+    {
+      "path": "src/instruments/content/audio/horn/F2.soft.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — MOHorn_sus_F2_v1_1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "488fff01036b55df0b3d2017ba38b7af70168ca6a0b3a61baf9ebd6659e38234"
+    },
+    {
+      "path": "src/instruments/content/audio/kalimba/C4.rr1.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Ethnic/kalimba.html — 1_01.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Xavimart, Gonzalo, Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "20174622b7ae732124be3eb70d12ef3ac5f13830dcad5de20e30e99706e338bf"
+    },
+    {
+      "path": "src/instruments/content/audio/kalimba/C4.rr2.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Ethnic/kalimba.html — 1_02.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Xavimart, Gonzalo, Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "c38d7bab8423c4ba17f68c865e953cd7ccad5a33e09f08044a560e5ffffeaffb"
+    },
+    {
+      "path": "src/instruments/content/audio/kalimba/D#4.rr1.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Ethnic/kalimba.html — 2_01.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Xavimart, Gonzalo, Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "fef2e14c87fd2474d395d541efd0a532654435f9b6775149296a1ff1ecaecd55"
+    },
+    {
+      "path": "src/instruments/content/audio/kalimba/D#4.rr2.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Ethnic/kalimba.html — 2_02.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Xavimart, Gonzalo, Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "6d76d0b5f0510114d45a68698910b0391f2fdc684b660cab7799ca37e0407af6"
+    },
+    {
+      "path": "src/instruments/content/audio/kalimba/E4.rr1.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Ethnic/kalimba.html — 3_01.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Xavimart, Gonzalo, Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "d217d5a7ddc42b07dfed01f301877cd2dd8a73858af2db983be220b460a7dbcc"
+    },
+    {
+      "path": "src/instruments/content/audio/kalimba/E4.rr2.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Ethnic/kalimba.html — 3_02.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Xavimart, Gonzalo, Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "54e565240dc97d2d0c7dcc85b82dd57aa56ff7212f9d54b056df921437068ca7"
+    },
+    {
+      "path": "src/instruments/content/audio/kalimba/F3.rr1.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Ethnic/kalimba.html — F3_01.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Xavimart, Gonzalo, Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "ce8998e54df9b131d614fa534b197eec2b437bdb1d84a11852454b7c62f5eaec"
+    },
+    {
+      "path": "src/instruments/content/audio/kalimba/F3.rr2.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Ethnic/kalimba.html — F3_03.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Xavimart, Gonzalo, Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "77de39ec1108df28f05495b481ba1a6972c622bc5e97964395522c0fbb76610e"
+    },
+    {
+      "path": "src/instruments/content/audio/piano/A3.hard.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html — A3vH.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Gonzalo, Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "a7e32b25172977625c9eeb698b1d071789e03eaf465d16fac7c51fcce2505a6d"
+    },
+    {
+      "path": "src/instruments/content/audio/piano/A3.soft.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html — A3vL.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Gonzalo, Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "f2a056848783372ea56df39bfe8d63eca38638793ae9cc3699e985a38975371c"
+    },
+    {
+      "path": "src/instruments/content/audio/piano/C2.hard.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html — C2vH.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Gonzalo, Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "352a3d2d8fa0ffafd4594fdac4eaeaa6ce1a2272699704e2fe7ac8bdfa2177d7"
+    },
+    {
+      "path": "src/instruments/content/audio/piano/C2.soft.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html — C2vL.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Gonzalo, Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "c7c28d93ada33ee0c297842688fa98eebd7f8ed1c4b4291515b73621916f100b"
+    },
+    {
+      "path": "src/instruments/content/audio/piano/C3.hard.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html — C3vH.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Gonzalo, Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "2af507edcbe06a458c657398732ec9162d207b0c8f2b73f555ab42edb688b82d"
+    },
+    {
+      "path": "src/instruments/content/audio/piano/C3.soft.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html — C3vL.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Gonzalo, Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "8f2ff0be1ce2e697e341d5df3c9d54706fd34229ea737eac9302283f10cb4951"
+    },
+    {
+      "path": "src/instruments/content/audio/piano/C5.hard.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html — C5vH.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Gonzalo, Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "a1aad8563e286ecea3ad7a6416576a324c0c08ee875bd215715ea80ce454fd49"
+    },
+    {
+      "path": "src/instruments/content/audio/piano/C5.soft.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html — C5vL.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Gonzalo, Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "f86c0fda47315cbe5f5bc3a4b6ae06ffeb96099597bb738a1e851fb702c20a71"
+    },
+    {
+      "path": "src/instruments/content/audio/piano/D#4.hard.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html — D#4vH.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Gonzalo, Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "94686cd3b7715283ed80c144c81f7d8aff62a42a4d29713aaa3ecf4c8c910191"
+    },
+    {
+      "path": "src/instruments/content/audio/piano/D#4.soft.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html — D#4vL.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Gonzalo, Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "5f197151c879696cc742adf30276a2657265417ace885f1642062d0b91cd3939"
+    },
+    {
+      "path": "src/instruments/content/audio/piano/F#2.hard.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html — F#2vH.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Gonzalo, Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "e25c4c7705d75ef065d1635c0a9c648435bcad13b452d3c79382679b448a27cc"
+    },
+    {
+      "path": "src/instruments/content/audio/piano/F#2.soft.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html — F#2vL.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Gonzalo, Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "74d41aee8dff095e06e27d1a61f49cd152623a267ad67a41bc1fe43a319c125b"
+    },
+    {
+      "path": "src/instruments/content/audio/piano/F#3.hard.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html — F#3vH.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Gonzalo, Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "60b3c79bda4c023c9123f55803ed731e94e83bb4494fd5d4672734e243dbe1bc"
+    },
+    {
+      "path": "src/instruments/content/audio/piano/F#3.soft.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html — F#3vL.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Gonzalo, Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "6c38a1710a2eb66786c1aa3af6611a4b102e79a898edf20a83cb17e1da1e6d5b"
+    },
+    {
+      "path": "src/instruments/content/audio/piano/F#4.hard.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html — F#4vH.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Gonzalo, Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "703a8a653a7e042c94921b10a97ee6664af2592984c5362b1a29a60973596429"
+    },
+    {
+      "path": "src/instruments/content/audio/piano/F#4.soft.wav",
+      "license": "CC0-1.0",
+      "source": "https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html — F#4vL.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, 30 ms tail fade",
+      "author": "Gonzalo, Roberto (FreePats)",
+      "redistributable": true,
+      "sha256": "85faaab16a7330629d473d4b255caf1e00182f98a3275e41a33ce580f6afd6c5"
+    },
+    {
+      "path": "src/instruments/content/audio/trumpet/C3.hard.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — Sum_SHTrumpet_sus_C3_v3_rr1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "6da6d148f28e6be5ed65ae5226df7b245301fa81ff252fecfe44fde941ad9e06"
+    },
+    {
+      "path": "src/instruments/content/audio/trumpet/C3.soft.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — Sum_SHTrumpet_sus_C3_v1_rr1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "5870c7451b87d373cb406723d504d774061ccdb13e49364e495bd53a457f6d91"
+    },
+    {
+      "path": "src/instruments/content/audio/trumpet/D4.hard.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — Sum_SHTrumpet_sus_D4_v3_rr1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "f4684f5a2ea628e7affb927b6604c3dabacb028221c188b60cdd9fe4fe125294"
+    },
+    {
+      "path": "src/instruments/content/audio/trumpet/D4.soft.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — Sum_SHTrumpet_sus_D4_v1_rr1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "abc7b33d8f030fd4e3ac1641055f7d03e5d5240f4550c2b01bfd63b83171237b"
+    },
+    {
+      "path": "src/instruments/content/audio/trumpet/F2.hard.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — Sum_SHTrumpet_sus_F2_v3_rr1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "7b8b58a7755acd3a0bd9e7fde551ffeed3d38a6bafd98ee5e9e9a3fd8c8114f9"
+    },
+    {
+      "path": "src/instruments/content/audio/trumpet/F2.soft.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — Sum_SHTrumpet_sus_F2_v1_rr1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "c171f96f33cfccf14c3abc758675c3c3b933d56204b03cb6da5e8e54d02199aa"
+    },
+    {
+      "path": "src/instruments/content/audio/trumpet/G3.hard.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — Sum_SHTrumpet_sus_G3_v3_rr1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "862a162f988d11486981777cd8bb0e3e0b6197a6e18e0edcaec36d1864150d48"
+    },
+    {
+      "path": "src/instruments/content/audio/trumpet/G3.soft.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — Sum_SHTrumpet_sus_G3_v1_rr1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "2f64b6751c2e767e4d9a5fa4d07334e41adcda4e7f707be755b14ffd035fcff6"
+    },
+    {
+      "path": "src/instruments/content/audio/violin/A3.hard.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — VlnEns_susVib_A3_v2.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "77bc85412830f621a1365147d167b547207e73b34ff01b4e05ed886b14c0ff06"
+    },
+    {
+      "path": "src/instruments/content/audio/violin/A3.soft.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — VlnEns_susVib_A3_v1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "09e5312aaf2a06c11f4eb0a8430a1ed32f265bb9a51751b3a823d43a95f92015"
+    },
+    {
+      "path": "src/instruments/content/audio/violin/B4.hard.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — VlnEns_susVib_B4_v2.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "04af8040e4ee001e15271ad97dba6edf31eeabbcb97f8fcd5dd3108c42d27af3"
+    },
+    {
+      "path": "src/instruments/content/audio/violin/B4.soft.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — VlnEns_susVib_B4_v1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "1efbb5433d31e4797e68f0a9ffe0a37bd540423511e06ed5d2910fc352c61862"
+    },
+    {
+      "path": "src/instruments/content/audio/violin/D3.hard.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — VlnEns_susVib_D3_v2.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "73baed5e75a05ffa80d2b6fd693b449573cba55e94ad8881c02a603d93197495"
+    },
+    {
+      "path": "src/instruments/content/audio/violin/D3.soft.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — VlnEns_susVib_D3_v1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "a268cc36e6c9100f9af560141b2c07794e3a89228435769c0c00cc69607cae7e"
+    },
+    {
+      "path": "src/instruments/content/audio/violin/E4.hard.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — VlnEns_susVib_E4_v2.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "0442060155ce6ac6a0313534379727c3440f67ae128a64864992096d18ae5d2c"
+    },
+    {
+      "path": "src/instruments/content/audio/violin/E4.soft.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — VlnEns_susVib_E4_v1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "a7f60987bcfd0e284c12c55f01f620d106646e85a9b31bd30378960c0f134e81"
+    },
+    {
+      "path": "src/instruments/content/audio/violin/G2.hard.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — VlnEns_susVib_G2_v2.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "35130284bb8851cd3d0cfe077c890d84ff12c69298ff7ef6a85801ea7f868e6f"
+    },
+    {
+      "path": "src/instruments/content/audio/violin/G2.soft.wav",
+      "license": "CC0-1.0",
+      "source": "https://github.com/sgossner/VSCO-2-CE — VlnEns_susVib_G2_v1.wav, trim onset, high-pass 30 Hz, common gain to -1.5 dBFS, mono 32 kHz 16-bit, pre-baked equal-power loop (45 ms crossfade)",
+      "author": "Sam Gossner, Simon Dalzell; sample cutting Elan Hickler (VSCO 2 CE)",
+      "redistributable": true,
+      "sha256": "cf71c49364cc61b4c6e15f491f99a034a9541bfd7c331b02a139759fc488715c"
+    },
+    {
+      "path": "tests/fixtures/multisample-220hz.wav",
       "license": "original",
-      "source": "src/library/packs/core/audio/vocals/aah-c3.wav, +40 cents via ffmpeg rubberband=pitch=1.023373892 (research fixture)",
+      "source": "Generated sine tone fixture for multi-sample tests",
       "author": "CrateLab",
       "redistributable": true
     },
     {
-      "path": "research/neural-autotune/fixtures/riff-amin-detuned40.wav",
+      "path": "tests/fixtures/multisample-660hz.wav",
       "license": "original",
-      "source": "src/library/packs/core/audio/vocals/riff-amin.wav, +40 cents via ffmpeg rubberband=pitch=1.023373892 (research fixture)",
+      "source": "Generated sine tone fixture for multi-sample tests",
       "author": "CrateLab",
       "redistributable": true
     },

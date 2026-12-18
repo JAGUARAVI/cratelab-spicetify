@@ -38,6 +38,7 @@ import {
 } from "./Icons";
 import { SampleClipInspector, SampleClipLane } from "./SampleClipLane";
 import { SynthStudio } from "./SynthStudio";
+import InstrumentTrackPanel from "./InstrumentTrackPanel";
 import { beatsPerBar, stepsPerBar } from "../arrangement/meter";
 import { SectionStrip, ArrangementSettings } from "./ArrangementExtras";
 import { AutomationLanes } from "./AutomationLanes";
@@ -306,6 +307,40 @@ const LiveSynthStudio: React.FC<{
   const bar = Math.floor(beat / perBar);
   return (
     <SynthStudio
+      {...rest}
+      currentBeat={bar * perBar + step16 * 0.25}
+      currentStep16={step16}
+      currentBar={bar}
+    />
+  );
+};
+
+/**
+ * Live wrapper for the instrument/synth detail surface. It mirrors
+ * LiveSynthStudio's playhead subscription so the instrument editor receives the
+ * same 16th-note clock without re-rendering on every transport tick.
+ */
+const LiveInstrumentTrackPanel: React.FC<{
+  track: DawTrack;
+  bars: number;
+  stepsPerBar: number;
+  perBar: number;
+  isPlaying: boolean;
+  onUpdateTrack: (patch: Partial<DawTrack>) => void;
+  onBeginEdit: () => void;
+  ghostSteps: SynthStep[];
+  onSeekBeat?: (beat: number) => void;
+  currentBeat?: number;
+  currentStep16?: number;
+}> = (props) => {
+  const { perBar, currentBeat, currentStep16, ...rest } = props;
+  const live = usePlayhead();
+  const controlled = currentBeat !== undefined && currentStep16 !== undefined;
+  const beat = controlled ? currentBeat : live.beat;
+  const step16 = controlled ? currentStep16 : live.step16;
+  const bar = Math.floor(beat / perBar);
+  return (
+    <InstrumentTrackPanel
       {...rest}
       currentBeat={bar * perBar + step16 * 0.25}
       currentStep16={step16}
@@ -1767,7 +1802,11 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                       </select>
                     ) : (
                       <span className="cl-track-type-lbl">
-                        {trk.type === "synth" ? trk.synthVoice : trk.type}
+                        {trk.type === "synth"
+                          ? trk.instrument
+                            ? trk.instrument.instrumentId.split(".").slice(-1)[0]
+                            : trk.synthVoice
+                          : trk.type}
                       </span>
                     )}
                   </div>
@@ -2798,7 +2837,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
       {/* Selected Track Detail Editor: NOVASYNTH STUDIO */}
       {selectedTrack && selectedTrack.type === "synth" && (
         <div className="cl-daw-section">
-          <LiveSynthStudio
+          <LiveInstrumentTrackPanel
             track={selectedTrack}
             bars={bars}
             stepsPerBar={barSteps}
