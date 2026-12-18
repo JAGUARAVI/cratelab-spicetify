@@ -14,6 +14,23 @@
 /** Asset id of the pre-multi-sample global buffer (migration compatibility). */
 export const LEGACY_ASSET_ID = "legacy-main";
 
+/**
+ * Shape of a clip fade. `equalPower` is what crossfades use so two clips
+ * summing through a crossfade keep a constant perceived level (sin/cos law)
+ * instead of dipping ~3 dB in the middle like two linear fades.
+ */
+export type ClipFadeCurve = "linear" | "equalPower" | "sCurve";
+
+/**
+ * One drawn gain envelope point on a clip. `beat` is relative to the clip start
+ * (musical, so it survives tempo changes) and `gain` is a multiplier 0..2.
+ */
+export interface ClipEnvelopePoint {
+  id: string;
+  beat: number;
+  gain: number;
+}
+
 export interface SampleClip {
   /** Unique within the track (used as the voice key). */
   id: string;
@@ -29,10 +46,16 @@ export interface SampleClip {
   offsetSec: number;
   /** Clip gain, 0..2 (1 = unity). */
   gain: number;
+  /** Region gain, 0..2 (1 = unity). Multiplies into the clip gain. */
+  regionGain?: number;
   /** Linear fade-in length, seconds. */
   fadeInSec: number;
   /** Linear fade-out length, seconds. */
   fadeOutSec: number;
+  /** Optional fade shape (crossfades use equalPower). */
+  fadeCurve?: ClipFadeCurve;
+  /** Drawn clip gain envelope, positions relative to the clip start. */
+  envelope?: ClipEnvelopePoint[];
   /** Optional transpose in semitones (changes playback rate, like a sampler). */
   pitchSemitones?: number;
   /** Play the asset backwards. */
@@ -75,6 +98,45 @@ export function makeClipId(trackId = "track"): string {
   return `clip-${trackId.replace(/[^a-z0-9]/gi, "").slice(-12)}-${Date.now().toString(36)}-${clipCounter.toString(36)}`;
 }
 
+const FADE_CURVES = new Set<ClipFadeCurve>(["linear", "equalPower", "sCurve"]);
+
+export function isClipFadeCurve(value: unknown): value is ClipFadeCurve {
+  return typeof value === "string" && FADE_CURVES.has(value as ClipFadeCurve);
+}
+
+/**
+ * Normalizes an envelope from disk/MCP: finite beats inside the clip, finite
+ * gains in 0..2 and stable ids. Points are sorted so playback and drawing agree.
+ */
+export function sanitizeClipEnvelope(
+  raw: unknown,
+  durationBeats: number
+): ClipEnvelopePoint[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const maxBeat = Math.max(0, Number.isFinite(durationBeats) ? durationBeats : 0);
+  const points: ClipEnvelopePoint[] = [];
+  const used = new Set<string>();
+  for (let i = 0; i < raw.length; i++) {
+    const value = raw[i] as Record<string, unknown> | null;
+    if (!value || typeof value !== "object") continue;
+    const rawBeat = Number(value.beat);
+    const rawGain = Number(value.gain);
+    if (!Number.isFinite(rawBeat) || !Number.isFinite(rawGain)) continue;
+    let id = typeof value.id === "string" && value.id ? value.id : `env-${i}`;
+    let suffix = 2;
+    while (used.has(id)) id = `${id}-${suffix++}`;
+    used.add(id);
+    points.push({
+      id,
+      beat: Math.max(0, Math.min(maxBeat, rawBeat)),
+      gain: clamp(rawGain, 0, 2),
+    });
+  }
+  if (points.length === 0) return undefined;
+  points.sort((a, b) => a.beat - b.beat || a.id.localeCompare(b.id));
+  return points;
+}
+
 /**
  * Creates a fully populated clip from loose input. Values are clamped to sane
  * ranges so malformed MCP/session data can never break scheduling.
@@ -87,6 +149,8 @@ export function makeSampleClip(
   const endBeat = Math.max(startBeat + MIN_CLIP_BEATS, Number.isFinite(rawEnd) ? rawEnd : startBeat + 1);
   const fadeInSec = clamp(Number(input.fadeInSec ?? 0) || 0, 0, 600);
   const fadeOutSec = clamp(Number(input.fadeOutSec ?? 0) || 0, 0, 600);
+  const durationBeats = endBeat - startBeat;
+  const envelope = sanitizeClipEnvelope(input.envelope, durationBeats);
   return {
     id: input.id || makeClipId(input.trackId),
     trackId: input.trackId,
@@ -95,8 +159,12 @@ export function makeSampleClip(
     endBeat,
     offsetSec: Math.max(0, Number(input.offsetSec ?? 0) || 0),
     gain: clamp(Number(input.gain ?? 1), 0, 2),
+    regionGain:
+      input.regionGain === undefined ? undefined : clamp(Number(input.regionGain) || 0, 0, 2),
     fadeInSec,
     fadeOutSec,
+    ...(isClipFadeCurve(input.fadeCurve) ? { fadeCurve: input.fadeCurve } : {}),
+    ...(envelope ? { envelope } : {}),
     pitchSemitones:
       input.pitchSemitones === undefined
         ? undefined
@@ -124,8 +192,12 @@ export function sanitizeSampleClip(raw: unknown, fallbackTrackId?: string): Samp
     endBeat: Number(r.endBeat ?? Number(r.startBeat ?? 0) + 1),
     offsetSec: Number(r.offsetSec ?? 0),
     gain: Number(r.gain ?? 1),
+    regionGain:
+      r.regionGain === undefined || r.regionGain === null ? undefined : Number(r.regionGain),
     fadeInSec: Number(r.fadeInSec ?? 0),
     fadeOutSec: Number(r.fadeOutSec ?? 0),
+    fadeCurve: isClipFadeCurve(r.fadeCurve) ? r.fadeCurve : undefined,
+    envelope: Array.isArray(r.envelope) ? (r.envelope as ClipEnvelopePoint[]) : undefined,
     pitchSemitones:
       r.pitchSemitones === undefined || r.pitchSemitones === null
         ? undefined

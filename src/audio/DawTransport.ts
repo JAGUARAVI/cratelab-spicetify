@@ -19,6 +19,7 @@ import {
   Slice,
   TempoMap,
   TimeSignature,
+  TrackFolder,
 } from "../types";
 import { audioEngine } from "./AudioEngine";
 import { getReversedBuffer, getSliceBuffer } from "./bufferUtils";
@@ -61,6 +62,8 @@ import { buildMasterChain } from "./masterSpec";
 import { ensureDynamicsWorklet, graphUsesDynamicsNodes } from "./dynamics/worklet";
 import { projectAssets } from "../samples/assetRegistry";
 import { clipsInFlightAt, clipsStartingInWindow, eventDeltaBeats, resolveClipPlay } from "../samples/clipScheduler";
+import { effectiveClips, referencedTrackAssetIds } from "../arrangement/takes";
+import { getAudibleTracks } from "../arrangement/folders";
 import { renderCache, type RenderCacheEntry } from "./RenderCache";
 import { LEGACY_ASSET_ID, SampleClip } from "../samples/clipModel";
 import {
@@ -335,11 +338,12 @@ export interface ArrangementState {
    * performance mode is active.
    */
   launcherPerformance?: LauncherPerformance;
+  /** Arrangement folders (mute/solo propagate to their child tracks). */
+  folders?: TrackFolder[];
 }
 
-function getActiveTracks(tracks: DawTrack[]): DawTrack[] {
-  const hasSolo = tracks.some((t) => t.solo);
-  return tracks.filter((t) => (hasSolo ? t.solo : !t.muted));
+function getActiveTracks(tracks: DawTrack[], folders: TrackFolder[] = []): DawTrack[] {
+  return getAudibleTracks(tracks, folders);
 }
 
 /** Whole-bar snap for a NovaSynth pattern length in 16th steps. */
@@ -864,6 +868,7 @@ export class DawTransport {
   private routingCache: {
     tracksRef: DawTrack[];
     mixRef: MixState | undefined;
+    foldersRef: TrackFolder[] | undefined;
     effectiveMix: MixState;
     plan: RoutingPlan;
   } | null = null;
@@ -924,6 +929,8 @@ export class DawTransport {
   } | null = null;
   private activeCache: {
     tracks: DawTrack[];
+    folders: TrackFolder[] | undefined;
+    folderState: string;
     refs: DawTrack[];
     solo: boolean[];
     muted: boolean[];
@@ -1069,12 +1076,43 @@ export class DawTransport {
     return this.getControllerIndex(controllers).byTrack.get(trackId) || EMPTY_CONTROLLERS;
   }
 
-  private getActiveTracksCached(tracks: DawTrack[], plan: RoutingPlan) {
+  private getActiveTracksCached(
+    tracks: DawTrack[],
+    plan: RoutingPlan,
+    folders?: TrackFolder[]
+  ) {
+    const folderState = folders
+      ? folders
+          .map(
+            (f) =>
+              `${f.id}:${f.muted ? 1 : 0}:${f.solo ? 1 : 0}:${f.collapsed ? 1 : 0}:${f.parentId || ""}`
+          )
+          .join("|")
+      : "";
     const cached = this.activeCache;
-    if (cached && cached.tracks === tracks && cached.plan === plan) return cached;
+    if (
+      cached &&
+      cached.tracks === tracks &&
+      cached.plan === plan &&
+      cached.folders === folders &&
+      cached.folderState === folderState &&
+      cached.refs.length === tracks.length
+    ) {
+      let same = true;
+      for (let i = 0; i < tracks.length; i++) {
+        const t = tracks[i];
+        if (t !== cached.refs[i] || t.solo !== cached.solo[i] || t.muted !== cached.muted[i]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return cached;
+    }
     const active = tracks.filter((t) => plan.audibleTracks.has(t.id));
     const entry = {
       tracks,
+      folders,
+      folderState,
       refs: tracks.slice(),
       solo: tracks.map((t) => t.solo),
       muted: tracks.map((t) => t.muted),
@@ -1153,12 +1191,23 @@ export class DawTransport {
   /** Cached routing/PDC plan for the current state references. */
   private getRoutingPlan(st: ArrangementState): RoutingPlan {
     const cached = this.routingCache;
-    if (cached && cached.tracksRef === st.tracks && cached.mixRef === st.mix) {
+    if (
+      cached &&
+      cached.tracksRef === st.tracks &&
+      cached.mixRef === st.mix &&
+      cached.foldersRef === st.folders
+    ) {
       return cached.plan;
     }
     const effectiveMix = ensureMixState(st.mix, st.tracks);
-    const plan = computeRoutingPlan(st.tracks, effectiveMix);
-    this.routingCache = { tracksRef: st.tracks, mixRef: st.mix, effectiveMix, plan };
+    const plan = computeRoutingPlan(st.tracks, effectiveMix, st.folders || []);
+    this.routingCache = {
+      tracksRef: st.tracks,
+      mixRef: st.mix,
+      foldersRef: st.folders,
+      effectiveMix,
+      plan,
+    };
     return plan;
   }
 
@@ -1347,13 +1396,15 @@ export class DawTransport {
     const patternSchedule = this.getPatternSchedule(st, totalBeats);
     const performanceMode = this.launcher.isPerformanceMode();
     for (const track of activeTracks) {
-      if (track.type !== "sampler" || !track.clips || track.clips.length === 0) continue;
+      if (track.type !== "sampler") continue;
+      const trackClips = effectiveClips(track, st.bpm, st.playbackSpeed ?? 1);
+      if (trackClips.length === 0) continue;
       if (performanceMode || (patternSchedule.sourcesByTrack.get(track.id)?.length || 0) > 0) continue;
       if (this.getFrozenEntry(track)) continue;
       if (track.volume <= 0.005) continue;
       const mutedBars = getTrackDerived(track).mutedBars;
       const routing = this.resolveBus(track, st, masterDest, audioEngine.getFxInput());
-      for (const clip of clipsInFlightAt(track.clips, atBeat)) {
+      for (const clip of clipsInFlightAt(trackClips, atBeat)) {
         if (mutedBars.has(Math.floor(clip.startBeat / 4))) continue;
         this.triggerClip(track, clip, when, st, masterDest, routing, atBeat);
       }
@@ -1367,19 +1418,21 @@ export class DawTransport {
     const st = this.getState();
     const plan = this.getRoutingPlan(st);
     this.syncLiveGroupsFor(st, plan);
-    const activeTracks = this.getActiveTracksCached(st.tracks, plan).active;
+    const activeTracks = this.getActiveTracksCached(st.tracks, plan, st.folders).active;
     const when = Math.max(ctx.currentTime + 0.02, this.startCtxTime + 0.01);
     const totalBeats = Math.max(1, meterTotalBeats(st.bars, st.timeSignature));
     const patternSchedule = this.getPatternSchedule(st, totalBeats);
     const performanceMode = this.launcher.isPerformanceMode();
     for (const track of activeTracks) {
-      if (track.type !== "sampler" || !track.clips || track.clips.length === 0) continue;
+      if (track.type !== "sampler") continue;
+      const trackClips = effectiveClips(track, st.bpm, st.playbackSpeed ?? 1);
+      if (trackClips.length === 0) continue;
       if (performanceMode || (patternSchedule.sourcesByTrack.get(track.id)?.length || 0) > 0) continue;
       if (this.getFrozenEntry(track)) continue;
       if (track.volume <= 0.005) continue;
       const mutedBars = getTrackDerived(track).mutedBars;
       const routing = this.resolveBus(track, st, masterDest, audioEngine.getFxInput());
-      for (const clip of clipsInFlightAt(track.clips, fromBeat)) {
+      for (const clip of clipsInFlightAt(trackClips, fromBeat)) {
         if (mutedBars.has(Math.floor(clip.startBeat / 4))) continue;
         this.triggerClip(track, clip, when, st, masterDest, routing, fromBeat);
       }
@@ -2159,6 +2212,8 @@ export class DawTransport {
         loopEndSec: offsetSec + durationSec,
         reverse: false,
         skippedSec: offsetSec,
+        fadeCurve: "linear" as const,
+        envelope: [],
       };
       audioEngine.triggerSampleClip(play, {
         buffer: segment.buffer,
@@ -2224,7 +2279,7 @@ export class DawTransport {
     if (fromBeat >= endBeat - 0.001) return;
     const plan = this.getRoutingPlan(st);
     this.syncLiveGroupsFor(st, plan);
-    const active = this.getActiveTracksCached(st.tracks, plan).active;
+    const active = this.getActiveTracksCached(st.tracks, plan, st.folders).active;
     const patternSchedule = this.getPatternSchedule(st, totalBeats);
     const lanes = patternSchedule.lanes;
     const laneIndex = this.getLaneIndex(lanes);
@@ -2267,6 +2322,8 @@ export class DawTransport {
         loopEndSec: offsetSec + durationSec,
         reverse: false,
         skippedSec: offsetSec,
+        fadeCurve: "linear" as const,
+        envelope: [],
       };
       audioEngine.triggerSampleClip(play, {
         buffer: entry.buffer,
@@ -2555,7 +2612,7 @@ export class DawTransport {
     const fxDest = audioEngine.getFxInput();
     if (!masterDest) return;
 
-    const active = this.getActiveTracksCached(st.tracks, routingPlan);
+    const active = this.getActiveTracksCached(st.tracks, routingPlan, st.folders);
     const activeTracks = active.active;
     const swing = Math.max(0, Math.min(0.65, st.swing || 0));
 
@@ -2729,7 +2786,8 @@ export class DawTransport {
       if (track.volume <= 0.005) continue;
       const events = track.events;
       const hasEvents = Boolean(events && events.length > 0);
-      const hasClips = Boolean(track.clips && track.clips.length > 0);
+      const trackClips = effectiveClips(track, st.bpm, st.playbackSpeed ?? 1);
+      const hasClips = trackClips.length > 0;
       const patternSources = patternSourcesByTrack.get(track.id) || [];
       const hasPatterns = patternSources.length > 0;
       const suppressLegacy = hasPatterns || performanceMode;
@@ -2825,7 +2883,7 @@ export class DawTransport {
 
       if (hasClips && !suppressLegacy) {
         for (const { clip, deltaBeats } of clipsStartingInWindow(
-          track.clips || [],
+          trackClips,
           segStartBeat,
           segEndBeat,
           winLenBeats,
@@ -3189,7 +3247,7 @@ export async function bounceArrangementToWav(
   let sampleRate = sourceBuffer?.sampleRate || 0;
   if (!sampleRate) {
     for (const track of state.tracks) {
-      const ids = [track.assetId, ...(track.clips || []).map((c) => c.assetId)];
+      const ids = Array.from(referencedTrackAssetIds(track));
       for (const id of ids) {
         const buf = id ? resolveAsset(id) : null;
         if (buf) {
@@ -3264,7 +3322,7 @@ export async function bounceArrangementToWav(
     }
   }
 
-  const activeTracks = getActiveTracks(state.tracks);
+  const activeTracks = getActiveTracks(state.tracks, state.folders);
   const defaultFxBusId = state.fxBuses?.[0]?.id || "fx-1";
   const modulation = modulationFor(state);
 
@@ -3637,10 +3695,11 @@ export async function bounceArrangementToWav(
       }
 
       // Multi-sample clips: independent asset, trim offset, gain and fades.
-      // The voice + envelope come from the same ClipVoice module live playback
-      // uses, so the bounce is sample-identical to what was heard.
-      if (track.clips && track.clips.length > 0) {
-        for (const clip of track.clips) {
+      // Take-lane comps and crossfades resolve through the same effective clip
+      // list as live playback, so the bounce is sample-identical.
+      const bounceClips = effectiveClips(track, state.bpm, state.playbackSpeed ?? 1);
+      if (bounceClips.length > 0) {
+        for (const clip of bounceClips) {
           if (clip.endBeat <= clip.startBeat + 0.0001) continue;
           if (mutedBars.has(Math.floor(clip.startBeat / perBar))) continue;
           const clipBuffer = resolveAsset(clip.assetId);

@@ -21,6 +21,7 @@ import {
   Slice,
   TempoMap,
   TimeSignature,
+  TrackFolder,
   TrackMetadata,
 } from "../types";
 
@@ -38,7 +39,8 @@ export interface SavedFxChain {
 /**
  * v4 adds the project asset registry + multi-sample clips, drawn automation,
  * arrangement markers, meter, count-in and the mix console. v5 adds per-track
- * pattern libraries, pattern clips and the scene launcher. v3 and older
+ * pattern libraries, pattern clips and the scene launcher plus arrangement
+ * folders, take lanes/comping and clip envelopes/crossfades. v3 and older
  * sessions load unchanged through `migrateProjectSession` /
  * `migratePatternSession`.
  */
@@ -112,6 +114,8 @@ export interface FullDawSession {
   mix?: MixState;
   /** Scene launcher scenes, quantum and performance mode (schema 5). */
   launcher?: LauncherState;
+  /** Arrangement folders (added in schema 5). */
+  folders?: TrackFolder[];
   audioWav?: ArrayBuffer | null; // Full captured / AI-isolated WAV recording!
 }
 

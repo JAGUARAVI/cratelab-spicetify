@@ -13,8 +13,10 @@ import {
   Slice,
   TempoMap,
   TimeSignature,
+  TrackFolder,
 } from "../types";
 import { isConstantTempoMap } from "../arrangement/tempoMap";
+import { effectiveClips } from "../arrangement/takes";
 import { tempoMapSignatureFull, tempoMapSignatureThrough } from "../arrangement/tempoScheduling";
 import { renderFingerprint } from "./RenderCache";
 import { instrumentFingerprint } from "../instruments/resolve";
@@ -39,6 +41,8 @@ export interface RenderFingerprintState {
   modRoutes?: ModRoute[];
   parameterLinks?: ParameterLink[];
   drumKit: string;
+  /** Arrangement folders (mute/solo change what a performance render contains). */
+  folders?: TrackFolder[];
 }
 
 /**
@@ -124,6 +128,9 @@ export function performanceRenderFingerprint(state: RenderFingerprintState): str
     macros: state.macros || [],
     modRoutes: state.modRoutes || [],
     parameterLinks: state.parameterLinks || [],
+    ...(Array.isArray(state.folders) && state.folders.length > 0
+      ? { folders: state.folders }
+      : {}),
     mix: {
       strips: state.mix.strips,
       returns: state.mix.returns,
@@ -268,7 +275,9 @@ function projectedTrackForRange(
   startBeat: number,
   endBeat: number,
   barLength: number,
-  barSteps: number
+  barSteps: number,
+  bpm: number,
+  playbackSpeed: number
 ): DawTrack | null {
   const minBar = Math.floor(startBeat / barLength);
   const maxBar = Math.max(minBar, Math.ceil(endBeat / barLength));
@@ -299,11 +308,11 @@ function projectedTrackForRange(
     const events = (track.events || []).filter(
       (event) => event.beatStart >= startBeat - 0.0001 && event.beatStart <= endBeat + 0.0001
     );
-    const clips = (track.clips || []).filter(
+    const clips = effectiveClips(track, bpm, playbackSpeed).filter(
       (clip) => clip.startBeat < endBeat + 0.0001 && clip.endBeat > startBeat - 0.0001
     );
     if (events.length === 0 && clips.length === 0) return null;
-    return { ...track, freeze: undefined, events, clips };
+    return { ...track, freeze: undefined, events, clips, takeLanes: undefined, crossfades: undefined };
   }
 
   if (track.type === "drums") {
@@ -396,7 +405,15 @@ export function performanceSectionFingerprint(
   const projectedTracks: DawTrack[] = [];
   const includedTrackIds = new Set<string>();
   for (const track of state.tracks) {
-    const projected = projectedTrackForRange(track, dependencyStart, rawEnd, barLength, barSteps);
+    const projected = projectedTrackForRange(
+      track,
+      dependencyStart,
+      rawEnd,
+      barLength,
+      barSteps,
+      state.bpm,
+      state.playbackSpeed
+    );
     if (!projected) continue;
     projectedTracks.push(projected);
     includedTrackIds.add(track.id);
@@ -431,6 +448,9 @@ export function performanceSectionFingerprint(
     fxGraph: hasContent ? state.fxGraph : { nodes: [], connections: [] },
     controllers: (state.controllers || []).filter((ctrl) => includedTrackIds.has(ctrl.targetTrackId)),
     automation: projectedAutomation(state.automation || [], includedTrackIds, dependencyStart, rawEnd),
+    ...(Array.isArray(state.folders) && state.folders.length > 0
+      ? { folders: state.folders }
+      : {}),
     mix: {
       strips,
       returns: hasContent ? state.mix?.returns || [] : [],

@@ -9,7 +9,9 @@ import {
   RoutingConnection,
   RoutingTap,
   RoutingTargetId,
+  TrackFolder,
 } from "../types";
+import { folderChain } from "../arrangement/takes";
 
 /**
  * Pure routing/PDC model shared by the live transport, the offline mixer and
@@ -300,7 +302,11 @@ function connectionSetForSource(
  * effective solo/mute audibility. This is the single source of truth used by
  * both playback paths.
  */
-export function computeRoutingPlan(tracks: DawTrack[], mix: MixState): RoutingPlan {
+export function computeRoutingPlan(
+  tracks: DawTrack[],
+  mix: MixState,
+  folders: TrackFolder[] = []
+): RoutingPlan {
   const routing = normalizeMixRouting(mix.routing, tracks);
   const groupsById = new Map(routing.groups.map((g) => [g.id, g]));
   const trackIds = new Set(tracks.map((t) => t.id));
@@ -463,7 +469,13 @@ export function computeRoutingPlan(tracks: DawTrack[], mix: MixState): RoutingPl
   }
 
   // --- Solo/mute propagation ----------------------------------------------
-  for (const t of tracks) if (t.solo) soloActive = true;
+  const chainFor = (track: DawTrack) => folderChain(track.folderId, folders);
+  const effectivelyMuted = (track: DawTrack) =>
+    track.muted || chainFor(track).some((folder) => folder.muted);
+  const effectivelySolo = (track: DawTrack) =>
+    track.solo || chainFor(track).some((folder) => folder.solo);
+  for (const t of tracks) if (effectivelySolo(t)) soloActive = true;
+  for (const f of folders) if (f.solo) soloActive = true;
   for (const g of routing.groups) if (g.solo) soloActive = true;
 
   const parentTargets = (groupId: string): string[] =>
@@ -508,11 +520,11 @@ export function computeRoutingPlan(tracks: DawTrack[], mix: MixState): RoutingPl
       ...conns.map((c) => c.targetId),
       ...laneTargets,
     ];
-    const baseBlocked = track.muted || vcaMuted.has(track.id);
+    const baseBlocked = effectivelyMuted(track) || vcaMuted.has(track.id);
     let reachable = false;
     if (!soloActive) {
       reachable = true;
-    } else if (track.solo || vcaSolo.has(track.id)) {
+    } else if (effectivelySolo(track) || vcaSolo.has(track.id)) {
       reachable = true;
     } else {
       // Multi-out lanes are output paths too: a soloed group fed only by a

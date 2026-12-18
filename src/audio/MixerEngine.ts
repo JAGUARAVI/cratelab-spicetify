@@ -51,6 +51,7 @@ import type { DynamicsMeters } from "./dynamics/kernels";
 import { drumHitAt, expandSynthNote } from "../composition/performance";
 import { projectAssets } from "../samples/assetRegistry";
 import { resolveClipPlay } from "../samples/clipScheduler";
+import { effectiveClips } from "../arrangement/takes";
 import { triggerClipVoice } from "./ClipVoice";
 import { getReversedBuffer, getSliceBuffer } from "./bufferUtils";
 import { createRoundRobinState, mappingIsActive } from "../sampler/mappingModel";
@@ -1977,7 +1978,7 @@ async function renderArrangementAudioSingle(
 
   // Group/VCA/matrix resolution. Computed before track selection so stems,
   // bounces and live playback share exact gains and PDC delays.
-  const routingPlan = computeRoutingPlan(state.tracks, mix);
+  const routingPlan = computeRoutingPlan(state.tracks, mix, state.folders);
 
   // Track selection (stems / bus / group stem / full mix).
   let renderTracks = state.tracks;
@@ -2524,7 +2525,7 @@ async function renderArrangementAudioSingle(
       // Multi-sample clips: each clip resolves its own asset and uses the same
       // ClipVoice envelope as live playback, so stems and master bounces carry
       // imported samples and timeline clips, not just the legacy chop buffer.
-      for (const clip of track.clips || []) {
+      for (const clip of effectiveClips(track, bpm, state.playbackSpeed ?? 1)) {
         if (clip.endBeat <= clip.startBeat + 0.0001) continue;
         if (clip.endBeat <= renderStartBeat || clip.startBeat >= endBeat) continue;
         if (mutedBars.has(Math.floor(clip.startBeat / 4))) continue;
@@ -2741,13 +2742,13 @@ async function renderArrangementAudioParallel(
   // Multi-sample clips are re-triggered at a chunk start when they cross a
   // boundary. Keep boundaries out of clips so a clip is rendered by exactly one
   // chunk and its tail is not duplicated during stitching.
-  const routingPlan = computeRoutingPlan(state.tracks, plan.mix);
+  const routingPlan = computeRoutingPlan(state.tracks, plan.mix, state.folders);
   const activeTracks = plan.ignoreMuteSolo
     ? state.tracks
     : state.tracks.filter((t) => routingPlan.audibleTracks.has(t.id));
   const clipRanges: RenderRange[] = [];
   for (const track of activeTracks) {
-    for (const clip of track.clips || []) {
+    for (const clip of effectiveClips(track, plan.bpm, state.playbackSpeed ?? 1)) {
       if (clip.endBeat > plan.startBeat + 1e-6 && clip.startBeat < plan.endBeat - 1e-6) {
         clipRanges.push({ startBeat: clip.startBeat, endBeat: clip.endBeat });
       }

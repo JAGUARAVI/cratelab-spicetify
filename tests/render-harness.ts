@@ -1139,6 +1139,166 @@ async function testClipsAndAutomation() {
     );
   });
 
+  await run("take-lane comps render the selected takes (live/offline parity)", async () => {
+    const ctx = new OfflineAudioContext(2, Math.ceil(4 * SR), SR);
+    const makeTone = (freq: number) => {
+      const buf = ctx.createBuffer(1, Math.ceil(4 * SR), SR);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = 0.5 * Math.sin((2 * Math.PI * freq * i) / SR);
+      return buf;
+    };
+    const left = makeTone(220);
+    const right = makeTone(440);
+    const tracks = [
+      baseTrack({
+        id: "comp",
+        type: "sampler",
+        takeLanes: [
+          {
+            id: "lane-comp",
+            trackId: "comp",
+            name: "Comp",
+            activeTakeId: "take-a",
+            takes: [
+              { id: "take-a", laneId: "lane-comp", assetId: "tone-a", startBeat: 0, endBeat: 8, offsetSec: 0, gain: 1 },
+              { id: "take-b", laneId: "lane-comp", assetId: "tone-b", startBeat: 0, endBeat: 8, offsetSec: 0, gain: 1 },
+            ],
+            comp: [
+              { id: "seg-a", takeId: "take-a", startBeat: 0, endBeat: 4, crossfadeSec: 0.02 },
+              { id: "seg-b", takeId: "take-b", startBeat: 4, endBeat: 8 },
+            ],
+          },
+        ],
+      }),
+    ];
+    const state = arrangement(tracks, ensureMixState(undefined, tracks), 2);
+    const rendered = await renderArrangementAudio(null, { nodes: [], connections: [] } as any, state, {
+      applyMaster: false,
+      resolveAssetBuffer: (id: string) => (id === "tone-a" ? left : id === "tone-b" ? right : null),
+    });
+    const data = rendered.buffer.getChannelData(0);
+    const rate = (fromSec: number, toSec: number) => {
+      const from = Math.floor(fromSec * SR);
+      const to = Math.min(data.length, Math.floor(toSec * SR));
+      let crossings = 0;
+      for (let i = from + 1; i < to; i++) {
+        if ((data[i - 1] < 0 && data[i] >= 0) || (data[i - 1] >= 0 && data[i] < 0)) crossings++;
+      }
+      return crossings / Math.max(0.001, toSec - fromSec);
+    };
+    const first = rate(0.2, 1.8);
+    const second = rate(2.2, 3.8);
+    const rms = rmsOf(rendered.buffer, 0, 4);
+    const ok = rms > 0.02 && second > first * 1.5;
+    record(
+      "take-lane comps render the selected takes (live/offline parity)",
+      ok,
+      `rms=${rms.toFixed(4)} crossings/s first=${first.toFixed(0)} second=${second.toFixed(0)}`
+    );
+  });
+
+  await run("clip region gain and envelope attenuate the bounce", async () => {
+    const ctx = new OfflineAudioContext(2, Math.ceil(4 * SR), SR);
+    const asset = ctx.createBuffer(1, Math.ceil(4 * SR), SR);
+    const data = asset.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = 0.7 * Math.sin((2 * Math.PI * 220 * i) / SR);
+    const render = async (extra: Record<string, unknown>) => {
+      const tracks = [
+        baseTrack({
+          id: "gain",
+          type: "sampler",
+          clips: [
+            {
+              id: "gclip",
+              trackId: "gain",
+              assetId: "gain-a",
+              startBeat: 0,
+              endBeat: 8,
+              offsetSec: 0,
+              gain: 1,
+              fadeInSec: 0,
+              fadeOutSec: 0,
+              loop: true,
+              ...extra,
+            },
+          ],
+        }),
+      ];
+      const state = arrangement(tracks, ensureMixState(undefined, tracks), 2);
+      return renderArrangementAudio(null, { nodes: [], connections: [] } as any, state, {
+        applyMaster: false,
+        resolveAssetBuffer: (id: string) => (id === "gain-a" ? asset : null),
+      });
+    };
+    const full = await render({});
+    const quiet = await render({
+      regionGain: 0.2,
+      envelope: [
+        { id: "e0", beat: 0, gain: 1 },
+        { id: "e1", beat: 8, gain: 1 },
+      ],
+    });
+    const fullRms = rmsOf(full.buffer, 0.2, 3.8);
+    const quietRms = rmsOf(quiet.buffer, 0.2, 3.8);
+    const ratio = quietRms / Math.max(1e-9, fullRms);
+    const ok = ratio > 0.12 && ratio < 0.32;
+    record(
+      "clip region gain and envelope attenuate the bounce",
+      ok,
+      `full=${fullRms.toFixed(4)} quiet=${quietRms.toFixed(4)} ratio=${ratio.toFixed(3)}`
+    );
+  });
+
+  await run("folder mute removes child tracks from the live/offline mix", async () => {
+    const ctx = new OfflineAudioContext(2, Math.ceil(2 * SR), SR);
+    const makeTone = (freq: number) => {
+      const buf = ctx.createBuffer(1, Math.ceil(2 * SR), SR);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = 0.4 * Math.sin((2 * Math.PI * freq * i) / SR);
+      return buf;
+    };
+    const folderTrack = baseTrack({
+      id: "folder-track",
+      type: "sampler",
+      folderId: "folder-a",
+      clips: [
+        { id: "fclip", trackId: "folder-track", assetId: "tone-a", startBeat: 0, endBeat: 4, offsetSec: 0, gain: 1, fadeInSec: 0, fadeOutSec: 0, loop: true },
+      ],
+    });
+    const rootTrack = baseTrack({
+      id: "root-track",
+      type: "sampler",
+      clips: [
+        { id: "rclip", trackId: "root-track", assetId: "tone-b", startBeat: 0, endBeat: 4, offsetSec: 0, gain: 1, fadeInSec: 0, fadeOutSec: 0, loop: true },
+      ],
+    });
+    const folders = [
+      { id: "folder-a", name: "Folder", color: "#38bdf8", collapsed: false, muted: false, solo: false, parentId: null },
+    ];
+    const baseState = {
+      ...arrangement([folderTrack, rootTrack], ensureMixState(undefined, [folderTrack, rootTrack]), 2),
+      folders,
+    };
+    const buffered = (id: string) => (id === "tone-a" ? makeTone(220) : id === "tone-b" ? makeTone(330) : null);
+    const open = await renderArrangementAudio(null, { nodes: [], connections: [] } as any, baseState, {
+      applyMaster: false,
+      resolveAssetBuffer: buffered,
+    });
+    const mutedState = { ...baseState, folders: [{ ...folders[0], muted: true }] };
+    const muted = await renderArrangementAudio(null, { nodes: [], connections: [] } as any, mutedState, {
+      applyMaster: false,
+      resolveAssetBuffer: buffered,
+    });
+    const openRms = rmsOf(open.buffer, 0.2, 1.8);
+    const mutedRms = rmsOf(muted.buffer, 0.2, 1.8);
+    const ok = openRms > 0.05 && mutedRms < openRms * 0.8 && mutedRms > 0.01;
+    record(
+      "folder mute removes child tracks from the live/offline mix",
+      ok,
+      `open=${openRms.toFixed(4)} muted=${mutedRms.toFixed(4)}`
+    );
+  });
+
   await run("drawn volume automation shapes the rendered mix", async () => {
     const ctx = new OfflineAudioContext(2, Math.ceil(2 * SR), SR);
     const asset = ctx.createBuffer(1, Math.ceil(2 * SR), SR);

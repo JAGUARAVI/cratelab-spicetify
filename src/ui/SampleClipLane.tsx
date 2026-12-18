@@ -1,11 +1,12 @@
 import React, { useMemo, useRef, useState } from "react";
 import { EditableNumber } from "./EditableNumber";
-import type { DawTrack, SampleClip } from "../types";
+import type { Crossfade, DawTrack, SampleClip } from "../types";
 import type { ProjectAsset } from "../samples/assetContract";
 import { projectAssets } from "../samples/assetRegistry";
 import { hasSampleDrag, readSampleDrop, SampleDropPayload } from "../samples/clipDrag";
 import { beatsForAsset, resolveClipPlay, snapBeat } from "../samples/clipScheduler";
 import { clamp, clipDurationBeats, MIN_CLIP_BEATS, secondsPerBeat } from "../samples/clipModel";
+import { detectCrossfades } from "../arrangement/takes";
 
 const SNAP_BEATS = 0.25;
 
@@ -25,6 +26,16 @@ export interface SampleClipLaneProps {
   onUpdateClip: (trackId: string, clipId: string, patch: Partial<SampleClip>) => void;
   onRemoveClip: (trackId: string, clipId: string) => void;
   onDropSample: (trackId: string, payload: SampleDropPayload, beatStart: number) => void;
+  /** Explicit crossfades between overlapping clips on this track. */
+  crossfades?: Crossfade[];
+  onSetCrossfade?: (
+    trackId: string,
+    leftClipId: string,
+    rightClipId: string,
+    lengthBeats: number,
+    curve?: Crossfade["curve"]
+  ) => void;
+  onRemoveCrossfade?: (trackId: string, leftClipId: string, rightClipId: string) => void;
 }
 
 /**
@@ -43,6 +54,7 @@ interface SampleClipViewProps {
   trackId: string;
   trackColor: string;
   selected: boolean;
+  envelopeMode: boolean;
   totalBeats: number;
   spb: number;
   playbackSpeed: number;
@@ -63,6 +75,7 @@ const SampleClipView = React.memo(function SampleClipView({
   trackId,
   trackColor,
   selected,
+  envelopeMode,
   totalBeats,
   spb,
   playbackSpeed,
@@ -98,6 +111,75 @@ const SampleClipView = React.memo(function SampleClipView({
     }
     return parts.join(" ");
   }, [clip.assetId, asset]);
+
+  const clipBeats = Math.max(MIN_CLIP_BEATS, clipDurationBeats(clip));
+  const envelope = clip.envelope || [];
+  const envelopePolyline = useMemo(() => {
+    if (envelope.length === 0) return "";
+    const points: string[] = [];
+    points.push(`0,${(1 - envelope[0].gain / 2) * 100}`);
+    for (const point of envelope) {
+      points.push(`${(point.beat / clipBeats) * 100},${(1 - point.gain / 2) * 100}`);
+    }
+    points.push(`100,${(1 - envelope[envelope.length - 1].gain / 2) * 100}`);
+    return points.join(" ");
+  }, [envelope, clipBeats]);
+
+  const setEnvelope = (next: typeof envelope) => {
+    const sorted = [...next].sort((a, b) => a.beat - b.beat);
+    onUpdateClip(trackId, clip.id, { envelope: sorted.length > 0 ? sorted : undefined });
+  };
+
+  const startEnvelopePointDrag = (
+    e: React.MouseEvent,
+    point: { id: string; beat: number; gain: number }
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const pointEl = e.currentTarget as HTMLElement;
+    const overlay = pointEl.closest(".cl-clip-envelope") as HTMLElement | null;
+    if (!overlay) return;
+    const rect = overlay.getBoundingClientRect();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let moved = false;
+    const onMove = (me: MouseEvent) => {
+      const dx = me.clientX - startX;
+      const dy = me.clientY - startY;
+      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) moved = true;
+      if (!moved) return;
+      const nextBeat = clamp(point.beat + (dx / Math.max(1, rect.width)) * clipBeats, 0, clipBeats);
+      const nextGain = clamp(point.gain - (dy / Math.max(1, rect.height)) * 2, 0, 2);
+      setEnvelope(
+        envelope.map((entry) =>
+          entry.id === point.id ? { ...entry, beat: nextBeat, gain: nextGain } : entry
+        )
+      );
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const addEnvelopePoint = (e: React.MouseEvent) => {
+    if (!selected || !envelopeMode) return;
+    e.stopPropagation();
+    const overlay = e.currentTarget as HTMLElement;
+    const rect = overlay.getBoundingClientRect();
+    const relX = clamp((e.clientX - rect.left) / Math.max(1, rect.width), 0, 1);
+    const relY = clamp((e.clientY - rect.top) / Math.max(1, rect.height), 0, 1);
+    setEnvelope([
+      ...envelope,
+      {
+        id: `env-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        beat: snapBeat(relX * clipBeats, 0.0625),
+        gain: clamp((1 - relY) * 2, 0, 2),
+      },
+    ]);
+  };
 
   const startDrag = (
     e: React.MouseEvent,
@@ -195,6 +277,39 @@ const SampleClipView = React.memo(function SampleClipView({
         </svg>
       )}
 
+      {selected && envelopeMode && (
+        <div
+          className="cl-clip-envelope"
+          title="Click to add an envelope point · drag a point · double-click a point to remove"
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={addEnvelopePoint}
+        >
+          {envelopePolyline && (
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="cl-clip-envelope-line">
+              <polyline points={envelopePolyline} fill="none" stroke="#fde047" strokeWidth="1.4" vectorEffect="non-scaling-stroke" />
+            </svg>
+          )}
+          {envelope.map((point) => (
+            <button
+              key={point.id}
+              className="cl-clip-env-point"
+              style={{
+                left: `${(point.beat / clipBeats) * 100}%`,
+                top: `${(1 - point.gain / 2) * 100}%`,
+              }}
+              title={`Envelope ${Math.round(point.gain * 100)}% at ${point.beat.toFixed(2)} beats`}
+              aria-label={`Envelope point ${Math.round(point.gain * 100)} percent`}
+              onMouseDown={(e) => startEnvelopePointDrag(e, point)}
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                setEnvelope(envelope.filter((entry) => entry.id !== point.id));
+              }}
+            />
+          ))}
+        </div>
+      )}
+
       <span className="cl-sample-clip-name" style={{ color }}>
         {clip.name || asset?.name || clip.assetId}
         {Math.abs(clip.gain - 1) > 0.005 ? ` · ${Math.round(clip.gain * 100)}%` : ""}
@@ -276,11 +391,19 @@ const SampleClipLaneInner: React.FC<SampleClipLaneProps> = ({
   onUpdateClip,
   onRemoveClip,
   onDropSample,
+  crossfades = [],
+  onSetCrossfade,
+  onRemoveCrossfade,
 }) => {
   const laneRef = useRef<HTMLDivElement | null>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [envelopeMode, setEnvelopeMode] = useState(false);
   const spb = secondsPerBeat(bpm);
   const assetMap = useMemo(() => new Map(assets.map((a) => [a.assetId, a])), [assets]);
+  const resolvedCrossfades = useMemo(
+    () => detectCrossfades(clips, crossfades),
+    [clips, crossfades]
+  );
 
   const beatAtClientX = (clientX: number): number => {
     const el = laneRef.current;
@@ -288,6 +411,37 @@ const SampleClipLaneInner: React.FC<SampleClipLaneProps> = ({
     const rect = el.getBoundingClientRect();
     const rel = Math.max(0, Math.min(0.999, (clientX - rect.left) / rect.width));
     return snapBeat(rel * totalBeats, SNAP_BEATS);
+  };
+
+  const startCrossfadeDrag = (
+    e: React.MouseEvent,
+    xfade: { leftClipId: string; rightClipId: string; startBeat: number; lengthBeats: number }
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (!onSetCrossfade) return;
+    const left = clips.find((clip) => clip.id === xfade.leftClipId);
+    const right = clips.find((clip) => clip.id === xfade.rightClipId);
+    if (!left || !right) return;
+    const maxBeats = Math.max(
+      0.0001,
+      Math.min(left.endBeat, right.endBeat) - Math.max(left.startBeat, right.startBeat)
+    );
+    const lane = laneRef.current;
+    const rect = lane?.getBoundingClientRect();
+    const pxToBeats = totalBeats / Math.max(1, rect?.width || 1);
+    const startX = e.clientX;
+    const orig = xfade.lengthBeats;
+    const onMove = (me: MouseEvent) => {
+      const next = clamp(orig + (me.clientX - startX) * pxToBeats, 0.0625, maxBeats);
+      onSetCrossfade(track.id, xfade.leftClipId, xfade.rightClipId, next, "equalPower");
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
   };
 
   const handleDrop = (e: React.DragEvent) => {
@@ -326,6 +480,46 @@ const SampleClipLaneInner: React.FC<SampleClipLaneProps> = ({
           Drop a sample from the library · {assetMap.get(track.assetId || "")?.name || "Legacy Main"}
         </span>
       )}
+      {clips.length > 0 && (
+        <button
+          className={`cl-clip-env-toggle ${envelopeMode ? "active" : ""}`}
+          title="Clip envelope: click to add points, drag points, double-click to remove"
+          aria-pressed={envelopeMode}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            setEnvelopeMode((v) => !v);
+          }}
+        >
+          ENV
+        </button>
+      )}
+      {resolvedCrossfades.map((xfade) => (
+        <div
+          key={`${xfade.leftClipId}>${xfade.rightClipId}`}
+          className={`cl-clip-crossfade ${xfade.explicit ? "explicit" : "auto"}`}
+          style={{
+            left: `${(xfade.startBeat / totalBeats) * 100}%`,
+            width: `${Math.max(0.4, (xfade.lengthBeats / totalBeats) * 100)}%`,
+          }}
+          title={`Equal-power crossfade ${(xfade.lengthBeats * spb * 1000).toFixed(
+            0
+          )} ms — drag the handle to resize · double-click to reset to overlap`}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            onRemoveCrossfade?.(track.id, xfade.leftClipId, xfade.rightClipId);
+          }}
+        >
+          <span className="cl-clip-crossfade-x" aria-hidden="true">
+            ×
+          </span>
+          <span
+            className="cl-clip-crossfade-handle"
+            title="Drag to resize crossfade"
+            onMouseDown={(e) => startCrossfadeDrag(e, xfade)}
+          />
+        </div>
+      ))}
       {clips.map((clip) => (
         <SampleClipView
           key={clip.id}
@@ -334,6 +528,7 @@ const SampleClipLaneInner: React.FC<SampleClipLaneProps> = ({
           trackId={track.id}
           trackColor={track.color}
           selected={selectedClipId === clip.id}
+          envelopeMode={envelopeMode}
           totalBeats={totalBeats}
           spb={spb}
           playbackSpeed={playbackSpeed}
@@ -459,6 +654,29 @@ export const SampleClipInspector: React.FC<SampleClipInspectorProps> = ({
             step={0.01}
             value={clip.gain}
             onChange={(e) => onChange({ gain: Number(e.target.value) })}
+          />
+        </label>
+        <label className="cl-sample-field">
+          <span>
+            Region gain{" "}
+            <EditableNumber
+              value={clip.regionGain ?? 1}
+              min={0}
+              max={2}
+              step={0.01}
+              format={(v) => `${Math.round(v * 100)}%`}
+              ariaLabel="Clip region gain percentage"
+              onChange={(v) => onChange({ regionGain: v })}
+            />
+          </span>
+          <input
+            type="range"
+            className="cl-vol-slider"
+            min={0}
+            max={2}
+            step={0.01}
+            value={clip.regionGain ?? 1}
+            onChange={(e) => onChange({ regionGain: Number(e.target.value) })}
           />
         </label>
         <label className="cl-sample-field">
@@ -595,7 +813,115 @@ export const SampleClipInspector: React.FC<SampleClipInspectorProps> = ({
             onChange={(e) => onChange({ name: e.target.value || undefined })}
           />
         </label>
+        <label className="cl-sample-field">
+          <span>Fade shape</span>
+          <select
+            className="cl-select cl-select-xs"
+            value={clip.fadeCurve ?? "linear"}
+            aria-label="Clip fade and crossfade shape"
+            onChange={(e) =>
+              onChange({
+                fadeCurve:
+                  e.target.value === "equalPower" || e.target.value === "sCurve"
+                    ? (e.target.value as "equalPower" | "sCurve")
+                    : "linear",
+              })
+            }
+          >
+            <option value="linear">Linear</option>
+            <option value="equalPower">Equal power</option>
+            <option value="sCurve">S-curve</option>
+          </select>
+        </label>
+        <label className="cl-sample-toggle">
+          <input
+            type="checkbox"
+            checked={(clip.envelope?.length || 0) > 0}
+            onChange={(e) =>
+              onChange({
+                envelope: e.target.checked
+                  ? [
+                      { id: `env-${Date.now().toString(36)}`, beat: 0, gain: 1 },
+                      {
+                        id: `env-${Date.now().toString(36)}-end`,
+                        beat: Math.max(MIN_CLIP_BEATS, durBeats),
+                        gain: 1,
+                      },
+                    ]
+                  : undefined,
+              })
+            }
+          />
+          Envelope (use ENV on the lane)
+        </label>
       </div>
+      {(clip.envelope?.length || 0) > 0 && (
+        <div className="cl-clip-envelope-editor">
+          <span className="cl-mini-label">CLIP ENVELOPE</span>
+          {clip.envelope!.map((point) => (
+            <div className="cl-clip-envelope-row" key={point.id}>
+              <EditableNumber
+                value={point.beat}
+                min={0}
+                max={Math.max(MIN_CLIP_BEATS, durBeats)}
+                step={0.0625}
+                format={(v) => `${v.toFixed(2)} b`}
+                ariaLabel="Envelope point position in beats"
+                onChange={(beat) =>
+                  onChange({
+                    envelope: (clip.envelope || [])
+                      .map((entry) => (entry.id === point.id ? { ...entry, beat } : entry))
+                      .sort((a, b) => a.beat - b.beat),
+                  })
+                }
+              />
+              <EditableNumber
+                value={point.gain}
+                min={0}
+                max={2}
+                step={0.01}
+                format={(v) => `${Math.round(v * 100)}%`}
+                ariaLabel="Envelope point gain"
+                onChange={(gain) =>
+                  onChange({
+                    envelope: (clip.envelope || []).map((entry) =>
+                      entry.id === point.id ? { ...entry, gain } : entry
+                    ),
+                  })
+                }
+              />
+              <button
+                className="cl-btn cl-btn-xs"
+                title="Delete envelope point"
+                onClick={() =>
+                  onChange({
+                    envelope: (clip.envelope || []).filter((entry) => entry.id !== point.id),
+                  })
+                }
+              >
+                ×
+              </button>
+            </div>
+          ))}
+          <button
+            className="cl-btn cl-btn-xs"
+            onClick={() => {
+              const nextBeat = Math.min(
+                Math.max(MIN_CLIP_BEATS, durBeats),
+                (clip.envelope?.length || 0) === 0 ? durBeats / 2 : durBeats * 0.75
+              );
+              onChange({
+                envelope: [
+                  ...(clip.envelope || []),
+                  { id: `env-${Date.now().toString(36)}`, beat: nextBeat, gain: 1 },
+                ].sort((a, b) => a.beat - b.beat),
+              });
+            }}
+          >
+            + Point
+          </button>
+        </div>
+      )}
       <div className="cl-sample-inspector-foot">
         <span>
           Plays {play ? play.durationSec.toFixed(3) : "0.000"}s · rate{" "}

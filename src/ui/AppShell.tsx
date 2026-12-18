@@ -231,6 +231,10 @@ import {
   TempoMap,
   TimeSignature,
   TrackMetadata,
+  TrackFolder,
+  TakeLane,
+  Take,
+  Crossfade,
   AutomationLane,
   RenderQuality,
   LauncherScene,
@@ -334,6 +338,24 @@ import { defaultTrackInstrument } from "../instruments/resolve";
 import { instrumentForMidiProgram } from "../instruments/midi";
 import { prepareInstrumentTracks } from "../instruments/engine";
 import { ARRANGEMENT_TEMPLATES, findTemplate } from "../arrangement/templates";
+import {
+  applyCompRange,
+  clearComp,
+  makeCrossfadeId,
+  makeFolderId,
+  makeTakeId,
+  makeTakeLaneId,
+  removeTakeFromLane,
+  sanitizeTrackFolders,
+  setActiveTake,
+  upsertTake,
+} from "../arrangement/takes";
+import {
+  rippleDeleteAcrossTracks,
+  rippleDeleteTrackRange,
+  rippleInsertAcrossTracks,
+} from "../arrangement/ripple";
+import { TakeRecorder, takeRecordingSupported } from "../samples/takeRecorder";
 import {
   clampBars,
   clampPlaybackSpeed,
@@ -580,6 +602,10 @@ export const AppShell: React.FC = () => {
   const [isDawPlaying, setIsDawPlaying] = useState(false);
   const [isRecordingPattern, setIsRecordingPattern] = useState(false);
   const [dawTracks, setDawTracks] = useState<DawTrack[]>(() => createDefaultDawTracks());
+  const [trackFolders, setTrackFolders] = useState<TrackFolder[]>([]);
+  const [rippleEnabled, setRippleEnabled] = useState(false);
+  const [recordingTakeTrackId, setRecordingTakeTrackId] = useState<string | null>(null);
+  const [recordingTakeStatus, setRecordingTakeStatus] = useState<string>("");
   const [selectedTrackId, setSelectedTrackId] = useState<string>(
     () => new URLSearchParams(window.location.search).get("track") || "trk-sampler-1"
   );
@@ -678,6 +704,7 @@ export const AppShell: React.FC = () => {
     projectAssets.list()
   );
   const lastClipUndoRef = useRef(0);
+  const lastCrossfadeUndoRef = useRef(0);
 
   // ---------------------------------------------------------------------------
   // Per-sampler-track chop banks (multiple independent chopped samples)
@@ -881,6 +908,7 @@ export const AppShell: React.FC = () => {
       modRoutes,
       parameterLinks,
       drumKit,
+      folders: trackFolders,
     }),
     [
       projectBpm,
@@ -901,6 +929,7 @@ export const AppShell: React.FC = () => {
       modRoutes,
       parameterLinks,
       drumKit,
+      trackFolders,
     ]
   );
   const performanceFingerprint = useMemo(
@@ -1100,6 +1129,7 @@ export const AppShell: React.FC = () => {
     launcherScenes: LauncherScene[];
     launcherQuantize: number;
     launcherPerformanceMode: boolean;
+    folders: TrackFolder[];
   };
   const [undoStack, setUndoStack] = useState<HistorySnapshot[]>([]);
   const [redoStack, setRedoStack] = useState<HistorySnapshot[]>([]);
@@ -1121,6 +1151,13 @@ export const AppShell: React.FC = () => {
   const heldKeysRef = useRef<Map<string, { voiceKey: string; triggerMode: Slice["triggerMode"] }>>(
     new Map()
   );
+  const takeRecorderRef = useRef<TakeRecorder | null>(null);
+  const takeRecordMetaRef = useRef<{
+    trackId: string;
+    laneId: string;
+    startBeat: number;
+    wasRunning: boolean;
+  } | null>(null);
   const agentClientRef = useRef<AgentBridgeClient | null>(null);
   const seqTimersRef = useRef<number[]>([]);
   const dawTransportRef = useRef<DawTransport | null>(null);
@@ -1822,6 +1859,7 @@ export const AppShell: React.FC = () => {
       performanceMode: launcherPerformanceMode,
     } as LauncherState,
     launcherPerformance: undefined as ReturnType<DawTransport["getLauncherPerformance"]> | undefined,
+    folders: trackFolders,
 
     mix,
   });
@@ -1862,6 +1900,7 @@ export const AppShell: React.FC = () => {
       performanceMode: launcherPerformanceMode,
     } satisfies LauncherState,
     launcherPerformance: dawTransportRef.current?.getLauncherPerformance(),
+    folders: trackFolders,
 
     mix,
   };
@@ -2073,6 +2112,7 @@ export const AppShell: React.FC = () => {
       launcherScenes: JSON.parse(JSON.stringify(d.launcherScenes || [])) as LauncherScene[],
       launcherQuantize: d.launcherQuantize,
       launcherPerformanceMode: d.launcherPerformanceMode,
+      folders: JSON.parse(JSON.stringify(d.folders || [])) as TrackFolder[],
     };
   }, []);
 
@@ -2109,6 +2149,7 @@ export const AppShell: React.FC = () => {
     }
 
     if (snap.mix) setMix(ensureMixState(snap.mix, snap.dawTracks));
+    setTrackFolders(snap.folders || []);
     setPlaybackSpeed(clampPlaybackSpeed(snap.playbackSpeed));
     audioEngine.setPlaybackSpeed(clampPlaybackSpeed(snap.playbackSpeed));
     if (snap.drumKit && snap.drumKit !== dawRef.current.drumKit) {
@@ -3222,6 +3263,7 @@ export const AppShell: React.FC = () => {
         },
 
         mix: d.mix,
+        folders: d.folders || [],
         audioWav,
       };
     },
@@ -3352,6 +3394,12 @@ export const AppShell: React.FC = () => {
         );
       }
       setDawTracks(restoredTracks);
+      const restoredFolders = sanitizeTrackFolders(sess.folders);
+      setTrackFolders(restoredFolders);
+      if (restoredFolders.length === 0 && restoredTracks.some((t) => t.folderId)) {
+        // A session with dangling folder ids must not render invisible groups.
+        setDawTracks((prev) => prev.map((t) => (t.folderId ? { ...t, folderId: null } : t)));
+      }
       // Keep an explicit ?track= deep link or the current selection when that
       // track still exists; only fall back to the first track otherwise.
       setSelectedTrackId((current) => {
@@ -4042,16 +4090,29 @@ export const AppShell: React.FC = () => {
   const handleRemoveSampleClip = useCallback(
     (trackId: string, clipId: string) => {
       pushUndoSnapshot();
+      const d = dawRef.current;
+      const track = d.tracks.find((t) => t.id === trackId);
+      const target = (track?.clips || []).find((clip) => clip.id === clipId);
       setDawTracks((prev) =>
-        prev.map((t) =>
-          t.id === trackId ? { ...t, clips: (t.clips || []).filter((c) => c.id !== clipId) } : t
-        )
+        prev.map((t) => {
+          if (t.id !== trackId) return t;
+          if (rippleEnabled && target) {
+            return rippleDeleteTrackRange(t, target.startBeat, target.endBeat, {
+              bpm: d.bpm,
+              playbackSpeed: d.playbackSpeed,
+            });
+          }
+          return { ...t, clips: (t.clips || []).filter((c) => c.id !== clipId) };
+        })
       );
+      if (rippleEnabled && target) {
+        flashStatus(`Ripple-deleted ${target.endBeat - target.startBeat} beats`);
+      }
       // PCM intentionally stays cached: clips can be restored by Undo right
       // after deletion, and the registry's LRU byte budget is what bounds
       // memory for genuinely unused assets.
     },
-    [pushUndoSnapshot, refreshAssetList]
+    [flashStatus, pushUndoSnapshot, refreshAssetList, rippleEnabled]
   );
 
   const handleAssignTrackAsset = useCallback(
@@ -4067,6 +4128,474 @@ export const AppShell: React.FC = () => {
       flashStatus(
         `Track "${track.name}" now uses "${projectAssets.get(assetId)?.name || assetId}"`
       );
+    },
+    [flashStatus, pushUndoSnapshot]
+  );
+
+  // -------------------------------------------------------------------------
+  // Arrangement folders
+  // -------------------------------------------------------------------------
+  const handleAddTrackFolder = useCallback(() => {
+    pushUndoSnapshot();
+    const id = makeFolderId();
+    setTrackFolders((prev) => {
+      const folder: TrackFolder = {
+        id,
+        name: `Folder ${prev.length + 1}`,
+        color: ["#38bdf8", "#f472b6", "#a78bfa", "#fbbf24", "#34d399"][prev.length % 5],
+        collapsed: false,
+        muted: false,
+        solo: false,
+        parentId: null,
+      };
+      return [...prev, folder];
+    });
+    // Moving the selected track in immediately makes the new folder visible and
+    // usable instead of an empty header floating below the stack.
+    const selected = selectedTrackId;
+    if (selected) {
+      setDawTracks((prev) =>
+        prev.map((track) => (track.id === selected ? { ...track, folderId: id } : track))
+      );
+    }
+    flashStatus("Folder created");
+  }, [flashStatus, pushUndoSnapshot, selectedTrackId]);
+
+  const handleUpdateTrackFolder = useCallback(
+    (folderId: string, patch: Partial<TrackFolder>) => {
+      // Collapse/name edits are presentation-only; mute/solo change what the
+      // arrangement sounds like and should be undoable.
+      if (patch.muted !== undefined || patch.solo !== undefined) pushUndoSnapshot();
+      setTrackFolders((prev) =>
+        prev.map((folder) => (folder.id === folderId ? { ...folder, ...patch } : folder))
+      );
+    },
+    [pushUndoSnapshot]
+  );
+
+  const handleRemoveTrackFolder = useCallback(
+    (folderId: string) => {
+      pushUndoSnapshot();
+      setTrackFolders((prev) => {
+        const folder = prev.find((entry) => entry.id === folderId);
+        // Children move up to the removed folder's parent rather than vanishing.
+        return prev
+          .filter((entry) => entry.id !== folderId)
+          .map((entry) =>
+            entry.parentId === folderId ? { ...entry, parentId: folder?.parentId || null } : entry
+          );
+      });
+      setDawTracks((prev) => prev.map((track) => (track.folderId === folderId ? { ...track, folderId: null } : track)));
+      flashStatus("Folder removed (tracks kept)");
+    },
+    [flashStatus, pushUndoSnapshot]
+  );
+
+  const handleAssignTrackFolder = useCallback(
+    (trackId: string, folderId: string | null) => {
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId ? { ...track, folderId: folderId || null } : track
+        )
+      );
+    },
+    [pushUndoSnapshot]
+  );
+
+  // -------------------------------------------------------------------------
+  // Take lanes, comping and crossfades
+  // -------------------------------------------------------------------------
+  const addTakeToTrack = useCallback(
+    (
+      trackId: string,
+      assetId: string,
+      name: string,
+      startBeat: number,
+      endBeat: number,
+      source: Take["source"]
+    ): { laneId: string; takeId: string } | null => {
+      const d = dawRef.current;
+      const track = d.tracks.find((entry) => entry.id === trackId);
+      if (!track) return null;
+      const laneId = makeTakeLaneId();
+      const takeId = makeTakeId();
+      const take: Take = {
+        id: takeId,
+        laneId,
+        assetId,
+        name,
+        startBeat: Math.max(0, startBeat),
+        endBeat: Math.max(startBeat + 0.25, endBeat),
+        offsetSec: 0,
+        gain: 1,
+        source,
+        recordedAt: Date.now(),
+      };
+      setDawTracks((prev) =>
+        prev.map((entry) => {
+          if (entry.id !== trackId) return entry;
+          const lanes = entry.takeLanes || [];
+          const existing = lanes.find((lane) => lane.name === name && lane.takes.length === 0);
+          if (existing) {
+            return {
+              ...entry,
+              takeLanes: lanes.map((lane) =>
+                lane.id === existing.id ? upsertTake(lane, take) : lane
+              ),
+            };
+          }
+          const lane: TakeLane = {
+            id: laneId,
+            trackId,
+            name,
+            color: entry.color,
+            activeTakeId: takeId,
+            takes: [take],
+            comp: [],
+            crossfadeSec: 0.012,
+          };
+          return { ...entry, takeLanes: [...lanes, lane] };
+        })
+      );
+      return { laneId, takeId };
+    },
+    []
+  );
+
+  const handleStartTakeRecording = useCallback(
+    async (trackId: string) => {
+      if (recordingTakeTrackId) return;
+      if (!takeRecordingSupported()) {
+        flashStatus("Take recording needs microphone access (getUserMedia + MediaRecorder).");
+        return;
+      }
+      const recorder = new TakeRecorder();
+      try {
+        await recorder.start();
+        takeRecorderRef.current = recorder;
+        const transport = dawTransportRef.current;
+        takeRecordMetaRef.current = {
+          trackId,
+          laneId: "",
+          startBeat: transport?.isRunning() ? transport.getCurrentBeat() : transport?.getCurrentBeat() ?? 0,
+          wasRunning: Boolean(transport?.isRunning()),
+        };
+        setRecordingTakeTrackId(trackId);
+        setRecordingTakeStatus("Recording take… click Stop when done");
+        flashStatus("Recording take from microphone/input");
+      } catch (err) {
+        recorder.cancel();
+        takeRecorderRef.current = null;
+        setRecordingTakeTrackId(null);
+        setRecordingTakeStatus("");
+        flashStatus(String((err as Error)?.message || err));
+      }
+    },
+    [flashStatus, recordingTakeTrackId]
+  );
+
+  const handleStopTakeRecording = useCallback(async () => {
+    const recorder = takeRecorderRef.current;
+    const meta = takeRecordMetaRef.current;
+    if (!recorder || !meta) return;
+    setRecordingTakeStatus("Decoding take…");
+    try {
+      const ctx = audioEngine.ensureContext();
+      const recorded = await recorder.stop(ctx);
+      const transport = dawTransportRef.current;
+      const nowBeat = transport?.getCurrentBeat() ?? meta.startBeat;
+      const naturalBeats = Math.max(
+        0.25,
+        beatsForAsset(recorded.durationSec, dawRef.current.bpm, dawRef.current.playbackSpeed)
+      );
+      const startBeat = meta.startBeat;
+      const endBeat = meta.wasRunning
+        ? Math.max(startBeat + 0.25, nowBeat)
+        : startBeat + naturalBeats;
+      const label = `Take ${new Date().toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      })}`;
+      const assetId = registerLoadedAsset(recorded.buffer, label, "capture");
+      pushUndoSnapshot();
+      addTakeToTrack(meta.trackId, assetId, label, startBeat, endBeat, "recorded");
+      flashStatus(`Recorded “${label}” (${recorded.durationSec.toFixed(2)}s) into a take lane`);
+    } catch (err) {
+      flashStatus(`Take recording failed: ${String((err as Error)?.message || err)}`);
+    } finally {
+      takeRecorderRef.current = null;
+      takeRecordMetaRef.current = null;
+      setRecordingTakeTrackId(null);
+      setRecordingTakeStatus("");
+    }
+  }, [addTakeToTrack, flashStatus, pushUndoSnapshot, registerLoadedAsset]);
+
+  const handleImportTakeFile = useCallback(
+    async (trackId: string, file: File) => {
+      const assetId = await importSampleFile(file);
+      if (!assetId) return;
+      const asset = projectAssets.get(assetId);
+      const durationSec = asset?.durationSec ?? 1;
+      const transport = dawTransportRef.current;
+      const startBeat = snapBeat(transport?.getCurrentBeat() ?? 0, 0.25);
+      const endBeat =
+        startBeat + Math.max(0.25, beatsForAsset(durationSec, dawRef.current.bpm, dawRef.current.playbackSpeed));
+      pushUndoSnapshot();
+      addTakeToTrack(
+        trackId,
+        assetId,
+        file.name.replace(/\.[^.]+$/, "") || asset?.name || "Imported take",
+        startBeat,
+        endBeat,
+        "imported"
+      );
+      flashStatus(`Imported “${asset?.name || file.name}” as an editable take`);
+    },
+    [addTakeToTrack, flashStatus, importSampleFile, pushUndoSnapshot]
+  );
+
+  const handleUpdateTake = useCallback(
+    (trackId: string, laneId: string, takeId: string, patch: Partial<Take>) => {
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId
+            ? {
+                ...track,
+                takeLanes: (track.takeLanes || []).map((lane) =>
+                  lane.id === laneId
+                    ? {
+                        ...lane,
+                        takes: lane.takes.map((take) =>
+                          take.id === takeId ? { ...take, ...patch, id: take.id, laneId } : take
+                        ),
+                      }
+                    : lane
+                ),
+              }
+            : track
+        )
+      );
+    },
+    [pushUndoSnapshot]
+  );
+
+  const handleRemoveTake = useCallback(
+    (trackId: string, laneId: string, takeId: string) => {
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((track) => {
+          if (track.id !== trackId) return track;
+          const lanes = (track.takeLanes || [])
+            .map((lane) => (lane.id === laneId ? removeTakeFromLane(lane, takeId) : lane))
+            .filter((lane): lane is TakeLane => lane !== null);
+          return { ...track, takeLanes: lanes };
+        })
+      );
+    },
+    [pushUndoSnapshot]
+  );
+
+  const handleUpdateTakeLane = useCallback(
+    (trackId: string, laneId: string, patch: Partial<TakeLane>) => {
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId
+            ? {
+                ...track,
+                takeLanes: (track.takeLanes || []).map((lane) =>
+                  lane.id === laneId ? { ...lane, ...patch, id: lane.id, trackId } : lane
+                ),
+              }
+            : track
+        )
+      );
+    },
+    [pushUndoSnapshot]
+  );
+
+  const handleRemoveTakeLane = useCallback(
+    (trackId: string, laneId: string) => {
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId
+            ? { ...track, takeLanes: (track.takeLanes || []).filter((lane) => lane.id !== laneId) }
+            : track
+        )
+      );
+    },
+    [pushUndoSnapshot]
+  );
+
+  const handleSetActiveTake = useCallback(
+    (trackId: string, laneId: string, takeId: string) => {
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId
+            ? {
+                ...track,
+                takeLanes: (track.takeLanes || []).map((lane) =>
+                  lane.id === laneId ? setActiveTake(lane, takeId) : lane
+                ),
+              }
+            : track
+        )
+      );
+    },
+    [pushUndoSnapshot]
+  );
+
+  const handleCompRange = useCallback(
+    (trackId: string, laneId: string, takeId: string, startBeat: number, endBeat: number) => {
+      pushUndoSnapshot();
+      const currentTrack = dawRef.current.tracks.find((track) => track.id === trackId);
+      const currentLane = currentTrack?.takeLanes?.find((lane) => lane.id === laneId);
+      if (currentLane) {
+        const painted = applyCompRange(currentLane, takeId, startBeat, endBeat);
+        flashStatus(`Comp: ${painted.comp.length} segment${painted.comp.length === 1 ? "" : "s"}`);
+      }
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId
+            ? {
+                ...track,
+                takeLanes: (track.takeLanes || []).map((lane) =>
+                  lane.id === laneId
+                    ? applyCompRange(lane, takeId, startBeat, endBeat)
+                    : lane
+                ),
+              }
+            : track
+        )
+      );
+    },
+    [flashStatus, pushUndoSnapshot]
+  );
+
+  const handleClearComp = useCallback(
+    (trackId: string, laneId: string) => {
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId
+            ? {
+                ...track,
+                takeLanes: (track.takeLanes || []).map((lane) =>
+                  lane.id === laneId ? clearComp(lane) : lane
+                ),
+              }
+            : track
+        )
+      );
+    },
+    [pushUndoSnapshot]
+  );
+
+  const handleSetCrossfade = useCallback(
+    (trackId: string, leftClipId: string, rightClipId: string, lengthBeats: number, curve: Crossfade["curve"] = "equalPower") => {
+      // A crossfade drag updates on every mousemove; coalesce into one undo
+      // entry per gesture instead of one per pixel.
+      const now = Date.now();
+      if (now - lastCrossfadeUndoRef.current > 700) {
+        lastCrossfadeUndoRef.current = now;
+        pushUndoSnapshot();
+      }
+      setDawTracks((prev) =>
+        prev.map((track) => {
+          if (track.id !== trackId) return track;
+          const rest = (track.crossfades || []).filter(
+            (xfade) => !(xfade.leftClipId === leftClipId && xfade.rightClipId === rightClipId)
+          );
+          if (!(lengthBeats > 0.0001)) {
+            return { ...track, crossfades: rest };
+          }
+          return {
+            ...track,
+            crossfades: [
+              ...rest,
+              {
+                id: makeCrossfadeId(),
+                trackId,
+                leftClipId,
+                rightClipId,
+                lengthBeats: Math.max(0.0001, lengthBeats),
+                curve,
+              },
+            ],
+          };
+        })
+      );
+    },
+    [pushUndoSnapshot]
+  );
+
+  const handleRemoveCrossfade = useCallback(
+    (trackId: string, leftClipId: string, rightClipId: string) => {
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId
+            ? {
+                ...track,
+                crossfades: (track.crossfades || []).filter(
+                  (xfade) =>
+                    !(xfade.leftClipId === leftClipId && xfade.rightClipId === rightClipId)
+                ),
+              }
+            : track
+        )
+      );
+    },
+    [pushUndoSnapshot]
+  );
+
+  // -------------------------------------------------------------------------
+  // Ripple editing
+  // -------------------------------------------------------------------------
+  const handleRippleDeleteRange = useCallback(
+    (startBeat: number, endBeat: number) => {
+      const start = Math.max(0, Math.min(startBeat, endBeat));
+      const end = Math.max(startBeat, endBeat);
+      if (!(end - start > 0.0001)) {
+        flashStatus("Select a loop range or a clip to ripple delete");
+        return;
+      }
+      pushUndoSnapshot();
+      const state = dawRef.current;
+      setDawTracks((prev) =>
+        rippleDeleteAcrossTracks(prev, start, end, {
+          bpm: state.bpm,
+          playbackSpeed: state.playbackSpeed,
+        })
+      );
+      setLoopRegion((prev) =>
+        prev.enabled && prev.startBeat >= end
+          ? { ...prev, startBeat: prev.startBeat - (end - start), endBeat: prev.endBeat - (end - start) }
+          : prev
+      );
+      flashStatus(`Ripple-deleted ${(end - start).toFixed(2)} beats across all tracks`);
+    },
+    [flashStatus, pushUndoSnapshot]
+  );
+
+  const handleRippleInsertBars = useCallback(
+    (count = 1) => {
+      const state = dawRef.current;
+      const atBeat = dawTransportRef.current?.getCurrentBeat() ?? 0;
+      const lengthBeats = beatsPerBar(state.timeSignature) * Math.max(1, Math.round(count));
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        rippleInsertAcrossTracks(prev, atBeat, lengthBeats, {
+          bpm: state.bpm,
+          playbackSpeed: state.playbackSpeed,
+        })
+      );
+      flashStatus(`Inserted ${count} bar${count === 1 ? "" : "s"} at beat ${atBeat.toFixed(2)}`);
     },
     [flashStatus, pushUndoSnapshot]
   );
@@ -5800,7 +6329,11 @@ export const AppShell: React.FC = () => {
       // next segment. Keep the existing 120 s cache boundaries (and a single
       // full-range entry) for clip projects so parallel rendering never adds new
       // seams to cached playback; clip-free projects can use smaller chunks.
-      const hasClipLanes = state.tracks.some((track) => (track.clips?.length ?? 0) > 0);
+      const hasClipLanes = state.tracks.some(
+        (track) =>
+          (track.clips?.length ?? 0) > 0 ||
+          (track.takeLanes?.some((lane) => lane.takes.length > 0) ?? false)
+      );
       // Long full renders are split even below the 300 s safety threshold when
       // parallel contexts are available, so a 1–5 minute song actually has
       // multiple chunks to render at once.
@@ -6092,6 +6625,7 @@ export const AppShell: React.FC = () => {
       const hasContent =
         (track.events && track.events.length > 0) ||
         (track.clips && track.clips.length > 0) ||
+        Boolean(track.takeLanes?.some((lane) => lane.takes.length > 0)) ||
         (track.synthSteps && track.synthSteps.length > 0) ||
         (track.drumGrid && Object.values(track.drumGrid).some((row) => row.some(Boolean)));
       if (!hasContent) {
@@ -7673,6 +8207,7 @@ export const AppShell: React.FC = () => {
     launcherSnapshot,
 
     mix,
+    folders: trackFolders,
   });
   latestRef.current = {
     track,
@@ -7717,6 +8252,7 @@ export const AppShell: React.FC = () => {
     launcherSnapshot,
 
     mix,
+    folders: trackFolders,
   };
 
   // --- Sample library integration -------------------------------------
@@ -7954,6 +8490,9 @@ export const AppShell: React.FC = () => {
           })),
           patternClips: t.patternClips || [],
           activePatternId: t.activePatternId || null,
+          folderId: t.folderId || null,
+          takeLanes: t.takeLanes || [],
+          crossfades: t.crossfades || [],
           sliceCount: (Array.isArray(t.slices) ? t.slices : s.slices).length,
           slices: (Array.isArray(t.slices) ? t.slices : s.slices).map((sl) => ({
             index: sl.index,
@@ -8007,6 +8546,7 @@ export const AppShell: React.FC = () => {
           active: s.launcherSnapshot.active,
           pending: s.launcherSnapshot.pending,
         },
+        folders: s.folders || [],
 
         mix: {
           master: s.mix.master,
@@ -13653,6 +14193,35 @@ export const AppShell: React.FC = () => {
             onRemoveSampleClip={handleRemoveSampleClip}
             onDropSampleOnTrack={handleDropSampleOnTrack}
             onAssignTrackAsset={handleAssignTrackAsset}
+            folders={trackFolders}
+            onAddTrackFolder={handleAddTrackFolder}
+            onUpdateTrackFolder={handleUpdateTrackFolder}
+            onRemoveTrackFolder={handleRemoveTrackFolder}
+            onAssignTrackFolder={handleAssignTrackFolder}
+            rippleEnabled={rippleEnabled}
+            onToggleRipple={() => setRippleEnabled((v) => !v)}
+            onRippleDeleteRange={handleRippleDeleteRange}
+            onRippleInsertBars={handleRippleInsertBars}
+            recordingTakeTrackId={recordingTakeTrackId}
+            recordingTakeStatus={recordingTakeStatus}
+            onStartTakeRecording={(trackId) => {
+              void handleStartTakeRecording(trackId);
+            }}
+            onStopTakeRecording={() => {
+              void handleStopTakeRecording();
+            }}
+            onImportTakeFile={(trackId, file) => {
+              void handleImportTakeFile(trackId, file);
+            }}
+            onSetActiveTake={handleSetActiveTake}
+            onCompRange={handleCompRange}
+            onClearComp={handleClearComp}
+            onUpdateTake={handleUpdateTake}
+            onRemoveTake={handleRemoveTake}
+            onUpdateTakeLane={handleUpdateTakeLane}
+            onRemoveTakeLane={handleRemoveTakeLane}
+            onSetCrossfade={handleSetCrossfade}
+            onRemoveCrossfade={handleRemoveCrossfade}
             selectedSliceIndex={selectedSlice?.index ?? 0}
             tracks={dawTracks}
             selectedTrackId={selectedTrackId}
@@ -13669,6 +14238,54 @@ export const AppShell: React.FC = () => {
                 patternIdMap.set(pattern.id, copy.id);
                 return { ...copy, trackId: dupId };
               });
+              const suffix = dupId.slice(-5);
+              // Clips, takes, comps and crossfades are track-scoped: re-own and
+              // re-id them so the copy is independent of the original while
+              // asset references stay shared.
+              const clipIdMap = new Map<string, string>();
+              const clips = (orig.clips || []).map((c) => {
+                const nextId = `${c.id}-${suffix}`;
+                clipIdMap.set(c.id, nextId);
+                return { ...c, id: nextId, trackId: dupId };
+              });
+              const takeLanes = (orig.takeLanes || []).map((lane) => {
+                const laneId = `${lane.id}-${suffix}`;
+                const takeIdMap = new Map<string, string>();
+                const takes = lane.takes.map((take) => {
+                  const nextId = `${take.id}-${suffix}`;
+                  takeIdMap.set(take.id, nextId);
+                  return { ...take, id: nextId, laneId };
+                });
+                const activeBase = lane.activeTakeId
+                  ? takeIdMap.get(lane.activeTakeId) || null
+                  : takes[0]?.id || null;
+                return {
+                  ...lane,
+                  id: laneId,
+                  trackId: dupId,
+                  activeTakeId: activeBase || takes[0]?.id || null,
+                  takes,
+                  comp: lane.comp
+                    .filter((segment) => takeIdMap.has(segment.takeId))
+                    .map((segment) => ({
+                      ...segment,
+                      id: `${segment.id}-${suffix}`,
+                      takeId: takeIdMap.get(segment.takeId)!,
+                    })),
+                };
+              });
+              const crossfades = (orig.crossfades || [])
+                .filter(
+                  (xfade) =>
+                    clipIdMap.has(xfade.leftClipId) && clipIdMap.has(xfade.rightClipId)
+                )
+                .map((xfade) => ({
+                  ...xfade,
+                  id: `${xfade.id}-${suffix}`,
+                  trackId: dupId,
+                  leftClipId: clipIdMap.get(xfade.leftClipId)!,
+                  rightClipId: clipIdMap.get(xfade.rightClipId)!,
+                }));
               const dup: DawTrack = {
                 ...JSON.parse(JSON.stringify(orig)),
                 id: dupId,
@@ -13677,25 +14294,21 @@ export const AppShell: React.FC = () => {
                 activePatternId: orig.activePatternId
                   ? patternIdMap.get(orig.activePatternId)
                   : patterns[0]?.id,
-                // Clips are track-scoped: re-own and re-id them so the copy is
-                // independent of the original (asset references are shared).
-                clips: (orig.clips || []).map((c) => ({
-                  ...c,
-                  id: `${c.id}-${dupId.slice(-5)}`,
-                  trackId: dupId,
-                })),
+                clips,
                 patternClips: (orig.patternClips || [])
                   .map((clip) => {
                     const mapped = patternIdMap.get(clip.patternId);
                     if (!mapped) return null;
                     return {
                       ...clip,
-                      id: `${clip.id}-${dupId.slice(-5)}`,
+                      id: `${clip.id}-${suffix}`,
                       trackId: dupId,
                       patternId: mapped,
                     };
                   })
                   .filter(Boolean) as PatternClip[],
+                ...(takeLanes.length > 0 ? { takeLanes } : { takeLanes: undefined }),
+                ...(crossfades.length > 0 ? { crossfades } : { crossfades: undefined }),
               };
               setDawTracks((prev) => [...prev, dup]);
               setSelectedTrackId(dup.id);
