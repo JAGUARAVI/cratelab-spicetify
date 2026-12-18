@@ -10,7 +10,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { audioEngine } from "../../src/audio/AudioEngine";
 import { DawTransport, type ArrangementState } from "../../src/audio/DawTransport";
-import { ensureMixState } from "../../src/audio/MixerEngine";
+import { ensureMixState, metronomeClickBeats } from "../../src/audio/MixerEngine";
 import {
   performanceRenderFingerprint,
   performanceSectionFingerprint,
@@ -24,6 +24,7 @@ import {
   elapsedSecondsForBeatDistance,
   scheduleSecondsAt,
   scheduleSecondsBetween,
+  swingOffsetSeconds,
 } from "../../src/arrangement/tempoScheduling";
 import { sanitizeLoadedArrangement } from "../../src/arrangement/sanitize";
 import { migrateProjectSession } from "../../src/samples/migration";
@@ -337,6 +338,32 @@ test("loop path distance wraps at the brace using the map", () => {
   assert.ok(Math.abs(seconds - 4) < 1e-9);
   const landed = beatAfterElapsedSeconds(schedule, 6, 4, loop);
   assert.ok(Math.abs(landed - 6) < 1e-9, "2 s after beat 6 wraps to beat 6");
+});
+
+test("metronome clicks and swing offsets follow the tempo map", () => {
+  const schedule = createTempoSchedule(stepMap(), 120, 8);
+  const clicks = metronomeClickBeats(8, FOUR_FOUR);
+  assert.deepEqual(
+    clicks.map((click) => click.beat),
+    [0, 1, 2, 3, 4, 5, 6, 7]
+  );
+  assert.deepEqual(
+    clicks.filter((click) => click.downbeat).map((click) => click.beat),
+    [0, 4]
+  );
+  // Beat 5 is after the 60 BPM jump: 2 s (beats 0-4) + 1 s (beat 4-5).
+  assert.ok(Math.abs(scheduleSecondsAt(schedule, 5) - 3) < 1e-9);
+  // Swing delays only odd 16ths, scaled by the local seconds-per-beat.
+  const swing = 0.5;
+  assert.equal(swingOffsetSeconds(schedule, 1, swing), 0);
+  const localSpb = (scheduleSecondsAt(schedule, 1.5) - scheduleSecondsAt(schedule, 1)) / 0.5;
+  assert.ok(
+    Math.abs(swingOffsetSeconds(schedule, 1.25, swing) - swing * 0.125 * localSpb) < 1e-9
+  );
+  // The same swing amount is longer after the tempo drop.
+  assert.ok(
+    swingOffsetSeconds(schedule, 5.25, swing) > swingOffsetSeconds(schedule, 1.25, swing)
+  );
 });
 
 /* -------------------------------------------------------------------------- */

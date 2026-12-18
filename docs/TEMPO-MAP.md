@@ -62,7 +62,10 @@ Common model:
     note gate/fade lengths (local seconds between beat positions).
   - `renderArrangementAudio` / `bounceArrangementToWav`: event scheduling,
     automation breakpoints, sidechain hits, total range duration, crop
-    offsets, tails, metronome and master/stem bounces.
+    offsets, tails, master/stem bounces and an opt-in metronome
+    (`RenderArrangementOptions.metronome` / `BounceOptions.includeMetronome`)
+    that follows the same map. Delivery bounces and performance caches leave
+    it off so the click is never baked into a master or stem.
   - `ParallelRender`: chunk planning uses the fastest map tempo so a chunk
     never exceeds its seconds budget; `SectionStitcher` converts beats to
     frames through the same map.

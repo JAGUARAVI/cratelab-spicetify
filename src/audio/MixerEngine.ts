@@ -82,6 +82,66 @@ function setParam(ctx: BaseAudioContext, param: AudioParam, value: number, tau =
   }
 }
 
+/** Metronome click used by opt-in offline renders (monitoring/stem previews). */
+function triggerOfflineMetronomeClick(
+  ctx: BaseAudioContext,
+  dest: AudioNode,
+  t: number,
+  isDownbeat: boolean
+) {
+  if (!Number.isFinite(t) || t < 0) return;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = "triangle";
+  osc.frequency.setValueAtTime(isDownbeat ? 1320 : 880, t);
+  gain.gain.setValueAtTime(isDownbeat ? 0.18 : 0.1, t);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.032);
+  osc.connect(gain).connect(dest);
+  osc.start(t);
+  osc.stop(t + 0.038);
+}
+
+/**
+ * Beat positions of metronome clicks (beat unit + bar downbeats) inside
+ * `[0, endBeat)`. Shared by the live metronome and opt-in offline click.
+ */
+export function metronomeClickBeats(
+  endBeat: number,
+  timeSignature: { numerator: number; denominator: number } | undefined
+): Array<{ beat: number; downbeat: boolean }> {
+  const numerator = Math.max(1, Math.round(timeSignature?.numerator || 4));
+  const denominator = Math.max(1, Math.round(timeSignature?.denominator || 4));
+  const beatUnit = 4 / denominator;
+  const barBeats = numerator * beatUnit;
+  const clicks: Array<{ beat: number; downbeat: boolean }> = [];
+  if (!(beatUnit > 0) || !(barBeats > 0)) return clicks;
+  for (let beat = 0; beat < endBeat - 1e-9; beat += beatUnit) {
+    clicks.push({ beat, downbeat: Math.abs(beat % barBeats) < 1e-6 });
+  }
+  return clicks;
+}
+
+/**
+ * Schedules metronome clicks through the tempo map. Used only when a caller
+ * explicitly asks for the click; delivery bounces and cache chunks omit it.
+ */
+export function scheduleOfflineMetronome(
+  ctx: BaseAudioContext,
+  dest: AudioNode,
+  schedule: TempoSchedule,
+  renderStartBeat: number,
+  renderStartSeconds: number,
+  endBeat: number,
+  timeSignature: { numerator: number; denominator: number } | undefined
+) {
+  for (const click of metronomeClickBeats(endBeat, timeSignature)) {
+    const { beat, downbeat } = click;
+    if (beat < renderStartBeat - 1e-9) continue;
+    const t = scheduleSecondsAt(schedule, beat) - renderStartSeconds;
+    triggerOfflineMetronomeClick(ctx, dest, t, downbeat);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Defaults & normalisation
 // ---------------------------------------------------------------------------
@@ -1050,6 +1110,12 @@ export interface RenderArrangementOptions {
   bypassOutputHighpass?: boolean;
   /** Apply the master strip + limiter (default true). Stems usually disable this. */
   applyMaster?: boolean;
+  /**
+   * Render the metronome click into the output. Off by default: delivery
+   * bounces and performance caches must never contain the click. When enabled
+   * the clicks follow the same tempo map as live playback.
+   */
+  metronome?: boolean;
   includeReturns?: boolean;
   /** Ignore mute/solo (defaults to true for stems/bus renders). */
   ignoreMuteSolo?: boolean;
@@ -1234,6 +1300,9 @@ function shouldRenderInParallel(
   opts: RenderArrangementOptions
 ): boolean {
   if (opts.parallel !== true || !plan.applyMaster || opts.preRouting) return false;
+  // The additional metronome pass is not chunk-stitchable without doubling
+  // clicks in overlapping tails; keep those renders sequential.
+  if (opts.metronome) return false;
   if ((opts.trackIds && opts.trackIds.length > 0) || opts.busId) return false;
   if (!isParallelRenderSupported()) return false;
   const minSeconds =
@@ -1316,6 +1385,20 @@ async function renderArrangementAudioSingle(
     hp.frequency.value = 20;
     hp.Q.value = 0.707;
     masterIn.connect(hp).connect(offline.destination);
+  }
+
+  // Optional offline click: follows the same map as the live metronome. Off by
+  // default so bounces/stems/performance caches stay click-free.
+  if (opts.metronome) {
+    scheduleOfflineMetronome(
+      offline,
+      masterIn,
+      schedule,
+      renderStartBeat,
+      renderStartSeconds,
+      endBeat,
+      state.timeSignature
+    );
   }
 
   // Track selection (stems / bus / full mix).

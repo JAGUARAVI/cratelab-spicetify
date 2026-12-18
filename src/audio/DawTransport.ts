@@ -23,6 +23,7 @@ import {
   mixerEngine,
   renderArrangementAudio,
   scheduleDuck,
+  scheduleOfflineMetronome,
 } from "./MixerEngine";
 import { extractSidechainHits } from "./mixUtils";
 import { pitchModFromStep, resetSynthGlideState } from "./ProSynthEngine";
@@ -2093,6 +2094,8 @@ export interface BounceOptions {
    * registry; injectable for tests / alternate stores.
    */
   resolveAssetBuffer?: (assetId: string) => AudioBuffer | null;
+  /** Include the tempo-map metronome click (default false). */
+  includeMetronome?: boolean;
 }
 
 /**
@@ -2147,6 +2150,18 @@ export async function bounceArrangementToWav(
   const fxEngine = new NodeGraphEngine(offline);
   fxEngine.compile(fxGraph, state.bpm);
   const { dcBlocker: masterHighpass } = buildMasterChain(offline, fxEngine.output);
+
+  if (options?.includeMetronome) {
+    scheduleOfflineMetronome(
+      offline,
+      masterHighpass,
+      schedule,
+      0,
+      0,
+      totalBeats,
+      state.timeSignature
+    );
+  }
 
   const busEngines = new Map<string, NodeGraphEngine>();
   if (state.fxBuses && state.fxBuses.length > 0) {

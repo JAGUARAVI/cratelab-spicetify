@@ -1053,6 +1053,31 @@ async function testTempoMapRender() {
       )}s err=${onsetError.toFixed(3)}`
     );
   });
+
+  await run("opt-in offline metronome clicks follow the tempo map", async () => {
+    const map = [
+      { beat: 0, bpm: 120, curve: "step" as const },
+      { beat: 4, bpm: 60, curve: "step" as const },
+    ];
+    const st = { ...arrangement([], undefined, 2), tempoMap: map };
+    const rendered = await renderArrangementAudio(sourceClipBuffer(), { nodes: [], connections: [] } as any, st, {
+      applyMaster: false,
+      tailSeconds: 0,
+      sampleRate: SR,
+      metronome: true,
+    });
+    const early = rmsOf(rendered.buffer, 1.47, 1.54);
+    const late = rmsOf(rendered.buffer, 1.97, 2.04);
+    const gap = rmsOf(rendered.buffer, 2.47, 2.54);
+    const ok = rendered.buffer.duration > 5.9 && late > 0.01 && early > 0.01 && gap < 0.005;
+    record(
+      "opt-in offline metronome clicks follow the tempo map",
+      ok,
+      `dur=${rendered.buffer.duration.toFixed(3)} rms@1.5=${early.toFixed(4)} rms@2=${late.toFixed(
+        4
+      )} rms@2.5=${gap.toFixed(4)}`
+    );
+  });
 }
 
 function sourceClipBuffer(): AudioBuffer {
