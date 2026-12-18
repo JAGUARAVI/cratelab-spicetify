@@ -675,7 +675,9 @@ export const AppShell: React.FC = () => {
       activeTab === "fusion" ||
       activeTab === "score" ||
       activeTab === "pro" ||
-      activeTab === "analyze"
+      activeTab === "analyze" ||
+      activeTab === "library" ||
+      activeTab === "patterns"
   );
   const prevWorkspaceTabRef = useRef<WorkspaceTab>(activeTab);
   const samplePanelHidden = samplePanelCollapsed || autoSampleHidden;
@@ -8586,7 +8588,9 @@ export const AppShell: React.FC = () => {
       tab === "fusion" ||
       tab === "score" ||
       tab === "pro" ||
-      tab === "analyze";
+      tab === "analyze" ||
+      tab === "library" ||
+      tab === "patterns";
     if (sampleTab(previous) && arrangementTab(activeTab)) {
       if (!(prefs.collapsed["sample.panel"] ?? false)) setAutoSampleHidden(true);
     } else if (sampleTab(activeTab)) {
@@ -9285,6 +9289,7 @@ export const AppShell: React.FC = () => {
     countInBars,
     selectedTrackId,
     drumKit,
+    drumKitLanes,
     quantize,
     launcherScenes,
     launcherQuantize,
@@ -9331,6 +9336,7 @@ export const AppShell: React.FC = () => {
     countInBars,
     selectedTrackId,
     drumKit,
+    drumKitLanes,
     quantize,
     launcherScenes,
     launcherQuantize,
@@ -9540,6 +9546,8 @@ export const AppShell: React.FC = () => {
         tempoMap: s.tempoMap,
         tempoRange: tempoMapRange(s.tempoMap, s.projectBpm),
         activeSamplerTrackId: activeSamplerTrackRef.current?.id || null,
+        drumKit: s.drumKit,
+        drumKitLanes: s.drumKitLanes || {},
         tracks: s.dawTracks.map((t) => ({
           id: t.id,
           type: t.type,

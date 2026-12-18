@@ -183,6 +183,10 @@ const html = `<!doctype html><html><head><meta charset="utf-8">
       check("dragging in comp mode creates a comp segment",
         qa(".cl-take-comp-segment").length > compBefore,
         "segments=" + qa(".cl-take-comp-segment").length);
+      await waitFor(
+        () => /Comp: \\d+ segment/.test(q(".cl-status-text")?.textContent || ""),
+        5000
+      ).catch(() => {});
       check("comp edit reports the resolved segment count",
         /Comp: \\d+ segment/.test(q(".cl-status-text")?.textContent || ""),
         q(".cl-status-text")?.textContent || "");

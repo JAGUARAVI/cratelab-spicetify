@@ -2710,12 +2710,12 @@
    ========================================================================== */
 
 .cl-lib {
-  flex: 1;
+  flex: 1 1 auto;
   display: grid;
   grid-template-columns: 238px minmax(0, 1fr) 312px;
   gap: 8px;
-  min-height: 540px;
-  max-height: calc(100vh - 180px);
+  min-height: 0;
+  max-height: none;
   color: var(--cl-text);
 }
 
