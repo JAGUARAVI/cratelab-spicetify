@@ -302,6 +302,7 @@ export function buildArrangementSmf(state: MidiExportState): MidiExportResult {
       timeSignatures: [],
       markers: [],
       programChanges,
+      sourceTrackId: track.id,
     });
     trackNotes[track.name || track.id] = notes.length;
   }

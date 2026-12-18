@@ -1,4 +1,5 @@
 import type { ProjectAsset } from "../samples/assetContract";
+import type { VideoSessionState } from "../video/videoModel";
 import {
   AutomationClip,
   AutomationLane,
@@ -40,8 +41,9 @@ export interface SavedFxChain {
  * v4 adds the project asset registry + multi-sample clips, drawn automation,
  * arrangement markers, meter, count-in and the mix console. v5 adds per-track
  * pattern libraries, pattern clips and the scene launcher plus arrangement
- * folders, take lanes/comping and clip envelopes/crossfades. v3 and older
- * sessions load unchanged through `migrateProjectSession` /
+ * folders, take lanes/comping, clip envelopes/crossfades and video-sync
+ * metadata (the video blob itself lives in the dedicated local video store).
+ * v3 and older sessions load unchanged through `migrateProjectSession` /
  * `migratePatternSession`.
  */
 export const SESSION_SCHEMA_VERSION = 5;
@@ -116,6 +118,8 @@ export interface FullDawSession {
   launcher?: LauncherState;
   /** Arrangement folders (added in schema 5). */
   folders?: TrackFolder[];
+  /** Video-sync metadata (clip blob lives in the local video store). */
+  video?: VideoSessionState;
   audioWav?: ArrayBuffer | null; // Full captured / AI-isolated WAV recording!
 }
 

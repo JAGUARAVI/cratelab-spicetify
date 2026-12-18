@@ -42,10 +42,14 @@ restored.*
 | **Sample** | Spotify capture, AI vocal/instrumental isolation, transient/BPM/equal/manual slicing, varispeed and per-slice pitch, reverse, ADSR, choke groups, Web MIDI and QWERTY/MPC layouts; multisample velocity layers, round robin, key/velocity zones, crossfade loops, drum layering, pads/chords and SFZ/JSON mapping; per-zone granular (fixed/scan/cloud, spray, per-grain pan) and non-destructive WSOLA/phase-vocoder stretch, pitch, formant, resample and dither tools |
 | **Arrange** | Unlimited sampler, drum and NovaSynth tracks; playlist-style bar clips; multi-select clip editing; 1–128 bars; MIDI import/export; piano roll; drawn automation; markers and meter changes |
 | **Mix** | Channel strips with EQ3, compressor, parallel mix, sidechain ducking and sends; master limiter, true-peak limiter, mono check, dim and LUFS/true-peak metering; spectrum/phase/mid-side/dynamic-range meters; dynamics (dynamic EQ, multiband, transient, de-esser, gate, mastering) and creative FX (real-IR convolution, tape/console, amp, bitcrusher, vocoder, pitch, granular, spectral); A/B snapshots; multiple FX buses and send returns |
+| **Sample** | Spotify capture, AI vocal/instrumental isolation, transient/BPM/equal/manual slicing, varispeed and per-slice pitch, reverse, ADSR, choke groups, Web MIDI and QWERTY/MPC layouts |
+| **Arrange** | Unlimited sampler, drum and NovaSynth tracks; playlist-style bar clips; multi-select clip editing; 1–128 bars; MIDI import/export; piano roll; notation/score editor with MIDI + MusicXML round-trip; drawn automation; markers and meter changes |
+| **Mix** | Channel strips with EQ3, compressor, parallel mix, sidechain ducking and sends; master limiter, mono check, dim and LUFS/true-peak metering; A/B snapshots; multiple FX buses and send returns |
 | **Design** | Fusion-style node graph with 20 DSP nodes, eight studio chains, scopes, LFO/pump MOD controllers and per-track routing |
-| **Deliver** | Master bounce, range bounce with pre-roll, per-track and per-bus stems, 16/24-bit WAV, peak/LUFS normalisation and ZIP fallback |
+| **Deliver** | Master bounce, range bounce with pre-roll, per-track and per-bus stems, 16/24-bit WAV, multichannel/surround and open AmbiX ambisonic WAV, audio-for-video Broadcast-WAVE + cue sheets, peak/LUFS normalisation and ZIP fallback |
 | **Perform** | Pre-master performance render cache with TCP-style adaptive render-ahead (1 → 2 → 4 chunks based on render-vs-playback throughput), Play-time caching, per-chunk ready map, live/performance playback switching, draft/studio quality, per-track freeze with live fader/pan/FX routing, and named-session versions with dated history, and filesystem-persisted sessions/audio in `~/CrateLabSessions` (survives Spotify updates/IndexedDB wipes) |
-| **Automate** | 92-tool MCP server, project validation, runtime census, sample-library tools, MIDI, automation, mixer, stems, render/freeze controls and a bundled producer skill |
+| **Pro extras** | Frame-accurate local video sync, local loop library with tags/search/audition, and Web MIDI controller presets with learn |
+| **Automate** | 104-tool MCP server, project validation, runtime census, sample-library tools, MIDI, automation, mixer, stems, notation, video, multichannel, loops, controllers, render/freeze controls and a bundled producer skill |
 
 ## Screenshots
 
@@ -175,6 +179,7 @@ the licence audit, MCP parity and the browser render path.
 - [Sample library](docs/LIBRARY.md)
 - [Multi-sample clips](docs/MULTISAMPLE.md)
 - [Arrangement, MIDI and automation](docs/ARRANGEMENT-MIDI-AUTOMATION.md)
+- [Pro extras: notation, video, multichannel and loops](docs/PRO-EXTRAS.md)
 - [UX, onboarding and accessibility](docs/UX.md)
 - [MCP and QA](docs/MCP.md)
 - [Audio licences](docs/AUDIO-LICENSES.md)
@@ -190,6 +195,15 @@ the licence audit, MCP parity and the browser render path.
 - Spotify Desktop and Spicetify are external dependencies and can change their
   UI or APIs between releases.
 - Delivery is WAV only; no MP3 encoder is bundled.
+- Multichannel exports use standard speaker masks and open AmbiX ambisonics.
+  Dolby Atmos object authoring, RMU rendering and Dolby certification/encoding
+  are proprietary and not available; CrateLab does not claim Atmos support.
+- Video is a local preview/reference picture. CrateLab syncs to it and exports
+  audio + cue sheets; it does not re-encode or deliver video files.
+- The loop library is local-only; there is no marketplace, account or cloud
+  sync.
+- MIDI controller presets are editable starting maps, not vendor-certified
+  device integrations.
 - The Les Fleurs demo is a fan derivative and is not cleared for commercial
   distribution.
 - Built-in audio is original CrateLab synthesis. User imports stay local and

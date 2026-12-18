@@ -23,6 +23,8 @@ interface TipState {
     | "library"
     | "sequencer"
     | "patterns"
+    | "score"
+    | "pro"
     | "fusion"
     | "split"
     | "mixer";
