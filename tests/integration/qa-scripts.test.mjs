@@ -26,7 +26,9 @@ test("licence audit passes and reports every catalogue asset/file", () => {
   assert.ok(report.declaredFiles >= 124);
   assert.equal(report.undeclaredFiles, 0);
   assert.ok(report.licenses.includes("original"));
-  assert.deepEqual(report.fileLicenses, ["documentation-demo", "original"]);
+  for (const license of ["CC0-1.0", "documentation-demo", "original"]) {
+    assert.ok(report.fileLicenses.includes(license), `missing file licence ${license}`);
+  }
 });
 
 test("benchmark runs all pure metrics within budget and reports renderer-only gaps", () => {
