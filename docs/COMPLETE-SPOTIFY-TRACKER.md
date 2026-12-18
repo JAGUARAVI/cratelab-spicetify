@@ -22,5 +22,11 @@ Branch: `feature/complete-integration`
 
 ## Integration
 
-All workstreams C1-C8 are merged into `feature/complete-integration`.
-Integration is under full verification now; install only when the user permits.
+All workstreams C1-C8 are merged into `feature/complete-integration` and merged
+to `main`. Verified on the integration: typecheck, build, unit/integration/
+library/multisample/instrument tests, browser render (all checks including
+routing, patterns, sampler/granular, composition/automation, dynamics/creative
+and tempo map), Auto-Tune render, creative live/offline parity, full UI suite
+(including patterns/routing/takes/instruments/MIDI/pro/analysis), UX, QA (429),
+strict licence audit (0 errors/warnings) and benchmark budgets. Install/reload
+has not been performed; install only when the user permits.
