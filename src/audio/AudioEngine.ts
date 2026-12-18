@@ -7,6 +7,12 @@ import { createMasterChain, defaultMasterStrip, MasterChain } from "./MixerEngin
 import { graphStructureSignature, NodeGraphEngine } from "./NodeGraphEngine";
 import { encodeWav } from "./WavExporter";
 import { buildMasterChain } from "./masterSpec";
+import {
+  ensureDynamicsWorklet,
+  graphUsesDynamicsNodes,
+  isDynamicsWorkletReady,
+} from "./dynamics/worklet";
+import type { DynamicsMeters } from "./dynamics/kernels";
 
 interface ActiveVoice {
   id: string;
@@ -37,8 +43,15 @@ export class AudioEngine {
   private drums: DrumMachine | null = null;
   private masterOut: GainNode | null = null;
   private masterAnalyser: AnalyserNode | null = null;
+  private masterAnalyserL: AnalyserNode | null = null;
+  private masterAnalyserR: AnalyserNode | null = null;
+  private masterMeterSink: GainNode | null = null;
   private masterChain: MasterChain | null = null;
   private masterStrip: MasterStrip = defaultMasterStrip();
+  private dynamicsReady: Promise<void> | null = null;
+  private dynamicsError: Error | null = null;
+  /** Called when the dynamics AudioWorklet cannot be installed (typed error). */
+  public onDynamicsError?: (err: Error) => void;
 
   private buffer: AudioBuffer | null = null;
   private activeVoices = new Map<string, ActiveVoice>();
@@ -69,6 +82,16 @@ export class AudioEngine {
       // ~43 ms window: enough for a stable momentary loudness read in the Mixer.
       this.masterAnalyser.fftSize = 2048;
       this.recordStreamDest = this.ctx.createMediaStreamDestination();
+      // Pre-install the dynamics worklet so adding a dynamics node compiles
+      // synchronously once the app is running. Failures are surfaced through
+      // `onDynamicsError` (and any node creation throws a typed error).
+      this.dynamicsError = null;
+      const ready = ensureDynamicsWorklet(this.ctx);
+      this.dynamicsReady = ready;
+      ready.catch((err: Error) => {
+        this.dynamicsError = err;
+        this.onDynamicsError?.(err);
+      });
 
       // Live master strip mirrors the offline master chain (trim -> DC blocker
       // -> mono matrix -> limiter -> safety clip -> dim) so playback and every
@@ -78,6 +101,23 @@ export class AudioEngine {
       this.masterOut.connect(this.masterChain.input);
       this.masterChain.output.connect(this.masterAnalyser);
       this.masterAnalyser.connect(this.ctx.destination);
+
+      // Stereo taps for phase-correlation / mid-side / true-peak metering.
+      // The analysers feed a zero-gain sink so they are pulled by the graph
+      // without adding audible signal.
+      const splitter = this.ctx.createChannelSplitter(2);
+      this.masterAnalyserL = this.ctx.createAnalyser();
+      this.masterAnalyserR = this.ctx.createAnalyser();
+      this.masterAnalyserL.fftSize = 2048;
+      this.masterAnalyserR.fftSize = 2048;
+      this.masterMeterSink = this.ctx.createGain();
+      this.masterMeterSink.gain.value = 0;
+      this.masterChain.output.connect(splitter);
+      splitter.connect(this.masterAnalyserL, 0);
+      splitter.connect(this.masterAnalyserR, 1);
+      this.masterAnalyserL.connect(this.masterMeterSink);
+      this.masterAnalyserR.connect(this.masterMeterSink);
+      this.masterMeterSink.connect(this.ctx.destination);
       // The performance recorder taps the pre-master sum, as before.
       this.masterOut.connect(this.recordStreamDest);
 
@@ -133,17 +173,42 @@ export class AudioEngine {
         this.busState.set(b.id, st);
       }
       const sig = graphStructureSignature(b.graph);
+      let compiledNow = true;
       if (st.sig !== sig) {
-        st.engine.compile(b.graph, bpm);
+        const graph = b.graph;
+        const applyCompile = () => {
+          try {
+            st!.engine.compile(graph, bpm);
+            st!.sig = sig;
+            st!.bpm = bpm;
+            st!.graphRef = graph;
+          } catch (err) {
+            this.dynamicsError = err instanceof Error ? err : new Error(String(err));
+            this.onDynamicsError?.(this.dynamicsError);
+          }
+        };
+        if (graphUsesDynamicsNodes(graph) && !isDynamicsWorkletReady(ctx)) {
+          compiledNow = false;
+          void (this.dynamicsReady ?? ensureDynamicsWorklet(ctx))
+            .then(applyCompile)
+            .catch((err) => {
+              this.dynamicsError = err instanceof Error ? err : new Error(String(err));
+              this.onDynamicsError?.(this.dynamicsError);
+            });
+        } else {
+          applyCompile();
+        }
       } else if (st.bpm !== bpm) {
         st.engine.setBpm(bpm, b.graph);
       } else if (st.graphRef !== b.graph) {
         // Same topology, new params: push values without re-instantiating nodes.
         for (const n of b.graph.nodes) st.engine.updateNodeParams(n.id, n.params);
       }
-      st.graphRef = b.graph;
-      st.sig = sig;
-      st.bpm = bpm;
+      if (compiledNow) {
+        st.graphRef = b.graph;
+        st.sig = sig;
+        st.bpm = bpm;
+      }
       const targetGain = b.muted ? 0 : Math.max(0, Math.min(1.4, b.volume ?? 1));
       st.gain.gain.setTargetAtTime(targetGain, ctx.currentTime, 0.02);
     }
@@ -221,6 +286,48 @@ export class AudioEngine {
     return this.graph?.getAnalyser(nodeId);
   }
 
+  /** Latest dynamics node meters (gain reduction / true peak). */
+  getNodeMeters(nodeId: string): DynamicsMeters | undefined {
+    return this.graph?.getNodeMeters(nodeId);
+  }
+
+  getBusNodeMeters(busId: string | null | undefined, nodeId: string): DynamicsMeters | undefined {
+    if (!busId || busId === "dry") return undefined;
+    return this.busState.get(busId)?.engine.getNodeMeters(nodeId);
+  }
+
+  /** True-peak limiter gain reduction for the master strip, when active. */
+  getMasterLimiterMeters(): DynamicsMeters | undefined {
+    return this.masterChain?.getMeters?.();
+  }
+
+  /** Stereo master analysers used by the phase / M-S / true-peak meters. */
+  getMasterStereoAnalysers(): { left: AnalyserNode | null; right: AnalyserNode | null } {
+    return { left: this.masterAnalyserL, right: this.masterAnalyserR };
+  }
+
+  /** Healthy/typed-error state of the dynamics AudioWorklet. */
+  getDynamicsStatus(): { ready: boolean; error: Error | null } {
+    const masterError = this.masterChain?.getError?.() ?? null;
+    return {
+      ready: this.ctx ? isDynamicsWorkletReady(this.ctx) : false,
+      error: this.dynamicsError ?? masterError,
+    };
+  }
+
+  /** Whether the master true-peak limiter is active and error-free. */
+  getMasterLimiterStatus(): { enabled: boolean; active: boolean; error: Error | null } {
+    const enabled = Boolean(
+      this.masterStrip.truePeakLimiter && this.masterStrip.limiterEnabled
+    );
+    const error = this.masterChain?.getError?.() ?? null;
+    return {
+      enabled,
+      active: enabled && !error,
+      error,
+    };
+  }
+
   getBuffer(): AudioBuffer | null {
     return this.buffer;
   }
@@ -246,6 +353,8 @@ export class AudioEngine {
         nodes: st.engine.getNodeCount(),
       })),
       masterGraphNodes: this.graph?.getNodeCount() ?? 0,
+      dynamics: this.getDynamicsStatus(),
+      masterTruePeakLimiter: this.getMasterLimiterStatus(),
       bufferDurationSec: this.buffer ? Number(this.buffer.duration.toFixed(3)) : 0,
       playbackSpeed: this.playbackSpeed,
       isPreviewing: this.isPreviewing(),
@@ -286,8 +395,25 @@ export class AudioEngine {
   }
 
   compileGraph(fxGraph: FxGraphState, bpm: number) {
-    this.ensureContext();
-    this.graph?.compile(fxGraph, bpm);
+    const ctx = this.ensureContext();
+    const compile = () => {
+      try {
+        this.graph?.compile(fxGraph, bpm);
+      } catch (err) {
+        this.dynamicsError = err instanceof Error ? err : new Error(String(err));
+        this.onDynamicsError?.(this.dynamicsError);
+      }
+    };
+    if (graphUsesDynamicsNodes(fxGraph) && !isDynamicsWorkletReady(ctx)) {
+      void (this.dynamicsReady ?? ensureDynamicsWorklet(ctx))
+        .then(compile)
+        .catch((err) => {
+          this.dynamicsError = err instanceof Error ? err : new Error(String(err));
+          this.onDynamicsError?.(this.dynamicsError);
+        });
+      return;
+    }
+    compile();
   }
 
   updateNodeParams(nodeId: string, params: Record<string, number | string | boolean>) {

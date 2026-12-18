@@ -18,6 +18,15 @@ import { encodeWavPcm, renderSliceToWav } from "../src/audio/WavExporter";
 import { extractSidechainHits } from "../src/audio/mixUtils";
 import { DawTrack, MixState, Slice } from "../src/types";
 import type { ArrangementState } from "../src/audio/DawTransport";
+import {
+  createDynamicsNode,
+  ensureDynamicsWorklet,
+  isDynamicsWorkletReady,
+} from "../src/audio/dynamics/worklet";
+import { createDynamicsDsp } from "../src/audio/dynamics/kernels";
+import { measureTruePeak } from "../src/audio/dynamics/metering";
+import { NodeGraphEngine } from "../src/audio/NodeGraphEngine";
+import { createDefaultParams } from "../src/audio/NodeDefinitions";
 
 type Result = { name: string; ok: boolean; detail: string };
 const results: Result[] = [];
@@ -1001,6 +1010,180 @@ async function testParallelClipBoundary(source: AudioBuffer) {
       `len=${sequential.buffer.length}/${parallel.buffer.length} lufsΔ=${lufsDelta.toFixed(
         3
       )} rmsΔ=${rmsDelta.toFixed(4)} (${sequentialBoundary.toFixed(3)}/${parallelBoundary.toFixed(3)})`
+    );
+  });
+
+  // --- Dynamics worklet: real DSP and live/offline parity ------------------
+
+  await run("dynamics worklet renders the true-peak limiter", async () => {
+    const frames = SR;
+    const ctx = new OfflineAudioContext(2, frames, SR);
+    await ensureDynamicsWorklet(ctx);
+    const node = createDynamicsNode(ctx, {
+      kind: "limiter",
+      params: { ceiling: -1, lookahead: 5, release: 0.1, stereoLink: true },
+    });
+    const buf = ctx.createBuffer(2, frames, SR);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      for (let i = 0; i < frames; i++) {
+        data[i] = Math.sin((2 * Math.PI * (SR / 4) * i) / SR + Math.PI / 4);
+      }
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(node);
+    node.connect(ctx.destination);
+    src.start(0);
+    const out = await ctx.startRendering();
+    const tpDb = 20 * Math.log10(measureTruePeak(out.getChannelData(0), out.getChannelData(1)));
+
+    // The same kernel run directly (the live-engine code path) must match the
+    // worklet output sample-for-sample.
+    const proc = createDynamicsDsp().create("limiter", SR, {
+      ceiling: -1,
+      lookahead: 5,
+      release: 0.1,
+      stereoLink: true,
+    });
+    const l = buf.getChannelData(0).slice();
+    const r = buf.getChannelData(1).slice();
+    const ol = new Float32Array(frames);
+    const or = new Float32Array(frames);
+    proc.process(l, r, ol, or, frames);
+    let maxDiff = 0;
+    let sumDiff = 0;
+    for (let i = 0; i < frames; i++) {
+      const d = Math.abs(ol[i] - out.getChannelData(0)[i]);
+      if (d > maxDiff) maxDiff = d;
+      sumDiff += d * d;
+    }
+    const rmsDiff = Math.sqrt(sumDiff / frames);
+    record(
+      "dynamics worklet renders the true-peak limiter",
+      isDynamicsWorkletReady(ctx) && tpDb <= -0.8 && rmsDiff < 1e-3,
+      `tp=${tpDb.toFixed(2)}dBTP kernelΔrms=${rmsDiff.toExponential(2)} max=${maxDiff.toExponential(2)}`
+    );
+  });
+
+  await run("Fusion graph compiles and renders a real dynamics node", async () => {
+    const frames = SR;
+    const ctx = new OfflineAudioContext(2, frames, SR);
+    await ensureDynamicsWorklet(ctx);
+    const engine = new NodeGraphEngine(ctx);
+    engine.compile(
+      {
+        nodes: [
+          { id: "in", type: "input", label: "In", x: 0, y: 0, bypassed: false, params: {} },
+          {
+            id: "lim",
+            type: "limiter",
+            label: "Limiter",
+            x: 100,
+            y: 0,
+            bypassed: false,
+            params: { ...createDefaultParams("limiter"), ceiling: -6, lookahead: 4, inputGain: 3 },
+          },
+          { id: "out", type: "output", label: "Out", x: 200, y: 0, bypassed: false, params: { volume: 1, limiter: false } },
+        ],
+        connections: [
+          { id: "c1", fromNodeId: "in", fromPort: 0, toNodeId: "lim", toPort: 0 },
+          { id: "c2", fromNodeId: "lim", fromPort: 0, toNodeId: "out", toPort: 0 },
+        ],
+      },
+      120
+    );
+    engine.output.connect(ctx.destination);
+    const buf = ctx.createBuffer(2, frames, SR);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      for (let i = 0; i < frames; i++) data[i] = 0.8 * Math.sin((2 * Math.PI * 997 * i) / SR);
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(engine.input);
+    src.start(0);
+    const out = await ctx.startRendering();
+    const tpDb = 20 * Math.log10(measureTruePeak(out.getChannelData(0), out.getChannelData(1)));
+    const latency = engine.getNodeLatencySamples("lim");
+    engine.dispose();
+    record(
+      "Fusion graph compiles and renders a real dynamics node",
+      tpDb <= -5.5 && latency > 0,
+      `tp=${tpDb.toFixed(2)}dBTP latency=${latency}`
+    );
+  });
+
+  await run("arrangement bounce runs the mastering chain deterministically", async () => {
+    const graph = {
+      nodes: [
+        { id: "in", type: "input" as const, label: "In", x: 0, y: 0, bypassed: false, params: {} },
+        {
+          id: "mst",
+          type: "mastering" as const,
+          label: "Mastering",
+          x: 100,
+          y: 0,
+          bypassed: false,
+          params: {
+            ...createDefaultParams("mastering"),
+            inputGain: 6,
+            glueThreshold: -24,
+            glueRatio: 3,
+            makeup: 2,
+            ceiling: -2,
+            limiterRelease: 0.08,
+            lookahead: 5,
+          },
+        },
+        { id: "out", type: "output" as const, label: "Out", x: 200, y: 0, bypassed: false, params: { volume: 1, limiter: false } },
+      ],
+      connections: [
+        { id: "c1", fromNodeId: "in", fromPort: 0, toNodeId: "mst", toPort: 0 },
+        { id: "c2", fromNodeId: "mst", fromPort: 0, toNodeId: "out", toPort: 0 },
+      ],
+    };
+    const tracks = [
+      baseTrack({ id: "kick", type: "drums", drumGrid: kickGrid(), drumKitId: "trap-808", sendToFx: true, fxBusId: "fx-1" }),
+    ];
+    const mix = ensureMixState(undefined, tracks);
+    const st = arrangement(tracks, mix, 2);
+    // Route the drums through the mastering bus graph.
+    (st.fxBuses as any)[0].graph = graph;
+    const opts = { applyMaster: true, tailSeconds: 1 } as const;
+    const first = await renderArrangementAudio(null, graph, st, opts);
+    const second = await renderArrangementAudio(null, graph, st, opts);
+    let maxDiff = 0;
+    for (let ch = 0; ch < first.buffer.numberOfChannels; ch++) {
+      const a = first.buffer.getChannelData(ch);
+      const b = second.buffer.getChannelData(ch);
+      for (let i = 0; i < a.length; i++) maxDiff = Math.max(maxDiff, Math.abs(a[i] - b[i]));
+    }
+    const tpDb = 20 * Math.log10(measureTruePeak(first.buffer.getChannelData(0), first.buffer.getChannelData(1)));
+    const finite = first.buffer.getChannelData(0).every((v) => Number.isFinite(v));
+    record(
+      "arrangement bounce runs the mastering chain deterministically",
+      tpDb <= -1.7 && maxDiff === 0 && finite,
+      `tp=${tpDb.toFixed(2)}dBTP diff=${maxDiff.toExponential(2)} finite=${finite}`
+    );
+  });
+
+  await run("master true-peak limiter engages in an offline master bounce", async () => {
+    const tracks = [
+      baseTrack({ id: "kick", type: "drums", drumGrid: kickGrid(), drumKitId: "trap-808" }),
+    ];
+    const mix = ensureMixState(undefined, tracks);
+    mix.master.truePeakLimiter = true;
+    mix.master.ceilingDb = -3;
+    mix.master.limiterLookaheadMs = 5;
+    const st = arrangement(tracks, mix, 2);
+    const dryGraph = { nodes: [], connections: [] };
+    const out = await renderArrangementAudio(null, dryGraph, st, { applyMaster: true, tailSeconds: 1 });
+    const tpDb = 20 * Math.log10(measureTruePeak(out.buffer.getChannelData(0), out.buffer.getChannelData(1)));
+    record(
+      "master true-peak limiter engages in an offline master bounce",
+      tpDb <= -2.5,
+      `tp=${tpDb.toFixed(2)}dBTP ceiling=-3`
     );
   });
 }

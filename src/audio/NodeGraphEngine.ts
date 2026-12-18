@@ -1,5 +1,5 @@
 import { AutotuneProcessor, createAutotuneAudioNode } from "../autotune/live";
-import { FxGraphState, FxNodeData } from "../types";
+import { FxGraphState, FxNodeData, NodeType } from "../types";
 import {
   generateReverbIR,
   generateVinylNoiseBuffer,
@@ -8,6 +8,12 @@ import {
   ReverbSpace,
   SaturationMode,
 } from "./ImpulseGen";
+import {
+  createDynamicsNode,
+  dynamicsLatencySamples,
+  updateDynamicsNode,
+} from "./dynamics/worklet";
+import type { DynamicsKind, DynamicsMeters, DynamicsParams } from "./dynamics/kernels";
 
 export interface DspNodeInstance {
   id: string;
@@ -17,8 +23,28 @@ export interface DspNodeInstance {
   analyser?: AnalyserNode;
   /** Live Auto-Tune state hook for the tuner/UI (absent on other nodes). */
   autotune?: AutotuneProcessor;
+  /** Present for AudioWorklet-backed dynamics/mastering nodes. */
+  worklet?: AudioWorkletNode;
+  /** Latest per-node meter snapshot (gain reduction / true peak). */
+  getMeters?: () => DynamicsMeters | undefined;
+  /** Latency in samples this node adds (lookahead limiters). */
+  latencySamples?: number;
   updateParams: (params: Record<string, number | string | boolean>, bpm: number) => void;
   dispose: () => void;
+}
+
+const DYNAMICS_NODE_KINDS: Partial<Record<NodeType, DynamicsKind>> = {
+  dyneq: "dyneq",
+  multiband: "multiband",
+  transient: "transient",
+  deesser: "deesser",
+  gate: "gate",
+  limiter: "limiter",
+  mastering: "mastering",
+};
+
+export function isDynamicsNodeType(type: NodeType): boolean {
+  return type in DYNAMICS_NODE_KINDS;
 }
 
 function divisionToSeconds(division: string, bpm: number): number {
@@ -71,6 +97,46 @@ export function createDspNode(
       dispose: () => {
         inputs.forEach((n) => n.disconnect());
         pass.disconnect();
+      },
+    };
+  }
+
+  // --- Dynamics / mastering AudioWorklet nodes ----------------------------
+  // These run the real kernels in `dynamics/kernels.ts` on the audio thread.
+  // If the worklet module is not installed the typed error from
+  // `createDynamicsNode` propagates to the caller instead of silently
+  // bypassing the processor.
+  const dynamicsKind = DYNAMICS_NODE_KINDS[data.type];
+  if (dynamicsKind) {
+    const node = createDynamicsNode(ctx, {
+      kind: dynamicsKind,
+      params: data.params as DynamicsParams,
+    });
+    let latestMeters: DynamicsMeters | undefined;
+    node.port.onmessage = (event: MessageEvent) => {
+      const payload = event.data as { type?: string; meters?: DynamicsMeters };
+      if (payload?.type === "meters" && payload.meters) latestMeters = payload.meters;
+    };
+    const latency = dynamicsLatencySamples(dynamicsKind, data.params as DynamicsParams, ctx.sampleRate);
+    return {
+      id: data.id,
+      type: data.type,
+      inputs: [node],
+      output: node,
+      worklet: node,
+      latencySamples: latency,
+      getMeters: () => latestMeters,
+      updateParams: (params) => {
+        updateDynamicsNode(node, params as DynamicsParams);
+      },
+      dispose: () => {
+        try {
+          node.port.onmessage = null;
+          node.port.close();
+        } catch {}
+        try {
+          node.disconnect();
+        } catch {}
       },
     };
   }
@@ -910,6 +976,9 @@ export function createDspNode(
       };
     }
   }
+  // Every supported NodeType is handled above; keep the compiler honest if a
+  // new node type is added without a DSP implementation.
+  throw new Error(`Unsupported FX node type: ${String(data.type)}`);
 }
 
 /**
@@ -992,6 +1061,25 @@ export class NodeGraphEngine {
   /** Auto-Tune processor for a node id, when that node is a live Auto-Tune. */
   getAutotuneProcessor(nodeId: string): AutotuneProcessor | undefined {
     return this.instances.get(nodeId)?.autotune;
+  }
+
+  /** Latest AudioWorklet meter snapshot for a dynamics node. */
+  getNodeMeters(nodeId: string): DynamicsMeters | undefined {
+    return this.instances.get(nodeId)?.getMeters?.();
+  }
+
+  /** Samples of lookahead latency contributed by one dynamics node. */
+  getNodeLatencySamples(nodeId: string): number {
+    return this.instances.get(nodeId)?.latencySamples ?? 0;
+  }
+
+  /** Largest lookahead latency in the current compiled graph. */
+  getMaxLatencySamples(): number {
+    let max = 0;
+    for (const inst of this.instances.values()) {
+      if ((inst.latencySamples ?? 0) > max) max = inst.latencySamples ?? 0;
+    }
+    return max;
   }
 
   setBpm(bpm: number, graph: FxGraphState) {

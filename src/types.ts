@@ -49,7 +49,14 @@ export type NodeType =
   | "tremolo"
   | "compressor"
   | "sidechain"
-  | "autotune";
+  | "autotune"
+  | "dyneq"
+  | "multiband"
+  | "transient"
+  | "deesser"
+  | "gate"
+  | "limiter"
+  | "mastering";
 
 export type NodeCategory = "routing" | "space" | "tone" | "character" | "dynamics";
 
@@ -409,6 +416,14 @@ export interface MasterStrip {
   dimDb: number; // 0..24
   /** Normalisation target for master export (-24..-6 LUFS). */
   targetLufs: number;
+  /**
+   * Replace the stock DynamicsCompressor limiter with the real lookahead
+   * true-peak limiter (AudioWorklet). Off by default so existing sessions keep
+   * their exact master sound until the user opts in.
+   */
+  truePeakLimiter?: boolean;
+  /** Lookahead in milliseconds for the true-peak limiter (0.5..10). */
+  limiterLookaheadMs?: number;
 }
 
 export interface MixSnapshotTrack {

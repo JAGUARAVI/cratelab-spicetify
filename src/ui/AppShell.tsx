@@ -85,6 +85,8 @@ import {
   renderTrackStem,
   resolveEffectiveFxBusId,
 } from "../audio/MixerEngine";
+import { analyzeStereoBuffer } from "../audio/dynamics/metering";
+import { isDynamicsNodeType } from "../audio/NodeGraphEngine";
 import { blobToBytes, createZip } from "../audio/ZipWriter";
 import {
   isParallelRenderSupported,
@@ -7442,6 +7444,12 @@ export const AppShell: React.FC = () => {
               ...(typeof args.limiterEnabled === "boolean" ? { limiterEnabled: args.limiterEnabled } : {}),
               ...(typeof args.mono === "boolean" ? { mono: args.mono } : {}),
               ...(typeof args.dim === "boolean" ? { dim: args.dim } : {}),
+              ...(typeof args.truePeakLimiter === "boolean"
+                ? { truePeakLimiter: args.truePeakLimiter }
+                : {}),
+              ...(typeof args.limiterLookaheadMs === "number"
+                ? { limiterLookaheadMs: args.limiterLookaheadMs }
+                : {}),
             });
             setMix((m) => ({ ...m, master: next, activeSnapshotId: null }));
             return { master: next };
@@ -7510,6 +7518,114 @@ export const AppShell: React.FC = () => {
               return { ...report, stems };
             }
             return report;
+          }
+
+          case "get_dynamics_report": {
+            const st = { ...dawRef.current, mix: cur.mix };
+            const sourceBuf = projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer;
+            let rendered = null;
+            if (args.render !== false) {
+              rendered = await queueHeavyRender(() =>
+                renderArrangementAudio(sourceBuf, cur.fxGraph, st, {
+                  applyMaster: true,
+                  includeReturns: true,
+                  playbackActive: Boolean(isDawPlayingRef.current),
+                })
+              );
+            }
+            if (!rendered) {
+              throw new Error(
+                "get_dynamics_report needs a real render; call it with render:true (default)."
+              );
+            }
+            const buf = rendered.buffer;
+            const left = buf.getChannelData(0);
+            const right = buf.numberOfChannels > 1 ? buf.getChannelData(1) : left;
+            const analysis = analyzeStereoBuffer(left, right, {
+              sampleRate: buf.sampleRate,
+              fftSize: 4096,
+              maxFrames: 128,
+            });
+            let peakBin = 0;
+            for (let i = 1; i < analysis.spectrum.db.length; i++) {
+              if (analysis.spectrum.db[i] > analysis.spectrum.db[peakBin]) peakBin = i;
+            }
+            const spectrum =
+              args.includeSpectrum === true
+                ? {
+                    frequencies: Array.from(analysis.spectrum.frequencies),
+                    db: Array.from(analysis.spectrum.db),
+                  }
+                : {
+                    bins: analysis.spectrum.db.length,
+                    peakHz: Number(analysis.spectrum.frequencies[peakBin].toFixed(1)),
+                    peakDb: Number(analysis.spectrum.db[peakBin].toFixed(2)),
+                  };
+            const requestedNode = typeof args.nodeId === "string" ? args.nodeId : null;
+            const perNode: Array<Record<string, unknown>> = [];
+            const collect = (
+              graph: { nodes: Array<{ id: string; type: string; label: string }> },
+              scope: string,
+              busId?: string
+            ) => {
+              for (const n of graph.nodes) {
+                if (!isDynamicsNodeType(n.type as NodeType)) continue;
+                if (requestedNode && n.id !== requestedNode) continue;
+                const meters = busId
+                  ? audioEngine.getBusNodeMeters(busId, n.id)
+                  : audioEngine.getNodeMeters(n.id);
+                perNode.push({
+                  nodeId: n.id,
+                  type: n.type,
+                  label: n.label,
+                  scope,
+                  gainReductionDb: meters?.gainReductionDb ?? null,
+                  bandGainReductionDb: meters?.bandGainReductionDb ?? null,
+                  truePeakDb: meters?.truePeakDb ?? null,
+                  latencySamples: meters?.latencySamples ?? null,
+                  source: meters ? "live-worklet" : "no-signal",
+                });
+              }
+            };
+            collect(cur.fxGraph, "main-graph");
+            for (const bus of cur.fxBuses || []) {
+              collect(bus.graph, "fx-bus", bus.id);
+            }
+            const masterMeters = audioEngine.getMasterLimiterMeters();
+            const worklet = audioEngine.getDynamicsStatus();
+            return {
+              master: {
+                peakDb: Number(analysis.peakDb.toFixed(2)),
+                rmsDb: Number(analysis.rmsDb.toFixed(2)),
+                truePeakDb: Number(analysis.truePeakDb.toFixed(2)),
+                crestDb: Number(analysis.crestDb.toFixed(2)),
+                plrDb: Number(analysis.plrDb.toFixed(2)),
+                dynamicRangeDb: Number(analysis.dynamicRangeDb.toFixed(2)),
+                phaseCorrelation: Number(analysis.phaseCorrelation.toFixed(3)),
+                midRmsDb: Number(analysis.midRmsDb.toFixed(2)),
+                sideRmsDb: Number(analysis.sideRmsDb.toFixed(2)),
+                sideMidRatioDb: Number(analysis.sideMidRatioDb.toFixed(2)),
+              },
+              bands: analysis.bands.map((b) => ({
+                name: b.name,
+                lowHz: b.lowHz,
+                highHz: b.highHz,
+                levelDb: Number.isFinite(b.levelDb) ? Number(b.levelDb.toFixed(2)) : -Infinity,
+              })),
+              spectrum,
+              perNode,
+              masterTruePeakLimiter: {
+                enabled: Boolean(cur.mix.master.truePeakLimiter),
+                gainReductionDb: masterMeters?.gainReductionDb ?? null,
+                truePeakDb: masterMeters?.truePeakDb ?? null,
+                source: masterMeters ? "live-worklet" : "not-engaged",
+              },
+              dynamicsWorklet: {
+                ready: worklet.ready,
+                error: worklet.error ? worklet.error.message : null,
+              },
+              durationSec: Number(buf.duration.toFixed(3)),
+            };
           }
 
           case "export_stems": {

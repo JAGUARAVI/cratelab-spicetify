@@ -309,6 +309,63 @@ timeSync("library.search", searchIterations, (i) => {
   return bench.searchSamples(terms[i % terms.length], { limit: 10 }).length;
 });
 
+// --- 6b. Dynamics DSP throughput -----------------------------------------
+
+const dynSeconds = 2;
+const dynFrames = Math.round(sr * dynSeconds);
+const dynL = new Float32Array(dynFrames);
+const dynR = new Float32Array(dynFrames);
+for (let i = 0; i < dynFrames; i++) {
+  const t = i / sr;
+  dynL[i] = 0.55 * Math.sin(2 * Math.PI * 110 * t) + 0.25 * Math.sin(2 * Math.PI * 1200 * t);
+  dynR[i] = 0.5 * Math.sin(2 * Math.PI * 220 * t) + 0.2 * Math.sin(2 * Math.PI * 7200 * t);
+}
+const dynOutL = new Float32Array(dynFrames);
+const dynOutR = new Float32Array(dynFrames);
+const dynFactory = bench.createDynamicsDsp();
+const dynIterations = Math.max(1, Math.round((quick ? 1 : 2) * SCALE * 5));
+const dynPoint = timeSync("dynamics.mastering-2s-stereo", dynIterations, () => {
+  const proc = dynFactory.create("mastering", sr, {
+    inputGain: 3,
+    lowShelf: 1,
+    highShelf: 1.5,
+    glueThreshold: -22,
+    glueRatio: 3,
+    glueAttack: 0.01,
+    glueRelease: 0.2,
+    makeup: 2,
+    width: 1.1,
+    ceiling: -1,
+    limiterRelease: 0.1,
+    lookahead: 4,
+  });
+  for (let i = 0; i < dynFrames; i += 128) {
+    const n = Math.min(128, dynFrames - i);
+    proc.process(
+      dynL.subarray(i, i + n),
+      dynR.subarray(i, i + n),
+      dynOutL.subarray(i, i + n),
+      dynOutR.subarray(i, i + n),
+      n
+    );
+  }
+  if (!Number.isFinite(dynOutL[dynFrames - 1])) throw new Error("dynamics produced non-finite output");
+  return proc.meters().gainReductionDb;
+});
+dynPoint.secondsOfAudio = dynSeconds * dynIterations;
+dynPoint.realtimeMultiple = round(dynPoint.secondsOfAudio / (dynPoint.totalMs / 1000), 2);
+
+const analysisIterations = Math.max(1, Math.round((quick ? 1 : 2) * SCALE * 5));
+const analysisPoint = timeSync("metering.stereo-analysis-2s", analysisIterations, () => {
+  const report = bench.analyzeStereoBuffer(dynL, dynR, {
+    sampleRate: sr,
+    fftSize: 4096,
+    maxFrames: quick ? 16 : 64,
+  });
+  return report.bands.length + (Number.isFinite(report.truePeakDb) ? 1 : 0);
+});
+analysisPoint.bands = 7;
+
 // --- 7. Node idle latency + memory ---------------------------------------
 
 async function measureIdle(ms = quick ? 200 : 500) {
@@ -382,6 +439,8 @@ addBudget("midi.encode+parse per 2000 notes", smfPoint.totalMs / smfIterations, 
 addBudget("wav.encode-60s-stereo", wavPoint.totalMs, 2000, "ms");
 addBudget("project.validate per run", validationPoint.totalMs / validationIterations, 50, "ms");
 addBudget("persistence.json-roundtrip per run", jsonPoint.totalMs / jsonIterations, 20, "ms");
+addBudget("dynamics.mastering per 2 s stereo", dynPoint.totalMs / dynIterations, 5000, "ms");
+addBudget("metering.stereo-analysis per 2 s", analysisPoint.totalMs / analysisIterations, 3000, "ms");
 addBudget("node idle p95 lag", idle.p95LagMs, 50, "ms");
 addBudget("process heap used", memoryReport.heapUsedMb, 512, "MB");
 

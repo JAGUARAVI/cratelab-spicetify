@@ -165,6 +165,65 @@ export const FX_MANUAL_ENTRIES: Record<NodeType, FxManualEntry> = {
       "Use a parallel merge with a dry path if you want the pump without losing all the body.",
     ],
   },
+  dyneq: {
+    summary: "Three-band dynamic EQ with per-band threshold, ratio and range.",
+    use: "Tame boomy lows, boxy mids or harsh air only when the band exceeds its threshold; quiet material passes untouched.",
+    tips: [
+      "Range caps how far a band can cut, which keeps the move musical.",
+      "Band toggles let you audition one detector at a time without deleting the band.",
+      "The per-band gain-reduction readout is live in the inspector.",
+    ],
+  },
+  multiband: {
+    summary: "Linkwitz-Riley 3-band compressor with independent band controls.",
+    use: "Glue a full mix or control one problem range without pumping the whole signal. Each band has its own threshold, ratio, attack, release, makeup and gain-reduction meter.",
+    tips: [
+      "Set the splits around the material: 120 Hz / 2.5 kHz is a good full-mix start.",
+      "Solo a band by pulling its makeup down and listening to the rest — or watch the per-band GR meters.",
+      "Mix below 1 for parallel multiband compression.",
+    ],
+  },
+  transient: {
+    summary: "Transient attack and sustain shaper.",
+    use: "Add snap to drums, shorten roomy tails, or soften an over-picked guitar without changing level.",
+    tips: [
+      "Attack raises the leading edge; Sustain with a positive value shortens the body.",
+      "Fast/Slow set the two envelope detectors; keep Fast around 1–3 ms and Slow around 50–100 ms for drums.",
+    ],
+  },
+  deesser: {
+    summary: "Split or broadband de-esser.",
+    use: "Reduce sibilance around 5–9 kHz. Split mode only ducks the sibilance band, keeping the vocal body intact.",
+    tips: [
+      "Split is the transparent default; Broadband behaves like a full-band vocal duck.",
+      "Set the frequency to the centre of the harshness, not the highest audible hiss.",
+    ],
+  },
+  gate: {
+    summary: "Gate / downward expander with hysteresis, hold and sidechain HPF.",
+    use: "Remove bleed between hits, tighten room mics, or expand quiet noise downward.",
+    tips: [
+      "Hysteresis stops chatter around the threshold; Hold keeps fast decays open.",
+      "Gate mode closes to −Range; Expander mode uses the ratio for a gentler slope.",
+    ],
+  },
+  limiter: {
+    summary: "Lookahead true-peak limiter with 4× inter-sample detection.",
+    use: "Final ceiling for a bus or master. Reports real gain reduction and the measured output true peak.",
+    tips: [
+      "Leave 4–6 ms of lookahead for transparent peaks; shorter lookahead is punchier but can dull transients.",
+      "The ceiling is dBTP, not sample peak — it catches inter-sample overs that a sample meter misses.",
+    ],
+  },
+  mastering: {
+    summary: "Mastering chain: trim → shelves → glue compressor → M/S width → true-peak limiter.",
+    use: "One-node final polish for a finished mix, with a real loudness/peak stage instead of a chain of approximations.",
+    tips: [
+      "Use small shelf moves (≤3 dB) and 1–3 dB of glue reduction.",
+      "Width 0 collapses to dual mono; 2 is very wide.",
+      "The limiter reports gain reduction and output dBTP to the inspector.",
+    ],
+  },
 };
 
 export interface FxManualRecipe {
