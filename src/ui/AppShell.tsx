@@ -178,6 +178,7 @@ import {
   Slice,
   SynthPatch,
   SynthVoiceType,
+  TempoMap,
   TimeSignature,
   TrackMetadata,
   AutomationLane,
@@ -189,6 +190,14 @@ import { CommandPalette } from "./CommandPalette";
 import { DawSequencer } from "./DawSequencer";
 import { playheadStore } from "./playheadStore";
 import { beatsPerBar, normalizeTimeSignature, stepInBar, totalBeats as meterTotalBeats } from "../arrangement/meter";
+import {
+  isConstantTempoMap,
+  normalizeTempoMap,
+  tempoAtBeat,
+  tempoMapDurationSeconds,
+  tempoMapRange,
+  tempoMapSignature,
+} from "../arrangement/tempoMap";
 import {
   defaultParamValue,
   isAutomationParam,
@@ -406,6 +415,12 @@ export const AppShell: React.FC = () => {
   // Project tempo is independent of the sampled Spotify track's source BPM.
   // Spotify metadata sync must never overwrite the DAW tempo.
   const [projectBpm, setProjectBpm] = useState<number>(94);
+  /**
+   * Variable-BPM map. `null` means a fixed tempo at `projectBpm` (the historic
+   * behaviour). Only maps that actually vary are stored so constant projects
+   * keep their exact legacy timing, fingerprints and sessions.
+   */
+  const [tempoMap, setTempoMapStateRaw] = useState<TempoMap | null>(null);
   const [quantize, setQuantize] = useState<QuantizeGrid>("1/16");
   const [isDawPlaying, setIsDawPlaying] = useState(false);
   const [isRecordingPattern, setIsRecordingPattern] = useState(false);
@@ -634,10 +649,40 @@ export const AppShell: React.FC = () => {
   const [timeSignature, setTimeSignature] = useState<TimeSignature>({ numerator: 4, denominator: 4 });
   const [countInBars, setCountInBars] = useState<number>(0);
 
+  const tempoTotalBeats = useMemo(
+    () => meterTotalBeats(dawBars, timeSignature),
+    [dawBars, timeSignature]
+  );
+  /** Effective map handed to the transport/renders; never empty. */
+  const effectiveTempoMap = useMemo<TempoMap>(() => {
+    if (!tempoMap || tempoMap.length === 0 || isConstantTempoMap(tempoMap, projectBpm)) {
+      return normalizeTempoMap([], projectBpm, tempoTotalBeats);
+    }
+    return normalizeTempoMap(tempoMap, projectBpm, tempoTotalBeats);
+  }, [tempoMap, projectBpm, tempoTotalBeats]);
+  /** Store only genuinely variable maps; a fixed map is represented by `null`. */
+  const applyTempoMap = useCallback(
+    (
+      next: TempoMap | null,
+      opts?: { bpm?: number; totalBeats?: number }
+    ) => {
+      if (!next || next.length === 0) {
+        setTempoMapStateRaw(null);
+        return;
+      }
+      const base = opts?.bpm ?? projectBpm;
+      const total = opts?.totalBeats ?? meterTotalBeats(dawBars, timeSignature);
+      const normalized = normalizeTempoMap(next, base, total);
+      setTempoMapStateRaw(isConstantTempoMap(normalized, base) ? null : normalized);
+    },
+    [projectBpm, dawBars, timeSignature]
+  );
+
   // --- Render cache / performance playback descriptors -------------------
   const renderFingerprintState = useMemo<RenderFingerprintState>(
     () => ({
       bpm: projectBpm,
+      tempoMap: effectiveTempoMap,
       bars: dawBars,
       timeSignature,
       swing,
@@ -653,6 +698,7 @@ export const AppShell: React.FC = () => {
     }),
     [
       projectBpm,
+      effectiveTempoMap,
       dawBars,
       timeSignature,
       swing,
@@ -757,6 +803,7 @@ export const AppShell: React.FC = () => {
     return {
       fingerprint: performanceFingerprint,
       bpm: projectBpm,
+      tempoSignature: tempoMapSignature(effectiveTempoMap, projectBpm),
       sampleRate: renderSampleRate,
       segments: segments.map((entry) => ({
         id: entry.id,
@@ -765,7 +812,7 @@ export const AppShell: React.FC = () => {
         endBeat: entry.endBeat,
       })),
     };
-  }, [currentPerformanceEntries, renderTotalBeats, performanceFingerprint, projectBpm, renderSampleRate]);
+  }, [currentPerformanceEntries, renderTotalBeats, performanceFingerprint, projectBpm, effectiveTempoMap, renderSampleRate]);
   const renderStatus = useMemo<RenderStatusUi>(
     () => ({
       performanceMode: renderPlaybackMode === "performance",
@@ -839,6 +886,7 @@ export const AppShell: React.FC = () => {
     loopRegion: LoopRegion;
     swing: number;
     bpm: number;
+    tempoMap: TempoMap;
     playbackSpeed: number;
     slices: Slice[];
     fxBuses: FxBus[];
@@ -1426,6 +1474,7 @@ export const AppShell: React.FC = () => {
       setActiveSamplerTrackId(tracks.find((t) => t.type === "sampler")?.id || null);
       setDawBars(bars);
       setProjectBpm(bpm);
+      setTempoMapStateRaw(null);
       setSwing(swing);
       setTimeSignature(timeSignature);
       setMarkers(markers);
@@ -1469,6 +1518,7 @@ export const AppShell: React.FC = () => {
   // Keep freshest unlimited multi-track DAW arrangement state accessible to DawTransport
   const dawRef = useRef({
     bpm: projectBpm,
+    tempoMap: effectiveTempoMap,
     bars: dawBars,
     quantize,
     isRecordingPattern,
@@ -1492,6 +1542,7 @@ export const AppShell: React.FC = () => {
   });
   dawRef.current = {
     bpm: projectBpm,
+    tempoMap: effectiveTempoMap,
     bars: dawBars,
     quantize,
     isRecordingPattern,
@@ -1655,6 +1706,7 @@ export const AppShell: React.FC = () => {
       loopRegion: { ...d.loopRegion },
       swing: d.swing,
       bpm: d.bpm,
+      tempoMap: JSON.parse(JSON.stringify(d.tempoMap)) as TempoMap,
       playbackSpeed: d.playbackSpeed,
       slices: JSON.parse(JSON.stringify(d.slices)) as Slice[],
       fxBuses: JSON.parse(JSON.stringify(d.fxBuses)) as FxBus[],
@@ -1677,6 +1729,10 @@ export const AppShell: React.FC = () => {
     setLoopRegion(snap.loopRegion);
     setSwing(snap.swing);
     setProjectBpm(clampProjectBpm(snap.bpm));
+    applyTempoMap(snap.tempoMap, {
+      bpm: clampProjectBpm(snap.bpm),
+      totalBeats: meterTotalBeats(snap.dawBars, snap.timeSignature || { numerator: 4, denominator: 4 }),
+    });
     setSlices(snap.slices);
     setFxBuses(snap.fxBuses);
     setActiveFxBusId(snap.activeFxBusId);
@@ -1704,7 +1760,7 @@ export const AppShell: React.FC = () => {
       const prefer = snap.selectedTrackId || current;
       return snap.dawTracks.some((t) => t.id === prefer) ? prefer : snap.dawTracks[0]?.id || current;
     });
-  }, [restoreDrumKit]);
+  }, [restoreDrumKit, applyTempoMap]);
 
   const pushUndoSnapshot = useCallback(() => {
     lastAutoUndoRef.current = Date.now();
@@ -1860,6 +1916,7 @@ export const AppShell: React.FC = () => {
       const avgMs = sum / (arr.length - 1);
       const bpm = Math.max(50, Math.min(200, Math.round(60000 / avgMs)));
       setProjectBpm(bpm);
+      setTempoMapStateRaw(null);
       audioEngine.setBpm(bpm, fxGraph);
       flashStatus(`Tap Tempo: ${bpm} BPM`);
     }
@@ -1894,6 +1951,7 @@ export const AppShell: React.FC = () => {
         savedAt: Date.now(),
         track,
         projectBpm: d.bpm,
+        tempoMap: d.tempoMap,
         playbackSpeed: d.playbackSpeed,
         bars: d.bars,
         loopRegion: d.loopRegion,
@@ -1994,6 +2052,7 @@ export const AppShell: React.FC = () => {
             : dawRef.current.fxBuses;
         const sanitized = sanitizeLoadedArrangement({
           bpm: data.projectBpm ?? projectBpm,
+          tempoMap: data.tempoMap,
           playbackSpeed: data.playbackSpeed ?? 1,
           bars: data.bars ?? dawRef.current.bars,
           timeSignature: data.timeSignature,
@@ -2018,6 +2077,10 @@ export const AppShell: React.FC = () => {
         );
         setTimeSignature(sanitized.timeSignature);
         setProjectBpm(sanitized.bpm);
+        applyTempoMap(sanitized.tempoMap, {
+          bpm: sanitized.bpm,
+          totalBeats: meterTotalBeats(sanitized.bars, sanitized.timeSignature),
+        });
         setPlaybackSpeed(sanitized.playbackSpeed);
         audioEngine.setPlaybackSpeed(sanitized.playbackSpeed);
         if (Array.isArray(data.slices)) {
@@ -2103,6 +2166,7 @@ export const AppShell: React.FC = () => {
       flashStatus,
       refreshAssetList,
       registerLegacyMainBuffer,
+      applyTempoMap,
     ]
   );
 
@@ -2155,6 +2219,7 @@ export const AppShell: React.FC = () => {
         savedAt: Date.now(),
         track,
         projectBpm,
+        tempoMap: effectiveTempoMap,
         playbackSpeed: d.playbackSpeed,
         bars: d.bars,
         loopRegion: d.loopRegion,
@@ -2178,7 +2243,7 @@ export const AppShell: React.FC = () => {
         audioWav,
       };
     },
-    [buffer, track, projectBpm, drumKit, fxGraph, activeFxBusId, projectAssetList]
+    [buffer, track, projectBpm, effectiveTempoMap, drumKit, fxGraph, activeFxBusId, projectAssetList]
   );
 
   const applyFullSession = useCallback(
@@ -2198,6 +2263,7 @@ export const AppShell: React.FC = () => {
           : dawRef.current.fxBuses;
       const sanitized = sanitizeLoadedArrangement({
         bpm: typeof sess.projectBpm === "number" ? sess.projectBpm : sess.track?.bpm,
+        tempoMap: sess.tempoMap,
         playbackSpeed: sess.playbackSpeed,
         bars: typeof sess.bars === "number" ? sess.bars : dawRef.current.bars,
         timeSignature: sess.timeSignature,
@@ -2251,6 +2317,10 @@ export const AppShell: React.FC = () => {
       }
       if (sess.track) setTrack(sess.track);
       setProjectBpm(sanitized.bpm);
+      applyTempoMap(sanitized.tempoMap, {
+        bpm: sanitized.bpm,
+        totalBeats: meterTotalBeats(sanitized.bars, sanitized.timeSignature),
+      });
       setDawBars(sanitized.bars);
       setLoopRegion(sanitized.loopRegion);
       setSwing(
@@ -2344,7 +2414,7 @@ export const AppShell: React.FC = () => {
       }
       flashStatus(label);
     },
-    [flashStatus, refreshAssetList, registerLegacyMainBuffer]
+    [flashStatus, refreshAssetList, registerLegacyMainBuffer, applyTempoMap]
   );
 
   // Restore last Auto-Saved session (including audio recording!) + load saved session list on startup
@@ -2509,7 +2579,7 @@ export const AppShell: React.FC = () => {
       if (saved) hasSavedSinceBootRef.current = true;
     }, 1800);
     return () => window.clearTimeout(timer);
-  }, [persistenceReady, track, projectBpm, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, automation, markers, timeSignature, countInBars, mix, buildFullSession, flashStatus]);
+  }, [persistenceReady, track, projectBpm, effectiveTempoMap, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, automation, markers, timeSignature, countInBars, mix, buildFullSession, flashStatus]);
 
   // Keep the loaded-session identity in sync with persistent browser storage.
   useEffect(() => {
@@ -2522,7 +2592,7 @@ export const AppShell: React.FC = () => {
   useEffect(() => {
     if (!persistenceReady || suppressSessionDirtyRef.current) return;
     setSessionDirty(true);
-  }, [track, projectBpm, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, automation, markers, timeSignature, countInBars, mix]);
+  }, [track, projectBpm, effectiveTempoMap, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, automation, markers, timeSignature, countInBars, mix]);
 
   const handleSaveNamedSession = useCallback(async () => {
     const defaultName = `${track.name} (${projectBpm} BPM)`;
@@ -3076,6 +3146,7 @@ export const AppShell: React.FC = () => {
     const d = dawRef.current;
     return buildArrangementSmf({
       bpm: d.bpm,
+      tempoMap: d.tempoMap,
       bars: d.bars,
       slices: d.slices,
       tracks: d.tracks,
@@ -3172,6 +3243,26 @@ export const AppShell: React.FC = () => {
         const bpm = clampProjectBpm(plan.bpm, d.bpm);
         setProjectBpm(bpm);
         audioEngine.setBpm(bpm, d.fxBuses.find((b) => b.id === d.activeFxBusId)?.graph || latestRef.current.fxGraph);
+        // Import every tempo event, not just the first one: MIDI files with a
+        // tempo map now keep it (notes remain beat-based, as in the file).
+        if (plan.tempoMap.length > 1) {
+          applyTempoMap(
+            plan.tempoMap.map((point) => ({
+              beat: point.beat,
+              bpm: point.bpm,
+              curve: "step" as const,
+            })),
+            {
+              bpm,
+              totalBeats: meterTotalBeats(targetBars, sig),
+            }
+          );
+          warnings.push(
+            `Imported ${plan.tempoMap.length} tempo events as a variable-BPM map`
+          );
+        } else {
+          applyTempoMap(null, { bpm, totalBeats: meterTotalBeats(targetBars, sig) });
+        }
       }
       if (plan.timeSignature) setTimeSignature(plan.timeSignature);
       setDawBars(targetBars);
@@ -3295,7 +3386,7 @@ export const AppShell: React.FC = () => {
       );
       return summary;
     },
-    [pushUndoSnapshot, flashStatus]
+    [pushUndoSnapshot, flashStatus, applyTempoMap]
   );
 
   const handleImportMidiFile = useCallback(
@@ -3848,7 +3939,7 @@ export const AppShell: React.FC = () => {
       );
       const sampleRate = quality === "draft" ? 32000 : 48000;
       const bpm = clampProjectBpm(state.bpm, 94);
-      const fullSeconds = totalBeats * (60 / bpm);
+      const fullSeconds = tempoMapDurationSeconds(state.tempoMap, totalBeats, bpm);
       const parallelAvailable = isParallelRenderSupported();
       const concurrency = parallelAvailable
         ? resolveRenderConcurrency({
@@ -3905,6 +3996,7 @@ export const AppShell: React.FC = () => {
       if (usesSectionPlan) {
         planned = coalesceMissingRenderRanges(planned, coveredPerformanceRange, {
           bpm,
+          tempoMap: state.tempoMap,
           maxSpanSec: concurrency > 1 && !hasClipLanes ? 32 : 120,
         });
       } else {
@@ -4423,7 +4515,12 @@ export const AppShell: React.FC = () => {
       });
       const elapsedMs =
         (typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt;
-      const playbackMs = Math.max(1, ((section.endBeat - section.startBeat) * 60000) / bpm);
+      const playbackMs = Math.max(
+        1,
+        (tempoMapDurationSeconds(state.tempoMap, section.endBeat, bpm) -
+          tempoMapDurationSeconds(state.tempoMap, section.startBeat, bpm)) *
+          1000
+      );
       if (playing && dawTransportRef.current?.isRunning()) {
         renderAheadWindowRef.current = adaptRenderAheadWindow(
           renderAheadWindowRef.current,
@@ -5300,6 +5397,7 @@ export const AppShell: React.FC = () => {
     playbackSpeed,
     activeFxBusId,
     projectBpm,
+    tempoMap: effectiveTempoMap,
     timeSignature,
     automation,
     markers,
@@ -5332,6 +5430,7 @@ export const AppShell: React.FC = () => {
     playbackSpeed,
     activeFxBusId,
     projectBpm,
+    tempoMap: effectiveTempoMap,
     timeSignature,
     automation,
     markers,
@@ -5535,6 +5634,8 @@ export const AppShell: React.FC = () => {
         loopRegion: s.loopRegion,
         activeFxBusId: s.activeFxBusId,
         projectBpm: s.projectBpm,
+        tempoMap: s.tempoMap,
+        tempoRange: tempoMapRange(s.tempoMap, s.projectBpm),
         activeSamplerTrackId: activeSamplerTrackRef.current?.id || null,
         tracks: s.dawTracks.map((t) => ({
           id: t.id,
@@ -5611,7 +5712,7 @@ export const AppShell: React.FC = () => {
       agentClientRef.current?.pushState(buildStateSnapshot());
     }, 150);
     return () => window.clearTimeout(t);
-  }, [agentConnected, track, buffer, slices, fxGraph, activeTab, playMode, layout, drumPattern, drumVol, dawTracks, dawBars, swing, loopRegion, fxBuses, controllers, playbackSpeed, projectAssetList, automation, markers, timeSignature, countInBars, buildStateSnapshot]);
+  }, [agentConnected, track, buffer, slices, fxGraph, activeTab, playMode, layout, drumPattern, drumVol, dawTracks, dawBars, swing, loopRegion, fxBuses, controllers, playbackSpeed, effectiveTempoMap, projectAssetList, automation, markers, timeSignature, countInBars, buildStateSnapshot]);
 
   // Latest session/project callbacks for the long-lived agent bridge closure.
   const buildFullSessionRef = useRef(buildFullSession);
@@ -7748,8 +7849,19 @@ export const AppShell: React.FC = () => {
 
           case "get_project_summary": {
             const totalBeats = meterTotalBeats(cur.dawBars, cur.timeSignature);
+            const range = tempoMapRange(cur.tempoMap, cur.projectBpm);
             return {
               projectBpm: cur.projectBpm,
+              tempoMap: cur.tempoMap,
+              tempo: {
+                min: range.min,
+                max: range.max,
+                points: cur.tempoMap.length,
+                fixed: isConstantTempoMap(cur.tempoMap, cur.projectBpm),
+                durationSec: Number(
+                  tempoMapDurationSeconds(cur.tempoMap, totalBeats, cur.projectBpm).toFixed(3)
+                ),
+              },
               bars: cur.dawBars,
               timeSignature: cur.timeSignature,
               totalBeats,
@@ -7783,6 +7895,7 @@ export const AppShell: React.FC = () => {
           case "validate_project":
             return validateProjectState({
               bpm: cur.projectBpm,
+              tempoMap: cur.tempoMap,
               bars: cur.dawBars,
               slices: cur.slices,
               tracks: cur.dawTracks,
@@ -7802,6 +7915,83 @@ export const AppShell: React.FC = () => {
               lanesAvailable: true,
               params: ["volume", "pan", "filterCutoff", "send"],
             };
+
+          case "get_tempo_map": {
+            const totalBeats = meterTotalBeats(cur.dawBars, cur.timeSignature);
+            const range = tempoMapRange(cur.tempoMap, cur.projectBpm);
+            return {
+              projectBpm: cur.projectBpm,
+              points: cur.tempoMap,
+              minBpm: range.min,
+              maxBpm: range.max,
+              fixed: isConstantTempoMap(cur.tempoMap, cur.projectBpm),
+              totalBeats,
+              durationSec: Number(
+                tempoMapDurationSeconds(cur.tempoMap, totalBeats, cur.projectBpm).toFixed(3)
+              ),
+              currentBpm: Number(
+                tempoAtBeat(cur.tempoMap, playheadStore.getSnapshot().beat, cur.projectBpm).toFixed(3)
+              ),
+            };
+          }
+
+          case "set_tempo_map": {
+            const totalBeats = meterTotalBeats(cur.dawBars, cur.timeSignature);
+            const bpm = clampProjectBpm(
+              typeof args.bpm === "number" ? args.bpm : cur.projectBpm,
+              cur.projectBpm
+            );
+            const rawPoints = Array.isArray(args.points) ? args.points : [];
+            if (args.clear === true || rawPoints.length === 0) {
+              pushUndoSnapshot();
+              setTempoMapStateRaw(null);
+              if (typeof args.bpm === "number") {
+                setProjectBpm(bpm);
+                audioEngine.setBpm(bpm, cur.fxGraph);
+              }
+              return {
+                cleared: true,
+                projectBpm: bpm,
+                points: normalizeTempoMap([], bpm, totalBeats),
+                fixed: true,
+              };
+            }
+            const points = rawPoints
+              .map((point: any) => ({
+                beat: Number(point?.beat ?? 0),
+                bpm: Number(point?.bpm ?? bpm),
+                curve: point?.curve === "step" ? ("step" as const) : ("linear" as const),
+              }))
+              .filter((point: any) => Number.isFinite(point.beat) && Number.isFinite(point.bpm));
+            if (points.length === 0) {
+              throw new Error("set_tempo_map requires points[{beat,bpm,curve}] or clear:true.");
+            }
+            pushUndoSnapshot();
+            if (typeof args.bpm === "number") {
+              setProjectBpm(bpm);
+              audioEngine.setBpm(bpm, cur.fxGraph);
+            }
+            applyTempoMap(points, { bpm, totalBeats });
+            const normalized = normalizeTempoMap(points, bpm, totalBeats);
+            const range = tempoMapRange(normalized, bpm);
+            flashStatus(
+              `MCP: tempo map — ${normalized.length} point${
+                normalized.length === 1 ? "" : "s"
+              } (${range.min}–${range.max} BPM)`
+            );
+            return {
+              cleared: false,
+              projectBpm: bpm,
+              points: normalized,
+              minBpm: range.min,
+              maxBpm: range.max,
+              fixed: isConstantTempoMap(normalized, bpm),
+              totalBeats,
+              durationSec: Number(
+                tempoMapDurationSeconds(normalized, totalBeats, bpm).toFixed(3)
+              ),
+            };
+          }
 
           case "list_markers":
             return {
@@ -9203,6 +9393,8 @@ export const AppShell: React.FC = () => {
             isRecordingPattern={isRecordingPattern}
             bars={dawBars}
             bpm={projectBpm}
+            tempoMap={effectiveTempoMap}
+            onTempoMapChange={applyTempoMap}
             quantize={quantize}
             loopRegion={loopRegion}
             swing={swing}

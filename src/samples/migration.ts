@@ -19,6 +19,9 @@
 import type { ProjectAsset } from "./assetContract";
 import { LEGACY_ASSET_ID, sanitizeSampleClip } from "./clipModel";
 import { sanitizeProjectAsset } from "./assetRegistry";
+import { beatsPerBar, normalizeTimeSignature } from "../arrangement/meter";
+import { normalizeTempoMap } from "../arrangement/tempoMap";
+import type { TempoMap } from "../types";
 
 export const SAMPLE_SCHEMA_VERSION = 4;
 
@@ -131,6 +134,28 @@ export function migrateProjectSession(
 
   const session: LegacySessionLike = { ...source };
   if (tracks) session.tracks = tracks;
+  // Tempo maps are optional. When a (newer) project carries one, normalize it
+  // against this project's base tempo and length so old readers and the live
+  // engine see the same, deduped point list.
+  let tempoMapChanged = false;
+  if (Array.isArray(source.tempoMap) && source.tempoMap.length > 0) {
+    const rawBpm =
+      typeof source.projectBpm === "number" && Number.isFinite(source.projectBpm)
+        ? source.projectBpm
+        : 94;
+    const sig = normalizeTimeSignature(
+      source.timeSignature && typeof source.timeSignature === "object"
+        ? (source.timeSignature as { numerator: number; denominator: number })
+        : undefined
+    );
+    const bars =
+      typeof source.bars === "number" && Number.isFinite(source.bars) ? Math.max(1, source.bars) : 4;
+    const totalBeats = bars * beatsPerBar(sig);
+    const normalized = normalizeTempoMap(source.tempoMap as TempoMap, rawBpm, totalBeats);
+    session.tempoMap = normalized;
+    tempoMapChanged = normalized.length !== (source.tempoMap as TempoMap).length;
+    notes.push(`Normalized tempo map (${normalized.length} point${normalized.length === 1 ? "" : "s"})`);
+  }
   session.assets = Array.from(assets.values());
   const prevVersion = typeof source.schemaVersion === "number" ? source.schemaVersion : 0;
   session.schemaVersion = Math.max(prevVersion, SAMPLE_SCHEMA_VERSION);
@@ -139,7 +164,7 @@ export function migrateProjectSession(
     session,
     assets: session.assets as ProjectAsset[],
     notes,
-    migrated: prevVersion < SAMPLE_SCHEMA_VERSION || tracksChanged || legacyAudio,
+    migrated: prevVersion < SAMPLE_SCHEMA_VERSION || tracksChanged || legacyAudio || tempoMapChanged,
     legacyAudio,
   };
 }

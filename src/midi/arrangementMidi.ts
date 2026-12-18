@@ -91,7 +91,7 @@ export interface MidiExportState {
   timeSignature?: TimeSignature;
   markers?: Marker[];
   /** Optional tempo map (beats + BPM). Defaults to a single project tempo at tick 0. */
-  tempoMap?: { beat: number; bpm: number }[];
+  tempoMap?: { beat: number; bpm: number; curve?: "linear" | "step" }[];
   /** Skip muted tracks / muted bars (default true). */
   respectMute?: boolean;
   /** Include a conductor track with tempo + time signature (default true). */
@@ -132,13 +132,46 @@ export function buildArrangementSmf(state: MidiExportState): MidiExportResult {
         tick: Math.round(m.beat * ticksPerBeat),
         name: m.kind === "section" ? `[${m.name}]` : m.name,
       }));
-    const tempos = (state.tempoMap && state.tempoMap.length > 0
-      ? [...state.tempoMap].sort((a, b) => a.beat - b.beat)
-      : [{ beat: 0, bpm }]
-    ).map((t) => ({
-      tick: Math.max(0, Math.round(t.beat * ticksPerBeat)),
-      bpm: Math.max(20, Math.min(300, t.bpm || bpm)),
-    }));
+    const sortedTempoMap =
+      state.tempoMap && state.tempoMap.length > 0
+        ? [...state.tempoMap].sort((a, b) => a.beat - b.beat)
+        : [{ beat: 0, bpm }];
+    const tempoEvents: Array<{ beat: number; bpm: number }> = [];
+    for (let i = 0; i < sortedTempoMap.length; i++) {
+      const point = sortedTempoMap[i];
+      const previous = i > 0 ? sortedTempoMap[i - 1] : null;
+      const curve = (point as { curve?: string }).curve === "linear" ? "linear" : "step";
+      if (
+        curve === "linear" &&
+        previous &&
+        point.beat > previous.beat + 1e-9 &&
+        Math.abs(point.bpm - previous.bpm) > 1e-6
+      ) {
+        // MIDI has no "tempo ramp" event: write intermediate tempo events along
+        // the linear segment so a DAW reproduces the accelerando/ritardando.
+        const span = point.beat - previous.beat;
+        const steps = Math.max(1, Math.ceil(span * 4));
+        for (let step = 0; step <= steps; step++) {
+          const t = step / steps;
+          const beat = previous.beat + span * t;
+          const value = previous.bpm + (point.bpm - previous.bpm) * t;
+          tempoEvents.push({ beat, bpm: value });
+        }
+      } else {
+        tempoEvents.push({ beat: point.beat, bpm: point.bpm });
+      }
+    }
+    const tempos = tempoEvents
+      .sort((a, b) => a.beat - b.beat)
+      .filter((event, index, list) => {
+        if (index === 0) return true;
+        const previous = list[index - 1];
+        return Math.abs(previous.beat - event.beat) > 1e-9 || Math.abs(previous.bpm - event.bpm) > 1e-6;
+      })
+      .map((t) => ({
+        tick: Math.max(0, Math.round(t.beat * ticksPerBeat)),
+        bpm: Math.max(20, Math.min(300, Math.round(t.bpm * 1000) / 1000 || bpm)),
+      }));
     tracks.push({
       index: 0,
       name: "CrateLab Conductor",
@@ -305,9 +338,7 @@ export function planMidiImport(file: SmfFile, options: MidiImportOptions = {}): 
   const bpm = tempos[0]?.bpm;
   if (tempos.length > 1) {
     warnings.push(
-      `${tempos.length} tempo changes found; notes keep their beat positions but the project plays at ${Math.round(
-        bpm ?? options.defaultBpm ?? 120
-      )} BPM`
+      `${tempos.length} tempo changes found; notes keep their beat positions and the tempo events import as a step tempo map`
     );
   }
   if (file.format === 2) {
@@ -480,7 +511,7 @@ export function planMidiImport(file: SmfFile, options: MidiImportOptions = {}): 
 
   return {
     bpm: bpmOut,
-    tempoMap: tempos.map((t) => ({ beat: t.tick / file.ppq, bpm: t.bpm })),
+    tempoMap: tempos.map((t) => ({ beat: tickToBeat(t.tick), bpm: t.bpm })),
     timeSignature,
     bars,
     markers,

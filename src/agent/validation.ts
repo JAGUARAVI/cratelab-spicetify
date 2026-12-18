@@ -7,11 +7,14 @@ import {
   ProjectMarker,
   QuantizeGrid,
   Slice,
+  TempoMap,
 } from "../types";
 import { MAX_BARS, MIN_BARS, totalBeatsForBars } from "../audio/timing";
+import { tempoMapRange } from "../arrangement/tempoMap";
 
 export interface ProjectValidationInput {
   bpm: number;
+  tempoMap?: TempoMap;
   bars: number;
   slices: Slice[];
   tracks: DawTrack[];
@@ -48,6 +51,9 @@ export interface ProjectValidationResult {
     fxBuses: number;
     bars: number;
     bpm: number;
+    tempoPoints: number;
+    tempoMin: number;
+    tempoMax: number;
   };
 }
 
@@ -74,6 +80,46 @@ export function validateProjectState(input: ProjectValidationInput): ProjectVali
   }
   if (!Number.isFinite(bpm) || bpm < 40 || bpm > 240) {
     errors.push({ code: "BPM_OUT_OF_RANGE", message: `bpm must be 40..240 (got ${input.bpm})` });
+  }
+  const tempoMap = Array.isArray(input.tempoMap) ? input.tempoMap : [];
+  if (tempoMap.length > 0) {
+    if (Math.abs(tempoMap[0].beat) > 1e-6) {
+      errors.push({
+        code: "TEMPO_MAP_NO_ORIGIN",
+        message: "Tempo map must start with a point at beat 0",
+      });
+    }
+    let previousBeat = -Infinity;
+    tempoMap.forEach((point, index) => {
+      if (!Number.isFinite(point.beat) || point.beat < 0) {
+        errors.push({
+          code: "TEMPO_POINT_BEAT_INVALID",
+          message: `Tempo point ${index} has invalid beat ${point.beat}`,
+          index,
+        });
+      } else if (point.beat <= previousBeat + 1e-9) {
+        errors.push({
+          code: "TEMPO_POINT_ORDER",
+          message: `Tempo points must be strictly increasing (beat ${point.beat} after ${previousBeat})`,
+          index,
+        });
+      }
+      previousBeat = point.beat;
+      if (!Number.isFinite(point.bpm) || point.bpm < 40 || point.bpm > 240) {
+        errors.push({
+          code: "TEMPO_POINT_BPM_INVALID",
+          message: `Tempo point ${index} BPM ${point.bpm} is outside 40..240`,
+          index,
+        });
+      }
+      if (point.beat > totalBeats + 1e-6) {
+        warnings.push({
+          code: "TEMPO_POINT_OUTSIDE_SONG",
+          message: `Tempo point at beat ${point.beat} is past the song end (${totalBeats})`,
+          index,
+        });
+      }
+    });
   }
   if (tracks.length === 0) errors.push({ code: "NO_TRACKS", message: "Project has no tracks" });
 
@@ -260,6 +306,9 @@ export function validateProjectState(input: ProjectValidationInput): ProjectVali
       fxBuses: fxBuses.length,
       bars: Number.isFinite(bars) ? bars : 0,
       bpm: Number.isFinite(bpm) ? bpm : 0,
+      tempoPoints: tempoMap.length,
+      tempoMin: tempoMapRange(tempoMap, Number.isFinite(bpm) ? bpm : 94).min,
+      tempoMax: tempoMapRange(tempoMap, Number.isFinite(bpm) ? bpm : 94).max,
     },
   };
 }

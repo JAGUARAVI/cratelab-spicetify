@@ -9,9 +9,15 @@
  */
 
 import { clamp, MIN_CLIP_BEATS, SampleClip, secondsPerBeat } from "./clipModel";
+import type { TempoMap } from "../types";
+import { secondsAtBeat } from "../arrangement/tempoMap";
 
 export interface ClipTimingOptions {
   bpm: number;
+  /** Optional variable-BPM map; timing derives from it when provided. */
+  tempoMap?: TempoMap;
+  /** Arrangement length in beats (required for tempo-map conversion). */
+  totalBeats?: number;
   /** Song varispeed (0.5..1.5). */
   playbackSpeed?: number;
   /** Decoded asset length, seconds. */
@@ -60,11 +66,26 @@ export function resolveClipPlay(
   const semis = clamp(clip.pitchSemitones ?? 0, -48, 48);
   const playbackRate = Math.pow(2, semis / 12) * speed;
 
+  const totalBeats = Number.isFinite(opts.totalBeats)
+    ? Math.max(1, opts.totalBeats as number)
+    : Number.POSITIVE_INFINITY;
+  // Clip bounds are musical (beats). With a tempo map the region's real
+  // seconds come from the map; the audio's playbackRate is never changed, so
+  // samples are gated by their beat region rather than time-stretched.
+  const spanSeconds = (fromBeat: number, toBeat: number): number => {
+    if (!opts.tempoMap || !Number.isFinite(totalBeats)) {
+      return Math.max(0, toBeat - fromBeat) * spb;
+    }
+    const from = secondsAtBeat(opts.tempoMap, fromBeat, totalBeats, opts.bpm);
+    const to = secondsAtBeat(opts.tempoMap, toBeat, totalBeats, opts.bpm);
+    return Math.max(0, to - from);
+  };
+
   const startBeat = Math.max(0, clip.startBeat);
   const endBeat = Math.max(startBeat + MIN_CLIP_BEATS, clip.endBeat);
-  const timelineDur = (endBeat - startBeat) * spb;
+  const timelineDur = spanSeconds(startBeat, endBeat);
   const atBeat = clamp(opts.atBeat ?? startBeat, startBeat, endBeat);
-  const skippedSec = Math.max(0, (atBeat - startBeat) * spb);
+  const skippedSec = spanSeconds(startBeat, atBeat);
   const remainingSec = timelineDur - skippedSec;
   if (remainingSec <= 0.001) return null;
 

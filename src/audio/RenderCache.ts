@@ -10,6 +10,9 @@
 
 export type RenderCacheKind = "performance" | "track" | "section";
 
+import type { TempoMap } from "../types";
+import { secondsAtBeat } from "../arrangement/tempoMap";
+
 export interface RenderCacheInput {
   kind: RenderCacheKind;
   fingerprint: string;
@@ -330,7 +333,7 @@ export interface RenderRange {
 export function coalesceMissingRenderRanges(
   sections: RenderRange[],
   isCovered: (section: RenderRange) => boolean,
-  options: { bpm?: number; maxSpanSec?: number } = {}
+  options: { bpm?: number; tempoMap?: TempoMap; maxSpanSec?: number } = {}
 ): RenderRange[] {
   const bpmRaw = finiteOr(options.bpm, DEFAULT_RENDER_BPM);
   const bpm = Math.max(40, Math.min(240, bpmRaw));
@@ -339,6 +342,17 @@ export function coalesceMissingRenderRanges(
     isFiniteNumber(options.maxSpanSec) && options.maxSpanSec > 0
       ? options.maxSpanSec
       : 120;
+  const spanSeconds = (fromBeat: number, toBeat: number): number => {
+    if (!Array.isArray(options.tempoMap) || options.tempoMap.length === 0) {
+      return Math.max(0, toBeat - fromBeat) * secPerBeat;
+    }
+    const total = Math.max(toBeat, fromBeat, 1);
+    return Math.max(
+      0,
+      secondsAtBeat(options.tempoMap, toBeat, total, bpm) -
+        secondsAtBeat(options.tempoMap, fromBeat, total, bpm)
+    );
+  };
 
   const ordered = (Array.isArray(sections) ? sections : [])
     .filter(
@@ -370,7 +384,7 @@ export function coalesceMissingRenderRanges(
     }
     if (current) {
       const contiguous = section.startBeat <= current.endBeat + BEAT_EPSILON;
-      const mergedSpanSec = (section.endBeat - current.startBeat) * secPerBeat;
+      const mergedSpanSec = spanSeconds(current.startBeat, section.endBeat);
       if (contiguous && mergedSpanSec <= maxSpanSec + 1e-9) {
         current.endBeat = Math.max(current.endBeat, section.endBeat);
         continue;

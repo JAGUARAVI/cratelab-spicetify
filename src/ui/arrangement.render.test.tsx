@@ -8,6 +8,7 @@ import { AutomationLanes } from "./AutomationLanes";
 import { SectionStrip, ArrangementSettings } from "./ArrangementExtras";
 import { SynthStudio } from "./SynthStudio";
 import { DawSequencer } from "./DawSequencer";
+import { TempoLane } from "./TempoLane";
 
 /**
  * Server-render smoke tests: these catch real React errors (bad props, unstable
@@ -279,6 +280,101 @@ describe("arrangement UI rendering", () => {
     );
     assert.match(html, /No drawn automation yet/);
     assert.match(html, /\+ Lane/);
+  });
+
+  it("renders the global tempo lane with points, curve controls and the warp limitation", () => {
+    const html = renderToString(
+      <TempoLane
+        tempoMap={[
+          { beat: 0, bpm: 94, curve: "step" },
+          { beat: 8, bpm: 120, curve: "linear" },
+          { beat: 16, bpm: 90, curve: "step" },
+        ]}
+        bpm={94}
+        bars={4}
+        beatsPerBar={4}
+        currentBeat={8}
+        collapsed={false}
+        onToggleCollapsed={() => {}}
+        onChange={() => {}}
+      />
+    );
+    assert.match(html, /Global tempo map/);
+    assert.match(html, /TEMPO/);
+    assert.match(html, /cl-tempo-lane/);
+    assert.match(html, /cl-tempo-point/);
+    const points = (html.match(/cl-tempo-point/g) || []).length;
+    assert.ok(points >= 3, `expected 3 tempo points, got ${points}`);
+    assert.match(html, /Ramp/);
+    assert.match(html, /Step/);
+    assert.match(html, /Delete point/);
+    assert.match(html, /Fixed tempo/);
+    assert.match(html, /Selected tempo point BPM/);
+    assert.match(html, /Map range 90.0–120.0 BPM/);
+    assert.match(html, /Audio clips are not auto-warped/);
+    assert.match(html, /current tempo/i);
+  });
+
+  it("collapses the tempo lane while keeping the live BPM readout", () => {
+    const html = renderToString(
+      <TempoLane
+        tempoMap={[{ beat: 0, bpm: 94, curve: "step" }]}
+        bpm={94}
+        bars={4}
+        beatsPerBar={4}
+        collapsed
+        onToggleCollapsed={() => {}}
+        onChange={() => {}}
+      />
+    );
+    assert.match(html, /Expand global tempo map/);
+    assert.match(html, /BPM/);
+    assert.doesNotMatch(html, /class="cl-tempo-lane/);
+  });
+
+  it("renders the tempo lane inside the sequencer on the shared beat timeline", () => {
+    const noop = () => {};
+    const props: any = {
+      isPlaying: false,
+      isRecordingPattern: false,
+      currentBeat: 2,
+      currentStep16: 8,
+      bars: 4,
+      bpm: 100,
+      tempoMap: [
+        { beat: 0, bpm: 100, curve: "step" },
+        { beat: 8, bpm: 130, curve: "linear" },
+      ],
+      onTempoMapChange: noop,
+      quantize: "1/16",
+      loopRegion: { enabled: false, startBeat: 0, endBeat: 16 },
+      swing: 0,
+      metronome: false,
+      timeSignature: { numerator: 4, denominator: 4 },
+      markers: [],
+      automation: [],
+      countInBars: 0,
+      fxBuses: [],
+      activeFxBusId: "fx-1",
+      controllers: [],
+      slices: [],
+      selectedSliceIndex: 0,
+      tracks: [synthTrack()],
+      selectedTrackId: "t1",
+      drumKit: "trap-808",
+      assets: [],
+      playbackSpeed: 1,
+      savedSessions: [],
+      canUndo: false,
+      canRedo: false,
+    };
+    const html = renderToString(React.createElement(DawSequencer, props));
+    assert.match(html, /cl-tempo/);
+    assert.match(html, /cl-tempo-lane/);
+    assert.match(html, /TEMPO/);
+    // Transport and ruler both show the current BPM.
+    assert.ok((html.match(/cl-transport-bpm/g) || []).length >= 1);
+    assert.ok((html.match(/cl-ruler-bpm/g) || []).length >= 1);
   });
 
   it("renders section bands, marker chips and the transport settings", () => {

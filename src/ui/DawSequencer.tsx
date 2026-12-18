@@ -16,6 +16,7 @@ import {
   SequencerEvent,
   Slice,
   SynthStep,
+  TempoMap,
   TimeSignature,
 } from "../types";
 import { SavedSessionMeta } from "../store/persistence";
@@ -40,6 +41,8 @@ import { SynthStudio } from "./SynthStudio";
 import { beatsPerBar, stepsPerBar } from "../arrangement/meter";
 import { SectionStrip, ArrangementSettings } from "./ArrangementExtras";
 import { AutomationLanes } from "./AutomationLanes";
+import { TempoLane } from "./TempoLane";
+import { normalizeTempoMap, tempoAtBeat } from "../arrangement/tempoMap";
 import { EditableNumber } from "./EditableNumber";
 import { Tip } from "./Tooltip";
 import { announce } from "./a11y";
@@ -75,6 +78,9 @@ interface DawSequencerProps {
   currentStep16?: number;
   bars: number;
   bpm: number;
+  /** Optional for legacy callers; missing = fixed tempo at `bpm`. */
+  tempoMap?: TempoMap;
+  onTempoMapChange?: (next: TempoMap) => void;
   quantize: QuantizeGrid;
   loopRegion: LoopRegion;
   swing: number;
@@ -382,6 +388,31 @@ const SectionCollapseButton: React.FC<{
   </button>
 );
 
+/**
+ * Current BPM leaf. Subscribes to the playhead itself so the (large) sequencer
+ * tree is not re-rendered at 30 fps just to update one number.
+ */
+const TempoTransportReadout: React.FC<{
+  tempoMap: TempoMap;
+  bpm: number;
+  beat?: number;
+  className?: string;
+}> = ({ tempoMap, bpm, beat, className }) => {
+  const live = usePlayhead();
+  const current = beat ?? live.beat;
+  const value = tempoAtBeat(tempoMap, current, bpm);
+  return (
+    <span
+      className={className || "cl-transport-bpm"}
+      title="Tempo at the playhead (global tempo map)"
+      aria-label={`Current tempo ${value.toFixed(1)} beats per minute`}
+    >
+      {value.toFixed(1)}
+      <span className="cl-transport-bpm-unit"> BPM</span>
+    </span>
+  );
+};
+
 export const DawSequencer: React.FC<DawSequencerProps> = ({
   isPlaying,
   isRecordingPattern,
@@ -389,6 +420,8 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   currentStep16,
   bars,
   bpm,
+  tempoMap,
+  onTempoMapChange,
   quantize,
   loopRegion,
   swing,
@@ -484,11 +517,17 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   const cachePanelCollapsed = prefs.collapsed["sequencer.cachePanel"] ?? true;
   const arrangementCollapsed = prefs.collapsed["sequencer.arrangement"] ?? false;
   const arrangementSetupCollapsed = prefs.collapsed["sequencer.arrangementSetup"] ?? true;
+  const tempoCollapsed = prefs.collapsed["sequencer.tempo"] ?? false;
   const fxBusesCollapsed = prefs.collapsed["sequencer.fxBuses"] ?? false;
   const modControllersCollapsed = prefs.collapsed["sequencer.modControllers"] ?? false;
   const perBar = beatsPerBar(timeSignature);
   const barSteps = stepsPerBar(timeSignature);
   const totalBeats = bars * perBar;
+  const resolvedTempoMap = useMemo(
+    () => normalizeTempoMap(tempoMap, bpm, totalBeats),
+    [tempoMap, bpm, totalBeats]
+  );
+  const handleTempoMapChange = onTempoMapChange ?? (() => {});
   const [timelineZoom, setTimelineZoom] = useState(1);
   // Finer multiplicative steps + a much deeper range for sample-level editing.
   const ZOOM_MIN = 1;
@@ -1241,6 +1280,7 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
               className="cl-pos-readout cl-transport-time"
               title="Current Bar : Beat"
             />
+            <TempoTransportReadout tempoMap={resolvedTempoMap} bpm={bpm} beat={currentBeat} />
 
             {renderStatus ? (
               <button
@@ -1508,10 +1548,29 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
           onAddMarker={onAddMarker}
         />
 
+        <TempoLane
+          tempoMap={resolvedTempoMap}
+          bpm={bpm}
+          bars={bars}
+          beatsPerBar={perBar}
+          currentBeat={currentBeat}
+          collapsed={tempoCollapsed}
+          onToggleCollapsed={() => setCollapsed("sequencer.tempo", !tempoCollapsed)}
+          onChange={handleTempoMapChange}
+          onBeginEdit={onBeginArrangementEdit}
+          onSeekBeat={onSeekBeat}
+        />
+
         {/* Interactive Timeline Ruler with Draggable Playhead & Loop Region Handles */}
         <div className="cl-ruler-row">
           <div className="cl-ruler-spacer">
             <span className="cl-mini-label">TIMELINE</span>
+            <TempoTransportReadout
+              tempoMap={resolvedTempoMap}
+              bpm={bpm}
+              beat={currentBeat}
+              className="cl-ruler-bpm"
+            />
           </div>
           <div
             ref={rulerRef}

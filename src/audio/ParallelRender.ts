@@ -14,6 +14,8 @@
  */
 
 import type { RenderRange } from "./RenderCache";
+import type { TempoMap } from "../types";
+import { secondsAtBeat, tempoMapRange } from "../arrangement/tempoMap";
 
 const BEAT_PRECISION = 1_000_000;
 const BEAT_EPSILON = 1e-6;
@@ -229,6 +231,8 @@ export async function runBoundedTasks<T, R>(
 
 export interface ChunkPlanOptions {
   bpm?: number;
+  /** Variable-BPM map; keeps the seconds budget honest on ramps. */
+  tempoMap?: TempoMap;
   beatsPerBar?: number;
   chunkBars?: number;
   /** Hard cap for one chunk; smaller chunks improve parallelism but pay more tails. */
@@ -272,7 +276,12 @@ export function planRenderRangeChunks(
       : DEFAULT_PARALLEL_SECTION_SECONDS;
 
   let chunkBeats = beatsPerBar * chunkBars;
-  const maxBeats = maxSeconds * (bpm / 60);
+  // Use the fastest tempo present so no chunk can exceed the seconds budget
+  // when the map ramps or jumps.
+  const fastestBpm = Array.isArray(options.tempoMap) && options.tempoMap.length > 0
+    ? tempoMapRange(options.tempoMap, bpm).max
+    : bpm;
+  const maxBeats = maxSeconds * (fastestBpm / 60);
   if (chunkBeats > maxBeats) {
     const bars = Math.max(1, Math.floor(maxBeats / beatsPerBar));
     chunkBeats = beatsPerBar * bars;
@@ -363,10 +372,20 @@ export function beatToFrame(
   beat: number,
   bpm: number,
   sampleRate: number,
-  originBeat = 0
+  originBeat = 0,
+  tempoMap?: TempoMap
 ): number {
   const rate = isFiniteNumber(sampleRate) && sampleRate > 0 ? sampleRate : 48000;
-  const beats = (isFiniteNumber(beat) ? beat : 0) - (isFiniteNumber(originBeat) ? originBeat : 0);
+  const target = isFiniteNumber(beat) ? beat : 0;
+  const origin = isFiniteNumber(originBeat) ? originBeat : 0;
+  if (Array.isArray(tempoMap) && tempoMap.length > 0) {
+    const total = Math.max(target, origin, 1);
+    const seconds =
+      secondsAtBeat(tempoMap, Math.max(0, target), total, clampBpm(bpm)) -
+      secondsAtBeat(tempoMap, Math.max(0, origin), total, clampBpm(bpm));
+    return Math.max(0, Math.round(seconds * rate));
+  }
+  const beats = target - origin;
   return Math.max(0, Math.round((beats * 60) / clampBpm(bpm) * rate));
 }
 
@@ -380,6 +399,8 @@ export interface SectionStitcherOptions {
   /** End of the delivered timeline (beat 0 or `originBeat` starts the buffer). */
   totalBeats: number;
   bpm?: number;
+  /** Variable-BPM map used for beat <-> frame conversion. */
+  tempoMap?: TempoMap;
   sampleRate: number;
   /** Extra frames kept after `totalBeats` for the final FX tail. */
   tailSeconds?: number;
@@ -408,6 +429,7 @@ export class SectionStitcher {
   private readonly output: AudioBuffer;
   private readonly totalFrames: number;
   private readonly bpm: number;
+  private readonly tempoMap: TempoMap | undefined;
   private readonly sampleRate: number;
   private readonly originBeat: number;
   private readonly channels: number;
@@ -417,6 +439,8 @@ export class SectionStitcher {
 
   constructor(options: SectionStitcherOptions) {
     this.bpm = clampBpm(options.bpm);
+    this.tempoMap =
+      Array.isArray(options.tempoMap) && options.tempoMap.length > 0 ? options.tempoMap : undefined;
     this.sampleRate =
       isFiniteNumber(options.sampleRate) && options.sampleRate > 0
         ? options.sampleRate
@@ -438,7 +462,8 @@ export class SectionStitcher {
       this.originBeat + timelineBeats,
       this.bpm,
       this.sampleRate,
-      this.originBeat
+      this.originBeat,
+      this.tempoMap
     );
     this.totalFrames = Math.max(
       1,
@@ -466,14 +491,21 @@ export class SectionStitcher {
         `Cannot stitch ${buffer.sampleRate} Hz chunk into a ${this.sampleRate} Hz render.`
       );
     }
-    const offset = beatToFrame(section.startBeat, this.bpm, this.sampleRate, this.originBeat);
+    const offset = beatToFrame(
+      section.startBeat,
+      this.bpm,
+      this.sampleRate,
+      this.originBeat,
+      this.tempoMap
+    );
     if (offset >= this.totalFrames) return;
 
     const endFrame = beatToFrame(
       section.endBeat,
       this.bpm,
       this.sampleRate,
-      this.originBeat
+      this.originBeat,
+      this.tempoMap
     );
     const mainFrames = Math.min(
       buffer.length,

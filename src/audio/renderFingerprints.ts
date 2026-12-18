@@ -7,12 +7,16 @@ import {
   MixState,
   ModController,
   Slice,
+  TempoMap,
   TimeSignature,
 } from "../types";
+import { isConstantTempoMap } from "../arrangement/tempoMap";
+import { tempoMapSignatureFull, tempoMapSignatureThrough } from "../arrangement/tempoScheduling";
 import { renderFingerprint } from "./RenderCache";
 
 export interface RenderFingerprintState {
   bpm: number;
+  tempoMap?: TempoMap;
   bars: number;
   timeSignature: TimeSignature;
   swing: number;
@@ -28,6 +32,27 @@ export interface RenderFingerprintState {
 }
 
 /**
+ * Only variable maps participate in fingerprints. A constant map (or none)
+ * leaves the payload byte-identical to pre-tempo-map caches, so old projects
+ * do not needlessly re-render after upgrading.
+ */
+function tempoMapPayload(
+  map: TempoMap | undefined,
+  bpm: number,
+  endBeat?: number
+): string | Record<string, unknown> | undefined {
+  if (!Array.isArray(map) || map.length === 0) return undefined;
+  const constant = isConstantTempoMap(map, bpm);
+  if (endBeat === undefined) {
+    if (constant) return undefined;
+    return tempoMapSignatureFull(map, bpm);
+  }
+  const through = tempoMapSignatureThrough(map, bpm, endBeat);
+  if (through === tempoMapSignatureFull([], bpm)) return undefined;
+  return { throughBeat: endBeat, signature: through };
+}
+
+/**
  * Fingerprint for a full/section performance-mix render. Master-strip changes
  * are intentionally omitted because performance caches render pre-master and
  * play through the live master chain.
@@ -37,6 +62,9 @@ export function performanceRenderFingerprint(state: RenderFingerprintState): str
     version: 1,
     kind: "performance",
     bpm: state.bpm,
+    ...(tempoMapPayload(state.tempoMap, state.bpm) !== undefined
+      ? { tempoMap: tempoMapPayload(state.tempoMap, state.bpm) }
+      : {}),
     bars: state.bars,
     timeSignature: state.timeSignature,
     swing: state.swing,
@@ -92,6 +120,9 @@ export function trackFreezeFingerprint(
     kind: "track-freeze",
     trackId: track.id,
     bpm: state.bpm,
+    ...(tempoMapPayload(state.tempoMap, state.bpm) !== undefined
+      ? { tempoMap: tempoMapPayload(state.tempoMap, state.bpm) }
+      : {}),
     timeSignature: state.timeSignature,
     swing: state.swing,
     playbackSpeed: state.playbackSpeed,
@@ -309,6 +340,9 @@ export function performanceSectionFingerprint(
     version: 2,
     kind: "performance-section",
     bpm: state.bpm,
+    ...(tempoMapPayload(state.tempoMap, state.bpm, rawEnd) !== undefined
+      ? { tempoMap: tempoMapPayload(state.tempoMap, state.bpm, rawEnd) }
+      : {}),
     bars: state.bars,
     timeSignature: state.timeSignature,
     swing: state.swing,

@@ -1,6 +1,7 @@
 import type { SampleClip } from "./samples/clipModel";
 
 export type { SampleClip } from "./samples/clipModel";
+export type { TempoCurve, TempoMap, TempoPoint } from "./arrangement/tempoMap";
 
 export type TriggerMode = "oneshot" | "gate" | "loop";
 

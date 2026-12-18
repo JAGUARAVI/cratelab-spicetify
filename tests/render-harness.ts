@@ -274,6 +274,7 @@ async function main() {
   await testClipsAndAutomation();
   await testParallelRender(source);
   await testParallelClipBoundary(source);
+  await testTempoMapRender();
 
   await fetch("/result", {
     method: "POST",
@@ -1002,6 +1003,66 @@ async function testParallelClipBoundary(source: AudioBuffer) {
       )} rmsΔ=${rmsDelta.toFixed(4)} (${sequentialBoundary.toFixed(3)}/${parallelBoundary.toFixed(3)})`
     );
   });
+}
+
+async function testTempoMapRender() {
+  await run("tempo-map render duration and ramp scheduling match the map", async () => {
+    const map = [
+      { beat: 0, bpm: 120, curve: "step" as const },
+      { beat: 4, bpm: 60, curve: "step" as const },
+    ];
+    const tracks = [
+      baseTrack({
+        id: "tempo-lead",
+        type: "synth",
+        synthVoice: "rhodes",
+        volume: 0.8,
+        synthSteps: [
+          { step: 0, midi: 60, velocity: 1, lengthSteps: 1 },
+          { step: 16, midi: 67, velocity: 1, lengthSteps: 1 },
+        ],
+      }),
+    ];
+    const mix = ensureMixState(undefined, tracks);
+    const st = { ...arrangement(tracks, mix, 2), tempoMap: map };
+    const graph = { nodes: [], connections: [] } as any;
+    const rendered = await renderArrangementAudio(sourceClipBuffer(), graph, st, {
+      applyMaster: false,
+      tailSeconds: 0,
+      sampleRate: SR,
+    });
+    const expectedDuration = 2 + 4; // 4 beats @120 then 4 beats @60
+    const durationError = Math.abs(rendered.buffer.duration - expectedDuration);
+    // Find the first audible window after the first note's short release; under
+    // the step map the second hit (beat 4) must land at 2.0 s, not 1.0 s.
+    const windows = windowRmsSeries(rendered.buffer, 0.01);
+    let onset = -1;
+    for (let i = 100; i < windows.length; i++) {
+      if (windows[i] > 0.01) {
+        onset = i * 0.01;
+        break;
+      }
+    }
+    const onsetError = onset < 0 ? Infinity : Math.abs(onset - 2);
+    const ok = durationError < 1 / SR && onsetError < 0.06;
+    record(
+      "tempo-map render duration and ramp scheduling match the map",
+      ok,
+      `duration=${rendered.buffer.duration.toFixed(3)} expected=${expectedDuration} onset=${onset.toFixed(
+        3
+      )}s err=${onsetError.toFixed(3)}`
+    );
+  });
+}
+
+function sourceClipBuffer(): AudioBuffer {
+  const ctx = new OfflineAudioContext(2, Math.ceil(0.5 * SR), SR);
+  const buf = ctx.createBuffer(2, Math.ceil(0.5 * SR), SR);
+  for (let ch = 0; ch < 2; ch++) {
+    const data = buf.getChannelData(ch);
+    for (let i = 0; i < data.length; i++) data[i] = 0.3 * Math.sin((2 * Math.PI * 220 * i) / SR);
+  }
+  return buf;
 }
 
 main().catch((err) => {

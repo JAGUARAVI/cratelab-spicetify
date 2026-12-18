@@ -137,6 +137,8 @@ Zero-dependency parser/writer, no DOM/Node APIs.
 | `set_time_signature` | Change project meter |
 | `set_count_in` | Count-in bars |
 | `set_clip_fades` | Clip gain and fade in/out |
+| `get_tempo_map` | Read map points, range, fixed/variable state, duration and BPM at the playhead |
+| `set_tempo_map` | Replace the global tempo map (step/ramp points) or reset to fixed tempo |
 | `apply_template` | Load a starter arrangement |
 
 `set_arrangement` clip events also accept `gain`, `fadeInBeats`, `fadeOutBeats`.
@@ -145,9 +147,12 @@ Zero-dependency parser/writer, no DOM/Node APIs.
 
 ## 8. Known limits
 
-- MIDI playback is single-tempo. Multi-tempo files import with correct beat
-  positions and a warning; the tempo map is returned but the project plays at the
-  first tempo; a full tempo-map transport is planned for a later release.
+- Variable tempo is supported. MIDI tempo events import as **step** points
+  (MIDI tempo events are instantaneous jumps) and export either as exact step
+  points or as sampled intermediate events for a `linear` ramp. Notes always
+  keep their beat positions. See `docs/TEMPO-MAP.md`.
+- Audio clips are **not auto-warped** by a tempo map in this phase; beat-based
+  events (sampler chops, drums, synth notes, metronome, swing) follow it.
 - Filter-cutoff automation is sampled at note-on (live and bounce identically);
   it does not sweep a sustained note continuously.
 - Sampler audio does not travel in MIDI; chops export symbolically as notes.

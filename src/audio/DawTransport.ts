@@ -10,6 +10,7 @@ import {
   MixState,
   ModController,
   Slice,
+  TempoMap,
   TimeSignature,
 } from "../types";
 import { audioEngine } from "./AudioEngine";
@@ -40,6 +41,19 @@ import {
   stepsPerBar,
   totalBeats as meterTotalBeats,
 } from "../arrangement/meter";
+import {
+  TempoLoopPath,
+  TempoSchedule,
+  createTempoSchedule,
+  elapsedSecondsForBeatDistance,
+  scheduleDurationSeconds,
+  scheduleSecondsBetween,
+  scheduleSecondsPerBeatAt,
+  scheduleSecondsAt,
+  scheduleBeatAt,
+  swingOffsetSeconds,
+  tempoMapSignatureFull,
+} from "../arrangement/tempoScheduling";
 
 export { evalModController };
 
@@ -191,6 +205,12 @@ export function createNewDawTrack(type: DawTrackType, index: number, customName?
 
 export interface ArrangementState {
   bpm: number;
+  /**
+   * Variable-BPM map on the beat timeline. Missing/empty/one-point maps are a
+   * constant tempo at `bpm`; the BPM stays the fallback/base tempo for legacy
+   * projects and for tempo-map normalization.
+   */
+  tempoMap?: TempoMap;
   bars: number;
   slices: Slice[];
   tracks: DawTrack[];
@@ -636,6 +656,8 @@ export interface CachedPlaybackSegment {
 export interface CachedPlaybackDescriptor {
   fingerprint: string;
   bpm: number;
+  /** Tempo-map signature the segments were rendered with (optional, legacy). */
+  tempoSignature?: string;
   sampleRate: number;
   segments: CachedPlaybackSegment[];
 }
@@ -651,7 +673,14 @@ export class DawTransport {
   private anchorSongBeat = 0; // Song beat corresponding to startCtxTime
   private playheadBeat = 0;
   private lastTickElapsedBeats = -0.001;
-  private lastBpm = 0;
+  /** Last tempo-map signature, used to re-anchor on a live tempo edit. */
+  private lastTempoSignature = "";
+  private tempoScheduleCache: {
+    map: TempoMap | undefined;
+    bpm: number;
+    totalBeats: number;
+    schedule: TempoSchedule;
+  } | null = null;
   private timerId: number | null = null;
   private getState: () => ArrangementState;
   private onBeatUpdate?: (beat: number, step16: number) => void;
@@ -985,6 +1014,8 @@ export class DawTransport {
 
     const play = resolveClipPlay(clip, {
       bpm: st.bpm,
+      tempoMap: st.tempoMap,
+      totalBeats: meterTotalBeats(st.bars, st.timeSignature),
       playbackSpeed: st.playbackSpeed,
       assetDurationSec: buffer.duration,
       atBeat: atBeat ?? clip.startBeat,
@@ -1033,7 +1064,9 @@ export class DawTransport {
     winStart: number,
     loopStart: number,
     loopEnd: number,
-    secPerBeat: number,
+    schedule: TempoSchedule,
+    anchorSongBeat: number,
+    loopPath: TempoLoopPath,
     st: ArrangementState,
     masterDest: AudioNode,
     activeTracks: ArrangementState["tracks"]
@@ -1045,7 +1078,9 @@ export class DawTransport {
     // Everything from before the jump must stop; otherwise a clip that started
     // before the loop end keeps sounding over the new pass.
     audioEngine.stopVoicesByPrefix("clip:", 0.006);
-    const when = this.startCtxTime + (winStart + wrapDelta) * secPerBeat;
+    const when =
+      this.startCtxTime +
+      elapsedSecondsForBeatDistance(schedule, anchorSongBeat, winStart + wrapDelta, loopPath);
     audioEngine.stopVoicesByPrefix("freeze:", 0.006);
     this.scheduleFrozenTracks(loopStart, when);
     const atBeat = loopStart + 0.0001;
@@ -1168,6 +1203,19 @@ export class DawTransport {
     return { loopStart: 0, loopEnd: totalBeats, loopLen: totalBeats };
   }
 
+  /** Cached tempo schedule for the current arrangement references. */
+  private getTempoSchedule(st: ArrangementState, totalBeats?: number): TempoSchedule {
+    const total = totalBeats ?? Math.max(1, meterTotalBeats(st.bars, st.timeSignature));
+    const bpm = Math.max(40, Math.min(240, st.bpm || 94));
+    const cached = this.tempoScheduleCache;
+    if (cached && cached.map === st.tempoMap && cached.bpm === bpm && cached.totalBeats === total) {
+      return cached.schedule;
+    }
+    const schedule = createTempoSchedule(st.tempoMap, bpm, total);
+    this.tempoScheduleCache = { map: st.tempoMap, bpm, totalBeats: total, schedule };
+    return schedule;
+  }
+
   private mapElapsedToSongBeat(elapsedBeats: number, st: ArrangementState): number {
     const { loopStart, loopEnd, loopLen } = this.getLoopBounds(st);
     const raw = this.anchorSongBeat + elapsedBeats;
@@ -1234,11 +1282,16 @@ export class DawTransport {
 
     const previousIds = new Set((previous?.segments || []).map((segment) => segment.id));
     const currentWasCached = Boolean(previous && this.cachedAtBeatIn(previous, playhead));
-    const added = currentWasCached
-      ? descriptor.segments.filter((segment) => !previousIds.has(segment.id))
-      : descriptor.segments;
+    // A tempo/source edit changes the fingerprint. Never keep the old buffer
+    // playing under the new map: cut it and re-schedule the new segments.
+    const fingerprintChanged = Boolean(previous && previous.fingerprint !== descriptor.fingerprint);
+    const added = fingerprintChanged
+      ? descriptor.segments
+      : currentWasCached
+        ? descriptor.segments.filter((segment) => !previousIds.has(segment.id))
+        : descriptor.segments;
     if (added.length > 0) {
-      if (!currentWasCached) audioEngine.stopVoicesByPrefix("cache:", 0.006);
+      if (!currentWasCached || fingerprintChanged) audioEngine.stopVoicesByPrefix("cache:", 0.006);
       this.scheduleCachedSegments(added, playhead, ctx.currentTime + 0.02);
     }
     this.lastPlayheadCached = cachedNow;
@@ -1258,7 +1311,18 @@ export class DawTransport {
   /** True when the song beat is covered by a ready performance segment. */
   private cachedAtBeat(beat: number): boolean {
     const descriptor = this.performancePlayback;
-    return descriptor ? this.cachedAtBeatIn(descriptor, beat) : false;
+    if (!descriptor) return false;
+    // A tempo edit invalidates the rendered seconds before React can hand the
+    // transport a fresh descriptor. Treat old segments as uncached so live
+    // synthesis covers the gap instead of silently dropping events.
+    if (
+      descriptor.tempoSignature &&
+      this.lastTempoSignature &&
+      descriptor.tempoSignature !== this.lastTempoSignature
+    ) {
+      return false;
+    }
+    return this.cachedAtBeatIn(descriptor, beat);
   }
 
   /** Next cache boundary after `beat`, or `fallback` when no chunk starts sooner. */
@@ -1285,8 +1349,13 @@ export class DawTransport {
     if (!ctx || !dest) return;
     const st = this.getState();
     const totalBeats = Math.max(1, meterTotalBeats(st.bars, st.timeSignature));
-    const bpm = Math.max(40, Math.min(240, st.bpm || desc.bpm || 94));
-    const secPerBeat = 60 / bpm;
+    const schedule = this.getTempoSchedule(st, totalBeats);
+    // Segments were rendered with one tempo map. Never play them under a
+    // different map: the pre-rendered buffer's seconds would land on the wrong
+    // beats. (Fingerprints normally clear the descriptor already.)
+    if (desc.tempoSignature && desc.tempoSignature !== tempoMapSignatureFull(st.tempoMap, st.bpm)) {
+      return;
+    }
     const loop = st.loopRegion;
     const loopActive =
       Boolean(loop?.enabled) &&
@@ -1299,10 +1368,10 @@ export class DawTransport {
     for (const segment of ordered) {
       if (segment.endBeat <= fromBeat + 0.001 || segment.startBeat >= endBeat) continue;
       const start = Math.max(fromBeat, segment.startBeat);
-      const offsetSec = Math.max(0, (start - segment.startBeat) * secPerBeat);
+      const offsetSec = scheduleSecondsBetween(schedule, segment.startBeat, start);
       if (offsetSec >= segment.buffer.duration - 0.002) continue;
       const timelineEnd = Math.min(endBeat, segment.endBeat);
-      const timelineSec = Math.max(0.002, (timelineEnd - start) * secPerBeat);
+      const timelineSec = Math.max(0.002, scheduleSecondsBetween(schedule, start, timelineEnd));
       // Outside a loop, let the segment's rendered FX tail continue naturally
       // into the next chunk. In loop mode the tail is cut at the brace.
       const durationSec = Math.min(
@@ -1310,7 +1379,8 @@ export class DawTransport {
         loopActive ? timelineSec : segment.buffer.duration - offsetSec
       );
       if (durationSec <= 0.002) continue;
-      const segmentWhen = when + Math.max(0, (segment.startBeat - fromBeat) * secPerBeat);
+      const segmentWhen =
+        when + scheduleSecondsBetween(schedule, fromBeat, Math.max(fromBeat, segment.startBeat));
       const play = {
         readOffsetSec: offsetSec,
         sourceSpanSec: durationSec,
@@ -1365,8 +1435,7 @@ export class DawTransport {
     if (!ctx || !masterDest) return;
     const st = this.getState();
     const totalBeats = Math.max(1, meterTotalBeats(st.bars, st.timeSignature));
-    const bpm = Math.max(40, Math.min(240, st.bpm || 94));
-    const secPerBeat = 60 / bpm;
+    const schedule = this.getTempoSchedule(st, totalBeats);
     const { loopStart, loopEnd } = this.getLoopBounds(st);
     const loopActive = Boolean(st.loopRegion?.enabled && loopEnd > loopStart + 0.25);
     const endBeat = Math.min(loopActive ? loopEnd : totalBeats, untilBeat ?? (loopActive ? loopEnd : totalBeats));
@@ -1379,9 +1448,9 @@ export class DawTransport {
       if (!entry) continue;
       const start = Math.max(fromBeat, entry.startBeat);
       if (start >= endBeat - 0.001) continue;
-      const offsetSec = Math.max(0, (start - entry.startBeat) * secPerBeat);
+      const offsetSec = scheduleSecondsBetween(schedule, entry.startBeat, start);
       if (offsetSec >= entry.buffer.duration - 0.002) continue;
-      const timelineSec = Math.max(0.002, (endBeat - start) * secPerBeat);
+      const timelineSec = Math.max(0.002, scheduleSecondsBetween(schedule, start, endBeat));
       const durationSec = Math.min(entry.buffer.duration - offsetSec, timelineSec);
       if (durationSec <= 0.002) continue;
       const routing = this.resolveBus(track, st, masterDest, fxDest);
@@ -1416,7 +1485,10 @@ export class DawTransport {
       audioEngine.triggerSampleClip(play, {
         buffer: entry.buffer,
         dest: trackBus,
-        when: Math.max(ctx.currentTime, when + Math.max(0, (entry.startBeat - fromBeat) * secPerBeat)),
+        when: Math.max(
+          ctx.currentTime,
+          when + scheduleSecondsBetween(schedule, fromBeat, Math.max(fromBeat, entry.startBeat))
+        ),
         voiceKey: `freeze:${track.id}:${entry.id}`,
       });
     }
@@ -1492,14 +1564,16 @@ export class DawTransport {
         ? candidate
         : loopStart;
 
-    const bpm = Math.max(40, Math.min(240, st.bpm || 94));
-    const secPerBeat = 60 / bpm;
+    const totalBeats = Math.max(1, meterTotalBeats(st.bars, st.timeSignature));
+    const schedule = this.getTempoSchedule(st, totalBeats);
+    const bpmNow = Math.max(40, Math.min(240, st.bpm || 94));
     // Count-in only fires when starting from the top of the song/loop, not when
-    // resuming mid-arrangement.
+    // resuming mid-arrangement. Count-in clicks use the local tempo at the start
+    // position (the same convention as Live/Logic: a count-in does not ramp).
     const countInBars =
       Math.abs(startAt - loopStart) < 0.001 ? Math.max(0, Math.min(2, Math.round(st.countInBars || 0))) : 0;
     const normalized = sig || { numerator: 4, denominator: 4 };
-    const beatUnitSec = secPerBeat * (4 / Math.max(1, normalized.denominator));
+    const beatUnitSec = scheduleSecondsPerBeatAt(schedule, startAt) * (4 / Math.max(1, normalized.denominator));
     const clicksPerBar = Math.max(1, normalized.numerator);
     const countInClicks = countInBars * clicksPerBar;
     const countInSec = countInClicks * beatUnitSec;
@@ -1509,6 +1583,7 @@ export class DawTransport {
     this.startCtxTime = ctx.currentTime + 0.02 + countInSec;
     this.lastTickElapsedBeats = -0.001;
     this.pendingClipResumeAt = null;
+    this.lastTempoSignature = tempoMapSignatureFull(st.tempoMap, bpmNow);
 
     if (countInClicks > 0) {
       const master = audioEngine.getMasterOutput();
@@ -1582,20 +1657,28 @@ export class DawTransport {
     const perBarSteps = stepsPerBar(sig);
     const totalBeats = Math.max(1, meterTotalBeats(st.bars, st.timeSignature));
     const bpmNow = Math.max(40, Math.min(240, st.bpm || 94));
-    const secPerBeat = 60 / bpmNow;
-    // Live BPM change (tap tempo / MCP) while playing: re-anchor the clock at the
-    // current playhead so the position doesn't jump and the lookahead window
-    // doesn't replay or skip 16th steps.
-    if (this.lastBpm !== 0 && bpmNow !== this.lastBpm && this.running) {
+    const schedule = this.getTempoSchedule(st, totalBeats);
+    // Live tempo-map or base-BPM change while playing: re-anchor the clock at
+    // the current playhead. The already-scheduled lookahead window is left
+    // untouched, so there is no audible jump or replayed 16th.
+    const tempoSignature = tempoMapSignatureFull(st.tempoMap, bpmNow);
+    if (this.lastTempoSignature !== "" && tempoSignature !== this.lastTempoSignature) {
       this.startCtxTime = ctx.currentTime;
       this.anchorSongBeat = this.playheadBeat;
       this.lastTickElapsedBeats = -0.001;
     }
-    this.lastBpm = bpmNow;
-    const nowElapsedBeats = (ctx.currentTime - this.startCtxTime) / secPerBeat;
+    this.lastTempoSignature = tempoSignature;
+    if (ctx.currentTime < this.startCtxTime) return;
+    const anchorSeconds = scheduleSecondsAt(schedule, this.anchorSongBeat);
+    const absoluteNowBeat = scheduleBeatAt(
+      schedule,
+      anchorSeconds + (ctx.currentTime - this.startCtxTime)
+    );
+    const nowElapsedBeats = absoluteNowBeat - this.anchorSongBeat;
     if (nowElapsedBeats < 0) return;
 
-    const lookaheadBeats = 0.085 / secPerBeat;
+    const lookaheadBeats =
+      0.085 / Math.max(1e-6, scheduleSecondsPerBeatAt(schedule, this.playheadBeat));
     const winStart = Math.max(this.lastTickElapsedBeats, nowElapsedBeats - 0.02);
     const winEnd = nowElapsedBeats + lookaheadBeats;
     this.lastTickElapsedBeats = winEnd;
@@ -1610,6 +1693,11 @@ export class DawTransport {
       loopEnd = Math.max(loopStart + 0.5, Math.min(totalBeats, lr.endBeat));
       loopLen = loopEnd - loopStart;
     }
+    const loopActive = Boolean(lr && lr.enabled && loopEnd > loopStart + 0.25);
+    const loopPath: TempoLoopPath = { active: loopActive, loopStart, loopEnd };
+    const elapsedTimeAtBeat = (elapsedBeats: number): number =>
+      this.startCtxTime +
+      elapsedSecondsForBeatDistance(schedule, this.anchorSongBeat, elapsedBeats, loopPath);
     const anchor = this.anchorSongBeat;
     const curSongBeat = mapElapsedWithBounds(
       anchor,
@@ -1742,7 +1830,7 @@ export class DawTransport {
       const wrapDelta = loopEnd - segStartBeat;
       this.schedulePerformancePlayback(
         loopStart,
-        this.startCtxTime + (winStart + Math.max(0, wrapDelta)) * secPerBeat
+        elapsedTimeAtBeat(winStart + Math.max(0, wrapDelta))
       );
     }
 
@@ -1752,7 +1840,9 @@ export class DawTransport {
         winStart,
         loopStart,
         loopEnd,
-        secPerBeat,
+        schedule,
+        anchor,
+        loopPath,
         st,
         masterDest,
         activeTracks
@@ -1778,7 +1868,7 @@ export class DawTransport {
             if (delta > winLenBeats) break;
             if (!(delta >= 0)) continue;
             if (this.performancePlayback && this.cachedAtBeat(hits[k])) continue;
-            const when = this.startCtxTime + (winStart + delta) * secPerBeat;
+            const when = elapsedTimeAtBeat(winStart + delta);
             mixerEngine.scheduleDuck(
               entry.targetId,
               when,
@@ -1798,7 +1888,7 @@ export class DawTransport {
             // start; the lookahead window never overlaps a hit twice.
             if (!(delta >= 0 && delta <= winLenBeats)) continue;
             if (this.performancePlayback && this.cachedAtBeat(h)) continue;
-            const when = this.startCtxTime + (winStart + delta) * secPerBeat;
+            const when = elapsedTimeAtBeat(winStart + delta);
             mixerEngine.scheduleDuck(entry.targetId, when, entry.depth, entry.release);
           }
         }
@@ -1832,7 +1922,7 @@ export class DawTransport {
           if (delta === null) continue;
           const slice = trackSlices[ev.sliceIndex];
           if (!slice || (ev.gain ?? 1) <= 0.001 || ev.velocity <= 0.001) continue;
-          const when = this.startCtxTime + (winStart + delta) * secPerBeat;
+          const when = elapsedTimeAtBeat(winStart + delta);
           const params = resolveParamsCached(track, b, trackCtrls, trackLanes);
           const trackBus = this.getLiveTrackBus(
             ctx,
@@ -1854,9 +1944,16 @@ export class DawTransport {
             dest: trackBus,
             when,
             buffer: trackBuffer,
-            gateSec: ev.durationBeats > 0 ? ev.durationBeats * secPerBeat : undefined,
-            fadeInSec: ev.fadeInBeats ? ev.fadeInBeats * secPerBeat : undefined,
-            fadeOutSec: ev.fadeOutBeats ? ev.fadeOutBeats * secPerBeat : undefined,
+            gateSec:
+              ev.durationBeats > 0
+                ? scheduleSecondsBetween(schedule, b, b + ev.durationBeats)
+                : undefined,
+            fadeInSec:
+              ev.fadeInBeats ? scheduleSecondsBetween(schedule, b, b + ev.fadeInBeats) : undefined,
+            fadeOutSec:
+              ev.fadeOutBeats
+                ? scheduleSecondsBetween(schedule, b, b + ev.fadeOutBeats)
+                : undefined,
           });
         }
       }
@@ -1873,7 +1970,7 @@ export class DawTransport {
           if (clip.endBeat <= clip.startBeat + 0.0001) continue;
           if (this.performancePlayback && this.cachedAtBeat(clip.startBeat)) continue;
           if (mutedBars.has(Math.floor(clip.startBeat / perBar))) continue;
-          const when = this.startCtxTime + (winStart + deltaBeats) * secPerBeat;
+          const when = elapsedTimeAtBeat(winStart + deltaBeats);
           this.triggerClip(track, clip, when, st, masterDest, samplerRouting);
         }
       }
@@ -1902,11 +1999,8 @@ export class DawTransport {
       );
       const barIdx = Math.floor(songBeat / perBar);
       const stepInBarNow = stepInBarFast(songBeat, perBar, perBarSteps);
-      const swingOffsetSec = stepInBarNow % 2 === 1 ? swing * 0.125 * secPerBeat : 0;
-      const stepTime = Math.max(
-        ctx.currentTime,
-        this.startCtxTime + elapsedAtStep * secPerBeat + swingOffsetSec
-      );
+      const swingOffsetSec = swingOffsetSeconds(schedule, songBeat, swing);
+      const stepTime = Math.max(ctx.currentTime, elapsedTimeAtBeat(elapsedAtStep) + swingOffsetSec);
 
       // Metronome pulses on the meter's beat unit (quarter notes in x/4,
       // eighth notes in x/8), with the bar downbeat accented.
@@ -1970,7 +2064,11 @@ export class DawTransport {
             ? { ...track.synthPatch, filterCutoff: cutoff }
             : track.synthPatch;
         for (const note of hits) {
-          const durSec = Math.max(0.08, (note.lengthSteps || 2.5) * 0.25 * secPerBeat);
+          const lengthBeats = (note.lengthSteps || 2.5) * 0.25;
+          const durSec = Math.max(
+            0.08,
+            scheduleSecondsBetween(schedule, songBeat, songBeat + lengthBeats)
+          );
           triggerSynthVoice(
             ctx,
             trackBus,
@@ -2027,12 +2125,13 @@ export async function bounceArrangementToWav(
     }
   }
   const sr = sampleRate || 48000;
-  const secPerBeat = 60 / Math.max(40, Math.min(240, state.bpm || 94));
+  const bpm = Math.max(40, Math.min(240, state.bpm || 94));
   const sig = state.timeSignature;
   const perBar = beatsPerBar(sig);
   const perBarSteps = stepsPerBar(sig);
   const totalBeats = Math.max(1, meterTotalBeats(state.bars, sig));
-  const loopDuration = totalBeats * secPerBeat;
+  const schedule = createTempoSchedule(state.tempoMap, bpm, totalBeats);
+  const loopDuration = scheduleDurationSeconds(schedule);
   const tailSec = 4.0;
   const swing = Math.max(0, Math.min(0.65, state.swing || 0));
 
@@ -2161,7 +2260,7 @@ export async function bounceArrangementToWav(
         for (const beat of beats) {
           if (beat === prev) continue;
           prev = beat;
-          writeAt(beat, beat * secPerBeat, first);
+          writeAt(beat, scheduleSecondsAt(schedule, beat), first);
           first = false;
         }
       } else {
@@ -2169,7 +2268,7 @@ export async function bounceArrangementToWav(
         writeAt(0, 0, true);
         for (let i = 1; i <= samples; i++) {
           const beat = (i / samples) * totalBeats;
-          writeAt(beat, beat * secPerBeat, false);
+          writeAt(beat, scheduleSecondsAt(schedule, beat), false);
         }
       }
     }
@@ -2193,7 +2292,7 @@ export async function bounceArrangementToWav(
           const slice = trackSlices[ev.sliceIndex];
           if (!slice) continue;
           if ((ev.gain ?? 1) <= 0.001 || ev.velocity <= 0.001) continue;
-          const startTime = ev.beatStart * secPerBeat;
+          const startTime = scheduleSecondsAt(schedule, ev.beatStart);
           const startSample = Math.floor(slice.start * trackSr);
           const endSample = Math.min(trackBuffer.length, Math.floor(slice.end * trackSr));
           const sliceBuf = getSliceBuffer(offline, trackBuffer, startSample, endSample, slice.reverse);
@@ -2216,7 +2315,7 @@ export async function bounceArrangementToWav(
               if (mutedBars.has(Math.floor(nextEv.beatStart / perBar))) continue;
               const nextSlice = trackSlices[nextEv.sliceIndex];
               if (!nextSlice || nextSlice.chokeGroup !== slice.chokeGroup) continue;
-              cutTime = nextEv.beatStart * secPerBeat;
+              cutTime = scheduleSecondsAt(schedule, nextEv.beatStart);
               break;
             }
           }
@@ -2224,7 +2323,10 @@ export async function bounceArrangementToWav(
           const env = offline.createGain();
           const peak = slice.gain * ev.velocity * (ev.gain ?? 1);
           const intrinsicSec = Math.max(0.02, (slice.end - slice.start) / rate);
-          const gateSec = ev.durationBeats > 0 ? ev.durationBeats * secPerBeat : Infinity;
+          const gateSec =
+            ev.durationBeats > 0
+              ? scheduleSecondsBetween(schedule, ev.beatStart, ev.beatStart + ev.durationBeats)
+              : Infinity;
           if (slice.triggerMode === "loop") srcNode.loop = true;
           const naturalSec =
             slice.triggerMode === "loop"
@@ -2235,8 +2337,14 @@ export async function bounceArrangementToWav(
           const cutLen = cutTime - startTime;
           const choked = cutLen > 0 && cutLen < naturalSec;
           const playSec = Math.max(0.02, Math.min(naturalSec, choked ? cutLen : naturalSec));
-          const fadeInSec = Math.max(0, (ev.fadeInBeats ?? 0) * secPerBeat);
-          const fadeOutSec = Math.max(0, (ev.fadeOutBeats ?? 0) * secPerBeat);
+          const fadeInSec = Math.max(
+            0,
+            scheduleSecondsBetween(schedule, ev.beatStart, ev.beatStart + (ev.fadeInBeats ?? 0))
+          );
+          const fadeOutSec = Math.max(
+            0,
+            scheduleSecondsBetween(schedule, ev.beatStart, ev.beatStart + (ev.fadeOutBeats ?? 0))
+          );
           const releaseSec = choked ? 0.008 : Math.max(fadeOutSec, Math.min(0.12, slice.release));
           const atk = Math.max(
             0.002,
@@ -2271,6 +2379,8 @@ export async function bounceArrangementToWav(
           if (!clipBuffer) continue;
           const play = resolveClipPlay(clip, {
             bpm: state.bpm,
+            tempoMap: state.tempoMap,
+            totalBeats,
             playbackSpeed: state.playbackSpeed,
             assetDurationSec: clipBuffer.duration,
           });
@@ -2281,7 +2391,13 @@ export async function bounceArrangementToWav(
           const clipGain = offline.createGain();
           clipGain.gain.value = 1;
           clipGain.connect(trackGain);
-          triggerClipVoice(offline, sourceForClip, play, clipGain, clip.startBeat * secPerBeat);
+          triggerClipVoice(
+            offline,
+            sourceForClip,
+            play,
+            clipGain,
+            scheduleSecondsAt(schedule, clip.startBeat)
+          );
         }
       }
 
@@ -2296,8 +2412,8 @@ export async function bounceArrangementToWav(
         if (mutedBars.has(barIdx)) continue;
         const stepInBarNow = stepInBar(beat, sig);
         const patternStep = (barIdx % patternBars) * perBarSteps + stepInBarNow;
-        const swingOffset = isSwungStep(beat, sig) ? swing * 0.125 * secPerBeat : 0;
-        const t = beat * secPerBeat + swingOffset;
+        const swingOffset = isSwungStep(beat, sig) ? swingOffsetSeconds(schedule, beat, swing) : 0;
+        const t = scheduleSecondsAt(schedule, beat) + swingOffset;
         for (const lane of DRUM_LANES) {
           const arr = track.drumGrid[lane.id];
           if (!arr || arr.length === 0 || mutedSet.has(lane.id)) continue;
@@ -2316,8 +2432,8 @@ export async function bounceArrangementToWav(
         if (mutedBars.has(barIdx)) continue;
         const stepInBarNow = stepInBar(beat, sig);
         const patStep = (barIdx * perBarSteps + stepInBarNow) % patLen;
-        const swingOffset = isSwungStep(beat, sig) ? swing * 0.125 * secPerBeat : 0;
-        const t = beat * secPerBeat + swingOffset;
+        const swingOffset = isSwungStep(beat, sig) ? swingOffsetSeconds(schedule, beat, swing) : 0;
+        const t = scheduleSecondsAt(schedule, beat) + swingOffset;
         const params = resolveParamsCached(track, beat, trackCtrls, trackLanes);
         const baseCutoff = track.synthPatch?.filterCutoff ?? 1200;
         const cutoff =
@@ -2329,7 +2445,11 @@ export async function bounceArrangementToWav(
             : track.synthPatch;
         for (const note of track.synthSteps) {
           if (note.step % patLen === patStep) {
-            const durSec = Math.max(0.08, (note.lengthSteps || 2.5) * 0.25 * secPerBeat);
+            const lengthBeats = (note.lengthSteps || 2.5) * 0.25;
+            const durSec = Math.max(
+              0.08,
+              scheduleSecondsBetween(schedule, beat, beat + lengthBeats)
+            );
             triggerSynthVoice(
               offline,
               trackGain,
