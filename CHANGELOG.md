@@ -7,6 +7,18 @@ All notable changes to CrateLab are documented here. The project follows
 
 ### Added
 
+- Pattern library, pattern clips and a scene/clip launcher: named per-track
+  patterns with a pure editing model, arrangement clips with loop/gain/
+  velocity/transpose overrides and pattern-local automation, a quantized scene
+  launcher with follow actions and performance mode, session/project migration,
+  sample-accurate offline launcher replay through the tempo map, MCP tools and a
+  real Patterns workspace. See `docs/PATTERNS-ROUTING.md`.
+- Group buses, VCAs and a routing matrix inside the Web Audio mixer: nested
+  groups with their own channel strip, pre/post-fader matrix sends, per-source
+  and per-lane gains, VCA faders/mute/solo, drum multi-out lanes, solo/mute
+  propagation and sample-accurate delay compensation for serial, parallel and
+  nested paths. Routing and pattern state persist through sessions/project JSON
+  and render identically in live playback, bounces, stems and group stems.
 - Variable-BPM tempo maps: global step/ramp tempo points drive the live
   transport and offline renders (playhead, seek, loops, count-in, metronome,
   swing, sampler/drum/synth events and note gates), persist through sessions,

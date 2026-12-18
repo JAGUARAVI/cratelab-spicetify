@@ -80,11 +80,21 @@ import {
   mixerEngine,
   renderArrangementAudio,
   renderBusStem,
+  renderGroupStem,
   renderMasterMix,
   renderTrackFreezeAudio,
   renderTrackStem,
   resolveEffectiveFxBusId,
 } from "../audio/MixerEngine";
+import {
+  computeRoutingPlan,
+  createMixGroup,
+  createMixVca,
+  newLaneRoutingConnectionId,
+  newRoutingConnectionId,
+  normalizeMixRouting,
+  routingTopologySignature,
+} from "../audio/routing";
 import { blobToBytes, createZip } from "../audio/ZipWriter";
 import {
   isParallelRenderSupported,
@@ -113,6 +123,31 @@ import {
 } from "../samples/clipModel";
 import type { SampleDropPayload } from "../samples/clipDrag";
 import { migrateProjectSession } from "../samples/migration";
+import {
+  captureSceneAtBeat,
+  clampLauncherQuantum,
+  createPattern,
+  createScene,
+  duplicatePattern,
+  findPattern,
+  makePatternClip,
+  normalizePatternClips,
+  patternLengthBeats,
+  removePattern,
+  renamePattern,
+  sanitizeAutomationLanes,
+  sanitizeScenes,
+  sanitizeTrackPatternClips,
+  sanitizeTrackPatterns,
+  updatePatternClip,
+} from "../patterns/model";
+import { migratePatternSession } from "../patterns/migration";
+import {
+  EMPTY_LAUNCHER_STATE,
+  LauncherRuntimeSnapshot,
+  SceneLauncherRuntime,
+} from "../patterns/launcher";
+import { PatternsWorkspace } from "./patterns/PatternsWorkspace";
 import { audioBufferToWavBase64, decodeWavBase64 } from "../samples/audioTransfer";
 import { createToneBuffer } from "../samples/testTone";
 import { runMultiSampleLiveTest, runMultiSampleSelfTest } from "../samples/selfTest";
@@ -166,7 +201,9 @@ import {
   MasterStrip,
   MixExportOptions,
   MixReturn,
+  MixRouting,
   MixState,
+  MixVca,
   ModController,
   ModControllerParam,
   ModControllerWave,
@@ -183,12 +220,18 @@ import {
   TrackMetadata,
   AutomationLane,
   RenderQuality,
+  LauncherScene,
+  LauncherState,
+  LauncherActiveSlot,
+  PatternClip,
+  TrackPattern,
+  FollowActionConfig,
 } from "../types";
 import { announce, looksLikeError } from "./a11y";
 import { buildCommands, CommandDef } from "./commands";
 import { CommandPalette } from "./CommandPalette";
 import { DawSequencer } from "./DawSequencer";
-import { playheadStore } from "./playheadStore";
+import { playheadStore, readPlayheadBeat } from "./playheadStore";
 import { beatsPerBar, normalizeTimeSignature, stepInBar, totalBeats as meterTotalBeats } from "../arrangement/meter";
 import {
   isConstantTempoMap,
@@ -268,7 +311,14 @@ import {
 } from "./uiPreferences";
 import { WaveformCanvas } from "./WaveformCanvas";
 
-type WorkspaceTab = "sampler" | "library" | "sequencer" | "fusion" | "split" | "mixer";
+type WorkspaceTab =
+  | "sampler"
+  | "library"
+  | "sequencer"
+  | "patterns"
+  | "fusion"
+  | "split"
+  | "mixer";
 
 /** Fresh default FX return buses (also used when applying a template). */
 function createDefaultFxBuses(): FxBus[] {
@@ -678,6 +728,20 @@ export const AppShell: React.FC = () => {
     [projectBpm, dawBars, timeSignature]
   );
 
+  // Scene launcher / pattern workspace (workstream W6)
+  const [launcherScenes, setLauncherScenes] = useState<LauncherScene[]>([]);
+  const [launcherQuantize, setLauncherQuantize] = useState<number>(4);
+  const [launcherPerformanceMode, setLauncherPerformanceMode] = useState<boolean>(false);
+  const [launcherSnapshot, setLauncherSnapshot] = useState<LauncherRuntimeSnapshot>({
+    active: [],
+    pending: [],
+    performanceMode: false,
+    quantizeBeats: 4,
+  });
+  const [selectedPatternByTrack, setSelectedPatternByTrack] = useState<Record<string, string>>(
+    {}
+  );
+
   // --- Render cache / performance playback descriptors -------------------
   const renderFingerprintState = useMemo<RenderFingerprintState>(
     () => ({
@@ -900,6 +964,9 @@ export const AppShell: React.FC = () => {
     countInBars: number;
 
     mix: MixState;
+    launcherScenes: LauncherScene[];
+    launcherQuantize: number;
+    launcherPerformanceMode: boolean;
   };
   const [undoStack, setUndoStack] = useState<HistorySnapshot[]>([]);
   const [redoStack, setRedoStack] = useState<HistorySnapshot[]>([]);
@@ -1483,6 +1550,12 @@ export const AppShell: React.FC = () => {
       setCountInBars(0);
       setLoopRegion({ enabled: false, startBeat: 0, endBeat: Math.min(totalBeats, 16) });
       setLastMixReport(null);
+      setLauncherScenes([]);
+      setLauncherPerformanceMode(false);
+      setSelectedPatternByTrack({});
+      setLauncherSnapshot({ active: [], pending: [], performanceMode: false, quantizeBeats: 4 });
+      transport?.resetLauncher();
+      transport?.setPerformanceMode(false);
 
       // Reset FX buses and the active Fusion graph to pristine defaults.
       const defaultBuses = createDefaultFxBuses();
@@ -1537,6 +1610,15 @@ export const AppShell: React.FC = () => {
     automation,
     markers,
     countInBars,
+    launcherScenes,
+    launcherQuantize,
+    launcherPerformanceMode,
+    launcher: {
+      scenes: launcherScenes,
+      quantizeBeats: launcherQuantize,
+      performanceMode: launcherPerformanceMode,
+    } as LauncherState,
+    launcherPerformance: undefined as ReturnType<DawTransport["getLauncherPerformance"]> | undefined,
 
     mix,
   });
@@ -1561,6 +1643,15 @@ export const AppShell: React.FC = () => {
     automation,
     markers,
     countInBars,
+    launcherScenes,
+    launcherQuantize,
+    launcherPerformanceMode,
+    launcher: {
+      scenes: launcherScenes,
+      quantizeBeats: launcherQuantize,
+      performanceMode: launcherPerformanceMode,
+    } satisfies LauncherState,
+    launcherPerformance: dawTransportRef.current?.getLauncherPerformance(),
 
     mix,
   };
@@ -1593,6 +1684,7 @@ export const AppShell: React.FC = () => {
     ? `${liveSampler.id}:${liveSampler.fxBusId || ""}:${liveSampler.sendToFx ? 1 : 0}:${liveSampler.stereoWidth ?? 1}`
     : "";
   const busIdKey = fxBuses.map((b) => b.id).join(",");
+  const groupTopologyKey = mix.routing ? routingTopologySignature(mix.routing) : "";
   const manualBusRef = useRef<LiveTrackBus | null>(null);
 
   // Keep the live multi-bus graph in sync with the bus rack. Offline bounce
@@ -1627,14 +1719,34 @@ export const AppShell: React.FC = () => {
     const masterDest = audioEngine.getMasterOutput();
     if (!masterDest) return;
     const fxTarget = target !== masterDest ? target : null;
+    const current = latestRef.current;
+    const plan = computeRoutingPlan(current.dawTracks, current.mix);
+    const rebuiltGroups = mixerEngine.syncLiveGroups(
+      ctx,
+      masterDest,
+      plan.routing,
+      current.mix.strips,
+      plan
+    );
+    void rebuiltGroups;
+    const strip = current.mix.strips[sampler.id] || defaultChannelStrip(sampler.id);
     const bus = createLiveTrackBus(
       ctx,
       masterDest,
       fxTarget,
-      sampler.volume,
+      sampler.volume * (plan.vcaGain.get(sampler.id) ?? 1),
       sampler.pan,
       sampler.stereoWidth ?? 1,
-      fxTarget ? 1 : 1
+      fxTarget ? 1 : 0,
+      strip,
+      sampler.id,
+      `manual:${sampler.id}`,
+      plan.connectionsBySource.get(sampler.id) ?? [],
+      plan.delaysByConnectionId,
+      (targetId) =>
+        targetId === "master"
+          ? masterDest
+          : mixerEngine.getLiveGroupInput(targetId) ?? masterDest
     );
     manualBusRef.current = bus;
     audioEngine.setDefaultDest(bus.input);
@@ -1647,7 +1759,7 @@ export const AppShell: React.FC = () => {
     // tearing down the chain. FX graph param edits reuse the same bus input, so
     // only the bus count participates here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [busIdKey, projectBpm, samplerRoutingKey]);
+  }, [busIdKey, projectBpm, samplerRoutingKey, groupTopologyKey]);
 
   // Keep the performance bus level/pan and channel strip in sync with the mix.
   useEffect(() => {
@@ -1657,9 +1769,19 @@ export const AppShell: React.FC = () => {
     const ctx = audioEngine.getContext();
     if (!ctx) return;
     const at = ctx.currentTime;
-    bus.input.gain.setTargetAtTime(Math.max(0, Math.min(1.5, sampler.volume)), at, 0.02);
+    const strip = mix.strips[sampler.id] || defaultChannelStrip(sampler.id);
+    const plan = computeRoutingPlan(dawTracks, mix);
+    const volume = Math.max(
+      0,
+      Math.min(1.5, sampler.volume * (plan.vcaGain.get(sampler.id) ?? 1))
+    );
+    bus.routingConnections = plan.connectionsBySource.get(sampler.id) ?? [];
+    bus.routingDelays = plan.delaysByConnectionId;
+    bus.node.gain.setTargetAtTime(volume, at, 0.02);
     bus.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, sampler.pan)), at, 0.02);
-  }, [mix.strips, dawTracks]);
+    bus.stripRef = strip;
+    mixerEngine.getLiveChannel(ctx, sampler.id, strip, volume, bus.channelKey);
+  }, [mix, dawTracks]);
 
   // Guard against a stale active bus id (e.g. a restored session whose active
   // bus was later removed): edits would otherwise be mirrored into no bus at all.
@@ -1720,6 +1842,9 @@ export const AppShell: React.FC = () => {
       countInBars: d.countInBars,
 
       mix: JSON.parse(JSON.stringify(d.mix)) as MixState,
+      launcherScenes: JSON.parse(JSON.stringify(d.launcherScenes || [])) as LauncherScene[],
+      launcherQuantize: d.launcherQuantize,
+      launcherPerformanceMode: d.launcherPerformanceMode,
     };
   }, []);
 
@@ -1741,6 +1866,12 @@ export const AppShell: React.FC = () => {
     setMarkers(snap.markers || []);
     setTimeSignature(snap.timeSignature || { numerator: 4, denominator: 4 });
     setCountInBars(snap.countInBars ?? 0);
+    setLauncherScenes(snap.launcherScenes || []);
+    setLauncherQuantize(clampLauncherQuantum(snap.launcherQuantize, 4));
+    setLauncherPerformanceMode(Boolean(snap.launcherPerformanceMode));
+    if (dawTransportRef.current) {
+      dawTransportRef.current.setPerformanceMode(Boolean(snap.launcherPerformanceMode));
+    }
 
     if (snap.mix) setMix(ensureMixState(snap.mix, snap.dawTracks));
     setPlaybackSpeed(clampPlaybackSpeed(snap.playbackSpeed));
@@ -1800,6 +1931,425 @@ export const AppShell: React.FC = () => {
     flashStatus("Redo");
   }, [redoStack, captureHistorySnapshot, applyHistorySnapshot, flashStatus]);
 
+  // --- Pattern library / clips / scenes ---------------------------------
+  const patternTotalBeats = useCallback(
+    () => meterTotalBeats(dawRef.current.bars, dawRef.current.timeSignature),
+    []
+  );
+
+  const handleSelectPattern = useCallback((trackId: string, patternId: string) => {
+    setSelectedPatternByTrack((prev) => ({ ...prev, [trackId]: patternId }));
+    setDawTracks((prev) =>
+      prev.map((track) =>
+        track.id === trackId ? { ...track, activePatternId: patternId } : track
+      )
+    );
+  }, []);
+
+  const handleCreatePattern = useCallback(
+    (trackId: string, fromTrack: boolean) => {
+      const track = dawRef.current.tracks.find((entry) => entry.id === trackId);
+      if (!track) return;
+      pushUndoSnapshot();
+      const pattern = createPattern(track, {
+        fromTrack,
+        totalBeats: patternTotalBeats(),
+        beatsPerBar: beatsPerBar(dawRef.current.timeSignature),
+        stepsPerBar: beatsPerBar(dawRef.current.timeSignature) * 4,
+      });
+      setDawTracks((prev) =>
+        prev.map((entry) =>
+          entry.id === trackId
+            ? {
+                ...entry,
+                patterns: [...(entry.patterns || []), pattern],
+                activePatternId: pattern.id,
+              }
+            : entry
+        )
+      );
+      setSelectedPatternByTrack((prev) => ({ ...prev, [trackId]: pattern.id }));
+      flashStatus(`Created pattern "${pattern.name}" on ${track.name}`);
+    },
+    [flashStatus, patternTotalBeats, pushUndoSnapshot]
+  );
+
+  const handleDuplicatePattern = useCallback(
+    (trackId: string, patternId: string) => {
+      const track = dawRef.current.tracks.find((entry) => entry.id === trackId);
+      const pattern = track ? findPattern(track, patternId) : null;
+      if (!track || !pattern) return;
+      pushUndoSnapshot();
+      const copy = duplicatePattern(pattern, track.patterns || []);
+      setDawTracks((prev) =>
+        prev.map((entry) =>
+          entry.id === trackId
+            ? {
+                ...entry,
+                patterns: [...(entry.patterns || []), copy],
+                activePatternId: copy.id,
+              }
+            : entry
+        )
+      );
+      setSelectedPatternByTrack((prev) => ({ ...prev, [trackId]: copy.id }));
+      flashStatus(`Duplicated "${pattern.name}" → "${copy.name}"`);
+    },
+    [flashStatus, pushUndoSnapshot]
+  );
+
+  const handleRenamePattern = useCallback(
+    (trackId: string, patternId: string, name: string) => {
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId
+            ? {
+                ...track,
+                patterns: (track.patterns || []).map((pattern) =>
+                  pattern.id === patternId ? renamePattern(pattern, name) : pattern
+                ),
+              }
+            : track
+        )
+      );
+      flashStatus("Pattern renamed");
+    },
+    [flashStatus, pushUndoSnapshot]
+  );
+
+  const handleDeletePattern = useCallback(
+    (trackId: string, patternId: string) => {
+      const track = dawRef.current.tracks.find((entry) => entry.id === trackId);
+      if (!track) return;
+      pushUndoSnapshot();
+      const result = removePattern(track.patterns || [], track.patternClips || [], patternId);
+      setDawTracks((prev) =>
+        prev.map((entry) =>
+          entry.id === trackId
+            ? {
+                ...entry,
+                patterns: result.patterns,
+                patternClips: result.patternClips,
+                activePatternId:
+                  entry.activePatternId === patternId
+                    ? result.patterns[0]?.id
+                    : entry.activePatternId,
+              }
+            : entry
+        )
+      );
+      setLauncherScenes((prev) =>
+        prev.map((scene) => {
+          const slots = { ...scene.slots };
+          for (const [trackKey, slot] of Object.entries(slots)) {
+            if (slot?.patternId === patternId) slots[trackKey] = { ...slot, patternId: null };
+          }
+          return { ...scene, slots };
+        })
+      );
+      setSelectedPatternByTrack((prev) => {
+        const next = { ...prev };
+        if (next[trackId] === patternId) {
+          if (result.patterns[0]) next[trackId] = result.patterns[0].id;
+          else delete next[trackId];
+        }
+        return next;
+      });
+      flashStatus(
+        `Deleted pattern (${result.removedClipIds.length} clip${
+          result.removedClipIds.length === 1 ? "" : "s"
+        } removed)`
+      );
+    },
+    [flashStatus, pushUndoSnapshot]
+  );
+
+  const handleConvertTrackToPatterns = useCallback(
+    (trackId: string, patternId: string) => {
+      const track = dawRef.current.tracks.find((entry) => entry.id === trackId);
+      if (!track) return;
+      pushUndoSnapshot();
+      const totalBeats = patternTotalBeats();
+      const existing = findPattern(track, patternId);
+      const fallback = existing
+        ? null
+        : createPattern(track, {
+            fromTrack: true,
+            totalBeats,
+            beatsPerBar: beatsPerBar(dawRef.current.timeSignature),
+            stepsPerBar: beatsPerBar(dawRef.current.timeSignature) * 4,
+          });
+      const targetId = existing?.id || fallback!.id;
+      setDawTracks((prev) =>
+        prev.map((entry) => {
+          if (entry.id !== trackId) return entry;
+          const patterns = fallback ? [...(entry.patterns || []), fallback] : entry.patterns || [];
+          const pattern = patterns.find((candidate) => candidate.id === targetId);
+          if (!pattern) return entry;
+          const clip = makePatternClip(entry.id, pattern.id, 0, totalBeats, {
+            loop: true,
+            name: pattern.name,
+            color: pattern.color,
+          });
+          return {
+            ...entry,
+            patterns,
+            patternClips: [clip],
+            activePatternId: pattern.id,
+          };
+        })
+      );
+      setSelectedPatternByTrack((prev) => ({ ...prev, [trackId]: targetId }));
+      flashStatus(`Arrangement now plays patterns on ${track.name}`);
+    },
+    [flashStatus, patternTotalBeats, pushUndoSnapshot]
+  );
+
+  const handleAddPatternClip = useCallback(
+    (trackId: string, patternId: string, startBeat: number) => {
+      const track = dawRef.current.tracks.find((entry) => entry.id === trackId);
+      const pattern = track ? findPattern(track, patternId) : null;
+      if (!track || !pattern) return;
+      const totalBeats = patternTotalBeats();
+      const start = Math.max(0, Math.min(totalBeats - 0.25, Number(startBeat) || 0));
+      const end = Math.min(totalBeats, start + patternLengthBeats(pattern));
+      const clip = makePatternClip(trackId, patternId, start, Math.max(start + 0.25, end), {
+        loop: true,
+        name: pattern.name,
+        color: pattern.color,
+      });
+      setDawTracks((prev) =>
+        prev.map((entry) =>
+          entry.id === trackId
+            ? {
+                ...entry,
+                patternClips: normalizePatternClips(
+                  [...(entry.patternClips || []), clip],
+                  totalBeats
+                ),
+              }
+            : entry
+        )
+      );
+      flashStatus(`Placed "${pattern.name}" at beat ${clip.startBeat}`);
+    },
+    [flashStatus, patternTotalBeats]
+  );
+
+  const handleUpdatePatternClip = useCallback(
+    (trackId: string, clipId: string, patch: Partial<PatternClip>) => {
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId
+            ? {
+                ...track,
+                patternClips: (track.patternClips || []).map((clip) =>
+                  clip.id === clipId ? updatePatternClip(clip, patch) : clip
+                ),
+              }
+            : track
+        )
+      );
+    },
+    []
+  );
+
+  const handleRemovePatternClip = useCallback(
+    (trackId: string, clipId: string) => {
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId
+            ? {
+                ...track,
+                patternClips: (track.patternClips || []).filter((clip) => clip.id !== clipId),
+              }
+            : track
+        )
+      );
+    },
+    [pushUndoSnapshot]
+  );
+
+  const handleSetClipAutomation = useCallback(
+    (trackId: string, clipId: string, lanes: AutomationLane[] | null) => {
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId
+            ? {
+                ...track,
+                patternClips: (track.patternClips || []).map((clip) => {
+                  if (clip.id !== clipId) return clip;
+                  if (lanes === null) {
+                    const { automation: _automation, ...rest } = clip;
+                    return rest;
+                  }
+                  return {
+                    ...clip,
+                    automation: lanes.map((lane) => ({
+                      ...lane,
+                      points: lane.points.map((point) => ({ ...point })),
+                    })),
+                  };
+                }),
+              }
+            : track
+        )
+      );
+    },
+    []
+  );
+
+  const handleUpdatePatternAutomation = useCallback(
+    (trackId: string, patternId: string, lanes: AutomationLane[]) => {
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId
+            ? {
+                ...track,
+                patterns: (track.patterns || []).map((pattern) =>
+                  pattern.id === patternId
+                    ? { ...pattern, automation: lanes, updatedAt: Date.now() }
+                    : pattern
+                ),
+              }
+            : track
+        )
+      );
+    },
+    []
+  );
+
+  const handleAddScene = useCallback(() => {
+    pushUndoSnapshot();
+    setLauncherScenes((prev) => [
+      ...prev,
+      createScene(`Scene ${prev.length + 1}`, dawRef.current.tracks, prev.length),
+    ]);
+  }, [pushUndoSnapshot]);
+
+  const handleRenameScene = useCallback(
+    (sceneId: string, name: string) => {
+      setLauncherScenes((prev) =>
+        prev.map((scene) =>
+          scene.id === sceneId
+            ? { ...scene, name: (name || "").trim().slice(0, 80) || scene.name }
+            : scene
+        )
+      );
+    },
+    []
+  );
+
+  const handleDeleteScene = useCallback(
+    (sceneId: string) => {
+      pushUndoSnapshot();
+      if (launcherSnapshot.active.some((slot) => slot.sceneId === sceneId)) {
+        dawTransportRef.current?.stopAllClips();
+      }
+      setLauncherScenes((prev) => prev.filter((scene) => scene.id !== sceneId));
+    },
+    [launcherSnapshot.active, pushUndoSnapshot]
+  );
+
+  const handleSetSceneSlotPattern = useCallback(
+    (trackId: string, sceneId: string, patternId: string | null) => {
+      setLauncherScenes((prev) =>
+        prev.map((scene) =>
+          scene.id === sceneId
+            ? {
+                ...scene,
+                slots: {
+                  ...scene.slots,
+                  [trackId]: { ...(scene.slots[trackId] || {}), patternId },
+                },
+              }
+            : scene
+        )
+      );
+    },
+    []
+  );
+
+  const handleSetSceneFollow = useCallback(
+    (trackId: string, sceneId: string, follow: FollowActionConfig | undefined) => {
+      setLauncherScenes((prev) =>
+        prev.map((scene) => {
+          if (scene.id !== sceneId) return scene;
+          const current = scene.slots[trackId] || { patternId: null };
+          const next = { ...current };
+          if (follow) next.follow = follow;
+          else delete next.follow;
+          return { ...scene, slots: { ...scene.slots, [trackId]: next } };
+        })
+      );
+    },
+    []
+  );
+
+  const handleLaunchScene = useCallback(
+    (sceneId: string) => {
+      try {
+        dawTransportRef.current?.launchScene(sceneId);
+        setIsDawPlaying(true);
+        flashStatus("Scene launched");
+      } catch (err: any) {
+        flashStatus(`Could not launch scene: ${err?.message || err}`);
+      }
+    },
+    [flashStatus]
+  );
+
+  const handleLaunchSlot = useCallback(
+    (trackId: string, sceneId: string) => {
+      try {
+        dawTransportRef.current?.launchSlot(trackId, sceneId);
+        setIsDawPlaying(true);
+      } catch (err: any) {
+        flashStatus(`Could not launch clip: ${err?.message || err}`);
+      }
+    },
+    [flashStatus]
+  );
+
+  const handleStopTrackClip = useCallback((trackId: string) => {
+    dawTransportRef.current?.stopTrack(trackId);
+  }, []);
+
+  const handleStopAllClips = useCallback(() => {
+    dawTransportRef.current?.stopAllClips();
+    flashStatus("Stopped all clips");
+  }, [flashStatus]);
+
+  const handleSetLauncherQuantize = useCallback((beats: number) => {
+    setLauncherQuantize(clampLauncherQuantum(beats, 4));
+  }, []);
+
+  const handleToggleLauncherPerformance = useCallback(() => {
+    const next = !launcherPerformanceMode;
+    setLauncherPerformanceMode(next);
+    dawTransportRef.current?.setPerformanceMode(next);
+    flashStatus(next ? "Performance mode: launcher only" : "Performance mode off — arrangement plays under clips");
+  }, [flashStatus, launcherPerformanceMode]);
+
+  const handleCaptureLauncherScene = useCallback(() => {
+    pushUndoSnapshot();
+    const active = launcherSnapshot.active.map((slot) => ({
+      trackId: slot.trackId,
+      patternId: slot.patternId,
+    }));
+    const scene = captureSceneAtBeat(
+      dawRef.current.tracks,
+      launcherScenes,
+      readPlayheadBeat(),
+      `Scene ${launcherScenes.length + 1}`,
+      active
+    );
+    setLauncherScenes((prev) => [...prev, scene]);
+    flashStatus("Captured scene from the playhead");
+  }, [flashStatus, launcherScenes, launcherSnapshot.active, pushUndoSnapshot]);
+
   useEffect(() => {
     const transport = new DawTransport(
       () => dawRef.current,
@@ -1815,6 +2365,7 @@ export const AppShell: React.FC = () => {
         playheadStore.set(beat, step16);
       }
     );
+    transport.setLauncherChangeHandler((snapshot) => setLauncherSnapshot(snapshot));
     dawTransportRef.current = transport;
     return () => {
       transport.stop();
@@ -1968,6 +2519,11 @@ export const AppShell: React.FC = () => {
         markers: d.markers,
         timeSignature: d.timeSignature,
         countInBars: d.countInBars,
+        launcher: {
+          scenes: launcherScenes,
+          quantizeBeats: launcherQuantize,
+          performanceMode: launcherPerformanceMode,
+        },
         mix: d.mix,
         assets,
         assetAudio,
@@ -1980,7 +2536,7 @@ export const AppShell: React.FC = () => {
     } catch (err) {
       flashStatus(`Could not export project: ${String(err)}`);
     }
-  }, [track, fxGraph, flashStatus]);
+  }, [track, fxGraph, flashStatus, launcherScenes, launcherQuantize, launcherPerformanceMode]);
 
   const handleLoadProjectJson = useCallback(
     async (file: File) => {
@@ -2050,13 +2606,22 @@ export const AppShell: React.FC = () => {
           Array.isArray(data.fxBuses) && data.fxBuses.length > 0
             ? (data.fxBuses as FxBus[])
             : dawRef.current.fxBuses;
+        const loadBars = data.bars ?? dawRef.current.bars;
+        const loadTimeSignature = data.timeSignature || dawRef.current.timeSignature;
+        const patternMigration = migratePatternSession(
+          { ...data, tracks: rawTracks, bars: loadBars, timeSignature: loadTimeSignature },
+          {
+            createDefaultScene: true,
+            totalBeats: meterTotalBeats(loadBars, loadTimeSignature),
+          }
+        );
         const sanitized = sanitizeLoadedArrangement({
           bpm: data.projectBpm ?? projectBpm,
           tempoMap: data.tempoMap,
           playbackSpeed: data.playbackSpeed ?? 1,
-          bars: data.bars ?? dawRef.current.bars,
-          timeSignature: data.timeSignature,
-          tracks: rawTracks,
+          bars: loadBars,
+          timeSignature: loadTimeSignature,
+          tracks: patternMigration.tracks,
           fxBuses: loadedBuses,
           automation: Array.isArray(data.automation) ? data.automation : [],
           controllers: Array.isArray(data.controllers) ? data.controllers : [],
@@ -2076,6 +2641,18 @@ export const AppShell: React.FC = () => {
           typeof data.swing === "number" ? Math.max(0, Math.min(0.65, data.swing)) : 0
         );
         setTimeSignature(sanitized.timeSignature);
+        setLauncherScenes(patternMigration.launcher.scenes);
+        setLauncherQuantize(patternMigration.launcher.quantizeBeats);
+        setLauncherPerformanceMode(patternMigration.launcher.performanceMode);
+        setLauncherSnapshot({
+          active: [],
+          pending: [],
+          performanceMode: patternMigration.launcher.performanceMode,
+          quantizeBeats: patternMigration.launcher.quantizeBeats,
+        });
+        setSelectedPatternByTrack({});
+        dawTransportRef.current?.resetLauncher();
+        dawTransportRef.current?.setPerformanceMode(patternMigration.launcher.performanceMode);
         setProjectBpm(sanitized.bpm);
         applyTempoMap(sanitized.tempoMap, {
           bpm: sanitized.bpm,
@@ -2238,12 +2815,29 @@ export const AppShell: React.FC = () => {
         markers: d.markers,
         timeSignature: d.timeSignature,
         countInBars: d.countInBars,
+        launcher: {
+          scenes: launcherScenes,
+          quantizeBeats: launcherQuantize,
+          performanceMode: launcherPerformanceMode,
+        },
 
         mix: d.mix,
         audioWav,
       };
     },
-    [buffer, track, projectBpm, effectiveTempoMap, drumKit, fxGraph, activeFxBusId, projectAssetList]
+    [
+      buffer,
+      track,
+      projectBpm,
+      effectiveTempoMap,
+      drumKit,
+      fxGraph,
+      activeFxBusId,
+      projectAssetList,
+      launcherScenes,
+      launcherQuantize,
+      launcherPerformanceMode,
+    ]
   );
 
   const applyFullSession = useCallback(
@@ -2261,13 +2855,30 @@ export const AppShell: React.FC = () => {
         Array.isArray(sess.fxBuses) && sess.fxBuses.length > 0
           ? sess.fxBuses
           : dawRef.current.fxBuses;
+      const rawBars = typeof sess.bars === "number" ? sess.bars : dawRef.current.bars;
+      const rawTimeSignature = sess.timeSignature || dawRef.current.timeSignature;
+      // Schema-4 and older sessions have one implicit pattern per track. This
+      // snapshots it into the library (or sanitizes an existing one) without
+      // dropping any legacy fields.
+      const patternMigration = migratePatternSession(
+        {
+          ...(sess as unknown as Record<string, unknown>),
+          bars: rawBars,
+          timeSignature: rawTimeSignature,
+          tracks: restoredTracksRaw,
+        },
+        {
+          createDefaultScene: true,
+          totalBeats: meterTotalBeats(rawBars, rawTimeSignature),
+        }
+      );
       const sanitized = sanitizeLoadedArrangement({
         bpm: typeof sess.projectBpm === "number" ? sess.projectBpm : sess.track?.bpm,
         tempoMap: sess.tempoMap,
         playbackSpeed: sess.playbackSpeed,
-        bars: typeof sess.bars === "number" ? sess.bars : dawRef.current.bars,
-        timeSignature: sess.timeSignature,
-        tracks: restoredTracksRaw,
+        bars: rawBars,
+        timeSignature: rawTimeSignature,
+        tracks: patternMigration.tracks,
         fxBuses: restoredBusesRaw,
         automation: Array.isArray(sess.automation) ? sess.automation : [],
         controllers: Array.isArray(sess.controllers) ? sess.controllers : [],
@@ -2359,6 +2970,20 @@ export const AppShell: React.FC = () => {
       setCountInBars(
         typeof sess.countInBars === "number" ? Math.max(0, Math.min(2, sess.countInBars)) : 0
       );
+      setLauncherScenes(patternMigration.launcher.scenes);
+      setLauncherQuantize(patternMigration.launcher.quantizeBeats);
+      setLauncherPerformanceMode(patternMigration.launcher.performanceMode);
+      setLauncherSnapshot({
+        active: [],
+        pending: [],
+        performanceMode: patternMigration.launcher.performanceMode,
+        quantizeBeats: patternMigration.launcher.quantizeBeats,
+      });
+      setSelectedPatternByTrack({});
+      if (dawTransportRef.current) {
+        dawTransportRef.current.resetLauncher();
+        dawTransportRef.current.setPerformanceMode(patternMigration.launcher.performanceMode);
+      }
 
       if (sess.mix) {
         setMix(ensureMixState(sess.mix, restoredTracks));
@@ -3029,6 +3654,12 @@ export const AppShell: React.FC = () => {
       pushUndoSnapshot();
       const nt = createNewDawTrack(type, dawTracks.length);
       setDawTracks((prev) => [...prev, nt]);
+      setLauncherScenes((prev) =>
+        prev.map((scene) => ({
+          ...scene,
+          slots: { ...scene.slots, [nt.id]: { patternId: null } },
+        }))
+      );
       setSelectedTrackId(nt.id);
       flashStatus(`Added track: ${nt.name}`);
     },
@@ -3416,6 +4047,16 @@ export const AppShell: React.FC = () => {
     }));
   }, []);
 
+  const handleChangeRouting = useCallback((routing: MixRouting) => {
+    setMix((prev) => {
+      const normalized = normalizeMixRouting(routing, dawRef.current.tracks);
+      return ensureMixState(
+        { ...prev, routing: normalized, activeSnapshotId: null },
+        dawRef.current.tracks
+      );
+    });
+  }, []);
+
   const handleChangeMaster = useCallback((patch: Partial<MasterStrip>) => {
     setMix((prev) => ({
       ...prev,
@@ -3470,6 +4111,7 @@ export const AppShell: React.FC = () => {
             strips: snapshot.strips,
             master: snapshot.master,
             returns: snapshot.returns || prev.returns,
+            routing: snapshot.routing ?? prev.routing,
           },
           dawRef.current.tracks
         );
@@ -3478,6 +4120,7 @@ export const AppShell: React.FC = () => {
           strips: restored.strips,
           master: { ...snapshot.master },
           returns: restored.returns,
+          routing: restored.routing,
           activeSnapshotId: snapshot.id,
         };
       });
@@ -3561,7 +4204,13 @@ export const AppShell: React.FC = () => {
   );
 
   const handleExportStems = useCallback(
-    async (opts: MixerExportOptions & { scope: "tracks" | "buses" | "both"; busId?: string }) => {
+    async (
+      opts: MixerExportOptions & {
+        scope: "tracks" | "buses" | "groups" | "both" | "all";
+        busId?: string;
+        groupId?: string;
+      }
+    ) => {
       const st = dawRef.current;
       if (st.tracks.length === 0) {
         flashStatus("No tracks to export");
@@ -3608,7 +4257,7 @@ export const AppShell: React.FC = () => {
         await new Promise<void>((resolve) => setTimeout(resolve, 25));
       };
 
-      if (opts.scope !== "buses") {
+      if (opts.scope !== "buses" && opts.scope !== "groups") {
         for (let i = 0; i < st.tracks.length; i++) {
           const t = st.tracks[i];
           flashStatus(`Rendering stem ${i + 1}/${st.tracks.length}: ${t.name}…`);
@@ -3619,7 +4268,7 @@ export const AppShell: React.FC = () => {
         }
       }
 
-      if (opts.scope !== "tracks") {
+      if (opts.scope === "buses" || opts.scope === "both" || opts.scope === "all") {
         const buses = st.fxBuses || [];
         for (const bus of buses) {
           if (opts.busId && bus.id !== opts.busId) continue;
@@ -3631,6 +4280,25 @@ export const AppShell: React.FC = () => {
           const stemName = uniqueName(`${base}_Bus_${sanitizeFileName(bus.name)}.wav`);
           await collectStem(stemName, () =>
             renderBusStem(sourceBuf, fxGraph, st, bus.id, opts)
+          );
+        }
+      }
+
+      if (opts.scope === "groups" || opts.scope === "all") {
+        const plan = computeRoutingPlan(st.tracks, st.mix ?? ensureMixState(undefined, st.tracks));
+        // Export top-level group stems. Nested group processing is included in
+        // its parent stem; exporting every nested bus would double-count when
+        // the stems are summed.
+        for (const group of plan.routing.groups) {
+          if (opts.groupId && group.id !== opts.groupId) continue;
+          const outputs = plan.connectionsBySource.get(group.id) ?? [];
+          const topLevel = outputs.some((c) => c.targetId === "master");
+          if (!topLevel) continue;
+          if ((plan.tracksByGroup.get(group.id) ?? []).length === 0) continue;
+          flashStatus(`Rendering group stem "${group.name}"…`);
+          const stemName = uniqueName(`${base}_Group_${sanitizeFileName(group.name)}.wav`);
+          await collectStem(stemName, () =>
+            renderGroupStem(sourceBuf, fxGraph, st, group.id, opts)
           );
         }
       }
@@ -5405,6 +6073,10 @@ export const AppShell: React.FC = () => {
     selectedTrackId,
     drumKit,
     quantize,
+    launcherScenes,
+    launcherQuantize,
+    launcherPerformanceMode,
+    launcherSnapshot,
 
     mix,
   });
@@ -5438,6 +6110,10 @@ export const AppShell: React.FC = () => {
     selectedTrackId,
     drumKit,
     quantize,
+    launcherScenes,
+    launcherQuantize,
+    launcherPerformanceMode,
+    launcherSnapshot,
 
     mix,
   };
@@ -5661,6 +6337,22 @@ export const AppShell: React.FC = () => {
             ? "No sample"
             : projectAssets.get(t.assetId || LEGACY_ASSET_ID)?.name || t.assetId || LEGACY_ASSET_ID,
           clips: t.clips || [],
+          patterns: (t.patterns || []).map((pattern) => ({
+            id: pattern.id,
+            name: pattern.name,
+            lengthBeats: pattern.lengthBeats,
+            events: pattern.content.events?.length || 0,
+            synthNotes: pattern.content.synthSteps?.length || 0,
+            drumHits: pattern.content.drumGrid
+              ? Object.values(pattern.content.drumGrid).reduce(
+                  (sum, lane) => sum + (lane || []).filter(Boolean).length,
+                  0
+                )
+              : 0,
+            automationLanes: pattern.automation.length,
+          })),
+          patternClips: t.patternClips || [],
+          activePatternId: t.activePatternId || null,
           sliceCount: (Array.isArray(t.slices) ? t.slices : s.slices).length,
           slices: (Array.isArray(t.slices) ? t.slices : s.slices).map((sl) => ({
             index: sl.index,
@@ -5689,6 +6381,13 @@ export const AppShell: React.FC = () => {
         markers: s.markers,
         timeSignature: s.timeSignature,
         countInBars: s.countInBars,
+        launcher: {
+          scenes: s.launcherScenes,
+          quantizeBeats: s.launcherQuantize,
+          performanceMode: s.launcherPerformanceMode,
+          active: s.launcherSnapshot.active,
+          pending: s.launcherSnapshot.pending,
+        },
 
         mix: {
           master: s.mix.master,
@@ -5700,6 +6399,7 @@ export const AppShell: React.FC = () => {
             savedAt: snap.savedAt,
           })),
           strips: s.mix.strips,
+          routing: s.mix.routing,
         },
       },
     };
@@ -5712,7 +6412,7 @@ export const AppShell: React.FC = () => {
       agentClientRef.current?.pushState(buildStateSnapshot());
     }, 150);
     return () => window.clearTimeout(t);
-  }, [agentConnected, track, buffer, slices, fxGraph, activeTab, playMode, layout, drumPattern, drumVol, dawTracks, dawBars, swing, loopRegion, fxBuses, controllers, playbackSpeed, effectiveTempoMap, projectAssetList, automation, markers, timeSignature, countInBars, buildStateSnapshot]);
+  }, [agentConnected, track, buffer, slices, fxGraph, activeTab, playMode, layout, drumPattern, drumVol, dawTracks, dawBars, swing, loopRegion, fxBuses, controllers, playbackSpeed, effectiveTempoMap, projectAssetList, automation, markers, timeSignature, countInBars, launcherScenes, launcherQuantize, launcherPerformanceMode, launcherSnapshot, buildStateSnapshot]);
 
   // Latest session/project callbacks for the long-lived agent bridge closure.
   const buildFullSessionRef = useRef(buildFullSession);
@@ -6914,6 +7614,628 @@ export const AppShell: React.FC = () => {
             return { updated: true, trackCount: dawRef.current.tracks.length };
           }
 
+          case "list_patterns": {
+            const filter = typeof args.trackId === "string" ? args.trackId : null;
+            return {
+              tracks: dawRef.current.tracks
+                .filter((track) => !filter || track.id === filter)
+                .map((track) => ({
+                  trackId: track.id,
+                  trackName: track.name,
+                  type: track.type,
+                  activePatternId: track.activePatternId || null,
+                  usesPatternArrangement:
+                    Boolean(track.patternClips && track.patternClips.length > 0),
+                  patterns: (track.patterns || []).map((pattern) => ({
+                    id: pattern.id,
+                    name: pattern.name,
+                    lengthBeats: pattern.lengthBeats,
+                    events: pattern.content.events?.length || 0,
+                    drumHits: pattern.content.drumGrid
+                      ? Object.values(pattern.content.drumGrid).reduce(
+                          (sum, lane) => sum + (lane || []).filter(Boolean).length,
+                          0
+                        )
+                      : 0,
+                    synthNotes: pattern.content.synthSteps?.length || 0,
+                    automationLanes: pattern.automation.length,
+                  })),
+                  clips: track.patternClips || [],
+                })),
+            };
+          }
+
+          case "create_pattern": {
+            const trackId =
+              (typeof args.trackId === "string" && args.trackId) ||
+              dawRef.current.tracks.find((t) => t.id === dawRef.current.selectedTrackId)?.id ||
+              dawRef.current.tracks.find((t) => t.type === "sampler")?.id ||
+              dawRef.current.tracks[0]?.id;
+            const track = dawRef.current.tracks.find((entry) => entry.id === trackId);
+            if (!track) throw new Error("No track available for a pattern.");
+            pushUndoSnapshot();
+            const pattern = createPattern(track, {
+              name: typeof args.name === "string" ? args.name : undefined,
+              fromTrack: args.fromTrack !== false,
+              lengthBeats:
+                typeof args.lengthBeats === "number" ? args.lengthBeats : undefined,
+              totalBeats: patternTotalBeats(),
+              beatsPerBar: beatsPerBar(dawRef.current.timeSignature),
+              stepsPerBar: beatsPerBar(dawRef.current.timeSignature) * 4,
+            });
+            const shouldAddClip = Boolean(args.addClip);
+            const totalBeats = patternTotalBeats();
+            setDawTracks((prev) =>
+              prev.map((entry) =>
+                entry.id === track.id
+                  ? {
+                      ...entry,
+                      patterns: [...(entry.patterns || []), pattern],
+                      activePatternId: pattern.id,
+                      ...(shouldAddClip
+                        ? {
+                            patternClips: normalizePatternClips(
+                              [
+                                ...(entry.patternClips || []),
+                                makePatternClip(
+                                  entry.id,
+                                  pattern.id,
+                                  0,
+                                  Math.min(totalBeats, patternLengthBeats(pattern)),
+                                  { loop: true, name: pattern.name, color: pattern.color }
+                                ),
+                              ],
+                              totalBeats
+                            ),
+                          }
+                        : {}),
+                    }
+                  : entry
+              )
+            );
+            setSelectedPatternByTrack((prev) => ({ ...prev, [track.id]: pattern.id }));
+            flashStatus(`MCP: created pattern "${pattern.name}" on ${track.name}`);
+            return { pattern, trackId: track.id };
+          }
+
+          case "duplicate_pattern": {
+            const patternId = String(args.patternId);
+            const track =
+              dawRef.current.tracks.find((entry) => entry.id === args.trackId) ||
+              dawRef.current.tracks.find((entry) =>
+                (entry.patterns || []).some((pattern) => pattern.id === patternId)
+              );
+            const source = track
+              ? (track.patterns || []).find((pattern) => pattern.id === patternId)
+              : null;
+            if (!track || !source) throw new Error(`Unknown pattern: ${patternId}`);
+            pushUndoSnapshot();
+            const copy = duplicatePattern(
+              source,
+              track.patterns || [],
+              typeof args.name === "string" ? args.name : undefined
+            );
+            setDawTracks((prev) =>
+              prev.map((entry) =>
+                entry.id === track.id
+                  ? {
+                      ...entry,
+                      patterns: [...(entry.patterns || []), copy],
+                      activePatternId: copy.id,
+                    }
+                  : entry
+              )
+            );
+            setSelectedPatternByTrack((prev) => ({ ...prev, [track.id]: copy.id }));
+            flashStatus(`MCP: duplicated pattern "${source.name}"`);
+            return { pattern: copy, trackId: track.id };
+          }
+
+          case "rename_pattern": {
+            const patternId = String(args.patternId);
+            const track =
+              dawRef.current.tracks.find((entry) => entry.id === args.trackId) ||
+              dawRef.current.tracks.find((entry) =>
+                (entry.patterns || []).some((pattern) => pattern.id === patternId)
+              );
+            if (!track) throw new Error(`Unknown pattern: ${patternId}`);
+            pushUndoSnapshot();
+            setDawTracks((prev) =>
+              prev.map((entry) =>
+                entry.id === track.id
+                  ? {
+                      ...entry,
+                      patterns: (entry.patterns || []).map((pattern) =>
+                        pattern.id === patternId
+                          ? renamePattern(pattern, String(args.name))
+                          : pattern
+                      ),
+                    }
+                  : entry
+              )
+            );
+            return { patternId, name: String(args.name), trackId: track.id };
+          }
+
+          case "delete_pattern": {
+            const patternId = String(args.patternId);
+            const track =
+              dawRef.current.tracks.find((entry) => entry.id === args.trackId) ||
+              dawRef.current.tracks.find((entry) =>
+                (entry.patterns || []).some((pattern) => pattern.id === patternId)
+              );
+            if (!track) throw new Error(`Unknown pattern: ${patternId}`);
+            pushUndoSnapshot();
+            const result = removePattern(
+              track.patterns || [],
+              track.patternClips || [],
+              patternId
+            );
+            setDawTracks((prev) =>
+              prev.map((entry) =>
+                entry.id === track.id
+                  ? {
+                      ...entry,
+                      patterns: result.patterns,
+                      patternClips: result.patternClips,
+                      activePatternId:
+                        entry.activePatternId === patternId
+                          ? result.patterns[0]?.id
+                          : entry.activePatternId,
+                    }
+                  : entry
+              )
+            );
+            setLauncherScenes((prev) =>
+              prev.map((scene) => {
+                const slots = { ...scene.slots };
+                for (const [trackKey, slot] of Object.entries(slots)) {
+                  if (slot?.patternId === patternId) {
+                    slots[trackKey] = { ...slot, patternId: null };
+                  }
+                }
+                return { ...scene, slots };
+              })
+            );
+            setSelectedPatternByTrack((prev) => {
+              if (prev[track.id] !== patternId) return prev;
+              const next = { ...prev };
+              if (result.patterns[0]) next[track.id] = result.patterns[0].id;
+              else delete next[track.id];
+              return next;
+            });
+            return { patternId, removedClips: result.removedClipIds, trackId: track.id };
+          }
+
+          case "set_pattern_content": {
+            const patternId = String(args.patternId);
+            const track =
+              dawRef.current.tracks.find((entry) => entry.id === args.trackId) ||
+              dawRef.current.tracks.find((entry) =>
+                (entry.patterns || []).some((pattern) => pattern.id === patternId)
+              );
+            if (!track) throw new Error(`Unknown pattern: ${patternId}`);
+            const existing = (track.patterns || []).find((pattern) => pattern.id === patternId);
+            if (!existing) throw new Error(`Unknown pattern: ${patternId}`);
+            const content = { ...existing.content };
+            if (Array.isArray(args.events)) content.events = args.events;
+            if (args.drumGrid && typeof args.drumGrid === "object") {
+              content.drumGrid = args.drumGrid;
+            }
+            if (Array.isArray(args.synthSteps)) content.synthSteps = args.synthSteps;
+            const sanitized = sanitizeTrackPatterns(
+              [{ ...existing, content, lengthBeats: args.lengthBeats ?? existing.lengthBeats }],
+              track.id,
+              {
+                beatsPerBar: beatsPerBar(dawRef.current.timeSignature),
+                stepsPerBar: beatsPerBar(dawRef.current.timeSignature) * 4,
+              }
+            )[0];
+            if (!sanitized) throw new Error("Pattern content could not be sanitized.");
+            pushUndoSnapshot();
+            setDawTracks((prev) =>
+              prev.map((entry) =>
+                entry.id === track.id
+                  ? {
+                      ...entry,
+                      patterns: (entry.patterns || []).map((pattern) =>
+                        pattern.id === patternId ? sanitized : pattern
+                      ),
+                    }
+                  : entry
+              )
+            );
+            return { pattern: sanitized, trackId: track.id };
+          }
+
+          case "add_pattern_clip": {
+            const patternId = String(args.patternId);
+            const track =
+              dawRef.current.tracks.find((entry) => entry.id === args.trackId) ||
+              dawRef.current.tracks.find((entry) =>
+                (entry.patterns || []).some((pattern) => pattern.id === patternId)
+              );
+            const pattern = track
+              ? (track.patterns || []).find((entry) => entry.id === patternId)
+              : null;
+            if (!track || !pattern) throw new Error(`Unknown pattern: ${patternId}`);
+            const totalBeats = patternTotalBeats();
+            const startBeat = Math.max(0, Number(args.startBeat) || 0);
+            const endBeat =
+              typeof args.endBeat === "number"
+                ? Number(args.endBeat)
+                : Math.min(totalBeats, startBeat + patternLengthBeats(pattern));
+            const clip = makePatternClip(track.id, pattern.id, startBeat, endBeat, {
+              loop: args.loop !== false,
+              gain: typeof args.gain === "number" ? args.gain : 1,
+              velocityScale: typeof args.velocityScale === "number" ? args.velocityScale : 1,
+              transposeSemitones:
+                typeof args.transposeSemitones === "number" ? args.transposeSemitones : 0,
+              name: pattern.name,
+              color: pattern.color,
+            });
+            pushUndoSnapshot();
+            setDawTracks((prev) =>
+              prev.map((entry) =>
+                entry.id === track.id
+                  ? {
+                      ...entry,
+                      patternClips: normalizePatternClips(
+                        [...(entry.patternClips || []), clip],
+                        totalBeats
+                      ),
+                    }
+                  : entry
+              )
+            );
+            return { clip, trackId: track.id };
+          }
+
+          case "update_pattern_clip": {
+            const clipId = String(args.clipId);
+            const track =
+              dawRef.current.tracks.find((entry) => entry.id === args.trackId) ||
+              dawRef.current.tracks.find((entry) =>
+                (entry.patternClips || []).some((clip) => clip.id === clipId)
+              );
+            const clip = track
+              ? (track.patternClips || []).find((entry) => entry.id === clipId)
+              : null;
+            if (!track || !clip) throw new Error(`Unknown pattern clip: ${clipId}`);
+            const patch: Partial<PatternClip> & { automation?: AutomationLane[] } = {};
+            for (const key of [
+              "startBeat",
+              "endBeat",
+              "gain",
+              "velocityScale",
+              "transposeSemitones",
+            ] as const) {
+              if (typeof args[key] === "number") patch[key] = Number(args[key]);
+            }
+            if (typeof args.loop === "boolean") patch.loop = args.loop;
+            if (typeof args.muted === "boolean") patch.muted = args.muted;
+            if (Array.isArray(args.automationPoints)) {
+              let lanes = clip.automation ? clip.automation.map((l) => ({ ...l, points: [...l.points] })) : [];
+              const byParam = new Map<string, Array<{ beat: number; value: number; curve?: any }>>();
+              for (const point of args.automationPoints) {
+                if (!point || typeof point !== "object") continue;
+                const param = String(point.param || "volume");
+                if (!["volume", "pan", "filterCutoff", "send"].includes(param)) continue;
+                const list = byParam.get(param) || [];
+                list.push({
+                  beat: Math.max(0, Number(point.beat) || 0),
+                  value: Number(point.value) || 0,
+                  curve: point.curve,
+                });
+                byParam.set(param, list);
+              }
+              for (const [param, points] of byParam) {
+                lanes = setAutomationLane(
+                  lanes,
+                  track.id,
+                  param as any,
+                  points.map((point) =>
+                    makeAutomationPoint(point.beat, point.value, param as any, point.curve)
+                  )
+                );
+              }
+              patch.automation = lanes;
+            }
+            pushUndoSnapshot();
+            setDawTracks((prev) =>
+              prev.map((entry) =>
+                entry.id === track.id
+                  ? {
+                      ...entry,
+                      patternClips: normalizePatternClips(
+                        (entry.patternClips || []).map((entryClip) =>
+                          entryClip.id === clipId
+                            ? updatePatternClip(
+                                args.clearAutomation === true
+                                  ? (() => {
+                                      const { automation: _a, ...rest } = entryClip;
+                                      return rest as PatternClip;
+                                    })()
+                                  : entryClip,
+                                patch
+                              )
+                            : entryClip
+                        ),
+                        patternTotalBeats()
+                      ),
+                    }
+                  : entry
+              )
+            );
+            return { clipId, trackId: track.id, patch };
+          }
+
+          case "remove_pattern_clip": {
+            const clipId = String(args.clipId);
+            const track =
+              dawRef.current.tracks.find((entry) => entry.id === args.trackId) ||
+              dawRef.current.tracks.find((entry) =>
+                (entry.patternClips || []).some((clip) => clip.id === clipId)
+              );
+            if (!track) throw new Error(`Unknown pattern clip: ${clipId}`);
+            pushUndoSnapshot();
+            setDawTracks((prev) =>
+              prev.map((entry) =>
+                entry.id === track.id
+                  ? {
+                      ...entry,
+                      patternClips: (entry.patternClips || []).filter(
+                        (clip) => clip.id !== clipId
+                      ),
+                    }
+                  : entry
+              )
+            );
+            return { clipId, trackId: track.id, removed: true };
+          }
+
+          case "set_pattern_automation": {
+            const patternId = String(args.patternId);
+            const track =
+              dawRef.current.tracks.find((entry) => entry.id === args.trackId) ||
+              dawRef.current.tracks.find((entry) =>
+                (entry.patterns || []).some((pattern) => pattern.id === patternId)
+              );
+            const pattern = track
+              ? (track.patterns || []).find((entry) => entry.id === patternId)
+              : null;
+            if (!track || !pattern) throw new Error(`Unknown pattern: ${patternId}`);
+            let lanes = Array.isArray(args.lanes)
+              ? sanitizeAutomationLanes(args.lanes, track.id)
+              : pattern.automation;
+            if (Array.isArray(args.points) && typeof args.param === "string") {
+              const param = String(args.param);
+              if (!["volume", "pan", "filterCutoff", "send"].includes(param)) {
+                throw new Error(`Unknown automation param: ${param}`);
+              }
+              const points = args.points
+                .filter((point: any) => point && typeof point === "object")
+                .map((point: any) =>
+                  makeAutomationPoint(
+                    Number(point.beat) || 0,
+                    Number(point.value) || 0,
+                    param as any,
+                    point.curve
+                  )
+                );
+              lanes = setAutomationLane(lanes, track.id, param as any, points);
+            }
+            pushUndoSnapshot();
+            setDawTracks((prev) =>
+              prev.map((entry) =>
+                entry.id === track.id
+                  ? {
+                      ...entry,
+                      patterns: (entry.patterns || []).map((entryPattern) =>
+                        entryPattern.id === patternId
+                          ? { ...entryPattern, automation: lanes, updatedAt: Date.now() }
+                          : entryPattern
+                      ),
+                    }
+                  : entry
+              )
+            );
+            return { patternId, trackId: track.id, automationLanes: lanes.length };
+          }
+
+          case "list_scenes": {
+            return {
+              scenes: launcherScenes,
+              quantizeBeats: launcherQuantize,
+              performanceMode: launcherPerformanceMode,
+              active: launcherSnapshot.active,
+              pending: launcherSnapshot.pending,
+            };
+          }
+
+          case "create_scene": {
+            pushUndoSnapshot();
+            const scene = createScene(
+              typeof args.name === "string" ? args.name : `Scene ${launcherScenes.length + 1}`,
+              dawRef.current.tracks,
+              launcherScenes.length
+            );
+            if (args.slots && typeof args.slots === "object") {
+              for (const [trackId, patternId] of Object.entries(args.slots as Record<string, unknown>)) {
+                if (!(trackId in scene.slots)) continue;
+                scene.slots[trackId] = {
+                  patternId: typeof patternId === "string" ? patternId : null,
+                };
+              }
+            }
+            const sanitized = sanitizeScenes(
+              [scene],
+              dawRef.current.tracks,
+              new Map(
+                dawRef.current.tracks.map((track) => [
+                  track.id,
+                  new Set((track.patterns || []).map((pattern) => pattern.id)),
+                ])
+              )
+            )[0];
+            setLauncherScenes((prev) => [...prev, sanitized || scene]);
+            return { scene: sanitized || scene };
+          }
+
+          case "update_scene": {
+            const sceneId = String(args.sceneId);
+            if (!launcherScenes.some((scene) => scene.id === sceneId)) {
+              throw new Error(`Unknown scene: ${sceneId}`);
+            }
+            pushUndoSnapshot();
+            setLauncherScenes((prev) =>
+              prev.map((scene) => {
+                if (scene.id !== sceneId) return scene;
+                const slots = { ...scene.slots };
+                if (args.slots && typeof args.slots === "object") {
+                  for (const [trackId, patternId] of Object.entries(
+                    args.slots as Record<string, unknown>
+                  )) {
+                    if (!(trackId in slots)) continue;
+                    slots[trackId] = {
+                      ...(slots[trackId] || { patternId: null }),
+                      patternId: typeof patternId === "string" ? patternId : null,
+                    };
+                  }
+                }
+                if (args.follow && typeof args.follow === "object") {
+                  const action = String((args.follow as any).action || "none");
+                  const afterBars = Math.max(1, Math.min(64, Number((args.follow as any).afterBars) || 4));
+                  for (const trackId of Object.keys(args.slots || {})) {
+                    if (!(trackId in slots)) continue;
+                    if (action === "none") {
+                      const next = { ...slots[trackId] };
+                      delete next.follow;
+                      slots[trackId] = next;
+                    } else {
+                      slots[trackId] = {
+                        ...slots[trackId],
+                        follow: { action: action as any, afterBars },
+                      };
+                    }
+                  }
+                }
+                return {
+                  ...scene,
+                  ...(typeof args.name === "string" && args.name.trim()
+                    ? { name: args.name.trim() }
+                    : {}),
+                  slots,
+                };
+              })
+            );
+            return { sceneId, updated: true };
+          }
+
+          case "delete_scene": {
+            const sceneId = String(args.sceneId);
+            if (!launcherScenes.some((scene) => scene.id === sceneId)) {
+              throw new Error(`Unknown scene: ${sceneId}`);
+            }
+            if (launcherSnapshot.active.some((slot) => slot.sceneId === sceneId)) {
+              dawTransportRef.current?.stopAllClips();
+            }
+            pushUndoSnapshot();
+            setLauncherScenes((prev) => prev.filter((scene) => scene.id !== sceneId));
+            return { sceneId, deleted: true };
+          }
+
+          case "launch_scene": {
+            const sceneId = String(args.sceneId);
+            dawTransportRef.current?.launchScene(sceneId);
+            setIsDawPlaying(true);
+            flashStatus("MCP: launched scene");
+            return { sceneId, launched: true };
+          }
+
+          case "launch_scene_slot": {
+            const sceneId = String(args.sceneId);
+            const trackId = String(args.trackId);
+            dawTransportRef.current?.launchSlot(trackId, sceneId);
+            setIsDawPlaying(true);
+            return { sceneId, trackId, launched: true };
+          }
+
+          case "stop_clip": {
+            const trackId = String(args.trackId);
+            dawTransportRef.current?.stopTrack(trackId);
+            return { trackId, stopping: true };
+          }
+
+          case "stop_all_clips": {
+            dawTransportRef.current?.stopAllClips();
+            return { stopping: true };
+          }
+
+          case "set_launcher_quantize": {
+            const beats = clampLauncherQuantum(Number(args.beats), launcherQuantize);
+            setLauncherQuantize(beats);
+            return { quantizeBeats: beats };
+          }
+
+          case "set_follow_action": {
+            const sceneId = String(args.sceneId);
+            const trackId = String(args.trackId);
+            const action = String(args.action);
+            if (!["none", "next", "previous", "random", "stop"].includes(action)) {
+              throw new Error(`Unknown follow action: ${action}`);
+            }
+            const afterBars = Math.max(1, Math.min(64, Number(args.afterBars) || 4));
+            setLauncherScenes((prev) =>
+              prev.map((scene) => {
+                if (scene.id !== sceneId) return scene;
+                const current = scene.slots[trackId] || { patternId: null };
+                const next = { ...current };
+                if (action === "none") delete next.follow;
+                else next.follow = { action: action as any, afterBars };
+                return { ...scene, slots: { ...scene.slots, [trackId]: next } };
+              })
+            );
+            return { sceneId, trackId, action, afterBars };
+          }
+
+          case "set_performance_mode": {
+            const enabled = Boolean(args.enabled);
+            setLauncherPerformanceMode(enabled);
+            dawTransportRef.current?.setPerformanceMode(enabled);
+            flashStatus(
+              enabled ? "MCP: performance mode on" : "MCP: performance mode off"
+            );
+            return { performanceMode: enabled };
+          }
+
+          case "capture_scene": {
+            pushUndoSnapshot();
+            const active = launcherSnapshot.active.map((slot) => ({
+              trackId: slot.trackId,
+              patternId: slot.patternId,
+            }));
+            const scene = captureSceneAtBeat(
+              dawRef.current.tracks,
+              launcherScenes,
+              readPlayheadBeat(),
+              typeof args.name === "string" ? args.name : undefined,
+              active
+            );
+            setLauncherScenes((prev) => [...prev, scene]);
+            return { scene, captured: true };
+          }
+
+          case "get_launcher_state": {
+            return {
+              scenes: launcherScenes,
+              quantizeBeats: launcherQuantize,
+              performanceMode: launcherPerformanceMode,
+              active: launcherSnapshot.active,
+              pending: launcherSnapshot.pending,
+            };
+          }
+
           case "toggle_live_fx": {
             const enable = Boolean(args.enabled);
             if (typeof args.gain === "number") {
@@ -7369,8 +8691,9 @@ export const AppShell: React.FC = () => {
 
           case "set_channel_strip": {
             const trackId = String(args.trackId || "");
-            if (!cur.dawTracks.some((t) => t.id === trackId)) {
-              throw new Error(`Track '${trackId}' not found.`);
+            const isGroup = (cur.mix.routing?.groups || []).some((g) => g.id === trackId);
+            if (!isGroup && !cur.dawTracks.some((t) => t.id === trackId)) {
+              throw new Error(`Track or group '${trackId}' not found.`);
             }
             const prev = cur.mix.strips[trackId] || normalizeChannelStrip(undefined, trackId);
             const num = (v: unknown, fallback: number) =>
@@ -7379,6 +8702,7 @@ export const AppShell: React.FC = () => {
               ...prev,
               inputTrimDb: num(args.inputTrimDb, prev.inputTrimDb),
               outputTrimDb: num(args.outputTrimDb, prev.outputTrimDb),
+              latencySamples: num(args.latencySamples, prev.latencySamples ?? 0),
               eq: {
                 ...prev.eq,
                 ...(args.eq && typeof args.eq === "object" ? args.eq : {}),
@@ -7427,6 +8751,381 @@ export const AppShell: React.FC = () => {
             }));
             flashStatus(`MCP: updated channel strip for ${trackId}`);
             return { trackId, strip };
+          }
+
+          case "get_routing": {
+            const plan = computeRoutingPlan(cur.dawTracks, cur.mix);
+            const record = (map: Map<string, number>) =>
+              Object.fromEntries(Array.from(map.entries()).sort(([a], [b]) => a.localeCompare(b)));
+            return {
+              groups: plan.routing.groups,
+              vcas: plan.routing.vcas,
+              connections: plan.routing.connections,
+              laneConnections: plan.routing.laneConnections,
+              effective: {
+                soloActive: plan.soloActive,
+                audibleTracks: Array.from(plan.audibleTracks).sort(),
+                audibleGroups: Array.from(plan.audibleGroups).sort(),
+                vcaGain: record(plan.vcaGain),
+              },
+              pdc: {
+                totalLatencySamples: plan.totalLatencySamples,
+                sourceLatencySamples: record(plan.sourceLatencySamples),
+                groupInputLatencySamples: record(plan.groupInputLatencySamples),
+                groupOutputLatencySamples: record(plan.groupOutputLatencySamples),
+                connectionDelays: record(plan.delaysByConnectionId),
+                laneDelays: record(plan.delaysByLaneConnectionId),
+              },
+            };
+          }
+
+          case "add_group_bus": {
+            const name = String(args.name || "").trim();
+            if (!name) throw new Error("add_group_bus requires a name.");
+            const currentRouting = cur.mix.routing || {
+              groups: [],
+              vcas: [],
+              connections: [],
+              laneConnections: [],
+            };
+            const group = createMixGroup(name, undefined, {
+              color: typeof args.color === "string" ? args.color : undefined,
+              volume: finiteArg(args.volume, 1),
+              pan: finiteArg(args.pan, 0),
+              stereoWidth: finiteArg(args.stereoWidth, 1),
+              muted: args.muted === true,
+              solo: args.solo === true,
+            });
+            const connections = [...currentRouting.connections];
+            const parentRaw = args.parentId;
+            if (typeof parentRaw === "string" && parentRaw && parentRaw !== "master") {
+              if (!currentRouting.groups.some((g) => g.id === parentRaw)) {
+                throw new Error(`Parent group '${parentRaw}' not found.`);
+              }
+              connections.push({
+                id: newRoutingConnectionId(),
+                sourceId: group.id,
+                targetId: parentRaw,
+                gain: 1,
+                tap: "postFader",
+              });
+            }
+            const normalized = normalizeMixRouting(
+              {
+                ...currentRouting,
+                groups: [...currentRouting.groups, group],
+                connections,
+              },
+              cur.dawTracks
+            );
+            setMix((prev) =>
+              ensureMixState(
+                { ...prev, routing: normalized, activeSnapshotId: null },
+                dawRef.current.tracks
+              )
+            );
+            flashStatus(`MCP: added group "${group.name}"`);
+            return { group, routing: normalized };
+          }
+
+          case "update_group_bus": {
+            const groupId = String(args.groupId || args.id || "");
+            const currentRouting = cur.mix.routing;
+            const group = currentRouting?.groups.find((g) => g.id === groupId);
+            if (!currentRouting || !group) {
+              throw new Error(`Group '${groupId}' not found.`);
+            }
+            const patched = {
+              ...group,
+              ...(typeof args.name === "string" ? { name: args.name } : {}),
+              ...(typeof args.color === "string" ? { color: args.color } : {}),
+              ...(typeof args.volume === "number" ? { volume: args.volume } : {}),
+              ...(typeof args.pan === "number" ? { pan: args.pan } : {}),
+              ...(typeof args.stereoWidth === "number" ? { stereoWidth: args.stereoWidth } : {}),
+              ...(typeof args.muted === "boolean" ? { muted: args.muted } : {}),
+              ...(typeof args.solo === "boolean" ? { solo: args.solo } : {}),
+            };
+            let connections = currentRouting.connections;
+            if ("parentId" in args) {
+              const parent = args.parentId;
+              if (parent !== null && parent !== "master" && typeof parent !== "string") {
+                throw new Error("parentId must be a group id, 'master' or null.");
+              }
+              if (typeof parent === "string" && parent && parent !== "master") {
+                if (!currentRouting.groups.some((g) => g.id === parent)) {
+                  throw new Error(`Parent group '${parent}' not found.`);
+                }
+              }
+              connections = connections.filter((c) => c.sourceId !== groupId);
+              if (typeof parent === "string" && parent && parent !== "master") {
+                connections = [
+                  ...connections,
+                  {
+                    id: newRoutingConnectionId(),
+                    sourceId: groupId,
+                    targetId: parent,
+                    gain: 1,
+                    tap: "postFader",
+                  },
+                ];
+              }
+            }
+            const normalized = normalizeMixRouting(
+              {
+                ...currentRouting,
+                groups: currentRouting.groups.map((g) => (g.id === groupId ? patched : g)),
+                connections,
+              },
+              cur.dawTracks
+            );
+            setMix((prev) => ({
+              ...prev,
+              routing: normalized,
+              activeSnapshotId: null,
+            }));
+            flashStatus(`MCP: updated group "${patched.name}"`);
+            return { group: normalized.groups.find((g) => g.id === groupId), routing: normalized };
+          }
+
+          case "remove_group_bus": {
+            const groupId = String(args.groupId || args.id || "");
+            const currentRouting = cur.mix.routing;
+            if (!currentRouting?.groups.some((g) => g.id === groupId)) {
+              throw new Error(`Group '${groupId}' not found.`);
+            }
+            const normalized = normalizeMixRouting(
+              {
+                ...currentRouting,
+                groups: currentRouting.groups.filter((g) => g.id !== groupId),
+                connections: currentRouting.connections.filter(
+                  (c) => c.sourceId !== groupId && c.targetId !== groupId
+                ),
+                laneConnections: currentRouting.laneConnections.filter(
+                  (c) => c.targetId !== groupId
+                ),
+              },
+              cur.dawTracks
+            );
+            setMix((prev) =>
+              ensureMixState(
+                { ...prev, routing: normalized, activeSnapshotId: null },
+                dawRef.current.tracks
+              )
+            );
+            flashStatus(`MCP: removed group ${groupId}`);
+            return { removed: groupId, routing: normalized };
+          }
+
+          case "add_vca": {
+            const name = String(args.name || "").trim();
+            if (!name) throw new Error("add_vca requires a name.");
+            const currentRouting = cur.mix.routing || {
+              groups: [],
+              vcas: [],
+              connections: [],
+              laneConnections: [],
+            };
+            const vca = createMixVca(name, undefined, {
+              gainDb: finiteArg(args.gainDb, 0),
+              color: typeof args.color === "string" ? args.color : undefined,
+              muted: args.muted === true,
+              solo: args.solo === true,
+              memberIds: Array.isArray(args.memberIds) ? (args.memberIds as string[]) : [],
+            });
+            const normalized = normalizeMixRouting(
+              { ...currentRouting, vcas: [...currentRouting.vcas, vca] },
+              cur.dawTracks
+            );
+            setMix((prev) => ({ ...prev, routing: normalized, activeSnapshotId: null }));
+            flashStatus(`MCP: added VCA "${vca.name}"`);
+            return { vca: normalized.vcas.find((v) => v.id === vca.id), routing: normalized };
+          }
+
+          case "update_vca": {
+            const vcaId = String(args.vcaId || args.id || "");
+            const currentRouting = cur.mix.routing;
+            const vca = currentRouting?.vcas.find((v) => v.id === vcaId);
+            if (!currentRouting || !vca) throw new Error(`VCA '${vcaId}' not found.`);
+            const patch: Partial<MixVca> = {
+              ...(typeof args.name === "string" ? { name: args.name } : {}),
+              ...(typeof args.color === "string" ? { color: args.color } : {}),
+              ...(typeof args.gainDb === "number" ? { gainDb: args.gainDb } : {}),
+              ...(typeof args.muted === "boolean" ? { muted: args.muted } : {}),
+              ...(typeof args.solo === "boolean" ? { solo: args.solo } : {}),
+              ...(Array.isArray(args.memberIds) ? { memberIds: args.memberIds as string[] } : {}),
+            };
+            const normalized = normalizeMixRouting(
+              {
+                ...currentRouting,
+                vcas: currentRouting.vcas.map((v) => (v.id === vcaId ? { ...v, ...patch } : v)),
+              },
+              cur.dawTracks
+            );
+            setMix((prev) => ({ ...prev, routing: normalized, activeSnapshotId: null }));
+            return { vca: normalized.vcas.find((v) => v.id === vcaId), routing: normalized };
+          }
+
+          case "remove_vca": {
+            const vcaId = String(args.vcaId || args.id || "");
+            const currentRouting = cur.mix.routing;
+            if (!currentRouting?.vcas.some((v) => v.id === vcaId)) {
+              throw new Error(`VCA '${vcaId}' not found.`);
+            }
+            const normalized = normalizeMixRouting(
+              { ...currentRouting, vcas: currentRouting.vcas.filter((v) => v.id !== vcaId) },
+              cur.dawTracks
+            );
+            setMix((prev) => ({ ...prev, routing: normalized, activeSnapshotId: null }));
+            return { removed: vcaId, routing: normalized };
+          }
+
+          case "set_routing_connection": {
+            const sourceId = String(args.sourceId || "");
+            const targetId = String(args.targetId || "");
+            const currentRouting = cur.mix.routing || {
+              groups: [],
+              vcas: [],
+              connections: [],
+              laneConnections: [],
+            };
+            const isTrack = cur.dawTracks.some((t) => t.id === sourceId);
+            const isGroup = currentRouting.groups.some((g) => g.id === sourceId);
+            if (!isTrack && !isGroup) throw new Error(`Source '${sourceId}' not found.`);
+            if (targetId !== "master" && !currentRouting.groups.some((g) => g.id === targetId)) {
+              throw new Error(`Target '${targetId}' not found.`);
+            }
+            if (sourceId === targetId) throw new Error("A bus cannot route into itself.");
+            if (sourceId === "master") throw new Error("Master is not a routing source.");
+            const existing = currentRouting.connections.find(
+              (c) => c.sourceId === sourceId && c.targetId === targetId
+            );
+            const gain =
+              typeof args.gain === "number" && Number.isFinite(args.gain)
+                ? Math.max(0, Math.min(1.5, args.gain))
+                : existing?.gain ?? 1;
+            const tap =
+              args.tap === "preFader" || args.tap === "postFader"
+                ? args.tap
+                : existing?.tap ?? "postFader";
+            const connection = {
+              id: existing?.id || newRoutingConnectionId(),
+              sourceId,
+              targetId,
+              gain,
+              tap: isGroup ? "postFader" : tap,
+            };
+            const normalized = normalizeMixRouting(
+              {
+                ...currentRouting,
+                connections: [
+                  ...currentRouting.connections.filter(
+                    (c) => !(c.sourceId === sourceId && c.targetId === targetId)
+                  ),
+                  connection,
+                ],
+              },
+              cur.dawTracks
+            );
+            if (
+              !normalized.connections.some(
+                (c) => c.sourceId === sourceId && c.targetId === targetId
+              )
+            ) {
+              throw new Error(
+                "That connection would create a group feedback loop and was rejected."
+              );
+            }
+            setMix((prev) => ({ ...prev, routing: normalized, activeSnapshotId: null }));
+            return {
+              connection: normalized.connections.find(
+                (c) => c.sourceId === sourceId && c.targetId === targetId
+              ),
+              routing: normalized,
+            };
+          }
+
+          case "remove_routing_connection": {
+            const connectionId = String(args.connectionId || "");
+            const sourceId = String(args.sourceId || "");
+            const targetId = String(args.targetId || "");
+            if (!connectionId && (!sourceId || !targetId)) {
+              throw new Error("Provide connectionId or both sourceId and targetId.");
+            }
+            const currentRouting = cur.mix.routing || {
+              groups: [],
+              vcas: [],
+              connections: [],
+              laneConnections: [],
+            };
+            const removed = currentRouting.connections.filter((c) =>
+              connectionId
+                ? c.id === connectionId
+                : c.sourceId === sourceId && c.targetId === targetId
+            );
+            if (removed.length === 0) throw new Error("Routing connection not found.");
+            const normalized = normalizeMixRouting(
+              {
+                ...currentRouting,
+                connections: currentRouting.connections.filter(
+                  (c) => !removed.some((r) => r.id === c.id)
+                ),
+              },
+              cur.dawTracks
+            );
+            setMix((prev) => ({ ...prev, routing: normalized, activeSnapshotId: null }));
+            return { removed: removed.map((c) => c.id), routing: normalized };
+          }
+
+          case "set_drum_lane_output": {
+            const trackId = String(args.trackId || "");
+            const lane = String(args.lane || "");
+            const validLanes = ["kick", "sub808", "snare", "hatClosed", "hatOpen", "perc"];
+            const track = cur.dawTracks.find((t) => t.id === trackId);
+            if (!track || track.type !== "drums") {
+              throw new Error(`Drum track '${trackId}' not found.`);
+            }
+            if (!validLanes.includes(lane)) {
+              throw new Error(`Invalid drum lane '${lane}'.`);
+            }
+            const targetId = typeof args.targetId === "string" ? args.targetId : "";
+            const currentRouting = cur.mix.routing || {
+              groups: [],
+              vcas: [],
+              connections: [],
+              laneConnections: [],
+            };
+            if (targetId && targetId !== "master" && !currentRouting.groups.some((g) => g.id === targetId)) {
+              throw new Error(`Target '${targetId}' not found.`);
+            }
+            const rest = currentRouting.laneConnections.filter(
+              (c) => !(c.trackId === trackId && c.lane === lane)
+            );
+            if (targetId) {
+              const gain =
+                typeof args.gain === "number" && Number.isFinite(args.gain)
+                  ? Math.max(0, Math.min(1.5, args.gain))
+                  : 1;
+              rest.push({
+                id: newLaneRoutingConnectionId(),
+                trackId,
+                lane: lane as DrumLaneId,
+                targetId,
+                gain,
+              });
+            }
+            const normalized = normalizeMixRouting(
+              { ...currentRouting, laneConnections: rest },
+              cur.dawTracks
+            );
+            setMix((prev) => ({ ...prev, routing: normalized, activeSnapshotId: null }));
+            return {
+              trackId,
+              lane,
+              targetId: targetId || null,
+              laneConnections: normalized.laneConnections.filter(
+                (c) => c.trackId === trackId && c.lane === lane
+              ),
+            };
           }
 
           case "set_master_strip": {
@@ -7513,10 +9212,14 @@ export const AppShell: React.FC = () => {
           }
 
           case "export_stems": {
-            const scope = (args.scope === "buses" || args.scope === "both" ? args.scope : "tracks") as
-              | "tracks"
-              | "buses"
-              | "both";
+            const scope = (
+              args.scope === "buses" ||
+              args.scope === "groups" ||
+              args.scope === "both" ||
+              args.scope === "all"
+                ? args.scope
+                : "tracks"
+            ) as "tracks" | "buses" | "groups" | "both" | "all";
             const format = args.format === "wav24" ? "wav24" : "wav16";
             const normalizeMode =
               args.normalize === "peak" || args.normalize === "lufs" ? args.normalize : "off";
@@ -7528,6 +9231,7 @@ export const AppShell: React.FC = () => {
               fadeInSec: typeof args.fadeInSec === "number" ? args.fadeInSec : 0,
               fadeOutSec: typeof args.fadeOutSec === "number" ? args.fadeOutSec : 0,
               ...(args.busId ? { busId: String(args.busId) } : {}),
+              ...(args.groupId ? { groupId: String(args.groupId) } : {}),
             })) || {
               count: 0,
               savedPaths: [],
@@ -7809,6 +9513,7 @@ export const AppShell: React.FC = () => {
                   strips: snapshot.strips,
                   master: snapshot.master,
                   returns: snapshot.returns || prev.returns,
+                  routing: snapshot.routing ?? prev.routing,
                 },
                 dawRef.current.tracks
               );
@@ -7817,6 +9522,7 @@ export const AppShell: React.FC = () => {
                 strips: restored.strips,
                 master: { ...snapshot.master },
                 returns: restored.returns,
+                routing: restored.routing,
                 activeSnapshotId: snapshot.id,
               };
             });
@@ -7885,6 +9591,16 @@ export const AppShell: React.FC = () => {
                 clips: t.clips?.length || 0,
               })),
               fxBuses: cur.fxBuses.map((b) => ({ id: b.id, name: b.name, muted: b.muted, nodes: b.graph.nodes.length })),
+              routing: (() => {
+                const plan = computeRoutingPlan(cur.dawTracks, cur.mix);
+                return {
+                  groups: plan.routing.groups.map((g) => ({ id: g.id, name: g.name, volume: g.volume, muted: g.muted, solo: g.solo })),
+                  vcas: plan.routing.vcas.map((v) => ({ id: v.id, name: v.name, gainDb: v.gainDb, members: v.memberIds.length })),
+                  connections: plan.routing.connections.length,
+                  laneConnections: plan.routing.laneConnections.length,
+                  pdcLatencySamples: plan.totalLatencySamples,
+                };
+              })(),
               controllers: cur.controllers.length,
               automationLanes: cur.automation.length,
               markers: cur.markers.length,
@@ -7900,12 +9616,18 @@ export const AppShell: React.FC = () => {
               slices: cur.slices,
               tracks: cur.dawTracks,
               fxBuses: cur.fxBuses,
+              routing: cur.mix.routing,
               controllers: cur.controllers,
               automation: cur.automation,
               markers: cur.markers,
               loopRegion: cur.loopRegion,
               quantize: cur.quantize,
               hasAudio: Boolean(cur.buffer),
+              launcher: {
+                scenes: cur.launcherScenes,
+                quantizeBeats: cur.launcherQuantize,
+                performanceMode: cur.launcherPerformanceMode,
+              },
             });
 
           case "get_automation":
@@ -9271,6 +10993,19 @@ export const AppShell: React.FC = () => {
           </button>
           <button
             role="tab"
+            id="cl-tab-patterns"
+            data-tab="patterns"
+            aria-selected={activeTab === "patterns"}
+            aria-controls="cl-workspace-panel"
+            tabIndex={activeTab === "patterns" ? 0 : -1}
+            className={`cl-tab ${activeTab === "patterns" ? "active" : ""}`}
+            onClick={() => setActiveTab("patterns")}
+            title="Pattern library, pattern clips and scene launcher"
+          >
+            <IconGrid size={13} /> Patterns
+          </button>
+          <button
+            role="tab"
             id="cl-tab-mixer"
             data-tab="mixer"
             aria-selected={activeTab === "mixer"}
@@ -9376,6 +11111,7 @@ export const AppShell: React.FC = () => {
             onSelectTrack={setSelectedTrackId}
             onUpdateTrack={handleMixerUpdateTrack}
             onChangeStrip={handleChangeStrip}
+            onChangeRouting={handleChangeRouting}
             onChangeMaster={handleChangeMaster}
             onChangeReturn={handleChangeReturn}
             onCaptureSnapshot={handleCaptureMixSnapshot}
@@ -9385,6 +11121,45 @@ export const AppShell: React.FC = () => {
             onExportBus={handleExportBus}
             onReport={handleMixReport}
             onTogglePlay={handleToggleDawPlay}
+          />
+        )}
+        {activeTab === "patterns" && (
+          <PatternsWorkspace
+            tracks={dawTracks}
+            selectedTrackId={selectedTrackId}
+            selectedPatternId={selectedPatternByTrack[selectedTrackId] || null}
+            bars={dawBars}
+            bpm={projectBpm}
+            beatsPerBar={beatsPerBar(timeSignature)}
+            scenes={launcherScenes}
+            launcher={launcherSnapshot}
+            quantizeBeats={launcherQuantize}
+            performanceMode={launcherPerformanceMode}
+            onSelectTrack={setSelectedTrackId}
+            onSelectPattern={handleSelectPattern}
+            onCreatePattern={handleCreatePattern}
+            onDuplicatePattern={handleDuplicatePattern}
+            onRenamePattern={handleRenamePattern}
+            onDeletePattern={handleDeletePattern}
+            onConvertTrack={handleConvertTrackToPatterns}
+            onAddClip={handleAddPatternClip}
+            onUpdateClip={handleUpdatePatternClip}
+            onRemoveClip={handleRemovePatternClip}
+            onSetClipAutomation={handleSetClipAutomation}
+            onUpdatePatternAutomation={handleUpdatePatternAutomation}
+            onBeginEdit={pushUndoSnapshot}
+            onLaunchScene={handleLaunchScene}
+            onLaunchSlot={handleLaunchSlot}
+            onStopTrack={handleStopTrackClip}
+            onStopAll={handleStopAllClips}
+            onAddScene={handleAddScene}
+            onRenameScene={handleRenameScene}
+            onDeleteScene={handleDeleteScene}
+            onSetSlotPattern={handleSetSceneSlotPattern}
+            onSetFollow={handleSetSceneFollow}
+            onSetQuantize={handleSetLauncherQuantize}
+            onTogglePerformanceMode={handleToggleLauncherPerformance}
+            onCaptureScene={handleCaptureLauncherScene}
           />
         )}
         {activeTab === "sequencer" && (
@@ -9508,10 +11283,20 @@ export const AppShell: React.FC = () => {
               if (!orig) return;
               pushUndoSnapshot();
               const dupId = `trk-${orig.type}-${Date.now().toString(36)}`;
+              const patternIdMap = new Map<string, string>();
+              const patterns = (orig.patterns || []).map((pattern) => {
+                const copy = duplicatePattern(pattern, orig.patterns || []);
+                patternIdMap.set(pattern.id, copy.id);
+                return { ...copy, trackId: dupId };
+              });
               const dup: DawTrack = {
                 ...JSON.parse(JSON.stringify(orig)),
                 id: dupId,
                 name: `${orig.name} Copy`,
+                patterns,
+                activePatternId: orig.activePatternId
+                  ? patternIdMap.get(orig.activePatternId)
+                  : patterns[0]?.id,
                 // Clips are track-scoped: re-own and re-id them so the copy is
                 // independent of the original (asset references are shared).
                 clips: (orig.clips || []).map((c) => ({
@@ -9519,6 +11304,18 @@ export const AppShell: React.FC = () => {
                   id: `${c.id}-${dupId.slice(-5)}`,
                   trackId: dupId,
                 })),
+                patternClips: (orig.patternClips || [])
+                  .map((clip) => {
+                    const mapped = patternIdMap.get(clip.patternId);
+                    if (!mapped) return null;
+                    return {
+                      ...clip,
+                      id: `${clip.id}-${dupId.slice(-5)}`,
+                      trackId: dupId,
+                      patternId: mapped,
+                    };
+                  })
+                  .filter(Boolean) as PatternClip[],
               };
               setDawTracks((prev) => [...prev, dup]);
               setSelectedTrackId(dup.id);
@@ -9536,6 +11333,14 @@ export const AppShell: React.FC = () => {
               }
               setAutomation((prev) => prev.filter((l) => l.trackId !== id));
               setControllers((prev) => prev.filter((c) => c.targetTrackId !== id));
+              setLauncherScenes((prev) =>
+                prev.map((scene) => {
+                  if (!(id in scene.slots)) return scene;
+                  const slots = { ...scene.slots };
+                  delete slots[id];
+                  return { ...scene, slots };
+                })
+              );
               setMix((prev) => {
                 const strips = { ...prev.strips };
                 delete strips[id];

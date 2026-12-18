@@ -284,6 +284,138 @@ export interface ModController {
 
 export type DawTrackType = "sampler" | "drums" | "synth";
 
+// --- Patterns, pattern clips and the scene launcher ------------------------
+/**
+ * Musical content owned by a named pattern. Sampler chop events and NovaSynth
+ * steps use pattern-local beats/steps (0 = pattern start); drum grids are the
+ * same 16th-step grids the arrangement uses.
+ */
+export interface PatternContent {
+  events?: SequencerEvent[];
+  drumGrid?: DrumStepGrid;
+  mutedDrums?: DrumLaneId[];
+  synthSteps?: SynthStep[];
+  synthVoice?: SynthVoiceType;
+  synthPatch?: SynthPatch;
+}
+
+/** A named, reusable pattern in a track's pattern library. */
+export interface TrackPattern {
+  id: string;
+  /** Owning track (kept explicit so duplicated/imported patterns stay valid). */
+  trackId: string;
+  name: string;
+  color: string;
+  /** Loop length in beats. Always > 0; normally a whole number of bars. */
+  lengthBeats: number;
+  content: PatternContent;
+  /**
+   * Pattern automation in pattern-local beats. While the pattern plays, these
+   * lanes override the track's arrangement automation for the same parameter.
+   */
+  automation: AutomationLane[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+/**
+ * An arrangement occurrence of a pattern. Clips can loop the pattern, trim it,
+ * transpose it and carry their own automation/level overrides.
+ */
+export interface PatternClip {
+  id: string;
+  trackId: string;
+  patternId: string;
+  /** Absolute song beat where the clip starts. */
+  startBeat: number;
+  /** Absolute song beat where the clip stops (exclusive). */
+  endBeat: number;
+  /** Repeat the pattern inside the clip window. */
+  loop: boolean;
+  /** Clip level multiplier, 0..2 (1 = unchanged). */
+  gain: number;
+  /** Multiplies every hit's velocity, 0..2 (1 = unchanged). */
+  velocityScale: number;
+  /** Semitone transpose for synth notes and sampler chops. */
+  transposeSemitones: number;
+  muted?: boolean;
+  /** Replaces the pattern's automation while this clip plays (local beats). */
+  automation?: AutomationLane[];
+  /** Display override used by the pattern-clip lane. */
+  name?: string;
+  color?: string;
+}
+
+export type FollowActionKind =
+  | "none"
+  | "next"
+  | "previous"
+  | "random"
+  | "stop"
+  | "sceneNext"
+  | "scenePrevious";
+
+export interface FollowActionConfig {
+  action: FollowActionKind;
+  /** Play this many bars of the slot before the action fires. */
+  afterBars: number;
+}
+
+export interface LauncherSceneSlot {
+  patternId: string | null;
+  /** Optional follow action for this track/scene cell. */
+  follow?: FollowActionConfig;
+}
+
+export interface LauncherScene {
+  id: string;
+  name: string;
+  color: string;
+  /** Pattern per track id (missing/null = empty cell). */
+  slots: Record<string, LauncherSceneSlot>;
+}
+
+/** Project-level launcher configuration: scenes, quantum and performance mode. */
+export interface LauncherState {
+  scenes: LauncherScene[];
+  /** Launch/stop quantum in beats (1/16 note = 0.25 … 8 bars in 4/4 = 32). */
+  quantizeBeats: number;
+  /** When true only launched slots play; the arrangement is suppressed. */
+  performanceMode: boolean;
+}
+
+export interface LauncherActiveSlot {
+  trackId: string;
+  sceneId: string;
+  patternId: string;
+  /** Song beat where this slot started playing. */
+  startBeat: number;
+}
+
+export interface LauncherTimelineEvent {
+  /** Song beat where the action took effect. */
+  atBeat: number;
+  kind: "launch" | "stop" | "stopAll";
+  trackId?: string;
+  sceneId?: string;
+  patternId?: string;
+}
+
+/**
+ * A recorded launcher pass: the events that actually fired, captured by the
+ * transport. Offline bounces replay this timeline so performance mode renders
+ * exactly the launches that were heard live.
+ */
+export interface LauncherPerformance {
+  quantizeBeats: number;
+  performanceMode: boolean;
+  events: LauncherTimelineEvent[];
+  /** Slots already playing before the first recorded event. */
+  initialActive?: LauncherActiveSlot[];
+  /** Final active slots at the end of the pass. */
+  finalActive?: LauncherActiveSlot[];
+}
+
 export type RenderQuality = "draft" | "studio";
 
 /** Metadata for a cached/frozen render. Audio lives in the in-memory render cache. */
@@ -337,6 +469,17 @@ export interface DawTrack {
   synthVoice?: SynthVoiceType;
   synthPatch?: SynthPatch;
   synthSteps?: SynthStep[];
+  /**
+   * Named pattern library for this track. When the track also has
+   * `patternClips`, the arrangement is played from those clips instead of the
+   * legacy `events`/`drumGrid`/`synthSteps` fields (migration keeps both so
+   * pre-pattern projects stay byte-compatible and reversible).
+   */
+  patterns?: TrackPattern[];
+  /** Arrangement occurrences of patterns. */
+  patternClips?: PatternClip[];
+  /** Pattern selected for editing in the pattern rack. */
+  activePatternId?: string;
 }
 
 // --- Mixer / mastering ---
@@ -382,6 +525,13 @@ export interface ChannelStrip {
   eq: ChannelEq;
   comp: ChannelCompressor;
   sends: ChannelSends;
+  /**
+   * Declared insert/process latency in samples (external hardware, look-ahead
+   * processors, native plugins). The strip delays its input by this amount and
+   * the routing engine delay-compensates every shorter parallel path so the mix
+   * stays phase-aligned.
+   */
+  latencySamples?: number;
 }
 
 export interface MixReturn {
@@ -396,6 +546,60 @@ export interface MixReturn {
   tone: number;
   /** Delay feedback 0..0.85 (ignored by reverb). */
   feedback: number;
+}
+
+/** A nested summing bus. Audio arrives at `input`, runs the group strip, fader,
+ * pan and width, then follows the routing matrix to its parent(s). */
+export interface MixGroup {
+  id: string;
+  name: string;
+  color: string;
+  volume: number; // 0..1.5
+  pan: number; // -1..1
+  stereoWidth?: number; // 0..2
+  muted: boolean;
+  solo: boolean;
+}
+
+/** VCA control group: scales member faders without carrying audio. */
+export interface MixVca {
+  id: string;
+  name: string;
+  color: string;
+  gainDb: number; // -60..+12
+  muted: boolean;
+  solo: boolean;
+  /** Track and group ids controlled by this VCA. */
+  memberIds: string[];
+}
+
+export type RoutingTargetId = "master" | string;
+export type RoutingTap = "preFader" | "postFader";
+
+/** One source -> destination edge in the routing matrix. */
+export interface RoutingConnection {
+  id: string;
+  sourceId: string; // track id or group id
+  targetId: RoutingTargetId; // "master" or group id
+  gain: number; // 0..1.5 linear
+  /** Track sources only: tap before or after the channel fader/pan. */
+  tap: RoutingTap;
+}
+
+/** Per-lane multi-out for drum instruments (kick/snare/... to separate buses). */
+export interface LaneRoutingConnection {
+  id: string;
+  trackId: string;
+  lane: DrumLaneId;
+  targetId: RoutingTargetId;
+  gain: number; // 0..1.5 linear
+}
+
+export interface MixRouting {
+  groups: MixGroup[];
+  vcas: MixVca[];
+  connections: RoutingConnection[];
+  laneConnections: LaneRoutingConnection[];
 }
 
 export interface MasterStrip {
@@ -428,6 +632,8 @@ export interface MixSnapshot {
   strips: Record<string, ChannelStrip>;
   master: MasterStrip;
   returns?: MixReturn[];
+  /** Group/VCA topology, matrix and faders captured with the snapshot. */
+  routing?: MixRouting;
 }
 
 export interface MixState {
@@ -437,6 +643,8 @@ export interface MixState {
   /** A/B mix snapshots (typically two, but any number is allowed). */
   snapshots: MixSnapshot[];
   activeSnapshotId: string | null;
+  /** Nested group buses, VCAs and the routing matrix (absent on legacy mixes). */
+  routing?: MixRouting;
 }
 
 export type MixFormat = "wav16" | "wav24";

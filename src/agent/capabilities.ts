@@ -56,7 +56,15 @@ export const AGENT_CAPABILITIES: Record<string, Capability> = {
   },
   mixSnapshots: {
     available: true,
-    detail: "A/B mix snapshots capture and recall faders, strips, master and returns.",
+    detail: "A/B mix snapshots capture and recall faders, strips, master, returns and the routing matrix.",
+  },
+  routingGroups: {
+    available: true,
+    detail: "Nested group buses, VCA faders, a per-source routing matrix, solo/mute propagation and drum multi-out lane routing.",
+  },
+  delayCompensation: {
+    available: true,
+    detail: "Declared strip/group insert latency is materialized and every shorter serial/parallel/nested path is delay-compensated in live playback and offline bounces.",
   },
   mastering: {
     available: true,
@@ -69,6 +77,11 @@ export const AGENT_CAPABILITIES: Record<string, Capability> = {
   templates: {
     available: true,
     detail: "Five arrangement templates that only use shipping features.",
+  },
+  patternsAndScenes: {
+    available: true,
+    detail:
+      "Named per-track pattern libraries, pattern arrangement clips with per-clip overrides/automation, scene launcher with quantized launch/stop and follow actions, performance mode and scene capture.",
   },
   projectValidation: {
     available: true,

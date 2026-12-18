@@ -4,6 +4,7 @@ import {
   DawTrack,
   FxBus,
   FxGraphState,
+  MixRouting,
   MixState,
   ModController,
   Slice,
@@ -53,6 +54,28 @@ function tempoMapPayload(
 }
 
 /**
+ * Group/VCA/matrix state is baked into a performance render (it is pre-master
+ * but post-routing). Cached playback is one pre-mixed buffer and cannot be
+ * re-routed live, so any routing change must invalidate the cache. An empty
+ * legacy routing block is omitted to keep pre-group caches valid.
+ */
+function routingPayload(routing: MixRouting | undefined): unknown {
+  if (!routing) return undefined;
+  const empty =
+    routing.groups.length === 0 &&
+    routing.vcas.length === 0 &&
+    routing.connections.length === 0 &&
+    routing.laneConnections.length === 0;
+  if (empty) return undefined;
+  return {
+    groups: routing.groups,
+    vcas: routing.vcas,
+    connections: routing.connections,
+    laneConnections: routing.laneConnections,
+  };
+}
+
+/**
  * Fingerprint for a full/section performance-mix render. Master-strip changes
  * are intentionally omitted because performance caches render pre-master and
  * play through the live master chain.
@@ -79,6 +102,7 @@ export function performanceRenderFingerprint(state: RenderFingerprintState): str
     mix: {
       strips: state.mix.strips,
       returns: state.mix.returns,
+      routing: routingPayload(state.mix.routing),
     },
   });
 }
@@ -222,6 +246,22 @@ function projectedTrackForRange(
     return bars;
   };
 
+  // Pattern clips suppress the legacy timeline and are their own source. A
+  // pattern-only sampler/synth track has no legacy events, so without this
+  // branch its cached sections would never invalidate after pattern edits.
+  const patternClips = (track.patternClips || []).filter(
+    (clip) => clip.startBeat < endBeat + 0.0001 && clip.endBeat > startBeat - 0.0001
+  );
+  if (patternClips.length > 0) {
+    const patternIds = new Set(patternClips.map((clip) => clip.patternId));
+    return {
+      ...track,
+      freeze: undefined,
+      patterns: (track.patterns || []).filter((pattern) => patternIds.has(pattern.id)),
+      patternClips,
+    };
+  }
+
   if (track.type === "sampler") {
     const events = (track.events || []).filter(
       (event) => event.beatStart >= startBeat - 0.0001 && event.beatStart <= endBeat + 0.0001
@@ -331,9 +371,10 @@ export function performanceSectionFingerprint(
 
   const hasContent = projectedTracks.length > 0;
   const samplerUsed = projectedTracks.some((track) => track.type === "sampler");
+  const groupIds = new Set((state.mix?.routing?.groups || []).map((group) => group.id));
   const strips: MixState["strips"] = {};
   for (const [trackId, strip] of Object.entries(state.mix?.strips || {})) {
-    if (includedTrackIds.has(trackId)) strips[trackId] = strip;
+    if (includedTrackIds.has(trackId) || groupIds.has(trackId)) strips[trackId] = strip;
   }
 
   return renderFingerprint({
@@ -360,6 +401,7 @@ export function performanceSectionFingerprint(
     mix: {
       strips,
       returns: hasContent ? state.mix?.returns || [] : [],
+      routing: routingPayload(state.mix?.routing),
     },
   });
 }

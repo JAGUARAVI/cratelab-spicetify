@@ -38,8 +38,17 @@ export interface CommandDef {
 }
 
 export interface CommandContext {
-  activeTab: "sampler" | "library" | "sequencer" | "fusion" | "split" | "mixer";
-  setTab: (tab: "sampler" | "library" | "sequencer" | "fusion" | "split" | "mixer") => void;
+  activeTab:
+    | "sampler"
+    | "library"
+    | "sequencer"
+    | "patterns"
+    | "fusion"
+    | "split"
+    | "mixer";
+  setTab: (
+    tab: "sampler" | "library" | "sequencer" | "patterns" | "fusion" | "split" | "mixer"
+  ) => void;
 
   isPlaying: boolean;
   isRecordingPattern: boolean;
@@ -136,6 +145,9 @@ export function buildCommands(ctx: CommandContext): CommandDef[] {
     cmd("tab.sampler", "Go to Sampler", "Workspace", () => ctx.setTab("sampler"), {
       keywords: ["pads", "chop", "keyboard"],
       state: ctx.activeTab === "sampler" ? "Current" : undefined,
+    }),
+    cmd("tab.patterns", "Go to Patterns & Scenes", "Workspace", () => ctx.setTab("patterns"), {
+      keywords: ["pattern", "patterns", "scene", "launcher", "clip launcher", "performance"],
     }),
     cmd("tab.sequencer", "Go to Sequencer", "Workspace", () => ctx.setTab("sequencer"), {
       keywords: ["arrange", "tracks", "timeline", "playlist"],
