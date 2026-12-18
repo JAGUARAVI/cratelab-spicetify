@@ -25,10 +25,11 @@ export interface LibrarySnapshot {
 }
 
 const DB_NAME = "cratelab_library_v1";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_PACKS = "packs";
 const STORE_ASSETS = "assets";
 const STORE_META = "meta";
+const STORE_ANALYSIS = "analysis";
 
 export class LibraryStorageError extends Error {
   readonly code: "unavailable" | "quota" | "blocked" | "unknown";
@@ -83,6 +84,10 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_META)) {
         db.createObjectStore(STORE_META, { keyPath: "key" });
+      }
+      if (!db.objectStoreNames.contains(STORE_ANALYSIS)) {
+        const store = db.createObjectStore(STORE_ANALYSIS, { keyPath: "assetId" });
+        store.createIndex("contentHash", "contentHash", { unique: false });
       }
     };
     req.onsuccess = () => {
@@ -337,4 +342,73 @@ export async function clearLibraryStore(): Promise<void> {
 export function resetLibraryDbConnection(): void {
   dbPromise = null;
   unavailableReason = null;
+}
+
+// ---------------------------------------------------------------------------
+// Sample-intelligence analysis cache
+// ---------------------------------------------------------------------------
+
+export interface StoredAnalysis {
+  /** Library asset id. */
+  assetId: string;
+  /** Content hash, so re-imports of the same audio reuse the record. */
+  contentHash: string;
+  /** Serialised SampleAnalysis record. */
+  analysis: unknown;
+  savedAt: number;
+  /** Schema version of the stored analysis. */
+  analysisVersion: number;
+}
+
+/** Persists one analysis record (best effort: failures are non-fatal). */
+export async function saveAnalysis(record: StoredAnalysis): Promise<void> {
+  try {
+    const db = await openDb();
+    const tx = db.transaction(STORE_ANALYSIS, "readwrite");
+    const done = txDone(tx);
+    tx.objectStore(STORE_ANALYSIS).put(record);
+    await done;
+  } catch (err) {
+    throw asStorageError(err, "Saving the analysis");
+  }
+}
+
+export async function loadAnalyses(): Promise<StoredAnalysis[]> {
+  try {
+    const db = await openDb();
+    const tx = db.transaction(STORE_ANALYSIS, "readonly");
+    const done = txDone(tx);
+    const result = (await requestToPromise(
+      tx.objectStore(STORE_ANALYSIS).getAll()
+    )) as StoredAnalysis[];
+    await done;
+    return result;
+  } catch (err) {
+    if (err instanceof LibraryStorageError && err.code === "unavailable") return [];
+    throw asStorageError(err, "Loading analyses");
+  }
+}
+
+export async function deleteAnalysis(assetId: string): Promise<void> {
+  try {
+    const db = await openDb();
+    const tx = db.transaction(STORE_ANALYSIS, "readwrite");
+    const done = txDone(tx);
+    tx.objectStore(STORE_ANALYSIS).delete(assetId);
+    await done;
+  } catch (err) {
+    throw asStorageError(err, "Deleting the analysis");
+  }
+}
+
+export async function clearAnalyses(): Promise<void> {
+  try {
+    const db = await openDb();
+    const tx = db.transaction(STORE_ANALYSIS, "readwrite");
+    const done = txDone(tx);
+    tx.objectStore(STORE_ANALYSIS).clear();
+    await done;
+  } catch (err) {
+    throw asStorageError(err, "Clearing analyses");
+  }
 }

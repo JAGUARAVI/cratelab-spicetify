@@ -111,7 +111,13 @@ recomputes missing peaks from the decoded buffer.
 Open the **Library** tab in CrateLab.
 
 - **Sidebar** — filter by pack, category (Drums, Drum Kits, Bass, Keys &
-  Melodic, Vocals, Loops, FX, Other) or favorites. Every row shows a count.
+  Melodic, Vocals, Loops, FX, Other), **Smart collections** (auto collections
+  built from sample analyses: loops, one-shots, drum families, bass/keys/pads/
+  vocals/fx, tempo bands, keys, bright/dark, swung, mono/wide) or favorites.
+  Every row shows a count.
+- **Analysis badges** — rows fall back to stored analysis values (BPM, key,
+  detected role) when the manifest has none; see
+  [Sample intelligence](SAMPLE-INTELLIGENCE.md).
 - **Toolbar** — text search; type, key and BPM-range filters; sort (best
   match/name/type/BPM/duration/newest); favorites toggle; list/grid view.
 - **Rows/cards** — play button auditions (loops/pads loop); clicking selects;

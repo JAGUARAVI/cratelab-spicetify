@@ -41,6 +41,7 @@ export interface CommandContext {
   activeTab:
     | "sampler"
     | "library"
+    | "analyze"
     | "sequencer"
     | "patterns"
     | "score"
@@ -52,6 +53,7 @@ export interface CommandContext {
     tab:
       | "sampler"
       | "library"
+      | "analyze"
       | "sequencer"
       | "patterns"
       | "score"

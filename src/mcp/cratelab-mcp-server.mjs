@@ -322,6 +322,107 @@ const TOOLS = [
     inputSchema: { type: "object", properties: {} },
   },
 {
+    name: "analyze_sample",
+    description:
+      "Sample intelligence for the loaded sample or a library asset: detects BPM and a beat grid (downbeat, meter, confidence, alternatives), musical key (Krumhansl-Kessler major/minor with tuning offset and mode-ambiguity flag), monophonic notes (audio-to-MIDI), drum hits with lane classification (kick/sub808/snare/hatClosed/hatOpen/perc), groove/swing profile, loudness, spectral balance, auto tags and a suggested role/type. Results are stored per asset for smart collections, similarity and duplicate detection.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        assetId: { type: "string", description: "Library asset id to analyse (defaults to the loaded library asset, then the current buffer)" },
+        useCurrentSample: { type: "boolean", description: "Analyse the current sampler buffer instead of the library asset (default true when no assetId)" },
+        skipNotes: { type: "boolean", description: "Skip pitch/note transcription (faster)" },
+        skipDrums: { type: "boolean", description: "Skip drum transcription (faster)" },
+        skipKey: { type: "boolean", description: "Skip chroma/key detection (faster)" },
+      },
+    },
+  },
+{
+    name: "get_sample_analysis",
+    description:
+      "Return the stored analysis for a library asset (or the current sample) without re-analysing: BPM, beat grid, key, notes, drum hits, groove, tags, role, loudness and spectral summary. Pass full=true for the complete record.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        assetId: { type: "string", description: "Library asset id (defaults to the loaded asset)" },
+        full: { type: "boolean", description: "Return the full analysis record including all notes/hits" },
+      },
+    },
+  },
+{
+    name: "get_smart_collections",
+    description:
+      "List automatic smart collections (Loops, One-shots, Kicks & 808s, Snares, Hats, Bass, Keys, Pads, Vocals, FX, tempo bands, minor/major keys, bright/dark, swung, mono/wide, loud/dynamic) computed from stored sample analyses, with counts and member asset ids.",
+    inputSchema: { type: "object", properties: {} },
+  },
+{
+    name: "find_duplicate_samples",
+    description:
+      "Find exact duplicates (content hash of quantised PCM) and near duplicates (high similarity plus close duration) among analysed library assets.",
+    inputSchema: { type: "object", properties: {} },
+  },
+{
+    name: "find_similar_samples",
+    description:
+      "Rank analysed library assets by similarity to a target asset (chroma harmony, band timbre and shape/dynamics blocks; percussion uses timbre+shape).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        assetId: { type: "string", description: "Target asset id (defaults to the loaded library asset); analysed on demand if needed" },
+        limit: { type: "number", minimum: 1, maximum: 32, description: "Maximum matches (default 8)" },
+      },
+    },
+  },
+{
+    name: "export_analysis_midi",
+    description:
+      "Export the analysed notes and drum hits as a Standard MIDI File (format 1, quantised to 16ths at the detected tempo, GM drums on channel 10). Returns the MIDI bytes as base64; pass outputPath to write it to disk.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        assetId: { type: "string", description: "Library asset id (defaults to the loaded sample analysis)" },
+        bpm: { type: "number", minimum: 30, maximum: 300, description: "Tempo override (defaults to the detected BPM)" },
+        quantizeBeats: { type: "number", minimum: 0, maximum: 4, description: "Grid in beats (0 disables quantisation; default 0.25)" },
+        melody: { type: "boolean", description: "Include melodic notes (default true)" },
+        drums: { type: "boolean", description: "Include drum hits on channel 10 (default true)" },
+        filename: { type: "string" },
+        outputPath: { type: "string", description: "Optional local path to write the .mid file" },
+        download: { type: "boolean", description: "Also trigger a browser download (default false)" },
+      },
+    },
+  },
+{
+    name: "export_audio",
+    description:
+      "Delivery export of the master mix (or the current sample if no tracks exist): WAV 16/24-bit PCM or 32-bit float, FLAC 16/24-bit (real in-browser encoder, bit-exact lossless), and Ogg Opus / AAC-LC where the browser exposes an encoder. Supports peak/LUFS normalisation, true-peak ceiling limiting (4x oversampling), TPDF/noise-shaped dither, metadata tags (WAV LIST/INFO, FLAC VORBIS_COMMENT) and a measured report. MP3 is unavailable (documented licence/technical blocker) and fails closed with code=FEATURE_UNAVAILABLE.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        format: { type: "string", enum: ["wav16", "wav24", "wav32f", "flac16", "flac24", "ogg", "aac", "mp3"], description: "Delivery format" },
+        bitrate: { type: "number", minimum: 64000, maximum: 512000, description: "Bitrate for ogg/aac" },
+        normalize: { type: "string", enum: ["off", "peak", "lufs"], description: "Level normalisation (default off)" },
+        targetLufs: { type: "number", minimum: -30, maximum: -5, description: "Target integrated loudness for normalize=lufs (default -14)" },
+        truePeakDb: { type: "number", minimum: -6, maximum: 0, description: "True-peak ceiling in dBTP (default -1)" },
+        dither: { type: "string", enum: ["none", "tpdf", "shaped"], description: "Dither mode for PCM/FLAC (default tpdf)" },
+        filename: { type: "string" },
+        metadata: {
+          type: "object",
+          description: "Tags: title, artist, album, comment, genre, date, copyright",
+          properties: {
+            title: { type: "string" },
+            artist: { type: "string" },
+            album: { type: "string" },
+            comment: { type: "string" },
+            genre: { type: "string" },
+            date: { type: "string" },
+            copyright: { type: "string" },
+          },
+        },
+        includeData: { type: "boolean", description: "Return the encoded bytes as dataBase64 (default false)" },
+        download: { type: "boolean", description: "Save via the hub or download (default true)" },
+      },
+    },
+  },
+{
     name: "analyze_slices",
     description:
       "Inspect every slice acoustically: returns RMS loudness, silence flag, spectral brightness (Hz), estimated musical pitch/note (e.g. F4, Ab4), and character ('bright / vocal-air', 'dark / bass-heavy', 'warm / melodic', 'silent') so you can pick the best melodic chops to sequence.",
@@ -2972,7 +3073,7 @@ async function handleRequest(req) {
         "14. Sidechain pump: `set_channel_strip({trackId: bassId, comp:{enabled:true, sidechainTrackId: kickTrackId, sidechainDepth:0.6, sidechainRelease:0.18, mix:1}})`. Parallel compression: `comp.mix` around 0.4 with makeup.",
         "15. Routing: create nested buses with `add_group_bus` (optionally `parentId`), then route with `set_routing_connection({sourceId, targetId:'master'|groupId, gain, tap})`. VCAs: `add_vca`/`update_vca` with `memberIds`. Drum multi-out: `set_drum_lane_output`. Inspect delays/audibility with `get_routing`.",
         "16. Delay compensation: set `latencySamples` on `set_channel_strip` for external/look-ahead processors (track or group id). The mixer materializes that delay and compensates every shorter serial/parallel/nested path; `get_routing().pdc` reports the resulting sample delays.",
-        "17. Delivery: `export_stems(scope:'both')` for track + bus stems, `bounce_master` for the limited master, `bounce_selection` for a range. WAV 16/24-bit only (no bundled MP3 encoder). Hub-online renders land in the CrateLab renders folder.",
+        "17. Delivery: `export_stems(scope:'both')` for track + bus stems, `bounce_master` for the limited master, `bounce_selection` for a range. `export_audio` writes WAV 16/24-bit or 32-bit float, lossless FLAC 16/24-bit, Ogg Opus and AAC where the browser exposes a codec, with dither, metadata, true-peak limiting and LUFS normalisation; MP3 returns FEATURE_UNAVAILABLE (no royalty-free in-browser encoder). Hub-online renders land in the CrateLab renders folder.",
         "18. Capabilities & QA: call `get_capabilities` before planning. Features that are absent return `code: FEATURE_UNAVAILABLE` and never mutate state; do not retry them. Use `get_runtime_stats` after `stop_audio` to verify voices and graph nodes return to baseline, and `validate_project` before a bounce or hand-off. `get_project_summary`, `get_automation`, `list_markers` and `list_templates` are read-only.",
         "19. Sessions and project files: `list_saved_sessions` returns flat sessions plus version groups. `save_named_session({name})` saves a new version automatically when the name already exists (v1, v2, ...); `load_named_session({id})` or `{name, version?}` (latest by default) restores audio, tracks, clips, FX, mixer, automation and markers; `delete_named_session({id})` or `{name, version?|allVersions?}` deletes individual versions or a whole group. Saved sessions live on disk in the CrateLab session folder (default ~/CrateLabSessions) and survive Spotify updates/IndexedDB wipes; legacy same-name sessions are normalized into versions and legacy IndexedDB records are imported read-only on boot without touching their audio. `export_project_json({outputPath?, includeAudio?, includeData?})` writes/returns a `.cratelab.json` document; `load_project_json({filePath|json})` restores one.",
         "20. Performance & render cache: on a heavy arrangement run `render_performance_mix({mode:'full'|'sections', quality:'draft'|'studio', chunkBars, wait})`; cached sections are used automatically while uncached sections render live. Cached playback is pre-master and the live master strip still applies. `set_playback_mode` remains available for compatibility, but no manual mode switch is required. `get_render_status` shows live-vs-performance playback, render progress, per-beat-chunk cache readiness, quality, cache bytes, errors and frozen tracks. `freeze_track({trackId})` caches that track's source + channel strip pre-routing, so faders, pans and bus FX stay live; `unfreeze_track({trackId})` returns it to live synthesis. `clear_render_cache` stops cached playback and reclaims bytes. Any edit invalidates the affected cache.",
@@ -2987,6 +3088,7 @@ async function handleRequest(req) {
         "29. Video sync: import the picture in Pro → Video (local file, no upload). `get_video_state` reports the clip, measured/default fps, offset, frame/timecode sync plan (including variable-tempo projects) and markers; `set_video_sync` changes offset/fps/mute/volume. `export_video_audio` renders a 24-bit Broadcast-WAVE mix with BWF time reference + cue points and CSV/JSON frame sheets; CrateLab does not re-encode picture. Unavailable video returns FEATURE_UNAVAILABLE.",
         "30. Multichannel/ambisonic: `get_channel_layouts` lists supported masks and AmbiX orders; `export_multichannel({layout:'5.1'|'7.1'|'5.1.4'|'7.1.4'|'quad'|'ambisonic-1..3', bitDepth:16|24|32})` renders a real WAVE_FORMAT_EXTENSIBLE file with the correct mask (ambisonic files use mask 0, ACN/SN3D). Speaker layouts are a matrix upmix from the stereo master. Dolby Atmos object authoring/certification is NOT available; do not claim it.",
         "31. Loops & controllers: `list_loops` and `load_loop({id|name})` operate on the local loop library only (no marketplace). `list_controller_presets` reports editable MIDI maps; Web MIDI access itself needs a user gesture in Pro → Controllers.",
+        "32. Sample intelligence: `analyze_sample` (or pass an `assetId`) returns BPM/beat grid, key, monophonic notes (audio-to-MIDI), drum lanes, groove, tags and role; results are stored and power `get_sample_analysis`, `get_smart_collections`, `find_duplicate_samples`, `find_similar_samples` and `export_analysis_midi`. Analysis is local and deterministic for stored audio.",
       ].join("\n");
       return reply(id, {
         contents: [{ uri, mimeType: "text/markdown", text: guideText }],
@@ -3098,6 +3200,13 @@ async function handleRequest(req) {
         });
       }
     }
+    if (name === "export_audio" && args.outputPath) {
+      args.includeData = true;
+      args.download = false;
+    }
+    if (name === "export_analysis_midi" && args.outputPath) {
+      args.download = false;
+    }
     if (name === "export_midi" && args.outputPath && args.includeData === false) {
       // The UI has to send the bytes back for us to write them to disk.
       delete args.includeData;
@@ -3115,6 +3224,10 @@ async function handleRequest(req) {
         ? Math.max(15000, (Number(args.durationSeconds || 8) + 8) * 1000)
         : name === "isolate_stems"
         ? 120000
+        : name === "analyze_sample"
+        ? 60000
+        : name === "export_audio"
+        ? 180000
         : name === "listen_and_analyze" ||
           name === "bounce_beat_wav" ||
           name === "bounce_master" ||
@@ -3139,6 +3252,20 @@ async function handleRequest(req) {
         result.outputWriteError = String(err);
       }
       if (args.includeData === false) delete result.projectJson;
+    }
+    if (
+      (name === "export_audio" || name === "export_analysis_midi") &&
+      result.ok !== false &&
+      args.outputPath &&
+      result.dataBase64
+    ) {
+      try {
+        fs.writeFileSync(String(args.outputPath), Buffer.from(result.dataBase64, "base64"));
+        result.outputPath = args.outputPath;
+        if (args.includeData !== true) delete result.dataBase64;
+      } catch (err) {
+        result.outputWriteError = String(err);
+      }
     }
     if (name === "export_midi" && result.ok !== false && args.outputPath && result.dataBase64) {
       try {

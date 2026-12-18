@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased — C6 sample intelligence & delivery
+
+- Sample intelligence: BPM/beat-grid (downbeat, meter, confidence,
+  alternatives), key detection (Krumhansl–Kessler + tuning + mode ambiguity),
+  monophonic audio-to-MIDI, drum lane transcription, groove/swing extraction,
+  loudness/spectral summary, auto tags and roles for arbitrary samples.
+- Smart collections, harmonic/timbral similarity and exact/near duplicate
+  detection over stored analyses (IndexedDB v2 `analysis` store).
+- Analyze workspace tab with waveform/beat-grid and piano-roll overlays,
+  apply-BPM/key, slice-to-grid, MIDI export and melody-to-synth actions;
+  Library smart-collection sidebar and analysis badges.
+- Delivery pipeline: real in-browser FLAC 16/24-bit encoder (bit-exact against
+  the reference decoder), dither/noise shaping, 4× true-peak limiter, BS.1770
+  LUFS normalisation, WAV/FLAC metadata, presets and batch naming, plus Ogg
+  Opus/AAC where the browser exposes a codec. Export dialog + `export_audio`.
+- MP3 documented as unavailable (no royalty-free in-browser encoder; LAME is
+  LGPL) and fails closed with `FEATURE_UNAVAILABLE`.
+- New agent tools: `analyze_sample`, `get_sample_analysis`,
+  `get_smart_collections`, `find_duplicate_samples`, `find_similar_samples`,
+  `export_analysis_midi`, `export_audio` (101 tools total).
+- Tests: 40 new Node checks (analysis accuracy, MIDI, export formats, FLAC
+  reference round-trip, dither, true peak, loudness, containers, presets) and a
+  headless-browser analysis/export UI test.
+
 All notable changes to CrateLab are documented here. The project follows
 [Semantic Versioning](https://semver.org/).
 

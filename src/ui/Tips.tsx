@@ -21,6 +21,7 @@ interface TipState {
   activeTab:
     | "sampler"
     | "library"
+    | "analyze"
     | "sequencer"
     | "patterns"
     | "score"

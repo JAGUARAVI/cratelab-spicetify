@@ -3,6 +3,7 @@ import { registerCustomDrumKit, setDrumLaneSample } from "../audio/DrumSynth";
 import type { DrumLaneId } from "../types";
 import {
   LibraryStorageError,
+  StoredAnalysis,
   StoredAsset,
   cachePeaks,
   clearLibraryStore,
@@ -13,7 +14,9 @@ import {
   loadLibrarySnapshot,
   readCachedPeaks,
   saveFavoriteIds,
+  saveAnalysis,
   saveUserPack,
+  loadAnalyses,
   updateStoredAssetPeaks,
 } from "./assetStore";
 import {
@@ -31,6 +34,10 @@ import {
 } from "./manifest";
 import { computeWaveformPeaks, isValidPeaks, resamplePeaks } from "./peaks";
 import { CORE_PACKS } from "./packs/core/manifest";
+import { analyzeSample } from "../analysis/analyze";
+import type { AnalysisOptions, SampleAnalysis } from "../analysis/types";
+import { buildAutoCollections, type CollectionMatch, type CollectionItem } from "../analysis/collections";
+import { findDuplicates, findSimilar, type DuplicateGroup, type SimilarityMatch } from "../analysis/features";
 import {
   AssetCategory,
   AssetType,
@@ -192,6 +199,10 @@ export class LibraryClient {
   private previewGain: GainNode | null = null;
   private previewToken = 0;
   private previewId: string | null = null;
+  private analyses = new Map<string, SampleAnalysis>();
+  private analysisByHash = new Map<string, SampleAnalysis>();
+  private analysisPromises = new Map<string, Promise<SampleAnalysis>>();
+  private analysesHydrated = false;
 
   /** Set by the UI to reflect preview start/stop. */
   onPreviewStateChange?: (assetId: string | null) => void;
@@ -289,8 +300,27 @@ export class LibraryClient {
       logWarn(this.lastError, err);
     }
 
+    try {
+      await this.hydrateAnalyses();
+    } catch (err) {
+      logWarn("Could not load stored sample analyses", err);
+    }
+
     this.hydrated = true;
     this.notify();
+  }
+
+  private async hydrateAnalyses(): Promise<void> {
+    if (this.analysesHydrated) return;
+    this.analysesHydrated = true;
+    const stored = await loadAnalyses();
+    for (const record of stored) {
+      if (!record || typeof record.assetId !== "string") continue;
+      const analysis = record.analysis as SampleAnalysis | undefined;
+      if (!analysis || analysis.version !== 1) continue;
+      this.analyses.set(record.assetId, analysis);
+      this.analysisByHash.set(analysis.contentHash, analysis);
+    }
   }
 
   private indexAsset(asset: SampleAsset) {
@@ -1328,6 +1358,157 @@ export class LibraryClient {
       }, 30000);
       this.objectUrls.delete(id);
     }
+  }
+
+  // --- Sample intelligence -------------------------------------------------
+
+  /** Analysis record for an asset, when it has been computed/stored. */
+  getAnalysis(id: string): SampleAnalysis | undefined {
+    return this.analyses.get(id);
+  }
+
+  /** Analysis for any asset sharing the same content (hash dedup). */
+  getAnalysisByHash(hash: string): SampleAnalysis | undefined {
+    return this.analysisByHash.get(hash);
+  }
+
+  listAnalyses(): Array<{ asset: SampleAsset; analysis: SampleAnalysis }> {
+    const out: Array<{ asset: SampleAsset; analysis: SampleAnalysis }> = [];
+    for (const [assetId, analysis] of this.analyses) {
+      const asset = this.assets.get(assetId);
+      if (asset) out.push({ asset, analysis });
+    }
+    return out;
+  }
+
+  /**
+   * Analyses one asset, reusing stored results and content-hash matches.
+   * Drum-kit definitions have no audio and are skipped.
+   */
+  async analyzeAsset(id: string, options: AnalysisOptions = {}): Promise<SampleAnalysis> {
+    const asset = this.assertAsset(id);
+    if (asset.type === "drumkit") {
+      throw new Error(`"${asset.name}" is a drum-kit definition; analyse its lane samples instead.`);
+    }
+    const existing = this.analyses.get(id);
+    if (existing) return existing;
+    const pending = this.analysisPromises.get(id);
+    if (pending) return pending;
+
+    const task = (async () => {
+      const buffer = await this.getAudioBuffer(id);
+      const channels: Float32Array[] = [];
+      for (let c = 0; c < buffer.numberOfChannels; c++) channels.push(buffer.getChannelData(c));
+      const analysis = analyzeSample(
+        { sampleRate: buffer.sampleRate, channels },
+        {
+          ...options,
+          // Library metadata is authoritative for tempo: use it to lock the
+          // beat grid when present (the detector still fills in groove/key).
+          bpmHint: options.bpmHint ?? asset.bpm,
+        }
+      );
+      this.analyses.set(id, analysis);
+      this.analysisByHash.set(analysis.contentHash, analysis);
+      try {
+        await saveAnalysis({
+          assetId: id,
+          contentHash: analysis.contentHash,
+          analysis,
+          savedAt: Date.now(),
+          analysisVersion: analysis.version,
+        });
+      } catch (err) {
+        logWarn(`Could not persist analysis for ${asset.name}`, err);
+      }
+      this.notify();
+      return analysis;
+    })();
+
+    this.analysisPromises.set(id, task);
+    try {
+      return await task;
+    } finally {
+      this.analysisPromises.delete(id);
+    }
+  }
+
+  /**
+   * Analyses many assets with progress reporting. Failures are collected, not
+   * thrown, so one broken import cannot abort a library scan.
+   */
+  async analyzeAssets(
+    ids: string[],
+    options: AnalysisOptions & {
+      onProgress?: (done: number, total: number, assetId: string) => void;
+    } = {}
+  ): Promise<{ analyzed: number; failed: Array<{ id: string; error: string }> }> {
+    let analyzed = 0;
+    const failed: Array<{ id: string; error: string }> = [];
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i];
+      if (options.signal?.aborted) break;
+      try {
+        await this.analyzeAsset(id, options);
+        analyzed++;
+      } catch (err) {
+        failed.push({ id, error: String((err as Error)?.message || err) });
+      }
+      options.onProgress?.(i + 1, ids.length, id);
+    }
+    return { analyzed, failed };
+  }
+
+  /** Ids that still need analysis (skips drum kits). */
+  unanalyzedAssetIds(): string[] {
+    const out: string[] = [];
+    for (const asset of this.assets.values()) {
+      if (asset.type === "drumkit") continue;
+      if (!this.analyses.has(asset.id)) out.push(asset.id);
+    }
+    return out;
+  }
+
+  private collectionItems(): CollectionItem[] {
+    const items: CollectionItem[] = [];
+    for (const [assetId, analysis] of this.analyses) {
+      const asset = this.assets.get(assetId);
+      if (!asset) continue;
+      items.push({ id: assetId, assetType: asset.type, analysis });
+    }
+    return items;
+  }
+
+  autoCollections(): CollectionMatch[] {
+    return buildAutoCollections(this.collectionItems());
+  }
+
+  /** Assets that are exact or near duplicates of another asset. */
+  findDuplicates(): DuplicateGroup[] {
+    const candidates = this.collectionItems().map((item) => ({ id: item.id, analysis: item.analysis }));
+    return findDuplicates(candidates);
+  }
+
+  /** Assets most similar to the given one (harmonic/timbral/similarity blend). */
+  findSimilar(id: string, limit = 8): SimilarityMatch[] {
+    const analysis = this.analyses.get(id);
+    if (!analysis) return [];
+    const candidates = this.collectionItems()
+      .filter((item) => item.id !== id)
+      .map((item) => ({ id: item.id, analysis: item.analysis }));
+    return findSimilar(analysis, candidates, { limit });
+  }
+
+  getAnalysisStats(): { analyzed: number; total: number; byRole: Record<string, number> } {
+    const byRole: Record<string, number> = {};
+    for (const analysis of this.analyses.values()) {
+      byRole[analysis.role] = (byRole[analysis.role] || 0) + 1;
+    }
+    return {
+      analyzed: this.analyses.size,
+      total: this.assets.size,
+      byRole,
+    };
   }
 }
 
