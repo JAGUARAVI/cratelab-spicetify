@@ -184,6 +184,7 @@ the licence audit, MCP parity and the browser render path.
 - [UX, onboarding and accessibility](docs/UX.md)
 - [MCP and QA](docs/MCP.md)
 - [Audio licences](docs/AUDIO-LICENSES.md)
+- [DAWgify rename and data migration](docs/DAWGIFY-MIGRATION.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Changelog](CHANGELOG.md)
 - [Contributing](CONTRIBUTING.md)

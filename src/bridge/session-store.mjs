@@ -51,6 +51,11 @@ function configFilePath() {
   return path.join(configRoot, "dawgify", "session-storage.json");
 }
 
+function legacyConfigFilePath() {
+  const configRoot = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
+  return path.join(configRoot, "cratelab", "session-storage.json");
+}
+
 function readConfiguredDir() {
   try {
     const raw = fs.readFileSync(configFilePath(), "utf8");
@@ -59,7 +64,44 @@ function readConfiguredDir() {
       return normalizeUserDir(parsed.sessionDir);
     }
   } catch {}
+  // A first launch after the DAWgify rename reads the old config only when no
+  // explicit override is in play, then copies it into the new config location.
+  if (!process.env.DAWGIFY_CONFIG_PATH) {
+    try {
+      const raw = fs.readFileSync(legacyConfigFilePath(), "utf8");
+      const parsed = JSON.parse(raw);
+      if (typeof parsed?.sessionDir === "string" && parsed.sessionDir.trim()) {
+        const dir = normalizeUserDir(parsed.sessionDir);
+        try {
+          fs.mkdirSync(path.dirname(configFilePath()), { recursive: true });
+          fs.writeFileSync(
+            configFilePath(),
+            JSON.stringify({ sessionDir: dir, updatedAt: Date.now() }, null, 2)
+          );
+        } catch {}
+        return dir;
+      }
+    } catch {}
+  }
   return "";
+}
+
+/**
+ * Renames the old default session folder on first launch. A custom config
+ * directory is left untouched; only the old default path moves.
+ */
+function defaultSessionDir() {
+  const next = path.join(os.homedir(), "DAWgifySessions");
+  const legacy = path.join(os.homedir(), "CrateLabSessions");
+  if (fs.existsSync(next) || !fs.existsSync(legacy)) return next;
+  try {
+    fs.renameSync(legacy, next);
+    console.log(`[DAWgify Storage] Migrated sessions ${legacy} -> ${next}`);
+    return next;
+  } catch (err) {
+    console.warn(`[DAWgify Storage] Could not rename ${legacy}; using it in place: ${String(err)}`);
+    return legacy;
+  }
 }
 
 function normalizeRefs(raw) {
@@ -173,7 +215,7 @@ export function normalizeSessionVersionRecords(records) {
 export function createSessionStore(options = {}) {
   const envDir = typeof options.envDir === "string" ? options.envDir : process.env.DAWGIFY_SESSION_DIR || "";
   const initialConfig = options.dir ? normalizeUserDir(options.dir) : envDir ? normalizeUserDir(envDir) : readConfiguredDir();
-  let dir = initialConfig || path.join(os.homedir(), "DAWgifySessions");
+  let dir = initialConfig || defaultSessionDir();
 
   const sessionsDir = () => path.join(dir, "sessions");
   const blobsDir = () => path.join(dir, "blobs");
@@ -399,7 +441,7 @@ export function createSessionStore(options = {}) {
       ok: true,
       backend: "filesystem",
       dir,
-      defaultDir: path.join(os.homedir(), "DAWgifySessions"),
+      defaultDir: defaultSessionDir(),
       envOverride: Boolean(process.env.DAWGIFY_SESSION_DIR),
       configPath: configFilePath(),
       sessions,
