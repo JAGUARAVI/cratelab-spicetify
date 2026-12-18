@@ -1853,10 +1853,10 @@ export class NodeGraphEngine {
     this.instances.clear();
 
     // Instantiate every node
+    const offline = isOfflineContext(this.ctx);
     for (const nodeData of graph.nodes) {
-      const beOffline = isOfflineContext(this.ctx);
       const inst = createDspNode(this.ctx, nodeData, bpm, {
-        dynamicsAutomation: beOffline
+        dynamicsAutomation: offline
           ? dynamicsAutomationForNode(graph, nodeData.type, nodeData.id, bpm, startBeat)
           : undefined,
       });
