@@ -369,13 +369,25 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body,
 
       // The rendered sections must also land in the persistent filesystem cache
       // with their section fingerprints, so a reload can validate and reuse them.
-      await wait(800);
-      let diskCache = null;
-      try {
-        const res = await fetch(window.__DAWGIFY_SESSION_API__ + "/render-cache", { cache: "no-store" });
-        diskCache = await res.json();
-      } catch {}
-      const diskEntries = Array.isArray(diskCache?.entries) ? diskCache.entries : [];
+      // Cache flushes are async; poll briefly instead of assuming one fixed delay
+      // (the full UI suite can be under load while the WAV write is in flight).
+      let diskEntries = [];
+      const cacheDeadline = Date.now() + 10000;
+      while (Date.now() < cacheDeadline) {
+        try {
+          const res = await fetch(window.__DAWGIFY_SESSION_API__ + "/render-cache", { cache: "no-store" });
+          const diskCache = await res.json();
+          diskEntries = Array.isArray(diskCache?.entries) ? diskCache.entries : [];
+          if (
+            diskEntries.some(
+              (e) => e && e.kind === "performance" && typeof e.fingerprint === "string" && e.fingerprint.length > 0
+            )
+          ) {
+            break;
+          }
+        } catch {}
+        await wait(250);
+      }
       check(
         "rendered sections persist to disk with fingerprints",
         diskEntries.length >= 1 &&

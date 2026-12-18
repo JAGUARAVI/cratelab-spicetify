@@ -181,7 +181,7 @@ export function persistRenderCacheEntry(entry: RenderCacheEntry): Promise<boolea
         method: "PUT",
         headers: {
           "Content-Type": "audio/wav",
-          "X-Cratelab-Cache-Meta": encodeURIComponent(JSON.stringify(meta)),
+          "X-Dawgify-Cache-Meta": encodeURIComponent(JSON.stringify(meta)),
         },
         body: wav,
       });

@@ -418,7 +418,7 @@ const server = http.createServer(async (req, res) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
   }
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Cratelab-Cache-Meta");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Dawgify-Cache-Meta");
   // Chromium releases that still enforce the Private Network Access preflight
   // require this grant for a public HTTPS page (Spotify) to reach loopback.
   // Local Network Access uses the loopback-network permission on top of CORS.
@@ -1041,13 +1041,13 @@ const server = http.createServer(async (req, res) => {
       try {
         const rawMeta = req.headers["x-dawgify-cache-meta"];
         if (!rawMeta || typeof rawMeta !== "string") {
-          throw new Error("Missing X-Cratelab-Cache-Meta header.");
+          throw new Error("Missing X-Dawgify-Cache-Meta header.");
         }
         let meta;
         try {
           meta = JSON.parse(decodeURIComponent(rawMeta));
         } catch {
-          throw new Error("Invalid X-Cratelab-Cache-Meta header.");
+          throw new Error("Invalid X-Dawgify-Cache-Meta header.");
         }
         const wav = await readBodyWithLimit(req, 512 * 1024 * 1024);
         const result = renderCacheStore.putEntry(id, meta, wav);
