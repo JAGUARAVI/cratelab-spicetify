@@ -3630,6 +3630,20 @@ export const AppShell: React.FC = () => {
     [flashStatus, refreshAssetList, registerLegacyMainBuffer, applyTempoMap]
   );
 
+  // The boot restore must run exactly once. Its callbacks are recreated when
+  // project state changes (applyFullSession depends on the tempo map), so using
+  // them as effect dependencies re-entered the boot effect, re-fetched every
+  // session/kit and eventually exhausted the renderer's network resources.
+  // Keep the latest callbacks in refs and mount the effect with [].
+  const bootApplyFullSessionRef = useRef(applyFullSession);
+  bootApplyFullSessionRef.current = applyFullSession;
+  const bootFlashStatusRef = useRef(flashStatus);
+  bootFlashStatusRef.current = flashStatus;
+  const bootRefreshAssetListRef = useRef(refreshAssetList);
+  bootRefreshAssetListRef.current = refreshAssetList;
+  const bootRegisterLegacyMainBufferRef = useRef(registerLegacyMainBuffer);
+  bootRegisterLegacyMainBufferRef.current = registerLegacyMainBuffer;
+
   // Restore last Auto-Saved session (including audio recording!) + load saved session list on startup
   useEffect(() => {
     let cancelled = false;
@@ -3638,7 +3652,7 @@ export const AppShell: React.FC = () => {
     //    This cannot hang on IndexedDB and guarantees tracks survive a restart.
     const mirror = loadSessionMirror();
     if (mirror && mirror.tracks.length > 0) {
-      applyFullSession(mirror, `Restored last arrangement (${mirror.track?.name || "Untitled"})`).catch(() => {});
+      bootApplyFullSessionRef.current(mirror, `Restored last arrangement (${mirror.track?.name || "Untitled"})`).catch(() => {});
     }
 
     // 2. Full persistent-store restore (adds the captured/isolated audio recording).
@@ -3661,7 +3675,7 @@ export const AppShell: React.FC = () => {
           };
         });
         if (changed > 0) {
-          flashStatus(
+          bootFlashStatusRef.current(
             `Updated ${changed} saved session${changed === 1 ? "" : "s"} with version metadata`
           );
         }
@@ -3682,7 +3696,7 @@ export const AppShell: React.FC = () => {
         if (!mirror || mirror.tracks.length === 0) {
           // No synchronous mirror: fall back to the full persistent-store session.
           if (saved.tracks && saved.tracks.length > 0) {
-            await applyFullSession(
+            await bootApplyFullSessionRef.current(
               saved,
               `Restored auto-saved session (${saved.track?.name || "Untitled"}${saved.audioWav ? " + audio" : ""})`
             );
@@ -3736,7 +3750,7 @@ export const AppShell: React.FC = () => {
             try {
               const decoded = await ctx.decodeAudioData(saved.audioWav.slice(0));
               if (cancelled) return;
-              registerLegacyMainBuffer(
+              bootRegisterLegacyMainBufferRef.current(
                 decoded,
                 `${saved.track?.name || trackNameRef.current || "Project"} (Main Sample)`
               );
@@ -3747,8 +3761,8 @@ export const AppShell: React.FC = () => {
           }
 
           if (restoredAssets > 0 || restoredMain) {
-            refreshAssetList();
-            flashStatus(
+            bootRefreshAssetListRef.current();
+            bootFlashStatusRef.current(
               `Restored latest arrangement + audio (${saved.track?.name || "Untitled"}${
                 restoredAssets > 0 ? `, ${restoredAssets} sample assets` : ""
               })`
@@ -3772,7 +3786,8 @@ export const AppShell: React.FC = () => {
       window.clearTimeout(readyTimer);
       window.clearTimeout(audioPendingTimer);
     };
-  }, [applyFullSession, flashStatus, refreshAssetList, registerLegacyMainBuffer]);
+    // Boot restore is intentionally mount-only; callbacks are read through refs.
+  }, []);
 
   // Debounced Auto-Save whenever session state or audio recording changes
   useEffect(() => {

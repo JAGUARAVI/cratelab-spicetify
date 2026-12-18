@@ -410,7 +410,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (requestOrigin && requestOrigin !== "null") {
     res.setHeader("Access-Control-Allow-Origin", requestOrigin);
-    res.setHeader("Vary", "Origin");
+    res.setHeader("Vary", "Origin, Access-Control-Request-Private-Network");
   } else if (requestOrigin === "null") {
     // file:// dev preview
     res.setHeader("Access-Control-Allow-Origin", "null");
@@ -419,6 +419,14 @@ const server = http.createServer(async (req, res) => {
   }
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Cratelab-Cache-Meta");
+  // Chromium releases that still enforce the Private Network Access preflight
+  // require this grant for a public HTTPS page (Spotify) to reach loopback.
+  // Local Network Access uses the loopback-network permission on top of CORS.
+  if (req.headers["access-control-request-private-network"] === "true") {
+    res.setHeader("Access-Control-Allow-Private-Network", "true");
+  } else if (requestOrigin) {
+    res.setHeader("Access-Control-Allow-Private-Network", "true");
+  }
 
   if (req.method === "OPTIONS") {
     res.writeHead(204);

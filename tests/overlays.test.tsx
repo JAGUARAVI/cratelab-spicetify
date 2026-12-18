@@ -177,6 +177,10 @@ test("help drawer exposes guide, settings, templates and shortcuts", async () =>
   assert.ok(html.includes('id="cl-help-panel"'));
   assert.ok(html.includes('role="tablist"'));
   assert.ok(html.includes('role="tab"'));
+  assert.ok(html.includes("Workspace tabs"));
+  for (const tab of ["Sampler", "Library", "Analyze", "Sequencer", "Patterns", "Score", "Pro", "Mixer", "Node FX", "Split"]) {
+    assert.ok(html.includes(`>${tab}<`) || html.includes(`>${tab} `), `help guide documents ${tab}`);
+  }
   assert.ok(html.includes("The four-step loop"));
   assert.ok(html.includes("Dense controls, decoded"));
   assert.ok(html.includes("Resize help panel"), "resize separator is labelled");

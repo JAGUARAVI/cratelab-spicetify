@@ -7057,6 +7057,35 @@
   color: var(--cl-text);
   font-weight: 600;
 }
+.cl-help-tab-guide {
+  display: grid;
+  gap: 5px;
+  margin: 8px 0 14px;
+}
+
+.cl-help-tab-guide-row {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  padding: 6px 8px;
+  border: 1px solid var(--cl-border);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.cl-help-tab-guide-row strong {
+  font-size: 10.5px;
+  letter-spacing: 0.03em;
+  color: var(--cl-accent);
+}
+
+.cl-help-tab-guide-row span {
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--cl-text-muted);
+}
+
 .cl-help-callout {
   background: rgba(255, 255, 255, 0.035);
   border: 1px solid var(--cl-border);

@@ -47,6 +47,14 @@ done
 
 # Stop any manually started standalone bridge so the systemd service owns port 47891 cleanly
 pkill -f "audio-capture-server.mjs" 2>/dev/null || true
+# Wait for the old listener to release the port. Without this, the fallback
+# `nohup` start can race the previous hub and die with EADDRINUSE.
+for _ in $(seq 1 40); do
+  if ! ss -ltn 2>/dev/null | grep -q '127.0.0.1:47891'; then
+    break
+  fi
+  sleep 0.25
+done
 
 # Install & enable auto-starting background systemd user service for CrateLab Hub
 if command -v systemctl >/dev/null 2>&1 && systemctl --user is-system-running >/dev/null 2>&1; then
@@ -75,6 +83,12 @@ else
   # Fallback for non-systemd environments: launch detached
   nohup "$NODE_BIN" "$CUSTOM_APP_DST/server/audio-capture-server.mjs" >/tmp/cratelab-hub.log 2>&1 &
   echo "[CrateLab] Started background hub (log: /tmp/cratelab-hub.log)"
+  for _ in $(seq 1 40); do
+    if curl -fsS --max-time 1 http://127.0.0.1:47891/health >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.25
+  done
 fi
 
 if [ -x "$SPICETIFY_BIN" ]; then

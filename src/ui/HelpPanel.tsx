@@ -32,6 +32,19 @@ const TABS: { id: HelpTab; label: string }[] = [
   { id: "settings", label: "Settings" },
 ];
 
+const WORKSPACE_TABS: { tab: string; body: string }[] = [
+  { tab: "Sampler", body: "Capture or import audio, slice it, tune chops, build multisample mappings and edit pads." },
+  { tab: "Library", body: "Browse the built-in licensed sample packs, search by type/BPM/tags and load sounds into tracks." },
+  { tab: "Analyze", body: "Detect BPM, beat grid, key, notes, drum lanes and groove; tag samples and build smart collections." },
+  { tab: "Sequencer", body: "Arrange clips, drum/synth parts, song sections, automation, tempo lanes and the piano roll." },
+  { tab: "Patterns", body: "Build named patterns, place pattern clips and launch scenes in the clip launcher." },
+  { tab: "Score", body: "Read and edit the arrangement as notation, then round-trip MIDI, MusicXML or printable SVG." },
+  { tab: "Pro", body: "Video sync, surround/ambisonic delivery, the local loop library and hardware controller presets." },
+  { tab: "Mixer", body: "Balance channels, groups, VCAs, sends and returns; inspect meters and capture A/B mix snapshots." },
+  { tab: "Node FX", body: "Build the Fusion-style effect graph per FX bus, with dynamics, creative nodes and modulation." },
+  { tab: "Split", body: "Work on the waveform, slices and the selected sample beside the arrangement." },
+];
+
 const GLOSSARY: { term: string; body: string }[] = [
   { term: "Sensitivity", body: "How aggressively transient detection splits the sample. Higher = more chops, including noise." },
   { term: "Speed", body: "Global playback rate of the sliced buffer (0.5× half-time to 1.5× sped up). Pitch follows unless a slice is pitch-locked." },
@@ -174,6 +187,20 @@ export const HelpPanel: React.FC<HelpPanelProps> = ({
       >
         {tab === "guide" && (
           <section className="cl-help-section">
+            <h3 className="cl-help-h3">Workspace tabs</h3>
+            <p className="cl-muted">
+              Every production surface is one tab away. Switch with the tab row under the top bar;
+              the Sample panel folds automatically when you enter an arrangement or mixing view.
+            </p>
+            <div className="cl-help-tab-guide">
+              {WORKSPACE_TABS.map((entry) => (
+                <div className="cl-help-tab-guide-row" key={entry.tab}>
+                  <strong>{entry.tab}</strong>
+                  <span>{entry.body}</span>
+                </div>
+              ))}
+            </div>
+
             <h3 className="cl-help-h3">The four-step loop</h3>
             <ol className="cl-help-steps">
               <li>
