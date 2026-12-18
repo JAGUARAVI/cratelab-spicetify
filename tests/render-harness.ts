@@ -18,6 +18,7 @@ import { encodeWavPcm, renderSliceToWav } from "../src/audio/WavExporter";
 import { extractSidechainHits } from "../src/audio/mixUtils";
 import { DawTrack, MixState, Slice } from "../src/types";
 import { createEmptyMapping, createSamplerZone, createRoundRobinState } from "../src/sampler/mappingModel";
+import { applySampleEdits, createAudioBufferFromChannels } from "../src/sampler/sampleEdits";
 import type { ArrangementState } from "../src/audio/DawTransport";
 
 type Result = { name: string; ok: boolean; detail: string };
@@ -338,6 +339,171 @@ async function testSamplerMappingWorkbench() {
       "crossfaded mapped loop sustains past the source window in the bounce",
       finite && late > 0.01 && quiet < late * 0.2,
       `late=${late.toFixed(4)} quiet=${quiet.toFixed(4)} finite=${finite}`
+    );
+  });
+
+  await run("granular fixed mode renders a real grain stream with per-grain pan", async () => {
+    const mapping = createEmptyMapping({
+      zones: [
+        createSamplerZone({
+          id: "granular-fixed",
+          sliceIndex: 0,
+          sourceStartSec: 0,
+          sourceEndSec: 2,
+          granular: {
+            enabled: true,
+            mode: "fixed",
+            grainMs: 45,
+            overlap: 3,
+            position: 0.25,
+            spraySec: 0.03,
+            pitchSemitones: 0,
+            pitchSpraySemitones: 0,
+            reverse: false,
+            window: "hann",
+            panSpread: 0.9,
+            scanSpeed: 1,
+          },
+        }),
+      ],
+    });
+    const track = mappedTrack(mapping, [
+      { id: "grain-hit", sliceIndex: 0, beatStart: 0, durationBeats: 1, chromaticOffset: 0, velocity: 0.9 },
+    ], slices);
+    const rendered = await renderMapped(track);
+    const p220 = tonePower(rendered.buffer, 220, 0.05, 0.45);
+    const p660 = tonePower(rendered.buffer, 660, 0.05, 0.45);
+    const early = rmsOf(rendered.buffer, 0.04, 0.12);
+    const middle = rmsOf(rendered.buffer, 0.2, 0.36);
+    const after = rmsOf(rendered.buffer, 0.62, 0.9);
+    const left = rendered.buffer.getChannelData(0);
+    const right = rendered.buffer.getChannelData(1);
+    let diff = 0;
+    let sum = 0;
+    for (let i = Math.round(0.04 * SR); i < Math.round(0.42 * SR); i++) {
+      diff += Math.abs(left[i] - right[i]);
+      sum += Math.abs(left[i]) + Math.abs(right[i]);
+    }
+    const stereoDiff = sum > 0 ? diff / sum : 0;
+    const ok =
+      p220 > p660 * 5 &&
+      early > 0.01 &&
+      middle > 0.01 &&
+      stereoDiff > 0.04 &&
+      after < middle * 0.25;
+    record(
+      "granular fixed mode renders a real grain stream with per-grain pan",
+      ok,
+      `220/660=${(p220 / Math.max(1e-12, p660)).toFixed(2)} early=${early.toFixed(3)} mid=${middle.toFixed(3)} after=${after.toFixed(
+        3
+      )} stereoDiff=${stereoDiff.toFixed(3)}`
+    );
+  });
+
+  await run("granular grain size changes texture without changing level", async () => {
+    const renderGrain = (grainMs: number) => {
+      const mapping = createEmptyMapping({
+        zones: [
+          createSamplerZone({
+            id: `granular-${grainMs}`,
+            sliceIndex: 0,
+            sourceStartSec: 0,
+            sourceEndSec: 2,
+            granular: {
+              enabled: true,
+              mode: "fixed",
+              grainMs,
+              overlap: 3,
+              position: 0.3,
+              spraySec: 0.02,
+              pitchSemitones: 0,
+              pitchSpraySemitones: 0,
+              reverse: false,
+              window: "hann",
+              panSpread: 0,
+              scanSpeed: 1,
+            },
+          }),
+        ],
+      });
+      const track = mappedTrack(mapping, [
+        { id: `g${grainMs}`, sliceIndex: 0, beatStart: 0, durationBeats: 1, chromaticOffset: 0, velocity: 0.9 },
+      ], slices);
+      return renderMapped(track);
+    };
+    const short = await renderGrain(20);
+    const long = await renderGrain(140);
+    const shortRms = rmsOf(short.buffer, 0.08, 0.4);
+    const longRms = rmsOf(long.buffer, 0.08, 0.4);
+    const ratio = shortRms / Math.max(1e-9, longRms);
+    const ok = shortRms > 0.01 && longRms > 0.01 && ratio > 0.5 && ratio < 2;
+    record(
+      "granular grain size changes texture without changing level",
+      ok,
+      `short=${shortRms.toFixed(3)} long=${longRms.toFixed(3)} ratio=${ratio.toFixed(2)}`
+    );
+  });
+
+  await run("processed pitch-shift buffer plays offline at the new pitch", async () => {
+    const ctx = new OfflineAudioContext(2, Math.ceil(0.8 * SR), SR);
+    const input = new Float32Array(Math.round(0.8 * SR));
+    for (let i = 0; i < input.length; i++) input[i] = 0.5 * Math.sin((2 * Math.PI * 220 * i) / SR);
+    const edited = applySampleEdits([input], SR, [
+      { id: "pitch-up", type: "pitchShift", semitones: 12, method: "wsola" },
+    ]);
+    const buffer = createAudioBufferFromChannels(ctx, edited.channels, edited.sampleRate);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(ctx.destination);
+    src.start(0);
+    const rendered = await ctx.startRendering();
+    const p220 = tonePower(rendered, 220, 0.1, 0.7);
+    const p440 = tonePower(rendered, 440, 0.1, 0.7);
+    record(
+      "processed pitch-shift buffer plays offline at the new pitch",
+      p440 > p220 * 6 && Math.abs(buffer.duration - 0.8) < 0.01,
+      `220=${p220.toExponential(2)} 440=${p440.toExponential(2)} dur=${buffer.duration.toFixed(3)}`
+    );
+  });
+
+  await run("granular scan mode moves from the first tone to the second", async () => {
+    const mapping = createEmptyMapping({
+      zones: [
+        createSamplerZone({
+          id: "granular-scan",
+          sliceIndex: 0,
+          sourceStartSec: 0,
+          sourceEndSec: 4,
+          granular: {
+            enabled: true,
+            mode: "scan",
+            grainMs: 55,
+            overlap: 2,
+            position: 0,
+            spraySec: 0,
+            pitchSemitones: 0,
+            pitchSpraySemitones: 0,
+            reverse: false,
+            window: "hann",
+            panSpread: 0,
+            scanSpeed: 1,
+          },
+        }),
+      ],
+    });
+    const track = mappedTrack(mapping, [
+      { id: "scan-hit", sliceIndex: 0, beatStart: 0, durationBeats: 8, chromaticOffset: 0, velocity: 1 },
+    ], slices);
+    const rendered = await renderMapped(track, 2);
+    const early220 = tonePower(rendered.buffer, 220, 0.2, 0.6);
+    const early660 = tonePower(rendered.buffer, 660, 0.2, 0.6);
+    const late220 = tonePower(rendered.buffer, 220, 3.1, 3.7);
+    const late660 = tonePower(rendered.buffer, 660, 3.1, 3.7);
+    const ok = early220 > early660 * 4 && late660 > late220 * 4;
+    record(
+      "granular scan mode moves from the first tone to the second",
+      ok,
+      `early=${(early220 / Math.max(1e-12, early660)).toFixed(2)} late=${(late660 / Math.max(1e-12, late220)).toFixed(2)}`
     );
   });
 }

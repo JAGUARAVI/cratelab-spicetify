@@ -686,22 +686,6 @@ const TOOLS = [
     },
   },
 {
-    name: "load_native_stream_sample",
-    description:
-      "Load a large sample through the Rust bridge's /native/sample streaming endpoints and register it as a project asset. Fails with a typed NATIVE_UNAVAILABLE error when the bridge is not running; it never pretends the stream succeeded.",
-    inputSchema: {
-      type: "object",
-      required: ["path"],
-      properties: {
-        path: { type: "string", description: "Absolute sample path readable by the Rust bridge" },
-        name: { type: "string", description: "Display name for the project asset" },
-        trackId: { type: "string", description: "Optional sampler track to assign the asset to" },
-        bridgeUrl: { type: "string", description: "Rust bridge base URL (default http://127.0.0.1:47892)" },
-        windowFrames: { type: "integer", minimum: 1024, maximum: 1048576, description: "PCM window size (default 2 s)" },
-      },
-    },
-  },
-{
     name: "import_sample_audio",
     description:
       "Import a local audio file (WAV/MP3/OGG/FLAC/M4A/AIFF) into the sample library as a user-import pack and register its decoded buffer as a project asset usable by assign_sample_to_track and add_sample_clip. Pass filePath (read by the MCP process) or dataBase64 plus fileName.",
@@ -1827,7 +1811,7 @@ async function handleRequest(req) {
       },
       serverInfo: SERVER_INFO,
       instructions:
-        "CrateLab MCP Rules: (1) ALWAYS pass explicit seekSeconds to play_spotify_track and capture_spotify_audio — Spotify resumes from the last pause/end timestamp if omitted. (2) Run isolate_stems(mode:'vocals') on any non-acapella sample so original drums never clash. (3) In set_arrangement events, ALWAYS use 'beatStart' (NOT 'startBeat'). (4) Lock BPM to varispeed phrase length and transpose 808/synth keys by 12*log2(playbackSpeed). (5) The hub routes each command to a single UI surface (Spotify Desktop preferred), so you do not need to close standalone windows. (6) Sampler tracks are multi-sample: use create_test_sample / assign_sample_to_track / add_sample_clip / list_track_samples. `legacy-main` is the main captured sample, so existing projects keep working. (7) Prefer the licensed built-in library (list_sample_packs / search_samples / load_sample). (8) MIDI: import_midi(filePath|dataBase64) maps GM percussion to drums and melodic tracks to NovaSynth; export_midi(outputPath) writes a format-1 file with tempo/meter/markers. (9) set_automation creates drawn envelopes (volume/pan/filterCutoff/send) that play live and in bounce_beat_wav. (10) Call get_capabilities and validate_project before planning or delivering; unavailable features fail closed with code=FEATURE_UNAVAILABLE. (11) Read resource cratelab://agent-guide for full workflow & pitfalls. (12) Sampler mappings: get_sampler_mapping / set_sampler_mapping / import_sampler_mapping / export_sampler_mapping edit velocity layers, round robin, key zones, crossfade loops, filter/LFO and pads; trigger_pad performs chord sets through the live mapping. load_native_stream_sample requires the Rust bridge and fails closed without it. (13) Performance: on heavy arrangements call render_performance_mix; cached sections are used automatically while uncached sections continue live, so no playback-mode switch is required. Cached playback is pre-master, so the live master strip still applies; freeze_track caches a track's source+channel strip pre-routing, keeping faders/pans/bus FX live. Use get_render_status to check per-chunk readiness and clear_render_cache to reclaim bytes; any edit invalidates the affected cache.",
+        "CrateLab MCP Rules: (1) ALWAYS pass explicit seekSeconds to play_spotify_track and capture_spotify_audio — Spotify resumes from the last pause/end timestamp if omitted. (2) Run isolate_stems(mode:'vocals') on any non-acapella sample so original drums never clash. (3) In set_arrangement events, ALWAYS use 'beatStart' (NOT 'startBeat'). (4) Lock BPM to varispeed phrase length and transpose 808/synth keys by 12*log2(playbackSpeed). (5) The hub routes each command to a single UI surface (Spotify Desktop preferred), so you do not need to close standalone windows. (6) Sampler tracks are multi-sample: use create_test_sample / assign_sample_to_track / add_sample_clip / list_track_samples. `legacy-main` is the main captured sample, so existing projects keep working. (7) Prefer the licensed built-in library (list_sample_packs / search_samples / load_sample). (8) MIDI: import_midi(filePath|dataBase64) maps GM percussion to drums and melodic tracks to NovaSynth; export_midi(outputPath) writes a format-1 file with tempo/meter/markers. (9) set_automation creates drawn envelopes (volume/pan/filterCutoff/send) that play live and in bounce_beat_wav. (10) Call get_capabilities and validate_project before planning or delivering; unavailable features fail closed with code=FEATURE_UNAVAILABLE. (11) Read resource cratelab://agent-guide for full workflow & pitfalls. (12) Sampler mappings: get_sampler_mapping / set_sampler_mapping / import_sampler_mapping / export_sampler_mapping edit velocity layers, round robin, key zones, crossfade loops, filter/LFO and pads; trigger_pad performs chord sets through the live mapping. (13) Performance: on heavy arrangements call render_performance_mix; cached sections are used automatically while uncached sections continue live, so no playback-mode switch is required. Cached playback is pre-master, so the live master strip still applies; freeze_track caches a track's source+channel strip pre-routing, keeping faders/pans/bus FX live. Use get_render_status to check per-chunk readiness and clear_render_cache to reclaim bytes; any edit invalidates the affected cache.",
     });
   }
 

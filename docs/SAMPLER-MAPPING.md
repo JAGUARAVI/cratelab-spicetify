@@ -25,6 +25,9 @@ their slices exactly as before.
   slice fallback, choke group, gain/pan and fixed performance velocity.
 - **Chord sets** — named sets of pad indices with semitone offsets; pressing a
   member pad triggers the whole voicing.
+- **Granular** — per-zone real grain stream (fixed/scan/cloud, grain size,
+  overlap, position, spray, pitch and pitch spray, reverse, window shape,
+  per-grain pan, scan speed). See `docs/GRANULAR.md`.
 
 ## Playback
 
@@ -64,31 +67,20 @@ session manifest, localStorage mirror and project JSON. `sanitizeLoadedArrangeme
 repairs ranges, clamps values, drops dangling pad zone ids and removes invalid
 mappings on load.
 
-## Large samples and the Rust bridge
-
-`src/sampler/nativeStream.ts` talks to the Rust bridge:
-
-- `GET /native/sample/info?path=` returns frames/sampleRate/channels.
-- `GET /native/sample/stream?path=&startFrame=&frames=` returns one interleaved
-  f32le PCM window.
-- `loadSampleThroughBridge` streams the file in bounded windows and registers a
-  decoded AudioBuffer for playback.
-
-When the bridge is unavailable the client throws
-`NativeSampleStreamError("NATIVE_UNAVAILABLE")`; the UI/MCP surfaces that error
-and the normal in-browser decode remains available. Nothing pretends a native
-stream succeeded.
-
 ## UI and MCP
 
 The sampler tab has a **Mapping** panel (`src/ui/SamplerMappingEditor.tsx`):
-zones, layers, RR, loop/crossfade, filter/LFO, start/end modulation, pad rack,
-choke groups, chord sets and JSON/SFZ import/export. Pad presses play through
-the mapping when it is enabled.
+zones, layers, RR, loop/crossfade, filter/LFO, granular mode, start/end
+modulation, pad rack, choke groups, chord sets and JSON/SFZ import/export. Pad
+presses play through the mapping when it is enabled. Granular zones also get an
+**Audition** button that plays the zone directly through the same engine path.
+
+The sampler track bar **Granular** button creates/toggles a zone for the selected
+chop and opens the editor. `docs/SAMPLE-TOOLS.md` covers the separate
+non-destructive time/pitch/formant/resample editor.
 
 MCP tools: `get_sampler_mapping`, `set_sampler_mapping`, `trigger_pad`,
-`import_sampler_mapping`, `export_sampler_mapping` and
-`load_native_stream_sample`.
+`import_sampler_mapping` and `export_sampler_mapping`.
 
 ## Tests
 
@@ -96,5 +88,3 @@ MCP tools: `get_sampler_mapping`, `set_sampler_mapping`, `trigger_pad`,
   round robin, layering, pads/chords/chokes, loop clamping, crossfade seam and
   energy, start/end and filter/LFO modulation, JSON/SFZ round-trip, choke
   planning.
-- `src/sampler/nativeStream.test.ts` — real HTTP streaming, truncation and
-  bridge-unavailable typed errors.

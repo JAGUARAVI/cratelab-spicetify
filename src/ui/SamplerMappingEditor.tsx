@@ -15,6 +15,7 @@ import type {
   Slice,
 } from "../types";
 import {
+  DEFAULT_GRANULAR_SETTINGS,
   cloneSamplerMapping,
   createEmptyMapping,
   createMappingFromSlices,
@@ -36,6 +37,9 @@ export interface SamplerMappingEditorProps {
   onMappingChange: (mapping: SamplerMapping) => void;
   onTriggerPad: (padIndex: number, velocity?: number) => void;
   onReleasePad: (padIndex: number) => void;
+  /** Auditions the selected zone directly (granular zones are not always on a pad). */
+  onTriggerZone?: (zoneId: string) => void;
+  onReleaseZone?: (zoneId: string) => void;
   onStatus?: (message: string) => void;
 }
 
@@ -105,6 +109,8 @@ export const SamplerMappingEditor: React.FC<SamplerMappingEditorProps> = ({
   onMappingChange,
   onTriggerPad,
   onReleasePad,
+  onTriggerZone,
+  onReleaseZone,
   onStatus,
 }) => {
   const [selectedZoneId, setSelectedZoneId] = useState<string | null>(null);
@@ -115,6 +121,7 @@ export const SamplerMappingEditor: React.FC<SamplerMappingEditorProps> = ({
 
   const selectedZone =
     activeMapping.zones.find((z) => z.id === selectedZoneId) || activeMapping.zones[0] || null;
+  const granular = selectedZone?.granular ?? DEFAULT_GRANULAR_SETTINGS;
   const padCount = Math.max(16, Math.min(64, Math.max(slices.length, activeMapping.pads.length)));
   const selectedPadDef =
     activeMapping.pads.find((p) => p.index === selectedPad) ||
@@ -139,6 +146,11 @@ export const SamplerMappingEditor: React.FC<SamplerMappingEditorProps> = ({
       ...activeMapping,
       zones: activeMapping.zones.map((z) => (z.id === selectedZone.id ? { ...z, ...patch } : z)),
     });
+  };
+
+  const updateGranular = (patch: Partial<typeof granular>) => {
+    if (!selectedZone) return;
+    updateZone({ granular: { ...granular, ...patch } });
   };
 
   const updatePad = (patch: Partial<SamplerPad>) => {
@@ -524,6 +536,83 @@ export const SamplerMappingEditor: React.FC<SamplerMappingEditorProps> = ({
                   <NumberField label="Sustain" value={selectedZone.amp.sustain} min={0} max={1} step={0.01} onChange={(sustain) => updateZone({ amp: { ...selectedZone.amp, sustain } })} />
                   <NumberField label="Release" value={selectedZone.amp.releaseSec} min={0.001} max={20} step={0.001} onChange={(releaseSec) => updateZone({ amp: { ...selectedZone.amp, releaseSec } })} unit="s" />
                 </div>
+              </div>
+
+              <div className="cl-map-block cl-map-granular">
+                <div className="cl-map-subhead">
+                  <span>Granular</span>
+                  <div className="cl-map-inline-actions">
+                    <Toggle
+                      label="Enabled"
+                      on={granular.enabled}
+                      onChange={(enabled) => updateGranular({ enabled })}
+                    />
+                    {onTriggerZone ? (
+                      <button
+                        className="cl-btn cl-btn-xs"
+                        disabled={!granular.enabled}
+                        onMouseDown={() => onTriggerZone(selectedZone.id)}
+                        onMouseUp={() => onReleaseZone?.(selectedZone.id)}
+                        onMouseLeave={() => onReleaseZone?.(selectedZone.id)}
+                        title="Audition this zone through the real granular engine"
+                      >
+                        Audition
+                      </button>
+                    ) : null}
+                    <button
+                      className="cl-btn cl-btn-xs"
+                      onClick={() => updateGranular({ ...DEFAULT_GRANULAR_SETTINGS })}
+                    >
+                      Reset
+                    </button>
+                  </div>
+                </div>
+                <div className="cl-map-grid">
+                  <label className="cl-map-field">
+                    <span>Mode</span>
+                    <select
+                      className="cl-map-text"
+                      value={granular.mode}
+                      onChange={(e) =>
+                        updateGranular({ mode: e.target.value as typeof granular.mode })
+                      }
+                    >
+                      <option value="fixed">Fixed / freeze</option>
+                      <option value="scan">Scan</option>
+                      <option value="cloud">Cloud</option>
+                    </select>
+                  </label>
+                  <label className="cl-map-field">
+                    <span>Window</span>
+                    <select
+                      className="cl-map-text"
+                      value={granular.window}
+                      onChange={(e) =>
+                        updateGranular({ window: e.target.value as typeof granular.window })
+                      }
+                    >
+                      <option value="hann">Hann</option>
+                      <option value="hamming">Hamming</option>
+                      <option value="triangle">Triangle</option>
+                      <option value="tukey">Tukey</option>
+                      <option value="rect">Rectangular</option>
+                    </select>
+                  </label>
+                  <NumberField label="Grain" value={granular.grainMs} min={1} max={500} step={1} onChange={(grainMs) => updateGranular({ grainMs })} unit="ms" />
+                  <NumberField label="Overlap" value={granular.overlap} min={1} max={8} step={0.1} onChange={(overlap) => updateGranular({ overlap })} unit="×" />
+                  <NumberField label="Position" value={granular.position} min={0} max={1} step={0.01} onChange={(position) => updateGranular({ position })} />
+                  <NumberField label="Spray" value={granular.spraySec} min={0} max={2} step={0.005} onChange={(spraySec) => updateGranular({ spraySec })} unit="s" />
+                  <NumberField label="Pitch" value={granular.pitchSemitones} min={-24} max={24} step={0.5} onChange={(pitchSemitones) => updateGranular({ pitchSemitones })} unit="st" />
+                  <NumberField label="Pitch spray" value={granular.pitchSpraySemitones} min={0} max={12} step={0.1} onChange={(pitchSpraySemitones) => updateGranular({ pitchSpraySemitones })} unit="st" />
+                  <NumberField label="Pan spread" value={granular.panSpread} min={0} max={1} step={0.01} onChange={(panSpread) => updateGranular({ panSpread })} />
+                  <NumberField label="Scan speed" value={granular.scanSpeed} min={0.1} max={8} step={0.05} onChange={(scanSpeed) => updateGranular({ scanSpeed })} unit="×" />
+                  <Toggle label="Reverse grains" on={granular.reverse} onChange={(reverse) => updateGranular({ reverse })} />
+                </div>
+                <p className="cl-map-hint">
+                  Granular voices replace the one-shot read with a real grain stream: grain
+                  size, spray, scan/cloud position, per-grain pitch, reverse, window shape and
+                  stereo spread. Live playback and bounce use the same grain schedule.
+                </p>
               </div>
             </>
           ) : (

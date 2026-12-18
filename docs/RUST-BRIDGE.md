@@ -77,8 +77,7 @@ drop a real-time-safe deadline.
 
 ## Native API
 
-Localhost-only, token-authenticated, CORS allowlist. The daemon listens on
-`127.0.0.1:47892` by default; clients accept an explicit base URL.
+Localhost-only, token-authenticated, CORS allowlist.
 
 - `GET /native/health`
 - `GET /native/capabilities`
@@ -87,9 +86,6 @@ Localhost-only, token-authenticated, CORS allowlist. The daemon listens on
 - `WS /native/audio` — binary PCM/event frames, timestamped clock
 - `GET/POST /native/plugins` — scan/load/unload, parameters, state, editor
 - `POST /native/analyze`, `/native/stretch`, `/native/encode`
-- `GET /native/sample/info?path=` — sample metadata (frames, sample rate, channels)
-- `GET /native/sample/stream?path=&startFrame=&frames=` — interleaved f32le PCM window
-  (`application/octet-stream`; base64 JSON is accepted as a proxy-friendly fallback)
 - `GET/POST /native/midi`, `/native/link`
 - `POST /native/capture/start|stop`, `/native/capture/route`
 

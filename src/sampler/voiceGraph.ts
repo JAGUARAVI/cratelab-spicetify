@@ -11,6 +11,8 @@
 import type { ResolvedZonePlay } from "./zonePlayback";
 import { ampEnvelopePoints, filterEnvelopePoints, lfoTargetRange } from "./zonePlayback";
 import { getCrossfadeLoopBuffer } from "./crossfade";
+import { buildGranularSchedule, granularSeed, granularWindowCurve } from "./granular";
+import { getReversedBuffer } from "../audio/bufferUtils";
 
 export interface MappedVoiceGraph {
   /** First source, used for lifetime bookkeeping. */
@@ -41,8 +43,9 @@ function connectLfo(
   filter: BiquadFilterNode | null,
   amp: GainNode,
   panner: StereoPannerNode,
-  source: AudioBufferSourceNode,
-  when: number
+  source: AudioBufferSourceNode | null,
+  when: number,
+  pitchTargets?: AudioBufferSourceNode[]
 ): { oscillator: OscillatorNode; gain: GainNode } | null {
   const lfo = play.lfo;
   if (!lfo.enabled || lfo.depth <= 0.0001) return null;
@@ -60,7 +63,7 @@ function connectLfo(
       );
       break;
     case "pitch":
-      target = source.detune;
+      target = source?.detune ?? null;
       amount = 1200 * lfo.depth;
       break;
     case "amp":
@@ -79,10 +82,20 @@ function connectLfo(
   osc.frequency.setValueAtTime(Math.max(0.01, lfo.rateHz), when);
   const depth = ctx.createGain();
   depth.gain.setValueAtTime(amount, when);
-  osc.connect(depth).connect(target);
+  if (lfo.target === "pitch" && pitchTargets && pitchTargets.length > 0) {
+    osc.connect(depth);
+    for (const grainSource of pitchTargets) depth.connect(grainSource.detune);
+  } else {
+    osc.connect(depth).connect(target);
+  }
   // A retriggering LFO starts exactly with the note; a free-running one starts
   // from the current context clock so its phase is not aligned to the note.
   osc.start(lfo.retrigger ? when : Math.min(ctx.currentTime, when));
+  // The voice owns its LFO: stop it with the voice instead of leaving a free
+  // oscillator running for the lifetime of the AudioContext.
+  try {
+    osc.stop(when + Math.max(0.02, play.durationSec) + 0.1);
+  } catch {}
   return { oscillator: osc, gain: depth };
 }
 
@@ -154,8 +167,101 @@ export function scheduleMappedVoice(
   const loopEnd = Math.max(loopStart + 0.002, Math.min(endSec, play.loopEndSec));
   const loopLen = loopEnd - loopStart;
   const xf = Math.min(play.crossfadeSec, Math.max(0, loopLen - 0.002));
+  let granularSources: AudioBufferSourceNode[] | null = null;
 
-  if (play.loopEnabled && xf > 0.0015) {
+  if (play.granular?.enabled) {
+    // Real granular stream: one short windowed source per grain, all feeding
+    // the shared filter/amp/panner. Source length is scaled by the grain rate
+    // so each grain occupies its configured output duration.
+    // Granular playback still obeys the zone's key/root/tuning and song
+    // varispeed: fold the resolved playback rate into per-grain pitch.
+    const keySemitones = 12 * Math.log2(Math.max(0.01, Math.abs(play.playbackRate)));
+    const schedule = buildGranularSchedule({
+      durationSec,
+      regionStartSec: startSec,
+      regionEndSec: endSec,
+      settings: {
+        ...play.granular,
+        pitchSemitones: play.granular.pitchSemitones + keySemitones,
+      },
+      seed: granularSeed(`${play.zoneId}:${play.key}:${when.toFixed(4)}`),
+    });
+    if (schedule.grains.length === 0) {
+      try {
+        amp.disconnect();
+        filter?.disconnect();
+        panner.disconnect();
+      } catch {}
+      return null;
+    }
+    const grainBus = ctx.createGain();
+    grainBus.gain.setValueAtTime(1, when);
+    grainBus.connect(filter ?? amp);
+    extraNodes.push(grainBus);
+    granularSources = [];
+
+    const needsReversed =
+      play.granular.reverse ||
+      schedule.grains.some((grain) => grain.reversed);
+    const reversedBuffer = needsReversed ? getReversedBuffer(ctx, buffer) : null;
+
+    for (const grain of schedule.grains) {
+      const activeBuffer = grain.reversed && reversedBuffer ? reversedBuffer : buffer;
+      const maxOffset = Math.max(0, activeBuffer.duration - 0.001);
+      const forwardEnd = grain.sourceStartSec + grain.sourceLenSec;
+      const rawOffset = grain.reversed
+        ? buffer.duration - forwardEnd
+        : grain.sourceStartSec;
+      const offset = Math.max(0, Math.min(maxOffset, rawOffset));
+      const readLen = Math.max(
+        0.0005,
+        Math.min(grain.sourceLenSec, activeBuffer.duration - offset)
+      );
+      const outputLen = Math.max(0.0005, readLen / Math.max(0.01, grain.rate));
+      const t0 = when + grain.timeSec;
+      if (t0 >= when + durationSec - 0.0005) break;
+
+      const src = ctx.createBufferSource();
+      src.buffer = activeBuffer;
+      src.playbackRate.setValueAtTime(Math.max(0.01, grain.rate), t0);
+
+      const grainGain = ctx.createGain();
+      const curve = granularWindowCurve(grain.window, outputLen);
+      const scaled = new Float32Array(curve.length);
+      for (let i = 0; i < curve.length; i++) scaled[i] = curve[i] * grain.gain;
+      // setValueCurveAtTime owns the param over the grain; no other event may
+      // overlap it on this per-grain gain node.
+      grainGain.gain.setValueCurveAtTime(scaled, t0, outputLen);
+
+      const grainPan = ctx.createStereoPanner();
+      grainPan.pan.setValueAtTime(
+        Math.max(-1, Math.min(1, grain.pan)),
+        t0
+      );
+
+      src.connect(grainGain).connect(grainPan).connect(grainBus);
+      src.start(t0, offset, readLen);
+      src.stop(t0 + outputLen + 0.01);
+      extraSources.push(src);
+      extraNodes.push(grainGain, grainPan);
+      granularSources.push(src);
+      if (!source) source = src;
+      lastSource = src;
+    }
+    if (!source) {
+      try {
+        amp.disconnect();
+        filter?.disconnect();
+        panner.disconnect();
+        grainBus.disconnect();
+      } catch {}
+      return null;
+    }
+  }
+
+  if (play.granular?.enabled) {
+    // Granular stream already scheduled above.
+  } else if (play.loopEnabled && xf > 0.0015) {
     const period = Math.max(0.001, loopLen - xf);
     const attackLen = loopStart - startSec;
     const maxDuration = Math.max(durationSec, options.maxLoopSec ?? 0);
@@ -266,7 +372,7 @@ export function scheduleMappedVoice(
   amp.connect(panner).connect(dest);
   if (filter) extraNodes.push(filter);
 
-  const lfo = connectLfo(ctx, play, filter, amp, panner, source, when);
+  const lfo = connectLfo(ctx, play, filter, amp, panner, source, when, granularSources ?? undefined);
   if (lfo) {
     extraSources.push(lfo.oscillator);
     extraNodes.push(lfo.gain);

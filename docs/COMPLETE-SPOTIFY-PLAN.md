@@ -14,16 +14,21 @@ current autotune, tempo-map, persistent-cache, hybrid-render and session work.
 
 ## Workstreams
 
-### C1 — Sampler, granular and sample manipulation
+### C1 — Sampler, granular and sample manipulation — implemented
 Worktree `sampler`, branch `feature/complete-sampler`.
-- Merge/port `feature/production-sampler` onto current main (multisample
-  velocity layers, round robin, zones, loop/crossfade, per-slice filter/LFO,
-  drum layering, pad/chord sets, SFZ/JSON mapping).
-- Add a real granular sampler/FX mode: grain size, spray, position, pitch,
-  reverse, window shape, scan/cloud modes, per-grain pan.
-- Add time/pitch manipulation that fits Web Audio: WSOLA/phase-vocoder offline
-  stretch, formant shift, resample/dither, non-destructive editor commands.
-- Tests, persistence, render parity, UI.
+- Merged/ported `feature/production-sampler` (f5e6ddf) onto current main
+  (multisample velocity layers, round robin, zones, loop/crossfade, per-slice
+  filter/LFO, drum layering, pad/chord sets, SFZ/JSON mapping) and resolved the
+  tempo-map/autotune/UI conflicts in favour of both features.
+- Real granular sampler/FX mode: grain size, overlap, spray, position, pitch
+  and pitch spray, reverse, window shape, fixed/scan/cloud modes, per-grain pan
+  and scan speed. Live playback, bounce and stems share one grain scheduler.
+- Offline WSOLA and phase-vocoder time-stretch, pitch shift, formant shift,
+  resample/dither and a non-destructive command stack, with a Sample tools UI.
+- Tests cover mapping/layers/round robin, granular timing/level/pan/scan,
+  stretch duration/pitch, formant centroid, persistence, live/offline render and
+  real UI. See `docs/GRANULAR.md`, `docs/SAMPLE-TOOLS.md`,
+  `docs/SAMPLER-MAPPING.md`.
 
 ### C2 — Patterns, scenes and routing
 Worktree `patterns-routing`, branch `feature/complete-patterns-routing`.

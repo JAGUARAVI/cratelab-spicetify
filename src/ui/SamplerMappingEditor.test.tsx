@@ -94,6 +94,9 @@ describe("sampler mapping editor", () => {
     assert.match(html, /Filter/);
     assert.match(html, /LFO/);
     assert.match(html, /Amp envelope/);
+    assert.match(html, /Granular/);
+    assert.match(html, /Cloud/);
+    assert.match(html, /Scan speed/);
     assert.match(html, /Chord sets/);
     assert.match(html, /Minor/);
     assert.match(html, /value="0.02"/);

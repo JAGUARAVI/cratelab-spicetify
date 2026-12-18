@@ -6,8 +6,16 @@
  * playback, offline bounces and stem renders all call this same function.
  */
 
-import type { SamplerFilterSettings, SamplerLfoSettings, SamplerZone, Slice } from "../types";
+import type {
+  SamplerFilterSettings,
+  SamplerGranularSettings,
+  SamplerLfoSettings,
+  SamplerZone,
+  Slice,
+} from "../types";
 import { clamp } from "../samples/clipModel";
+import { DEFAULT_GRANULAR_SETTINGS } from "./mappingModel";
+import { granularNaturalDuration } from "./granular";
 
 export interface ZonePlayContext {
   key: number;
@@ -43,6 +51,8 @@ export interface ResolvedZonePlay {
   filter: SamplerFilterSettings;
   /** Resolved base cutoff after key/velocity tracking, Hz. */
   filterCutoffHz: number;
+  /** Real granular mode; `enabled: false` keeps the normal one-shot/loop voice. */
+  granular: SamplerGranularSettings;
   lfo: SamplerLfoSettings;
   ampAttackSec: number;
   ampDecaySec: number;
@@ -111,7 +121,10 @@ export function resolveZonePlay(zone: SamplerZone, ctx: ZonePlayContext): Resolv
   const playbackRate = Math.pow(2, semis / 12) * speed;
 
   const regionLen = endSec - startSec;
-  const naturalSec = regionLen / Math.max(0.01, Math.abs(playbackRate));
+  const granular = zone.granular ?? DEFAULT_GRANULAR_SETTINGS;
+  const naturalSec = granular.enabled
+    ? granularNaturalDuration(granular, regionLen)
+    : regionLen / Math.max(0.01, Math.abs(playbackRate));
 
   let loopEnabled = zone.loop.enabled || zone.triggerMode === "loop";
   let loopStartSec = zone.loop.startSec ?? startSec;
@@ -164,6 +177,7 @@ export function resolveZonePlay(zone: SamplerZone, ctx: ZonePlayContext): Resolv
     crossfadeCurve: zone.loop.crossfadeCurve,
     filter,
     filterCutoffHz: cutoff,
+    granular,
     lfo: zone.lfo,
     ampAttackSec: Math.max(0.0005, zone.amp.attackSec),
     ampDecaySec: Math.max(0.001, zone.amp.decaySec),

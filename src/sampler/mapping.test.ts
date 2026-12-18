@@ -345,6 +345,20 @@ test("LFO target ranges reflect depth and target parameter", () => {
 
 test("JSON mapping round-trips zones, pads and chord sets", () => {
   const mapping = createMappingFromSlices([slice(0), slice(1)]);
+  mapping.zones[0].granular = {
+    enabled: true,
+    mode: "cloud",
+    grainMs: 64,
+    overlap: 3.5,
+    position: 0.4,
+    spraySec: 0.12,
+    pitchSemitones: 7,
+    pitchSpraySemitones: 1.5,
+    reverse: true,
+    window: "tukey",
+    panSpread: 0.75,
+    scanSpeed: 2,
+  };
   mapping.pads[0].zoneIds = mapping.pads[0].zoneIds;
   mapping.chordSets = [{ id: "c", name: "C", padIndices: [0, 1], offsets: [0, 7] }];
   mapping.activeChordSetId = "c";
@@ -354,8 +368,10 @@ test("JSON mapping round-trips zones, pads and chord sets", () => {
   assert.equal(loaded.pads.length, 2);
   assert.deepEqual(loaded.chordSets[0].padIndices, [0, 1]);
   assert.equal(loaded.activeChordSetId, "c");
+  assert.deepEqual(loaded.zones[0].granular, mapping.zones[0].granular);
   const again = sanitizeSamplerMapping(JSON.parse(JSON.stringify(loaded)));
   assert.deepEqual(again!.zones.map((z) => z.sliceIndex), [0, 1]);
+  assert.deepEqual(again!.zones[0].granular, mapping.zones[0].granular);
 });
 
 test("SFZ export/import preserves key, velocity, loop, crossfade, choke and round robin", () => {
@@ -530,6 +546,61 @@ test("choke planning shortens a voice at the next hit in the same group", () => 
   applyMappedChokeCuts(voices);
   assert.ok(Math.abs(voices[0].tick.play.durationSec - 0.5) < 1e-9);
   assert.equal(voices[1].tick.play.durationSec, 2);
+});
+
+test("granular settings survive load sanitization with clamped ranges", () => {
+  const base = createEmptyMapping({
+    zones: [
+      zone({
+        id: "g",
+        sliceIndex: 0,
+        granular: {
+          enabled: true,
+          mode: "scan",
+          grainMs: 9999,
+          overlap: -2,
+          position: 2,
+          spraySec: -1,
+          pitchSemitones: -99,
+          pitchSpraySemitones: 99,
+          reverse: true,
+          window: "rect",
+          panSpread: 4,
+          scanSpeed: 99,
+        },
+      }),
+    ],
+  });
+  const loaded = sanitizeLoadedArrangement({
+    bpm: 94,
+    bars: 4,
+    tracks: [
+      {
+        id: "t1",
+        name: "Granular",
+        type: "sampler" as const,
+        color: "#fff",
+        volume: 1,
+        pan: 0,
+        muted: false,
+        solo: false,
+        sendToFx: false,
+        samplerMapping: base,
+      } as any,
+    ],
+  });
+  const granular = loaded.tracks[0].samplerMapping!.zones[0].granular;
+  assert.equal(granular.enabled, true);
+  assert.equal(granular.mode, "scan");
+  assert.equal(granular.grainMs, 500);
+  assert.equal(granular.overlap, 1);
+  assert.equal(granular.position, 1);
+  assert.equal(granular.spraySec, 0);
+  assert.equal(granular.pitchSemitones, -24);
+  assert.equal(granular.pitchSpraySemitones, 12);
+  assert.equal(granular.panSpread, 1);
+  assert.equal(granular.scanSpeed, 8);
+  assert.equal(granular.window, "rect");
 });
 
 test("loaded arrangements sanitize mappings and drop invalid ones", () => {

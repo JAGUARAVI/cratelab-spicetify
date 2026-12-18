@@ -12,8 +12,11 @@
  */
 
 import type {
+  GranularMode,
+  GranularWindow,
   SamplerAmpEnvelope,
   SamplerFilterSettings,
+  SamplerGranularSettings,
   SamplerLfoSettings,
   SamplerLoopSettings,
   SamplerMapping,
@@ -100,6 +103,21 @@ export const DEFAULT_AMP_ENVELOPE: SamplerAmpEnvelope = {
   releaseSec: 0.06,
 };
 
+export const DEFAULT_GRANULAR_SETTINGS: SamplerGranularSettings = {
+  enabled: false,
+  mode: "fixed",
+  grainMs: 70,
+  overlap: 2,
+  position: 0.2,
+  spraySec: 0.02,
+  pitchSemitones: 0,
+  pitchSpraySemitones: 0,
+  reverse: false,
+  window: "hann",
+  panSpread: 0.3,
+  scanSpeed: 1,
+};
+
 const FILTER_TYPES = new Set<BiquadFilterType>([
   "lowpass",
   "highpass",
@@ -113,6 +131,8 @@ const FILTER_TYPES = new Set<BiquadFilterType>([
 const LFO_WAVES = new Set(["sine", "triangle", "sawtooth", "square"] as const);
 const LFO_TARGETS = new Set(["filterCutoff", "pitch", "amp", "pan"] as const);
 const TRIGGER_MODES = new Set<TriggerMode>(["oneshot", "gate", "loop"]);
+const GRANULAR_MODES = new Set<GranularMode>(["fixed", "scan", "cloud"]);
+const GRANULAR_WINDOWS = new Set<GranularWindow>(["hann", "hamming", "triangle", "rect", "tukey"]);
 
 /** Default zone used by "build mapping from slices" and pad fallbacks. */
 export function createSamplerZone(overrides: Partial<SamplerZone> = {}): SamplerZone {
@@ -147,6 +167,39 @@ export function createSamplerZone(overrides: Partial<SamplerZone> = {}): Sampler
     lfo: sanitizeLfo(overrides.lfo),
     startMod: sanitizeStartMod(overrides.startMod),
     amp: sanitizeAmp(overrides.amp),
+    granular: sanitizeGranular(overrides.granular),
+  };
+}
+
+export function sanitizeGranular(raw: unknown): SamplerGranularSettings {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  return {
+    enabled: bool(r.enabled, DEFAULT_GRANULAR_SETTINGS.enabled),
+    mode:
+      typeof r.mode === "string" && GRANULAR_MODES.has(r.mode as GranularMode)
+        ? (r.mode as GranularMode)
+        : DEFAULT_GRANULAR_SETTINGS.mode,
+    grainMs: clamp(num(r.grainMs, DEFAULT_GRANULAR_SETTINGS.grainMs), 1, 500),
+    overlap: clamp(num(r.overlap, DEFAULT_GRANULAR_SETTINGS.overlap), 1, 8),
+    position: clamp(num(r.position, DEFAULT_GRANULAR_SETTINGS.position), 0, 1),
+    spraySec: clamp(num(r.spraySec, DEFAULT_GRANULAR_SETTINGS.spraySec), 0, 2),
+    pitchSemitones: clamp(
+      num(r.pitchSemitones, DEFAULT_GRANULAR_SETTINGS.pitchSemitones),
+      -24,
+      24
+    ),
+    pitchSpraySemitones: clamp(
+      num(r.pitchSpraySemitones, DEFAULT_GRANULAR_SETTINGS.pitchSpraySemitones),
+      0,
+      12
+    ),
+    reverse: bool(r.reverse, DEFAULT_GRANULAR_SETTINGS.reverse),
+    window:
+      typeof r.window === "string" && GRANULAR_WINDOWS.has(r.window as GranularWindow)
+        ? (r.window as GranularWindow)
+        : DEFAULT_GRANULAR_SETTINGS.window,
+    panSpread: clamp(num(r.panSpread, DEFAULT_GRANULAR_SETTINGS.panSpread), 0, 1),
+    scanSpeed: clamp(num(r.scanSpeed, DEFAULT_GRANULAR_SETTINGS.scanSpeed), 0.1, 8),
   };
 }
 

@@ -134,6 +134,46 @@ export interface SamplerFilterSettings {
 export type SamplerLfoWave = "sine" | "triangle" | "sawtooth" | "square";
 export type SamplerLfoTarget = "filterCutoff" | "pitch" | "amp" | "pan";
 
+export type GranularMode = "fixed" | "scan" | "cloud";
+export type GranularWindow = "hann" | "hamming" | "triangle" | "rect" | "tukey";
+
+/**
+ * Real granular playback settings for a multisample zone.
+ *
+ * A granular zone ignores the normal "read the source window once" voice and
+ * instead schedules a stream of short windowed grains. The modes are:
+ * - `fixed`: hold the configured position, with optional spray jitter.
+ * - `scan`: move the read head through the source region across the note.
+ * - `cloud`: scatter grain positions across the region and pan spread.
+ *
+ * All values are bounded by `sanitizeGranular` so imported sessions cannot
+ * schedule millions of grains or out-of-range rates.
+ */
+export interface SamplerGranularSettings {
+  enabled: boolean;
+  mode: GranularMode;
+  /** Grain length in milliseconds (1..500). */
+  grainMs: number;
+  /** Grain overlap factor (1..8). Higher = denser cloud. */
+  overlap: number;
+  /** Read position inside the source region, 0..1. */
+  position: number;
+  /** Random position spread in seconds, 0..2. */
+  spraySec: number;
+  /** Grain pitch in semitones, -24..24. */
+  pitchSemitones: number;
+  /** Random per-grain pitch spread in semitones, 0..12. */
+  pitchSpraySemitones: number;
+  /** Read grains backwards from the source. */
+  reverse: boolean;
+  /** Grain amplitude window. */
+  window: GranularWindow;
+  /** Per-grain stereo spread, 0..1. */
+  panSpread: number;
+  /** Scan mode traversal rate: 1 = one pass over the region per note. */
+  scanSpeed: number;
+}
+
 /** Per-zone LFO routed to a real Web Audio destination. */
 export interface SamplerLfoSettings {
   enabled: boolean;
@@ -201,6 +241,8 @@ export interface SamplerZone {
   lfo: SamplerLfoSettings;
   startMod: SamplerStartModulation;
   amp: SamplerAmpEnvelope;
+  /** Optional granular playback mode (disabled by default). */
+  granular: SamplerGranularSettings;
 }
 
 /** Named chord set: pads triggered together with semitone offsets. */

@@ -24,12 +24,12 @@ export const AGENT_CAPABILITIES: Record<string, Capability> = {
   samplerMapping: {
     available: true,
     detail:
-      "Multisample zones with velocity layers, round robin, key/velocity ranges, crossfade loops, per-zone filter/LFO/start-end modulation, drum layering, choke groups, pad performance, chord sets and JSON/SFZ import/export.",
+      "Multisample zones with velocity layers, round robin, key/velocity ranges, crossfade loops, per-zone filter/LFO/start-end modulation, granular mode (fixed/scan/cloud, grain/spray/pitch/reverse/window/pan), drum layering, choke groups, pad performance, chord sets and JSON/SFZ import/export.",
   },
-  samplerNativeStreaming: {
-    available: false,
+  sampleTools: {
+    available: true,
     detail:
-      "Large-sample streaming through the Rust bridge (/native/sample/*). Requires the native bridge; JS decoding remains available when it is absent.",
+      "Offline non-destructive sample editing: WSOLA/phase-vocoder time-stretch, pitch shift, formant shift, band-limited resample, TPDF/noise-shaped dither and a command stack applied from the sampler UI.",
   },
   midiExport: {
     available: true,

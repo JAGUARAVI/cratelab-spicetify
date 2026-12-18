@@ -251,6 +251,7 @@ import { PadKeyboard } from "./PadKeyboard";
 import { ShortcutSheet } from "./ShortcutSheet";
 import { SliceInspector } from "./SliceInspector";
 import { SamplerMappingEditor } from "./SamplerMappingEditor";
+import { SamplerToolsPanel } from "./SamplerToolsPanel";
 import { TEMPLATES, getTemplate, TemplateId } from "./templates";
 import { ReadyMap } from "./ReadyMap";
 import {
@@ -260,12 +261,15 @@ import {
   type PadPerformanceResult,
 } from "../sampler/padPerformance";
 import {
+  DEFAULT_GRANULAR_SETTINGS,
   createEmptyMapping,
   createMappingFromSlices,
+  createSamplerZone,
   sanitizeSamplerMapping,
 } from "../sampler/mappingModel";
 import { exportMappingJson, exportMappingSfz, importMapping } from "../sampler/mappingIO";
-import { NativeSampleStreamClient, loadSampleThroughBridge } from "../sampler/nativeStream";
+import { resolveZonePlay } from "../sampler/zonePlayback";
+import { createAudioBufferFromChannels } from "../sampler/sampleEdits";
 import { RenderStatusBar } from "./RenderStatusBar";
 import { SessionMenu } from "./SessionMenu";
 import type { RenderChunkUi, RenderStatusUi, TrackFreezeUi } from "./renderUiTypes";
@@ -383,6 +387,7 @@ export const AppShell: React.FC = () => {
   );
   const [mappingOpen, setMappingOpen] = useState(true);
   const padVoicesRef = useRef<Map<number, PadPerformanceResult>>(new Map());
+  const zoneVoicesRef = useRef<Map<string, string | null>>(new Map());
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(() => {
     const q = new URLSearchParams(window.location.search).get("tab");
     if (q === "sequencer" || q === "fusion" || q === "sampler" || q === "split" || q === "library" || q === "mixer") {
@@ -4715,6 +4720,54 @@ export const AppShell: React.FC = () => {
     padVoicesRef.current.delete(padIndex);
   }, []);
 
+  /**
+   * Auditions one mapping zone directly. Granular zones are not necessarily on
+   * a pad, so the mapping editor needs a real engine path that resolves the
+   * zone and plays it through the same `scheduleMappedVoice` graph used by the
+   * arrangement.
+   */
+  const triggerMappedZoneById = useCallback(
+    (zoneId: string) => {
+      const track = activeSamplerTrackRef.current;
+      const mapping = track?.samplerMapping;
+      if (!track || !mapping) return;
+      const zone = mapping.zones.find((candidate) => candidate.id === zoneId);
+      if (!zone) return;
+      const buffer = zone.assetId
+        ? projectAssets.getBuffer(zone.assetId)
+        : activeBufferRef.current;
+      if (!buffer) {
+        flashStatus("Zone has no decoded audio yet — load or decode its sample first.");
+        return;
+      }
+      const slice =
+        zone.sliceIndex !== undefined ? slicesRef.current[zone.sliceIndex] || null : null;
+      const play = resolveZonePlay(zone, {
+        key: zone.rootKey,
+        velocity: 0.9,
+        playbackSpeed,
+        assetDurationSec: buffer.duration,
+        slice,
+      });
+      if (!play) return;
+      const voiceKey = `zone-audition:${track.id}:${zone.id}`;
+      const result = audioEngine.triggerMappedZone(buffer, play, {
+        voiceKey,
+        chokeGroup: zone.chokeGroup,
+      });
+      zoneVoicesRef.current.set(zone.id, result);
+    },
+    [flashStatus, playbackSpeed]
+  );
+
+  const releaseMappedZoneById = useCallback((zoneId: string) => {
+    const track = activeSamplerTrackRef.current;
+    const zone = track?.samplerMapping?.zones.find((candidate) => candidate.id === zoneId);
+    const voiceKey = zoneVoicesRef.current.get(zoneId);
+    if (voiceKey) audioEngine.releaseVoice(voiceKey, zone?.triggerMode ?? "gate");
+    zoneVoicesRef.current.delete(zoneId);
+  }, []);
+
   // Suspend Spotify's built-in Mousetrap keyboard shortcuts while CrateLab is mounted
   useEffect(() => {
     if (!lockSpotifyKeys) return;
@@ -5366,6 +5419,43 @@ export const AppShell: React.FC = () => {
       registerLoadedAsset,
       selectedSlice?.name,
     ]
+  );
+
+  const handlePreviewSampleTools = useCallback(
+    (channels: Float32Array[], sampleRate: number, startSec: number) => {
+      const ctx = audioEngine.ensureContext();
+      const buffer = createAudioBufferFromChannels(ctx, channels, sampleRate);
+      audioEngine.stopPreview();
+      const playing = audioEngine.togglePreview(startSec, buffer);
+      setIsPreviewing(playing);
+    },
+    []
+  );
+
+  const handleStopSampleToolsPreview = useCallback(() => {
+    audioEngine.stopPreview();
+    setIsPreviewing(false);
+  }, []);
+
+  const handleCommitSampleTools = useCallback(
+    (channels: Float32Array[], sampleRate: number, label: string, summary: string) => {
+      const sampler = activeSamplerTrackRef.current;
+      if (!sampler) {
+        pushToast({ kind: "error", message: "Select a sampler track before rendering sample tools." });
+        return;
+      }
+      pushUndoSnapshot();
+      const ctx = audioEngine.ensureContext();
+      const buffer = createAudioBufferFromChannels(ctx, channels, sampleRate);
+      const assetId = registerLoadedAsset(buffer, label, "generated");
+      setDawTracks((prev) => applyCorrectedAssetToTrack(prev, sampler.id, assetId));
+      flashStatus(`Rendered “${label}” and switched the sampler track to the new asset`);
+      pushToast({
+        kind: "success",
+        message: `${label} added · ${summary.slice(0, 120)}${summary.length > 120 ? "…" : ""}`,
+      });
+    },
+    [flashStatus, pushToast, pushUndoSnapshot, registerLoadedAsset]
   );
 
   const handleToggleJamRecord = async () => {
@@ -7008,54 +7098,6 @@ export const AppShell: React.FC = () => {
               format,
               bytes: text.length,
               text,
-            };
-          }
-
-          case "load_native_stream_sample": {
-            const path = String(args.path || "");
-            if (!path) throw new Error("path is required.");
-            const bridgeUrl =
-              typeof args.bridgeUrl === "string" && args.bridgeUrl
-                ? args.bridgeUrl
-                : "http://127.0.0.1:47892";
-            const client = new NativeSampleStreamClient({ baseUrl: bridgeUrl });
-            const ctx = audioEngine.ensureContext();
-            const loaded = await loadSampleThroughBridge(client, ctx, path, {
-              windowFrames:
-                typeof args.windowFrames === "number" ? Number(args.windowFrames) : undefined,
-            });
-            const name =
-              typeof args.name === "string" && args.name.trim()
-                ? args.name.trim()
-                : path.split("/").pop() || "Native stream sample";
-            const assetId = registerLoadedAsset(loaded.buffer, name, "import", {
-              sourceUrl: `native:${path}`,
-              author: "Rust bridge stream",
-            });
-            const targetId =
-              typeof args.trackId === "string"
-                ? args.trackId
-                : activeSamplerTrackRef.current?.id;
-            if (targetId) {
-              setDawTracks((prev) =>
-                prev.map((t) =>
-                  t.id === targetId ? { ...t, assetId, noSample: false } : t
-                )
-              );
-            }
-            refreshAssetList();
-            flashStatus(
-              `MCP: streamed ${loaded.info.durationSec.toFixed(2)}s from the Rust bridge (${loaded.info.sampleRate} Hz)`
-            );
-            return {
-              assetId,
-              name,
-              path,
-              frames: loaded.info.frames,
-              sampleRate: loaded.info.sampleRate,
-              channels: loaded.info.channels,
-              durationSec: loaded.info.durationSec,
-              trackId: targetId || null,
             };
           }
 
@@ -10010,6 +10052,58 @@ export const AppShell: React.FC = () => {
                   >
                     Mapping
                   </button>
+                  <button
+                    className="cl-btn cl-btn-xs"
+                    disabled={!selectedSlice}
+                    title="Toggle real granular playback for the selected chop and open the mapping editor"
+                    onClick={() => {
+                      if (!selectedSlice) return;
+                      const track = activeSamplerTrackRef.current;
+                      if (!track) return;
+                      pushUndoSnapshot();
+                      const base =
+                        track.samplerMapping ||
+                        (slices.length > 0
+                          ? createMappingFromSlices(slices)
+                          : createEmptyMapping());
+                      const existing = base.zones.find(
+                        (z) => z.sliceIndex === selectedSlice.index
+                      );
+                      const zones = existing
+                        ? base.zones.map((z) =>
+                            z.id === existing.id
+                              ? {
+                                  ...z,
+                                  granular: {
+                                    ...(z.granular || DEFAULT_GRANULAR_SETTINGS),
+                                    enabled: !z.granular?.enabled,
+                                  },
+                                }
+                              : z
+                          )
+                        : [
+                            ...base.zones,
+                            createSamplerZone({
+                              name: selectedSlice.name,
+                              sliceIndex: selectedSlice.index,
+                              gain: selectedSlice.gain,
+                              pan: selectedSlice.pan,
+                              chokeGroup: selectedSlice.chokeGroup,
+                              triggerMode: selectedSlice.triggerMode,
+                              granular: { ...DEFAULT_GRANULAR_SETTINGS, enabled: true },
+                            }),
+                          ];
+                      updateSamplerMapping({ ...base, enabled: true, zones });
+                      setMappingOpen(true);
+                      flashStatus(
+                        existing?.granular?.enabled
+                          ? `Granular off for “${selectedSlice.name}”`
+                          : `Granular on for “${selectedSlice.name}” — adjust grain, spray, scan/cloud and pitch in Mapping`
+                      );
+                    }}
+                  >
+                    Granular
+                  </button>
                 </div>
               </div>
             )}
@@ -10101,6 +10195,13 @@ export const AppShell: React.FC = () => {
                   onStopPreview={handleStopAutotunePreview}
                   onApply={handleApplyAutotune}
                 />
+                <SamplerToolsPanel
+                  buffer={activeBuffer}
+                  slice={selectedSlice}
+                  onPreview={handlePreviewSampleTools}
+                  onStopPreview={handleStopSampleToolsPreview}
+                  onCommit={handleCommitSampleTools}
+                />
               </>
             )}
 
@@ -10115,6 +10216,8 @@ export const AppShell: React.FC = () => {
                 }}
                 onTriggerPad={triggerMappedPad}
                 onReleasePad={releaseMappedPad}
+                onTriggerZone={triggerMappedZoneById}
+                onReleaseZone={releaseMappedZoneById}
                 onStatus={flashStatus}
               />
             )}
