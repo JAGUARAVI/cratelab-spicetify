@@ -283,6 +283,7 @@ async function main() {
   await testTempoMapRender();
   await testNestedGroupStemsAndPdc();
   await testPatternClipRender();
+  await testPatternAutomationRender();
   await testPatternMultiOutRender();
   await testLauncherPerformanceRender();
 
@@ -1120,6 +1121,53 @@ async function testPatternClipRender() {
       `before=${before.toFixed(4)} first=${first.toFixed(4)} between=${between.toFixed(
         4
       )} loop=${looped.toFixed(4)}`
+    );
+  });
+}
+
+async function testPatternAutomationRender() {
+  await run("pattern automation shapes pattern hits in bounces", async () => {
+    const track = baseTrack({
+      id: "pattern-auto",
+      type: "synth",
+      synthVoice: "moog808",
+      synthSteps: [
+        { step: 0, midi: 60, velocity: 1, lengthSteps: 2 },
+        { step: 4, midi: 60, velocity: 1, lengthSteps: 2 },
+        { step: 8, midi: 60, velocity: 1, lengthSteps: 2 },
+        { step: 12, midi: 60, velocity: 1, lengthSteps: 2 },
+      ],
+    });
+    const pattern = createPattern(track, { name: "Automated" });
+    pattern.automation = [
+      {
+        id: "pat-vol",
+        trackId: track.id,
+        param: "volume",
+        enabled: true,
+        points: [
+          { id: "p0", beat: 0, value: 0.15, curve: "linear" },
+          { id: "p1", beat: 2, value: 1.2, curve: "linear" },
+        ],
+      },
+    ];
+    track.patterns = [pattern];
+    track.patternClips = [makePatternClip(track.id, pattern.id, 0, 4, { loop: false })];
+    const mix = ensureMixState(undefined, [track]);
+    const st = arrangement([track], mix, 1);
+    const rendered = await renderArrangementAudio(null, { nodes: [], connections: [] } as any, st, {
+      applyMaster: false,
+      tailSeconds: 0,
+      sampleRate: SR,
+    });
+    // Steps 0 and 8 (0 s and 1 s) sit on opposite ends of the volume ramp.
+    const early = rmsOf(rendered.buffer, 0.0, 0.18);
+    const late = rmsOf(rendered.buffer, 1.02, 1.2);
+    const ok = early > 0.0005 && late > early * 2.5;
+    record(
+      "pattern automation shapes pattern hits in bounces",
+      ok,
+      `early=${early.toFixed(4)} late=${late.toFixed(4)}`
     );
   });
 }
