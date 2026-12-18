@@ -21,6 +21,16 @@ export const AGENT_CAPABILITIES: Record<string, Capability> = {
     available: true,
     detail: "Per-track and per-clip sample assets, timeline clips, fades and live/offline playback.",
   },
+  samplerMapping: {
+    available: true,
+    detail:
+      "Multisample zones with velocity layers, round robin, key/velocity ranges, crossfade loops, per-zone filter/LFO/start-end modulation, granular mode (fixed/scan/cloud, grain/spray/pitch/reverse/window/pan), drum layering, choke groups, pad performance, chord sets and JSON/SFZ import/export.",
+  },
+  sampleTools: {
+    available: true,
+    detail:
+      "Offline non-destructive sample editing: WSOLA/phase-vocoder time-stretch, pitch shift, formant shift, band-limited resample, TPDF/noise-shaped dither and a command stack applied from the sampler UI.",
+  },
   midiExport: {
     available: true,
     detail: "Exports the current arrangement (sampler, synth and drum tracks) as a Standard MIDI File.",

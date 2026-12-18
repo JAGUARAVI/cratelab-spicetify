@@ -138,6 +138,196 @@ export type DrumPattern = "off" | "metronome" | "graduation" | "dontoliver" | "b
 // --- Full DAW Sequencer Types ---
 export type QuantizeGrid = "off" | "1/16" | "1/8" | "1/4";
 
+// --- Multisample mapping / drum layering / pad performance -------------------
+
+export type SamplerLoopCrossfadeCurve = "linear" | "equal-power";
+
+/** Sustain loop with an optional real crossfade at the loop seam. */
+export interface SamplerLoopSettings {
+  enabled: boolean;
+  /** Loop start inside the source asset, seconds. Undefined = region start. */
+  startSec?: number;
+  /** Loop end inside the source asset, seconds. Undefined = region end. */
+  endSec?: number;
+  /** Crossfade length in seconds (0 disables the crossfade). */
+  crossfadeSec: number;
+  crossfadeCurve: SamplerLoopCrossfadeCurve;
+}
+
+/** Per-zone filter with envelope and key/velocity tracking. */
+export interface SamplerFilterSettings {
+  enabled: boolean;
+  type: BiquadFilterType;
+  /** Base cutoff in Hz at the root key and zero velocity deviation. */
+  cutoffHz: number;
+  /** Biquad Q. */
+  resonance: number;
+  /** 0..1: cutoff follows the played key (0 = fixed, 1 = full keyboard track). */
+  keyTrack: number;
+  /** 0..1: velocity brightens/darkens the cutoff by up to +/- 3 octaves. */
+  velocityAmount: number;
+  /** Envelope depth in Hz (negative closes the filter). */
+  envAmount: number;
+  attackSec: number;
+  decaySec: number;
+  sustain: number;
+  releaseSec: number;
+}
+
+export type SamplerLfoWave = "sine" | "triangle" | "sawtooth" | "square";
+export type SamplerLfoTarget = "filterCutoff" | "pitch" | "amp" | "pan";
+
+export type GranularMode = "fixed" | "scan" | "cloud";
+export type GranularWindow = "hann" | "hamming" | "triangle" | "rect" | "tukey";
+
+/**
+ * Real granular playback settings for a multisample zone.
+ *
+ * A granular zone ignores the normal "read the source window once" voice and
+ * instead schedules a stream of short windowed grains. The modes are:
+ * - `fixed`: hold the configured position, with optional spray jitter.
+ * - `scan`: move the read head through the source region across the note.
+ * - `cloud`: scatter grain positions across the region and pan spread.
+ *
+ * All values are bounded by `sanitizeGranular` so imported sessions cannot
+ * schedule millions of grains or out-of-range rates.
+ */
+export interface SamplerGranularSettings {
+  enabled: boolean;
+  mode: GranularMode;
+  /** Grain length in milliseconds (1..500). */
+  grainMs: number;
+  /** Grain overlap factor (1..8). Higher = denser cloud. */
+  overlap: number;
+  /** Read position inside the source region, 0..1. */
+  position: number;
+  /** Random position spread in seconds, 0..2. */
+  spraySec: number;
+  /** Grain pitch in semitones, -24..24. */
+  pitchSemitones: number;
+  /** Random per-grain pitch spread in semitones, 0..12. */
+  pitchSpraySemitones: number;
+  /** Read grains backwards from the source. */
+  reverse: boolean;
+  /** Grain amplitude window. */
+  window: GranularWindow;
+  /** Per-grain stereo spread, 0..1. */
+  panSpread: number;
+  /** Scan mode traversal rate: 1 = one pass over the region per note. */
+  scanSpeed: number;
+}
+
+/** Per-zone LFO routed to a real Web Audio destination. */
+export interface SamplerLfoSettings {
+  enabled: boolean;
+  wave: SamplerLfoWave;
+  rateHz: number;
+  /** 0..1: scales the target range (cutoff +/-5 octaves, pitch +/-1 octave, amp 0..1, pan +/-1). */
+  depth: number;
+  target: SamplerLfoTarget;
+  /** Restart the LFO phase per note (true) or leave it free-running per voice. */
+  retrigger: boolean;
+}
+
+/** Velocity/key modulation of the sampled window (sample start/end modulation). */
+export interface SamplerStartModulation {
+  /** Extra start offset in seconds at velocity 1 (negative moves earlier). */
+  startVelSec: number;
+  /** Extra start offset in seconds per semitone from the root key. */
+  startKeySecPerSemi: number;
+  /** Extra end-window offset in seconds at velocity 1 (positive extends the end). */
+  endVelSec: number;
+  /** End offset in seconds per semitone from the root key. */
+  endKeySecPerSemi: number;
+}
+
+export interface SamplerAmpEnvelope {
+  attackSec: number;
+  decaySec: number;
+  sustain: number;
+  releaseSec: number;
+}
+
+/**
+ * One multisample zone. Zones may play a chop-bank slice (`sliceIndex`) or an
+ * independent project asset (`assetId`). Multiple zones can sound together for
+ * drum layering; velocity layers are expressed as non-overlapping velocity
+ * ranges, and round robin groups rotate between matching zones.
+ */
+export interface SamplerZone {
+  id: string;
+  name: string;
+  sliceIndex?: number;
+  assetId?: string;
+  /** Source window in seconds. Defaults to the slice start/end (or full asset). */
+  sourceStartSec?: number;
+  sourceEndSec?: number;
+  keyMin: number;
+  keyMax: number;
+  velMin: number;
+  velMax: number;
+  rootKey: number;
+  tuningSemitones: number;
+  tuningCents: number;
+  gain: number;
+  pan: number;
+  /** Zones sharing a layer group and matching together stack (drum layers). */
+  layerGroup: string;
+  /** Zones sharing a round-robin group rotate instead of stacking. */
+  roundRobinGroup?: string;
+  roundRobinMode: "cycle" | "random" | "off";
+  roundRobinIndex: number;
+  chokeGroup: number;
+  triggerMode: TriggerMode;
+  loop: SamplerLoopSettings;
+  filter: SamplerFilterSettings;
+  lfo: SamplerLfoSettings;
+  startMod: SamplerStartModulation;
+  amp: SamplerAmpEnvelope;
+  /** Optional granular playback mode (disabled by default). */
+  granular: SamplerGranularSettings;
+}
+
+/** Named chord set: pads triggered together with semitone offsets. */
+export interface PadChordSet {
+  id: string;
+  name: string;
+  padIndices: number[];
+  /** Semitone offset per entry of `padIndices` (missing = 0). */
+  offsets: number[];
+}
+
+/** One performance pad. Pads stack every listed zone (drum layering). */
+export interface SamplerPad {
+  index: number;
+  name: string;
+  color?: string;
+  /** MIDI note played by this pad. */
+  key: number;
+  /** Zones stacked on this pad. Empty falls back to `sliceIndex`. */
+  zoneIds: string[];
+  /** Slice-based fallback so pads work before a mapping is authored. */
+  sliceIndex?: number;
+  chokeGroup: number;
+  gain: number;
+  pan: number;
+  /** Fixed pad velocity (performance dynamics). */
+  fixedVelocity: number;
+  triggerMode: TriggerMode;
+}
+
+/** Full per-track sampler mapping: zones, pads and chord sets. */
+export interface SamplerMapping {
+  version: 2;
+  enabled: boolean;
+  /** Key used by slice sequencer events that carry no explicit pitch. */
+  defaultKey: number;
+  zones: SamplerZone[];
+  pads: SamplerPad[];
+  chordSets: PadChordSet[];
+  activeChordSetId: string | null;
+}
+
 export interface SequencerEvent {
   id: string;
   sliceIndex: number;
@@ -506,6 +696,8 @@ export interface DawTrack {
    * projects omit this and fall back to the project-wide slices + legacy-main.
    */
   slices?: Slice[];
+  /** Multisample mapping, drum layering and pad performance for this sampler track. */
+  samplerMapping?: SamplerMapping;
   drumGrid?: DrumStepGrid;
   mutedDrums?: DrumLaneId[];
   drumKitId?: string;

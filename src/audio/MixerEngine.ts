@@ -47,6 +47,9 @@ import { projectAssets } from "../samples/assetRegistry";
 import { resolveClipPlay } from "../samples/clipScheduler";
 import { triggerClipVoice } from "./ClipVoice";
 import { getReversedBuffer, getSliceBuffer } from "./bufferUtils";
+import { createRoundRobinState, mappingIsActive } from "../sampler/mappingModel";
+import { mappingCoversSlice, resolveMappedEvent } from "../sampler/mappedEvent";
+import { scheduleMappedVoice } from "../sampler/voiceGraph";
 import {
   DEFAULT_PARALLEL_MAX_SECONDS,
   DEFAULT_PARALLEL_SECTION_SECONDS,
@@ -2346,6 +2349,35 @@ async function renderArrangementAudioSingle(
       const sortedEvents = trackBuffer
         ? [...(track.events || [])].sort((a, b) => a.beatStart - b.beatStart)
         : [];
+      const mappedEventTicks = new Map<number, ReturnType<typeof resolveMappedEvent>>();
+      if (trackBuffer && mappingIsActive(track.samplerMapping)) {
+        const rr = createRoundRobinState();
+        for (let i = 0; i < sortedEvents.length; i++) {
+          const ev = sortedEvents[i];
+          if (mutedBars.has(Math.floor(ev.beatStart / 4))) continue;
+          const slice = trackSlices[ev.sliceIndex];
+          if (!slice || (ev.gain ?? 1) <= 0.001 || ev.velocity <= 0.001) continue;
+          const ticks = resolveMappedEvent({
+            mapping: track.samplerMapping,
+            sliceIndex: ev.sliceIndex,
+            key: track.samplerMapping.defaultKey + ev.chromaticOffset,
+            velocity: ev.velocity,
+            slice,
+            defaultBuffer: trackBuffer,
+            resolveBuffer: (id) => resolveAsset(id),
+            playbackSpeed: state.playbackSpeed,
+            gateSec:
+              ev.durationBeats > 0
+                ? scheduleSecondsBetween(schedule, ev.beatStart, ev.beatStart + ev.durationBeats)
+                : undefined,
+            gain: ev.gain ?? 1,
+            roundRobin: rr,
+          });
+          if (mappingCoversSlice(track.samplerMapping!, ev.sliceIndex)) {
+            mappedEventTicks.set(i, ticks);
+          }
+        }
+      }
       for (let evIdx = 0; evIdx < sortedEvents.length; evIdx++) {
         if (!trackBuffer) continue;
         const ev = sortedEvents[evIdx];
@@ -2355,6 +2387,37 @@ async function renderArrangementAudioSingle(
         const slice = trackSlices[ev.sliceIndex];
         if (!slice) continue;
         const startTime = renderSecondsAt(ev.beatStart);
+        const mappedTicks = mappedEventTicks.get(evIdx);
+        if (mappedTicks !== undefined) {
+          for (const tick of mappedTicks) {
+            let cutTime = Infinity;
+            if (tick.chokeGroup > 0) {
+              for (let j = evIdx + 1; j < sortedEvents.length; j++) {
+                const nextEv = sortedEvents[j];
+                if (mutedBars.has(Math.floor(nextEv.beatStart / 4))) continue;
+                const nextTicks = mappedEventTicks.get(j);
+                let matches = false;
+                if (nextTicks) {
+                  matches = nextTicks.some((t) => t.chokeGroup === tick.chokeGroup);
+                } else {
+                  const nextSlice = trackSlices[nextEv.sliceIndex];
+                  matches = Boolean(nextSlice && nextSlice.chokeGroup === tick.chokeGroup);
+                }
+                if (matches) {
+                  cutTime = renderSecondsAt(nextEv.beatStart);
+                  break;
+                }
+              }
+            }
+            const cutLen = cutTime - startTime;
+            const play =
+              cutLen > 0.001 && cutLen < tick.play.durationSec
+                ? { ...tick.play, durationSec: cutLen, gateLimited: true }
+                : tick.play;
+            scheduleMappedVoice(offline, tick.buffer, play, chain.input, startTime);
+          }
+          continue;
+        }
         const startSample = Math.floor(slice.start * trackSr);
         const endSample = Math.min(trackBuffer.length, Math.floor(slice.end * trackSr));
         const sliceBuf = getSliceBuffer(offline, trackBuffer, startSample, endSample, slice.reverse);

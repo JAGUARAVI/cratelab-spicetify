@@ -2,6 +2,8 @@ import { DrumPattern, FxBus, FxGraphState, MasterStrip, Slice } from "../types";
 import type { ResolvedClipPlay } from "../samples/clipScheduler";
 import { getReversedBuffer } from "./bufferUtils";
 import { triggerClipVoice } from "./ClipVoice";
+import type { ResolvedZonePlay } from "../sampler/zonePlayback";
+import { scheduleMappedVoice } from "../sampler/voiceGraph";
 import { DrumMachine } from "./DrumMachine";
 import { createMasterChain, defaultMasterStrip, MasterChain } from "./MixerEngine";
 import { graphStructureSignature, NodeGraphEngine } from "./NodeGraphEngine";
@@ -36,6 +38,9 @@ interface ActiveVoice {
   release: number;
   /** Destination the voice was routed to (used to scope choke groups per track bus). */
   dest: AudioNode;
+  /** Extra sources/nodes owned by mapped (multisample zone) voices. */
+  extraSources?: AudioScheduledSourceNode[];
+  extraNodes?: AudioNode[];
 }
 
 /**
@@ -685,6 +690,98 @@ export class AudioEngine {
   }
 
   /**
+   * Triggers one resolved multisample zone (velocity layer / round robin / pad
+   * layer) with its filter, LFO, loop and sample-start modulation intact.
+   * Shares the slice voice map so choke groups, pause and stopAllVoices behave
+   * exactly like chop voices.
+   */
+  triggerMappedZone(
+    buffer: AudioBuffer | null,
+    play: ResolvedZonePlay,
+    options?: {
+      voiceKey?: string;
+      dest?: AudioNode;
+      when?: number;
+      chokeGroup?: number;
+    }
+  ): string | null {
+    if (!buffer || !play || play.durationSec <= 0.001) return null;
+    const ctx = this.ensureContext();
+    if (!this.graph) return null;
+    const now = ctx.currentTime;
+    const when = Math.max(now, options?.when ?? now);
+    const dest = options?.dest ?? this.defaultDest ?? this.graph.input;
+    const chokeGroup = options?.chokeGroup ?? play.chokeGroup;
+    const voiceKey =
+      options?.voiceKey ||
+      `map:${play.zoneId}:${play.key}:${Math.random().toString(36).slice(2, 6)}`;
+
+    if (this.activeVoices.size >= 96) {
+      let oldestKey: string | null = null;
+      let oldestAt = Infinity;
+      for (const [k, v] of this.activeVoices.entries()) {
+        if (v.startedAt < oldestAt) {
+          oldestAt = v.startedAt;
+          oldestKey = k;
+        }
+      }
+      if (oldestKey) this.stopVoiceInternal(oldestKey, 0.005);
+    }
+
+    if (chokeGroup > 0) {
+      for (const [k, v] of this.activeVoices.entries()) {
+        if (v.chokeGroup === chokeGroup && v.dest === dest && v.startedAt <= when) {
+          this.stopVoiceInternal(k, 0.008, when);
+        }
+      }
+    } else if (this.activeVoices.has(voiceKey)) {
+      this.stopVoiceInternal(voiceKey, 0.006, when);
+    }
+
+    const graph = scheduleMappedVoice(ctx, buffer, play, dest, when);
+    if (!graph) return null;
+
+    const voice: ActiveVoice = {
+      id: voiceKey,
+      sliceId: `zone:${play.zoneId}`,
+      chokeGroup,
+      source: graph.source,
+      envGain: graph.envGain,
+      panner: graph.panner,
+      startedAt: when,
+      sliceStart: play.startSec,
+      sliceEnd: play.endSec,
+      playbackRate: play.playbackRate,
+      reverse: false,
+      release: play.ampReleaseSec,
+      dest,
+      extraSources: graph.extraSources,
+      extraNodes: graph.extraNodes,
+    };
+    this.activeVoices.set(voiceKey, voice);
+    this.addSliceVoice(voice.sliceId);
+
+    graph.lastSource.onended = () => {
+      if (this.activeVoices.get(voiceKey) === voice) {
+        this.activeVoices.delete(voiceKey);
+        this.removeSliceVoice(voice.sliceId);
+      }
+      for (const node of graph.extraNodes) {
+        try {
+          node.disconnect();
+        } catch {}
+      }
+      try {
+        graph.source.disconnect();
+        graph.envGain.disconnect();
+        graph.panner.disconnect();
+      } catch {}
+    };
+
+    return voiceKey;
+  }
+
+  /**
    * Plays one arrangement clip from an asset buffer. Clip voices share the
    * slice voice map so the polyphony cap, pause and stopAllVoices behave the
    * same for clips and chop events.
@@ -782,6 +879,12 @@ export class AudioEngine {
       }
       gain.linearRampToValueAtTime(0.0001, t + fadeSec);
       v.source.stop(t + fadeSec + 0.005);
+      for (const extra of v.extraSources || []) {
+        if (extra === v.source) continue;
+        try {
+          extra.stop(t + fadeSec + 0.005);
+        } catch {}
+      }
     } catch {}
     this.activeVoices.delete(voiceKey);
     this.removeSliceVoice(v.sliceId);

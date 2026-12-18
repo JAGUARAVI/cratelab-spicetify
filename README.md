@@ -39,7 +39,7 @@ restored.*
 
 | Workflow | Capabilities |
 |---|---|
-| **Sample** | Spotify capture, AI vocal/instrumental isolation, transient/BPM/equal/manual slicing, varispeed and per-slice pitch, reverse, ADSR, choke groups, Web MIDI and QWERTY/MPC layouts |
+| **Sample** | Spotify capture, AI vocal/instrumental isolation, transient/BPM/equal/manual slicing, varispeed and per-slice pitch, reverse, ADSR, choke groups, Web MIDI and QWERTY/MPC layouts; multisample velocity layers, round robin, key/velocity zones, crossfade loops, drum layering, pads/chords and SFZ/JSON mapping; per-zone granular (fixed/scan/cloud, spray, per-grain pan) and non-destructive WSOLA/phase-vocoder stretch, pitch, formant, resample and dither tools |
 | **Arrange** | Unlimited sampler, drum and NovaSynth tracks; playlist-style bar clips; multi-select clip editing; 1–128 bars; MIDI import/export; piano roll; drawn automation; markers and meter changes |
 | **Mix** | Channel strips with EQ3, compressor, parallel mix, sidechain ducking and sends; master limiter, true-peak limiter, mono check, dim and LUFS/true-peak metering; spectrum/phase/mid-side/dynamic-range meters; dynamics (dynamic EQ, multiband, transient, de-esser, gate, mastering) and creative FX (real-IR convolution, tape/console, amp, bitcrusher, vocoder, pitch, granular, spectral); A/B snapshots; multiple FX buses and send returns |
 | **Design** | Fusion-style node graph with 20 DSP nodes, eight studio chains, scopes, LFO/pump MOD controllers and per-track routing |

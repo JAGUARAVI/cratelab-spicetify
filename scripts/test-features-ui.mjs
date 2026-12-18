@@ -112,6 +112,45 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body,
       });
       check("second sampler track resumes its edited bank", true);
 
+      // Real granular mode + non-destructive sample tools.
+      clickText('[data-testid="sampler-track-bar"] button', /^Granular$/);
+      await waitFor(() => q(".cl-map-granular"), 4000);
+      const granularToggle = q('.cl-map-granular input[type="checkbox"]');
+      check(
+        "Granular button enables the selected zone and opens the mapping editor",
+        !!granularToggle && granularToggle.checked,
+        granularToggle ? "checked=" + granularToggle.checked : "no toggle"
+      );
+      const granularMode = q('.cl-map-granular select');
+      if (granularMode) {
+        nativeSet(granularMode, "scan");
+        await waitFor(() => granularMode.value === "scan");
+      }
+      check(
+        "granular mode, grain and pan controls are wired",
+        granularMode?.value === "scan" &&
+          /Grain/.test(q(".cl-map-granular")?.textContent || "") &&
+          /Scan speed/.test(q(".cl-map-granular")?.textContent || "") &&
+          /Pan spread/.test(q(".cl-map-granular")?.textContent || ""),
+        granularMode?.value || "missing mode"
+      );
+      const tools = q('[data-testid="sampler-tools-panel"]');
+      check(
+        "sample tools panel exposes time, pitch, formant and resample commands",
+        !!tools && /WSOLA/.test(tools.textContent || "") && /Phase vocoder/.test(tools.textContent || "") &&
+          /Add pitch/.test(tools.textContent || "") && /Add formant/.test(tools.textContent || "") &&
+          /Add dither/.test(tools.textContent || "") && /TPDF/.test(tools.textContent || "") &&
+          /Render as new asset/.test(tools.textContent || "")
+      );
+      clickText('[data-testid="sampler-tools-panel"] button', /^Add pitch$/);
+      await waitFor(() => /Pitch/.test(q(".cl-tools-commands")?.textContent || ""), 3000);
+      check(
+        "non-destructive command stack records an edit without touching the source",
+        /1 command/.test(q(".cl-tools-readout")?.textContent || "") &&
+          /Pitch/.test(q(".cl-tools-commands")?.textContent || ""),
+        q(".cl-tools-readout")?.textContent || "missing readout"
+      );
+
       // FX preset flavors present and addable
       clickText(".cl-tab", /Node FX/);
       await waitFor(() => q(".cl-node-palette"));

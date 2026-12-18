@@ -640,6 +640,74 @@ const TOOLS = [
     },
   },
 {
+    name: "get_sampler_mapping",
+    description:
+      "Return a sampler track's full multisample mapping: zones (key/velocity ranges, velocity layers, round robin groups, loop/crossfade, filter/LFO envelopes, sample start/end modulation) plus pads, drum layers, choke groups and chord sets.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        trackId: { type: "string", description: "Sampler track id (defaults to the first sampler track)" },
+      },
+    },
+  },
+{
+    name: "set_sampler_mapping",
+    description:
+      "Create or replace a sampler track's mapping from a JSON object, a JSON string, or by auto-building one zone/pad per chop. Zones drive velocity layers, round robin, key/velocity zones, crossfade loops and per-zone filter/LFO modulation in live playback and every bounce.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        trackId: { type: "string", description: "Sampler track id (defaults to the first sampler track)" },
+        mapping: { type: "object", description: "SamplerMapping object (zones/pads/chordSets)" },
+        json: { type: "string", description: "Mapping JSON string (alternative to mapping)" },
+        buildFromSlices: { type: "boolean", description: "Auto-create one zone and pad per chop before applying mapping/json" },
+        enabled: { type: "boolean", description: "Override the mapping enabled flag" },
+      },
+    },
+  },
+{
+    name: "trigger_pad",
+    description:
+      "Perform a mapping pad right now: chord sets expand to several pads, layered zones stack, choke groups cut previous hits, and velocity chooses the matching velocity layer / round-robin variant.",
+    inputSchema: {
+      type: "object",
+      required: ["padIndex"],
+      properties: {
+        trackId: { type: "string", description: "Sampler track id (defaults to the active sampler track)" },
+        padIndex: { type: "integer", minimum: 0, maximum: 127, description: "Zero-based pad index" },
+        velocity: { type: "number", minimum: 0.01, maximum: 1, description: "Pad velocity (defaults to the pad's fixed velocity)" },
+        chordSetId: { type: "string", description: "Override the active chord set" },
+      },
+    },
+  },
+{
+    name: "import_sampler_mapping",
+    description:
+      "Import a mapping from SFZ text or JSON (auto-detected) onto a sampler track. SFZ regions map key/velocity ranges, tuning, loop points, crossfade, choke groups, filter/envelope and round-robin sequences.",
+    inputSchema: {
+      type: "object",
+      required: ["text"],
+      properties: {
+        trackId: { type: "string", description: "Sampler track id (defaults to the first sampler track)" },
+        text: { type: "string", description: "Mapping document (SFZ or JSON)" },
+        sampleRate: { type: "number", minimum: 1000, maximum: 384000, description: "Sample rate for SFZ sample-offset loop points (default 48000)" },
+      },
+    },
+  },
+{
+    name: "export_sampler_mapping",
+    description:
+      "Export a sampler track's mapping as JSON (lossless zones/pads/chord sets) or SFZ text (portable regions). Returns the document text so an agent can save or transform it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        trackId: { type: "string", description: "Sampler track id (defaults to the first sampler track)" },
+        format: { type: "string", enum: ["json", "sfz"], description: "Default json" },
+        sampleRate: { type: "number", minimum: 1000, maximum: 384000, description: "Sample rate for SFZ loop offsets (default 48000)" },
+      },
+    },
+  },
+{
     name: "import_sample_audio",
     description:
       "Import a local audio file (WAV/MP3/OGG/FLAC/M4A/AIFF) into the sample library as a user-import pack and register its decoded buffer as a project asset usable by assign_sample_to_track and add_sample_clip. Pass filePath (read by the MCP process) or dataBase64 plus fileName.",
@@ -2207,7 +2275,7 @@ async function handleRequest(req) {
       },
       serverInfo: SERVER_INFO,
       instructions:
-        "CrateLab MCP Rules: (1) ALWAYS pass explicit seekSeconds to play_spotify_track and capture_spotify_audio — Spotify resumes from the last pause/end timestamp if omitted. (2) Run isolate_stems(mode:'vocals') on any non-acapella sample so original drums never clash. (3) In set_arrangement events, ALWAYS use 'beatStart' (NOT 'startBeat'). (4) Lock BPM to varispeed phrase length and transpose 808/synth keys by 12*log2(playbackSpeed). (5) The hub routes each command to a single UI surface (Spotify Desktop preferred), so you do not need to close standalone windows. (6) Sampler tracks are multi-sample: use create_test_sample / assign_sample_to_track / add_sample_clip / list_track_samples. `legacy-main` is the main captured sample, so existing projects keep working. (7) Prefer the licensed built-in library (list_sample_packs / search_samples / load_sample). (8) MIDI: import_midi(filePath|dataBase64) maps GM percussion to drums and melodic tracks to NovaSynth; export_midi(outputPath) writes a format-1 file with tempo/meter/markers. (9) set_automation creates drawn envelopes (volume/pan/filterCutoff/send) that play live and in bounce_beat_wav. (10) Call get_capabilities and validate_project before planning or delivering; unavailable features fail closed with code=FEATURE_UNAVAILABLE. (11) Read resource cratelab://agent-guide for full workflow & pitfalls. (12) Performance: on heavy arrangements call render_performance_mix; cached sections are used automatically while uncached sections continue live, so no playback-mode switch is required. Cached playback is pre-master, so the live master strip still applies; freeze_track caches a track's source+channel strip pre-routing, keeping faders/pans/bus FX live. Use get_render_status to check per-chunk readiness and clear_render_cache to reclaim bytes; any edit invalidates the affected cache.",
+        "CrateLab MCP Rules: (1) ALWAYS pass explicit seekSeconds to play_spotify_track and capture_spotify_audio — Spotify resumes from the last pause/end timestamp if omitted. (2) Run isolate_stems(mode:'vocals') on any non-acapella sample so original drums never clash. (3) In set_arrangement events, ALWAYS use 'beatStart' (NOT 'startBeat'). (4) Lock BPM to varispeed phrase length and transpose 808/synth keys by 12*log2(playbackSpeed). (5) The hub routes each command to a single UI surface (Spotify Desktop preferred), so you do not need to close standalone windows. (6) Sampler tracks are multi-sample: use create_test_sample / assign_sample_to_track / add_sample_clip / list_track_samples. `legacy-main` is the main captured sample, so existing projects keep working. (7) Prefer the licensed built-in library (list_sample_packs / search_samples / load_sample). (8) MIDI: import_midi(filePath|dataBase64) maps GM percussion to drums and melodic tracks to NovaSynth; export_midi(outputPath) writes a format-1 file with tempo/meter/markers. (9) set_automation creates drawn envelopes (volume/pan/filterCutoff/send) that play live and in bounce_beat_wav. (10) Call get_capabilities and validate_project before planning or delivering; unavailable features fail closed with code=FEATURE_UNAVAILABLE. (11) Read resource cratelab://agent-guide for full workflow & pitfalls. (12) Sampler mappings: get_sampler_mapping / set_sampler_mapping / import_sampler_mapping / export_sampler_mapping edit velocity layers, round robin, key zones, crossfade loops, filter/LFO and pads; trigger_pad performs chord sets through the live mapping. (13) Performance: on heavy arrangements call render_performance_mix; cached sections are used automatically while uncached sections continue live, so no playback-mode switch is required. Cached playback is pre-master, so the live master strip still applies; freeze_track caches a track's source+channel strip pre-routing, keeping faders/pans/bus FX live. Use get_render_status to check per-chunk readiness and clear_render_cache to reclaim bytes; any edit invalidates the affected cache.",
     });
   }
 

@@ -37,6 +37,21 @@ All notable changes to CrateLab are documented here. The project follows
     `glitch_cloud`), master true-peak limiter controls, MCP catalog/report
     integration, and live/offline parity tests. See `docs/DYNAMICS.md` and
     `docs/CREATIVE-FX.md`.
+- Multisample mapping, drum layering and pad performance: velocity layers,
+  deterministic cycle/random round robin, key/velocity zones, real crossfade
+  loops, per-zone filter/LFO and start/end modulation, choke groups, stacked
+  pads, chord sets and lossless JSON/SFZ mapping. Live playback, bounces and
+  stems resolve the same zones. See `docs/SAMPLER-MAPPING.md`.
+- Real granular sampler/FX mode per zone: grain size, overlap, position, spray,
+  per-grain pitch/pitch-spread, reverse, Hann/Hamming/triangle/Tukey/rect
+  windows, fixed/scan/cloud modes, scan speed and per-grain pan. One grain
+  scheduler drives live playback, bounce and stems; grain count is bounded. See
+  `docs/GRANULAR.md`.
+- Non-destructive sample tools: offline WSOLA and phase-vocoder time-stretch,
+  duration-preserving pitch shift, cepstral formant shift, band-limited
+  resample, TPDF/noise-shaped dither and a command stack with undo/redo. Render
+  as a new project asset without mutating the source. See
+  `docs/SAMPLE-TOOLS.md`.
 - Variable-BPM tempo maps: global step/ramp tempo points drive the live
   transport and offline renders (playhead, seek, loops, count-in, metronome,
   swing, sampler/drum/synth events and note gates), persist through sessions,
