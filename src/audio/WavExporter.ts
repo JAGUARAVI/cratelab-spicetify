@@ -1,6 +1,8 @@
 import { FxGraphState, MixFormat, Slice } from "../types";
 import { NodeGraphEngine } from "./NodeGraphEngine";
+import { ensureCreativeWorklets, graphNeedsCreativeWorklets } from "./creative/worklets";
 import { getSliceBuffer } from "./bufferUtils";
+import { ensureDynamicsWorklet, graphUsesDynamicsNodes } from "./dynamics/worklet";
 
 /**
  * Encodes an AudioBuffer as a 16-bit PCM RIFF WAV Blob.
@@ -146,6 +148,9 @@ export async function renderSliceToWav(
       : undefined;
   const totalSec = exactDuration ?? playDuration + Math.max(slice.release, tailSeconds);
   const offline = new OfflineAudioContext(2, Math.max(1, Math.ceil(totalSec * sr)), sr);
+
+  if (graphUsesDynamicsNodes(fxGraph)) await ensureDynamicsWorklet(offline);
+  if (graphNeedsCreativeWorklets(fxGraph)) await ensureCreativeWorklets(offline);
 
   const graphEngine = new NodeGraphEngine(offline);
   graphEngine.compile(fxGraph, bpm);

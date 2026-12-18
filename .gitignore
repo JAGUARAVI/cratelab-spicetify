@@ -1,4 +1,6 @@
+/node_modules
 node_modules/
+node_modules
 dist/
 .test-dist/
 .bench/
@@ -11,8 +13,12 @@ dist/
 *.cratelab.json
 # Built-in sample-library audio (original CrateLab synthesis) is committed
 !src/library/packs/**/*.wav
+# Real, licensed creative-FX impulse responses are committed with provenance
+!src/assets/creative-fx/ir/*.wav
 # Small generated test fixtures are committed so clean checkouts can audit
 !tests/fixtures/*.wav
+# Real CC0 instrument recordings are part of the engine content
+!src/instruments/content/audio/**/*.wav
 # Scratch profiles and generated fixtures
 tests/.tmp/
 

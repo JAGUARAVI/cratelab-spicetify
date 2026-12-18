@@ -1,9 +1,15 @@
 import {
+  AutomationClip,
   AutomationLane,
+  ChordTrackState,
   DawTrack,
   FxBus,
+  LauncherState,
   LoopRegion,
-  ModController,
+  MixRouting,
+  MacroKnob,  ModController,
+  ModRoute,
+  ParameterLink,
   ProjectMarker,
   QuantizeGrid,
   Slice,
@@ -19,12 +25,19 @@ export interface ProjectValidationInput {
   slices: Slice[];
   tracks: DawTrack[];
   fxBuses: FxBus[];
+  routing?: MixRouting;
   controllers: ModController[];
   automation?: AutomationLane[];
+  automationClips?: AutomationClip[];
+  macros?: MacroKnob[];
+  modRoutes?: ModRoute[];
+  parameterLinks?: ParameterLink[];
+  chordTrack?: ChordTrackState;
   markers?: ProjectMarker[];
   loopRegion?: LoopRegion;
   quantize?: QuantizeGrid;
   hasAudio?: boolean;
+  launcher?: LauncherState;
 }
 
 export interface ProjectValidationIssue {
@@ -49,11 +62,17 @@ export interface ProjectValidationResult {
     markers: number;
     controllers: number;
     fxBuses: number;
+    groups: number;
+    vcas: number;
+    routingConnections: number;
     bars: number;
     bpm: number;
     tempoPoints: number;
     tempoMin: number;
     tempoMax: number;
+    patterns: number;
+    patternClips: number;
+    scenes: number;
   };
 }
 
@@ -71,6 +90,13 @@ export function validateProjectState(input: ProjectValidationInput): ProjectVali
   const controllers = Array.isArray(input.controllers) ? input.controllers : [];
   const automation = Array.isArray(input.automation) ? input.automation : [];
   const markers = Array.isArray(input.markers) ? input.markers : [];
+  const routing = input.routing;
+  const groups = Array.isArray(routing?.groups) ? routing!.groups : [];
+  const vcas = Array.isArray(routing?.vcas) ? routing!.vcas : [];
+  const routingConnections = Array.isArray(routing?.connections) ? routing!.connections : [];
+  const laneConnections = Array.isArray(routing?.laneConnections)
+    ? routing!.laneConnections
+    : [];
   const bars = Number(input.bars);
   const bpm = Number(input.bpm);
   const totalBeats = totalBeatsForBars(bars);
@@ -127,6 +153,8 @@ export function validateProjectState(input: ProjectValidationInput): ProjectVali
   const busIds = new Set(fxBuses.map((b) => b.id));
   let events = 0;
   let synthNotes = 0;
+  let patternCount = 0;
+  let patternClipCount = 0;
 
   tracks.forEach((track, i) => {
     if (!track.id) {
@@ -206,6 +234,67 @@ export function validateProjectState(input: ProjectValidationInput): ProjectVali
             trackId: track.id,
           });
         }
+        if (track.drumDynamics) {
+          for (const [lane, dynamics] of Object.entries(track.drumDynamics)) {
+            if (!dynamics) continue;
+            const laneLength = track.drumGrid?.[lane as keyof typeof track.drumGrid]?.length || 0;
+            for (const [field, values] of Object.entries(dynamics)) {
+              if (!values || !Array.isArray(values)) continue;
+              if (laneLength > 0 && values.length !== laneLength) {
+                warnings.push({
+                  code: "DRUM_DYNAMICS_LENGTH_MISMATCH",
+                  message: `Drum track '${track.name}' ${lane}.${field} has ${values.length} steps (lane has ${laneLength})`,
+                  trackId: track.id,
+                });
+              }
+              const bad = values.some((value) => !Number.isFinite(value));
+              if (bad) {
+                errors.push({
+                  code: "DRUM_DYNAMICS_NOT_FINITE",
+                  message: `Drum track '${track.name}' ${lane}.${field} contains a non-finite value`,
+                  trackId: track.id,
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Named pattern libraries and their arrangement clips.
+    const patterns = Array.isArray(track.patterns) ? track.patterns : [];
+    if (patterns.length > 0) {
+      const patternIds = new Set<string>();
+      for (const pattern of patterns) {
+        patternCount++;
+        if (!pattern.id) {
+          errors.push({ code: "PATTERN_ID_MISSING", message: `Track '${track.name}' has a pattern without an id`, trackId: track.id });
+        } else if (patternIds.has(pattern.id)) {
+          errors.push({ code: "PATTERN_ID_DUPLICATE", message: `Track '${track.name}' has duplicate pattern id '${pattern.id}'`, trackId: track.id });
+        } else {
+          patternIds.add(pattern.id);
+        }
+        if (!(pattern.lengthBeats > 0)) {
+          errors.push({ code: "PATTERN_LENGTH_INVALID", message: `Pattern '${pattern.name}' on '${track.name}' has length ${pattern.lengthBeats}`, trackId: track.id });
+        }
+        for (const lane of pattern.automation || []) {
+          if (!["volume", "pan", "filterCutoff", "send"].includes(lane.param)) {
+            errors.push({ code: "PATTERN_AUTOMATION_PARAM_INVALID", message: `Pattern '${pattern.name}' has lane param '${lane.param}'`, trackId: track.id });
+          }
+        }
+      }
+      const clips = Array.isArray(track.patternClips) ? track.patternClips : [];
+      for (const clip of clips) {
+        patternClipCount++;
+        if (!patternIds.has(clip.patternId)) {
+          errors.push({ code: "PATTERN_CLIP_PATTERN_MISSING", message: `Clip '${clip.id}' on '${track.name}' references missing pattern '${clip.patternId}'`, trackId: track.id });
+        }
+        if (!(clip.endBeat > clip.startBeat)) {
+          errors.push({ code: "PATTERN_CLIP_RANGE_INVALID", message: `Clip '${clip.id}' on '${track.name}' has invalid range ${clip.startBeat}..${clip.endBeat}`, trackId: track.id });
+        }
+        if (clip.startBeat < 0 || clip.endBeat > totalBeats + 0.001) {
+          warnings.push({ code: "PATTERN_CLIP_OUTSIDE_SONG", message: `Clip '${clip.id}' on '${track.name}' is outside 0..${totalBeats}`, trackId: track.id });
+        }
       }
     }
 
@@ -228,6 +317,47 @@ export function validateProjectState(input: ProjectValidationInput): ProjectVali
           warnings.push({ code: "SLIDE_CURVE_INVALID", message: `Synth track '${track.name}' has unknown slideCurve '${note.slideCurve}'`, trackId: track.id });
           break;
         }
+        if (
+          note.probability !== undefined &&
+          (!Number.isFinite(note.probability) || note.probability < 0 || note.probability > 1)
+        ) {
+          errors.push({
+            code: "NOTE_PROBABILITY_OUT_OF_RANGE",
+            message: `Synth track '${track.name}' has note probability ${note.probability} outside 0..1`,
+            trackId: track.id,
+          });
+          break;
+        }
+        if (
+          note.ratchet !== undefined &&
+          (!Number.isInteger(note.ratchet) || note.ratchet < 1 || note.ratchet > 8)
+        ) {
+          errors.push({
+            code: "NOTE_RATCHET_OUT_OF_RANGE",
+            message: `Synth track '${track.name}' has ratchet ${note.ratchet} outside 1..8`,
+            trackId: track.id,
+          });
+          break;
+        }
+        if (note.flam !== undefined && (!Number.isFinite(note.flam) || note.flam < 0 || note.flam > 0.75)) {
+          errors.push({
+            code: "NOTE_FLAM_OUT_OF_RANGE",
+            message: `Synth track '${track.name}' has flam ${note.flam} outside 0..0.75`,
+            trackId: track.id,
+          });
+          break;
+        }
+        if (
+          note.offsetSteps !== undefined &&
+          (!Number.isFinite(note.offsetSteps) || note.offsetSteps < -4 || note.offsetSteps > 4)
+        ) {
+          errors.push({
+            code: "NOTE_OFFSET_OUT_OF_RANGE",
+            message: `Synth track '${track.name}' has micro-timing offset ${note.offsetSteps} outside -4..4`,
+            trackId: track.id,
+          });
+          break;
+        }
         if (note.pitchCurve !== undefined && (!Array.isArray(note.pitchCurve) || note.pitchCurve.length < 2 || note.pitchCurve.length > 32 || note.pitchCurve.some((v) => !Number.isFinite(v)))) {
           warnings.push({ code: "PITCH_CURVE_INVALID", message: `Synth track '${track.name}' has invalid pitchCurve (expected 2..32 finite semitone offsets)`, trackId: track.id });
           break;
@@ -243,6 +373,106 @@ export function validateProjectState(input: ProjectValidationInput): ProjectVali
       }
     }
   });
+
+  const groupIds = new Set<string>();
+  for (const group of groups) {
+    if (!group.id) {
+      errors.push({ code: "GROUP_ID_MISSING", message: "Group bus has no id" });
+      continue;
+    }
+    if (groupIds.has(group.id)) {
+      errors.push({ code: "GROUP_ID_DUPLICATE", message: `Duplicate group id '${group.id}'` });
+      continue;
+    }
+    if (ids.has(group.id) || group.id === "master") {
+      errors.push({
+        code: "GROUP_ID_CONFLICT",
+        message: `Group id '${group.id}' collides with a track/master id`,
+      });
+      continue;
+    }
+    groupIds.add(group.id);
+  }
+
+  const routingTargetExists = (id: string): boolean => id === "master" || groupIds.has(id);
+  const groupEdges = new Map<string, string[]>();
+  for (const id of groupIds) groupEdges.set(id, []);
+  for (const connection of routingConnections) {
+    if (!ids.has(connection.sourceId) && !groupIds.has(connection.sourceId)) {
+      errors.push({
+        code: "ROUTING_SOURCE_MISSING",
+        message: `Routing connection ${connection.id} has missing source '${connection.sourceId}'`,
+      });
+      continue;
+    }
+    if (!routingTargetExists(connection.targetId)) {
+      errors.push({
+        code: "ROUTING_TARGET_MISSING",
+        message: `Routing connection ${connection.id} targets missing bus '${connection.targetId}'`,
+        trackId: connection.sourceId,
+      });
+      continue;
+    }
+    if (connection.sourceId === connection.targetId) {
+      errors.push({
+        code: "ROUTING_SELF_LOOP",
+        message: `Routing connection ${connection.id} routes '${connection.sourceId}' into itself`,
+        trackId: connection.sourceId,
+      });
+      continue;
+    }
+    if (groupIds.has(connection.sourceId) && connection.targetId !== "master") {
+      groupEdges.get(connection.sourceId)!.push(connection.targetId);
+    }
+  }
+  const groupReaches = (from: string, to: string, seen = new Set<string>()): boolean => {
+    if (from === to) return true;
+    if (seen.has(from)) return false;
+    seen.add(from);
+    return (groupEdges.get(from) ?? []).some((next) => groupReaches(next, to, seen));
+  };
+  for (const [from, targets] of groupEdges) {
+    for (const to of targets) {
+      if (from !== to && groupReaches(to, from)) {
+        errors.push({
+          code: "ROUTING_GROUP_CYCLE",
+          message: `Group routing cycle: '${from}' -> '${to}' feeds back into '${from}'`,
+        });
+        break;
+      }
+    }
+  }
+
+  for (const vca of vcas) {
+    for (const memberId of vca.memberIds || []) {
+      if (!ids.has(memberId) && !groupIds.has(memberId)) {
+        errors.push({
+          code: "VCA_MEMBER_MISSING",
+          message: `VCA '${vca.name}' contains missing member '${memberId}'`,
+        });
+      }
+    }
+  }
+
+  let laneCount = 0;
+  for (const lane of laneConnections) {
+    laneCount++;
+    const track = tracks.find((t) => t.id === lane.trackId);
+    if (!track || track.type !== "drums") {
+      errors.push({
+        code: "LANE_ROUTING_TRACK_MISSING",
+        message: `Drum lane output references non-drum track '${lane.trackId}'`,
+        trackId: lane.trackId,
+      });
+    }
+    if (!routingTargetExists(lane.targetId)) {
+      errors.push({
+        code: "LANE_ROUTING_TARGET_MISSING",
+        message: `Drum lane output targets missing bus '${lane.targetId}'`,
+        trackId: lane.trackId,
+      });
+    }
+  }
 
   for (const lane of automation) {
     if (!ids.has(lane.trackId)) {
@@ -263,6 +493,109 @@ export function validateProjectState(input: ProjectValidationInput): ProjectVali
     }
     if (!["volume", "pan", "filterCutoff"].includes(c.targetParam)) {
       errors.push({ code: "CONTROLLER_PARAM_INVALID", message: `Controller '${c.name}' targets '${c.targetParam}'` });
+    }
+  }
+
+  for (const clip of input.automationClips || []) {
+    if (!ids.has(clip.trackId)) {
+      errors.push({
+        code: "AUTOMATION_CLIP_TRACK_MISSING",
+        message: `Automation clip '${clip.id}' targets missing track '${clip.trackId}'`,
+        trackId: clip.trackId,
+      });
+      continue;
+    }
+    if (!(clip.lengthBeats > 0) || clip.repeats < 1 || clip.repeats > 64) {
+      errors.push({
+        code: "AUTOMATION_CLIP_RANGE",
+        message: `Automation clip '${clip.id}' has invalid length/repeats`,
+        trackId: clip.trackId,
+      });
+    }
+    for (const point of clip.points) {
+      if (!Number.isFinite(point.beat) || point.beat < 0 || point.beat > clip.lengthBeats + 1e-6) {
+        errors.push({
+          code: "AUTOMATION_CLIP_POINT_RANGE",
+          message: `Automation clip '${clip.id}' has a point outside its local 0..${clip.lengthBeats} range`,
+          trackId: clip.trackId,
+        });
+        break;
+      }
+    }
+  }
+
+  const macroIds = new Set((input.macros || []).map((macro) => macro.id));
+  for (const macro of input.macros || []) {
+    if (!(macro.value >= 0 && macro.value <= 1)) {
+      errors.push({
+        code: "MACRO_VALUE_RANGE",
+        message: `Macro '${macro.name}' value ${macro.value} is outside 0..1`,
+      });
+    }
+    for (const target of macro.targets) {
+      if (!ids.has(target.trackId)) {
+        errors.push({
+          code: "MACRO_TARGET_TRACK_MISSING",
+          message: `Macro '${macro.name}' targets missing track '${target.trackId}'`,
+          trackId: target.trackId,
+        });
+      }
+      if (!(target.max >= target.min)) {
+        warnings.push({
+          code: "MACRO_TARGET_RANGE",
+          message: `Macro '${macro.name}' target ${target.param} max ${target.max} is below min ${target.min}`,
+          trackId: target.trackId,
+        });
+      }
+    }
+  }
+
+  for (const route of input.modRoutes || []) {
+    if (!ids.has(route.targetTrackId)) {
+      errors.push({
+        code: "MOD_ROUTE_TARGET_MISSING",
+        message: `Modulation route '${route.id}' targets missing track '${route.targetTrackId}'`,
+        trackId: route.targetTrackId,
+      });
+    }
+    if (route.source.type === "macro" && !macroIds.has(route.source.macroId || "")) {
+      errors.push({
+        code: "MOD_ROUTE_MACRO_MISSING",
+        message: `Modulation route '${route.id}' references missing macro '${route.source.macroId}'`,
+      });
+    }
+  }
+
+  for (const link of input.parameterLinks || []) {
+    if (!ids.has(link.sourceTrackId) || !ids.has(link.targetTrackId)) {
+      errors.push({
+        code: "PARAMETER_LINK_TRACK_MISSING",
+        message: `Parameter link '${link.id}' references a missing track`,
+      });
+    }
+    if (!(link.amount >= -1 && link.amount <= 1)) {
+      errors.push({
+        code: "PARAMETER_LINK_AMOUNT",
+        message: `Parameter link '${link.id}' amount ${link.amount} is outside -1..1`,
+      });
+    }
+  }
+
+  if (input.chordTrack) {
+    let previousBeat = -Infinity;
+    for (const event of input.chordTrack.events) {
+      if (!Number.isFinite(event.beat) || event.beat < 0 || event.beat > totalBeats) {
+        warnings.push({
+          code: "CHORD_OUTSIDE_SONG",
+          message: `Chord at beat ${event.beat} is outside 0..${totalBeats}`,
+        });
+        break;
+      }
+      if (event.beat < previousBeat - 1e-6) {
+        warnings.push({ code: "CHORD_UNSORTED", message: "Chord track events are not sorted by beat" });
+        break;
+      }
+      previousBeat = event.beat;
     }
   }
 
@@ -289,6 +622,50 @@ export function validateProjectState(input: ProjectValidationInput): ProjectVali
     });
   }
 
+  const scenes = Array.isArray(input.launcher?.scenes) ? input.launcher!.scenes : [];
+  const sceneIds = new Set<string>();
+  for (const scene of scenes) {
+    if (!scene.id || sceneIds.has(scene.id)) {
+      errors.push({ code: "SCENE_ID_INVALID", message: `Scene '${scene.name}' has a missing/duplicate id` });
+    } else {
+      sceneIds.add(scene.id);
+    }
+    for (const [trackId, slot] of Object.entries(scene.slots || {})) {
+      if (!ids.has(trackId)) {
+        warnings.push({ code: "SCENE_SLOT_TRACK_MISSING", message: `Scene '${scene.name}' references missing track '${trackId}'` });
+        continue;
+      }
+      if (!slot?.patternId) continue;
+      const track = tracks.find((entry) => entry.id === trackId);
+      if (!track || !(track.patterns || []).some((pattern) => pattern.id === slot.patternId)) {
+        errors.push({
+          code: "SCENE_SLOT_PATTERN_MISSING",
+          message: `Scene '${scene.name}' references missing pattern '${slot.patternId}' on track '${trackId}'`,
+        });
+      }
+      if (
+        slot.follow &&
+        !["none", "next", "previous", "random", "stop", "sceneNext", "scenePrevious"].includes(
+          slot.follow.action
+        )
+      ) {
+        errors.push({
+          code: "SCENE_FOLLOW_INVALID",
+          message: `Scene '${scene.name}' has follow action '${slot.follow.action}'`,
+        });
+      }
+    }
+  }
+  if (
+    input.launcher?.quantizeBeats !== undefined &&
+    (!(input.launcher.quantizeBeats > 0) || input.launcher.quantizeBeats > 32)
+  ) {
+    errors.push({
+      code: "LAUNCH_QUANTIZE_INVALID",
+      message: `Launcher quantum ${input.launcher.quantizeBeats} is outside 0.25..32 beats`,
+    });
+  }
+
   return {
     ok: errors.length === 0,
     errors,
@@ -304,11 +681,17 @@ export function validateProjectState(input: ProjectValidationInput): ProjectVali
       markers: markers.length,
       controllers: controllers.length,
       fxBuses: fxBuses.length,
+      groups: groupIds.size,
+      vcas: vcas.length,
+      routingConnections: routingConnections.length + laneCount,
       bars: Number.isFinite(bars) ? bars : 0,
       bpm: Number.isFinite(bpm) ? bpm : 0,
       tempoPoints: tempoMap.length,
       tempoMin: tempoMapRange(tempoMap, Number.isFinite(bpm) ? bpm : 94).min,
       tempoMax: tempoMapRange(tempoMap, Number.isFinite(bpm) ? bpm : 94).max,
+      patterns: patternCount,
+      patternClips: patternClipCount,
+      scenes: scenes.length,
     },
   };
 }

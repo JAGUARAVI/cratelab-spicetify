@@ -38,8 +38,30 @@ export interface CommandDef {
 }
 
 export interface CommandContext {
-  activeTab: "sampler" | "library" | "sequencer" | "fusion" | "split" | "mixer";
-  setTab: (tab: "sampler" | "library" | "sequencer" | "fusion" | "split" | "mixer") => void;
+  activeTab:
+    | "sampler"
+    | "library"
+    | "analyze"
+    | "sequencer"
+    | "patterns"
+    | "score"
+    | "pro"
+    | "fusion"
+    | "split"
+    | "mixer";
+  setTab: (
+    tab:
+      | "sampler"
+      | "library"
+      | "analyze"
+      | "sequencer"
+      | "patterns"
+      | "score"
+      | "pro"
+      | "fusion"
+      | "split"
+      | "mixer"
+  ) => void;
 
   isPlaying: boolean;
   isRecordingPattern: boolean;
@@ -137,9 +159,20 @@ export function buildCommands(ctx: CommandContext): CommandDef[] {
       keywords: ["pads", "chop", "keyboard"],
       state: ctx.activeTab === "sampler" ? "Current" : undefined,
     }),
+    cmd("tab.patterns", "Go to Patterns & Scenes", "Workspace", () => ctx.setTab("patterns"), {
+      keywords: ["pattern", "patterns", "scene", "launcher", "clip launcher", "performance"],
+    }),
     cmd("tab.sequencer", "Go to Sequencer", "Workspace", () => ctx.setTab("sequencer"), {
       keywords: ["arrange", "tracks", "timeline", "playlist"],
       state: ctx.activeTab === "sequencer" ? "Current" : undefined,
+    }),
+    cmd("tab.score", "Go to Score / notation", "Workspace", () => ctx.setTab("score"), {
+      keywords: ["notation", "sheet music", "musicxml", "midi", "staves"],
+      state: ctx.activeTab === "score" ? "Current" : undefined,
+    }),
+    cmd("tab.pro", "Go to Pro extras", "Workspace", () => ctx.setTab("pro"), {
+      keywords: ["video", "surround", "ambisonic", "loops", "controllers", "atmos"],
+      state: ctx.activeTab === "pro" ? "Current" : undefined,
     }),
     cmd("tab.fusion", "Go to Node FX", "Workspace", () => ctx.setTab("fusion"), {
       keywords: ["fx", "nodes", "graph", "effects", "bus"],

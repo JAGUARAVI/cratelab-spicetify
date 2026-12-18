@@ -1,19 +1,36 @@
 import {
+  AutomationClip,
   AutomationCurve,
   AutomationLane,
+  AutomationMode,
+  ChordTrackState,
   DawTrack,
+  GrooveTemplate,
   LoopRegion,
+  MacroKnob,
   Marker,
   ModController,
+  ModRoute,
+  ParameterLink,
   SynthSlideCurve,
   SynthStep,
   TempoMap,
   TimeSignature,
 } from "../types";
 import { MAX_BARS, MIN_BARS } from "../audio/timing";
+import { ensureInstrumentState } from "../instruments/resolve";
 import { beatsPerBar, normalizeTimeSignature } from "./meter";
 import { normalizeTempoMap } from "./tempoMap";
-
+import { sanitizeSamplerMapping } from "../sampler/mappingModel";
+import {
+  sanitizeAutomationClips,
+  sanitizeAutomationMode,
+  sanitizeMacros,
+  sanitizeModRoutes,
+  sanitizeParameterLinks,
+} from "../automation/schema";
+import { sanitizeChordTrack } from "../composition/chords";
+import { sanitizeGrooveTemplates } from "../composition/groove";
 export const MIN_PROJECT_BPM = 40;
 export const MAX_PROJECT_BPM = 240;
 export const MIN_PLAYBACK_SPEED = 0.5;
@@ -64,7 +81,54 @@ export function sanitizeSynthStep(raw: any): SynthStep {
       step.pitchCurve = clean;
     }
   }
+  if (typeof raw?.probability === "number" && Number.isFinite(raw.probability)) {
+    step.probability = Math.max(0, Math.min(1, raw.probability));
+  }
+  if (typeof raw?.ratchet === "number" && Number.isFinite(raw.ratchet)) {
+    const ratchet = Math.max(1, Math.min(8, Math.round(raw.ratchet)));
+    if (ratchet > 1) step.ratchet = ratchet;
+  }
+  if (typeof raw?.flam === "number" && Number.isFinite(raw.flam)) {
+    const flam = Math.max(0, Math.min(0.75, raw.flam));
+    if (flam > 1e-6) step.flam = flam;
+  }
+  if (typeof raw?.offsetSteps === "number" && Number.isFinite(raw.offsetSteps)) {
+    const offset = Math.max(-4, Math.min(4, raw.offsetSteps));
+    if (Math.abs(offset) > 1e-6) step.offsetSteps = offset;
+  }
   return step;
+}
+
+function sanitizeNumberArray(
+  raw: unknown,
+  clamp: (v: number) => number
+): number[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const cleaned = raw
+    .map((value) => Number(value))
+    .filter((value) => Number.isFinite(value))
+    .map(clamp);
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
+/** Normalizes the optional per-lane drum dynamics overlays. */
+export function sanitizeDrumDynamics(
+  raw: unknown
+): DawTrack["drumDynamics"] | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const out: NonNullable<DawTrack["drumDynamics"]> = {};
+  for (const [lane, value] of Object.entries(raw as Record<string, any>)) {
+    if (!value || typeof value !== "object") continue;
+    const entry = {
+      velocity: sanitizeNumberArray(value.velocity, (v) => Math.max(0.02, Math.min(1.5, v))),
+      probability: sanitizeNumberArray(value.probability, (v) => Math.max(0, Math.min(1, v))),
+      offsetSteps: sanitizeNumberArray(value.offsetSteps, (v) => Math.max(-4, Math.min(4, v))),
+    };
+    if (entry.velocity || entry.probability || entry.offsetSteps) {
+      out[lane as keyof typeof out] = entry;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export function clampBars(value: unknown, fallback = 4): number {
@@ -84,6 +148,13 @@ export interface SanitizedArrangementFields {
   controllers: ModController[];
   markers: Marker[];
   loopRegion: LoopRegion;
+  automationMode: AutomationMode;
+  automationClips: AutomationClip[];
+  macros: MacroKnob[];
+  modRoutes: ModRoute[];
+  parameterLinks: ParameterLink[];
+  chordTrack: ChordTrackState;
+  grooveTemplates: GrooveTemplate[];
 }
 
 export interface LoadedArrangementInput {
@@ -98,6 +169,13 @@ export interface LoadedArrangementInput {
   controllers?: ModController[];
   markers?: Marker[];
   loopRegion?: LoopRegion;
+  automationMode?: unknown;
+  automationClips?: unknown;
+  macros?: unknown;
+  modRoutes?: unknown;
+  parameterLinks?: unknown;
+  chordTrack?: unknown;
+  grooveTemplates?: unknown;
 }
 
 /**
@@ -137,6 +215,26 @@ export function sanitizeLoadedArrangement(input: LoadedArrangementInput): Saniti
         synthSteps: next.synthSteps.map((s) => sanitizeSynthStep(s)),
       };
     }
+    if (next.type === "sampler" && next.samplerMapping !== undefined) {
+      const mapping = sanitizeSamplerMapping(next.samplerMapping);
+      next = mapping ? { ...next, samplerMapping: mapping } : { ...next, samplerMapping: undefined };
+    }
+    if (next.type === "synth" && next.instrument) {
+      const instrument = ensureInstrumentState(next.instrument);
+      // A track whose instrument/preset was deleted from the library keeps its
+      // NovaSynth data and simply loses the dangling instrument assignment.
+      next = instrument
+        ? { ...next, instrument }
+        : { ...next, instrument: undefined };
+    } else if (next.type !== "synth" && next.instrument) {
+      next = { ...next, instrument: undefined };
+    }
+    if (next.type === "drums" && next.drumDynamics) {
+      next = {
+        ...next,
+        drumDynamics: sanitizeDrumDynamics(next.drumDynamics),
+      };
+    }
     return next;
   });
 
@@ -144,6 +242,10 @@ export function sanitizeLoadedArrangement(input: LoadedArrangementInput): Saniti
     .filter((lane) => lane && typeof lane.id === "string" && trackIds.has(lane.trackId))
     .map((lane) => ({
       ...lane,
+      trim:
+        typeof lane.trim === "number" && Number.isFinite(lane.trim)
+          ? Math.max(-1, Math.min(1, lane.trim))
+          : undefined,
       points: (Array.isArray(lane.points) ? lane.points : [])
         .filter((p) => p && Number.isFinite(p.beat) && Number.isFinite(p.value))
         .map((p) => {
@@ -193,6 +295,27 @@ export function sanitizeLoadedArrangement(input: LoadedArrangementInput): Saniti
     };
   }
 
+  const automationClips = sanitizeAutomationClips(
+    input.automationClips,
+    trackIds,
+    Math.max(0.25, totalBeats)
+  );
+  const macros = sanitizeMacros(input.macros, trackIds);
+  const macroIds = new Set(macros.map((macro) => macro.id));
+  const modRoutes = sanitizeModRoutes(input.modRoutes, trackIds, macroIds);
+  const parameterLinks = sanitizeParameterLinks(input.parameterLinks, trackIds);
+  // Chord events and grooves are project-level, so they are clamped to the
+  // restored song length instead of the track list.
+  const chordTrack = sanitizeChordTrack(input.chordTrack);
+  chordTrack.events = chordTrack.events
+    .map((event) => ({
+      ...event,
+      beat: Math.min(event.beat, totalBeats),
+      durationBeats: Math.max(0.25, Math.min(event.durationBeats, totalBeats - Math.min(event.beat, totalBeats))),
+    }))
+    .filter((event) => event.beat < totalBeats);
+  const grooveTemplates = sanitizeGrooveTemplates(input.grooveTemplates);
+
   return {
     bpm,
     tempoMap,
@@ -204,5 +327,12 @@ export function sanitizeLoadedArrangement(input: LoadedArrangementInput): Saniti
     controllers,
     markers,
     loopRegion,
+    automationMode: sanitizeAutomationMode(input.automationMode),
+    automationClips,
+    macros,
+    modRoutes,
+    parameterLinks,
+    chordTrack,
+    grooveTemplates,
   };
 }

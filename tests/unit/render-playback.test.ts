@@ -18,6 +18,7 @@ import {
   DawTransport,
 } from "../../src/audio/DawTransport";
 import { ensureMixState } from "../../src/audio/MixerEngine";
+import { createMixGroup, createMixVca } from "../../src/audio/routing";
 import { RenderCache } from "../../src/audio/RenderCache";
 import {
   performanceRenderFingerprint,
@@ -295,6 +296,76 @@ test("section fingerprints invalidate only the chunks touched by a change", () =
   };
   assert.notEqual(performanceSectionFingerprint(fxChanged, sectionA), aBefore);
   assert.notEqual(performanceSectionFingerprint(fxChanged, sectionB), bBefore);
+
+  const routed = clone(state);
+  routed.mix.routing = {
+    groups: [createMixGroup("Bus", "g-section")],
+    vcas: [],
+    connections: [
+      { id: "sec-c1", sourceId: routed.tracks.find((t) => t.type === "sampler")!.id, targetId: "g-section", gain: 1, tap: "postFader" },
+      { id: "sec-c2", sourceId: "g-section", targetId: "master", gain: 1, tap: "postFader" },
+    ],
+    laneConnections: [],
+  };
+  routed.mix = ensureMixState(routed.mix, routed.tracks);
+  assert.notEqual(performanceSectionFingerprint(routed, sectionA), aBefore);
+  assert.notEqual(performanceSectionFingerprint(routed, sectionB), bBefore);
+  const groupEq = clone(routed);
+  groupEq.mix.strips["g-section"].eq.low = 3;
+  assert.notEqual(
+    performanceSectionFingerprint(groupEq, sectionA),
+    performanceSectionFingerprint(routed, sectionA),
+    "group strip edits invalidate the cached section"
+  );
+});
+
+test("pattern-only tracks invalidate only the cached sections they occupy", () => {
+  const state = baseFingerprintState();
+  state.bars = 8;
+  const sampler = state.tracks.find((track) => track.type === "sampler")!;
+  sampler.events = [];
+  sampler.clips = [];
+  sampler.patterns = [
+    {
+      id: "pat-section",
+      trackId: sampler.id,
+      name: "Section Pattern",
+      color: "#fff",
+      lengthBeats: 4,
+      content: {
+        events: [
+          { id: "pe", sliceIndex: 0, beatStart: 0, durationBeats: 1, chromaticOffset: 0, velocity: 1 },
+        ],
+      },
+      automation: [],
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+  sampler.patternClips = [
+    {
+      id: "pc-section",
+      trackId: sampler.id,
+      patternId: "pat-section",
+      startBeat: 20,
+      endBeat: 24,
+      loop: true,
+      gain: 1,
+      velocityScale: 1,
+      transposeSemitones: 0,
+    },
+  ];
+  const sectionA = { startBeat: 0, endBeat: 16 };
+  const sectionB = { startBeat: 16, endBeat: 32 };
+  const aBefore = performanceSectionFingerprint(state, sectionA);
+  const bBefore = performanceSectionFingerprint(state, sectionB);
+  assert.notEqual(aBefore, bBefore, "a pattern-only track still contributes to its own section");
+
+  const edited = clone(state);
+  const pattern = edited.tracks.find((track) => track.type === "sampler")!.patterns![0];
+  pattern.content.events![0].velocity = 0.31;
+  assert.equal(performanceSectionFingerprint(edited, sectionA), aBefore);
+  assert.notEqual(performanceSectionFingerprint(edited, sectionB), bBefore);
 });
 
 test("performance fingerprint is pre-master and ignores freeze metadata", () => {
@@ -342,6 +413,28 @@ test("performance fingerprint is pre-master and ignores freeze metadata", () => 
     { step: 0, midi: 50, velocity: 0.9, lengthSteps: 4 },
   ];
   assert.notEqual(performanceRenderFingerprint(edited), base);
+
+  // Group/VCA/matrix state is baked into the pre-master cache: a cached
+  // performance buffer cannot be re-routed live, so routing edits invalidate.
+  const routed = clone(state);
+  routed.mix.routing = {
+    groups: [createMixGroup("Drums", "g-drums")],
+    vcas: [],
+    connections: [
+      { id: "c1", sourceId: routed.tracks[1].id, targetId: "g-drums", gain: 1, tap: "postFader" },
+      { id: "c2", sourceId: "g-drums", targetId: "master", gain: 1, tap: "postFader" },
+    ],
+    laneConnections: [],
+  };
+  assert.notEqual(performanceRenderFingerprint(routed), base);
+  const groupFader = clone(routed);
+  groupFader.mix.routing!.groups[0].volume = 0.4;
+  assert.notEqual(performanceRenderFingerprint(groupFader), performanceRenderFingerprint(routed));
+  const vca = clone(routed);
+  vca.mix.routing!.vcas = [
+    { ...createMixVca("VCA", "v1", { gainDb: -6 }), memberIds: [routed.tracks[1].id] },
+  ];
+  assert.notEqual(performanceRenderFingerprint(vca), performanceRenderFingerprint(routed));
 });
 
 test("track freeze fingerprint keeps routing live and tracks source/strip dependencies", () => {

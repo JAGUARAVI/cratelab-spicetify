@@ -171,6 +171,23 @@ export const IconSequencer: React.FC<IconProps> = ({ size = 13 }) => (
   </svg>
 );
 
+export const IconScore: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <path d="M5 4h14v16H5z" />
+    <line x1="8" y1="8" x2="16" y2="8" />
+    <line x1="8" y1="11" x2="16" y2="11" />
+    <line x1="8" y1="14" x2="16" y2="14" />
+    <line x1="8" y1="17" x2="13" y2="17" />
+  </svg>
+);
+
+export const IconVideo: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...base(size)}>
+    <rect x="3" y="5" width="13" height="14" rx="2" />
+    <path d="M16 10l5-3v10l-5-3z" />
+  </svg>
+);
+
 export const IconRadio: React.FC<IconProps> = ({ size = 13 }) => (
   <svg {...base(size)}>
     <circle cx="12" cy="12" r="2" fill="currentColor" stroke="none" />

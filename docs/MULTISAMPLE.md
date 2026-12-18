@@ -66,6 +66,9 @@ grid without re-rendering the sample.
 | `src/samples/testTone.ts` | Deterministic generated tones/noise for verification |
 | `src/samples/audioProbe.ts` | Goertzel probe for the in-app self-test |
 | `src/samples/selfTest.ts` | Real-engine offline-bounce verification |
+| `src/sampler/granular.ts` | Pure granular grain scheduling (fixed/scan/cloud) |
+| `src/sampler/timeStretch.ts` | Offline WSOLA/phase-vocoder stretch, pitch and formant shift |
+| `src/sampler/sampleEdits.ts` | Non-destructive sample-edit command stack |
 | `src/audio/ClipVoice.ts` | One clip voice (source + envelope) for live **and** offline |
 | `src/audio/bufferUtils.ts` | Per-buffer reversed copies (WeakMap cache) |
 | `src/audio/AudioEngine.ts` | Voice playback from any asset buffer, clip trigger, prefix stop |

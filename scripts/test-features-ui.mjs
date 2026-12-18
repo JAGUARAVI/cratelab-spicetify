@@ -112,6 +112,45 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body,
       });
       check("second sampler track resumes its edited bank", true);
 
+      // Real granular mode + non-destructive sample tools.
+      clickText('[data-testid="sampler-track-bar"] button', /^Granular$/);
+      await waitFor(() => q(".cl-map-granular"), 4000);
+      const granularToggle = q('.cl-map-granular input[type="checkbox"]');
+      check(
+        "Granular button enables the selected zone and opens the mapping editor",
+        !!granularToggle && granularToggle.checked,
+        granularToggle ? "checked=" + granularToggle.checked : "no toggle"
+      );
+      const granularMode = q('.cl-map-granular select');
+      if (granularMode) {
+        nativeSet(granularMode, "scan");
+        await waitFor(() => granularMode.value === "scan");
+      }
+      check(
+        "granular mode, grain and pan controls are wired",
+        granularMode?.value === "scan" &&
+          /Grain/.test(q(".cl-map-granular")?.textContent || "") &&
+          /Scan speed/.test(q(".cl-map-granular")?.textContent || "") &&
+          /Pan spread/.test(q(".cl-map-granular")?.textContent || ""),
+        granularMode?.value || "missing mode"
+      );
+      const tools = q('[data-testid="sampler-tools-panel"]');
+      check(
+        "sample tools panel exposes time, pitch, formant and resample commands",
+        !!tools && /WSOLA/.test(tools.textContent || "") && /Phase vocoder/.test(tools.textContent || "") &&
+          /Add pitch/.test(tools.textContent || "") && /Add formant/.test(tools.textContent || "") &&
+          /Add dither/.test(tools.textContent || "") && /TPDF/.test(tools.textContent || "") &&
+          /Render as new asset/.test(tools.textContent || "")
+      );
+      clickText('[data-testid="sampler-tools-panel"] button', /^Add pitch$/);
+      await waitFor(() => /Pitch/.test(q(".cl-tools-commands")?.textContent || ""), 3000);
+      check(
+        "non-destructive command stack records an edit without touching the source",
+        /1 command/.test(q(".cl-tools-readout")?.textContent || "") &&
+          /Pitch/.test(q(".cl-tools-commands")?.textContent || ""),
+        q(".cl-tools-readout")?.textContent || "missing readout"
+      );
+
       // FX preset flavors present and addable
       clickText(".cl-tab", /Node FX/);
       await waitFor(() => q(".cl-node-palette"));
@@ -155,6 +194,65 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body,
         await waitFor(() => resBlock.style.width !== widthBefore, 3000).catch(() => {});
         check("lane block resize changes length", resBlock.style.width !== widthBefore, widthBefore + " -> " + resBlock.style.width);
       }
+
+      // Composition: chord track generation, pad perform and undo/redo.
+      const chordSection = await waitFor(() => q(".cl-chord-section"), 8000);
+      const generateChords = qa(".cl-chord-section button").find((b) => /^Generate$/.test((b.textContent || "").trim()));
+      check(
+        "chord track panel renders with pad perform",
+        !!chordSection && !!generateChords && qa(".cl-chord-pad").length >= 7,
+        "pads=" + qa(".cl-chord-pad").length
+      );
+      if (generateChords && !generateChords.disabled) {
+        generateChords.click();
+        await waitFor(() => qa(".cl-chord-chip").length >= 4, 8000).catch(() => {});
+      }
+      check("Generate writes chord events to the chord lane", qa(".cl-chord-chip").length >= 4,
+        "chords=" + qa(".cl-chord-chip").length);
+      const firstChordPad = qa(".cl-chord-pad")[0];
+      if (firstChordPad) firstChordPad.click();
+      check("chord pad perform buttons are interactive", !!firstChordPad && !firstChordPad.disabled);
+
+      const chordsAfterGenerate = qa(".cl-chord-chip").length;
+      const undoBtn = q('button[aria-label="Undo"]');
+      const redoBtn = q('button[aria-label="Redo"]');
+      if (undoBtn && chordsAfterGenerate > 0) undoBtn.click();
+      await waitFor(() => qa(".cl-chord-chip").length === 0, 5000).catch(() => {});
+      const chordsAfterUndo = qa(".cl-chord-chip").length;
+      if (redoBtn && !redoBtn.disabled) redoBtn.click();
+      await waitFor(() => qa(".cl-chord-chip").length === chordsAfterGenerate, 5000).catch(() => {});
+      const chordsAfterRedo = qa(".cl-chord-chip").length;
+      check(
+        "generated chords undo and redo cleanly",
+        chordsAfterGenerate > 0 && chordsAfterUndo === 0 && chordsAfterRedo === chordsAfterGenerate,
+        "after=" + chordsAfterGenerate + " undo=" + chordsAfterUndo + " redo=" + chordsAfterRedo
+      );
+
+      // Automation modes, clips and macro knobs are real, interactive controls.
+      const autoPanel = await waitFor(() => q(".cl-auto-mod"), 8000);
+      const modeSelect = qa(".cl-auto-mod select").find((sel) =>
+        [...sel.options].some((o) => o.value === "latch")
+      );
+      check(
+        "automation mode selector exposes read/write/latch/touch/trim",
+        !!autoPanel && !!modeSelect &&
+          ["read", "write", "latch", "touch", "trim"].every((m) => [...modeSelect.options].some((o) => o.value === m)),
+        modeSelect ? [...modeSelect.options].map((o) => o.value).join(",") : "missing"
+      );
+      if (modeSelect) {
+        nativeSet(modeSelect, "touch");
+        await waitFor(() => modeSelect.value === "touch", 3000).catch(() => {});
+        nativeSet(modeSelect, "read");
+      }
+      const macroButton = qa(".cl-auto-mod button").find((b) => /^\\+ Macro$/.test((b.textContent || "").trim()));
+      if (macroButton) macroButton.click();
+      await waitFor(() => qa(".cl-macro-card").length > 0, 4000).catch(() => {});
+      check("macro knob cards can be created", qa(".cl-macro-card").length > 0, "macros=" + qa(".cl-macro-card").length);
+      const clipButton = qa(".cl-auto-mod button").find((b) => /^\\+ Clip at/.test((b.textContent || "").trim()));
+      if (clipButton) clipButton.click();
+      await waitFor(() => qa(".cl-auto-clip-card").length > 0, 4000).catch(() => {});
+      check("automation clips can be created and edited", qa(".cl-auto-clip-card").length > 0,
+        "clips=" + qa(".cl-auto-clip-card").length);
 
       // Cache panel is collapsed by default; open it from the transport toolbar.
       const cacheTrigger = qa(".cl-daw-transport button").find((b) => /^Cache /.test((b.textContent || "").trim()));
@@ -460,7 +558,7 @@ if (!fs.existsSync(bundlePath)) {
 }
 const proc = spawn(firefox, ["--headless", "--no-remote", "--profile", profilePath, url], { stdio: "ignore" });
 proc.on("error", () => {});
-const timer = setTimeout(() => { if (!settled) { settled = true; resolveResult(JSON.stringify({ ok: false, results: [{ name: "timeout", ok: false, detail: "timeout" }], errors: [] })); } }, 90000);
+const timer = setTimeout(() => { if (!settled) { settled = true; resolveResult(JSON.stringify({ ok: false, results: [{ name: "timeout", ok: false, detail: "timeout" }], errors: [] })); } }, 180000);
 const raw = await resultPromise;
 clearTimeout(timer);
 try { proc.kill(); } catch {}

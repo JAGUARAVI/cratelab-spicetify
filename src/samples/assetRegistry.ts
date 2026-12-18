@@ -291,14 +291,21 @@ export class AudioAssetRegistry {
 /** One registry per Studio instance (mirrors the `audioEngine` singleton). */
 export const projectAssets = new AudioAssetRegistry();
 
-/** Collect every asset id referenced by tracks/clips so caches can be pruned. */
+/** Collect every asset id referenced by tracks/clips/takes so caches can be pruned. */
 export function referencedAssetIds(
-  tracks: ReadonlyArray<{ assetId?: string; clips?: ReadonlyArray<{ assetId: string }> }>
+  tracks: ReadonlyArray<{
+    assetId?: string;
+    clips?: ReadonlyArray<{ assetId: string }>;
+    takeLanes?: ReadonlyArray<{ takes?: ReadonlyArray<{ assetId: string }> }>;
+  }>
 ): Set<string> {
   const ids = new Set<string>([LEGACY_ASSET_ID]);
   for (const track of tracks) {
     if (track.assetId) ids.add(track.assetId);
     for (const clip of track.clips || []) ids.add(clip.assetId);
+    for (const lane of track.takeLanes || []) {
+      for (const take of lane.takes || []) ids.add(take.assetId);
+    }
   }
   return ids;
 }

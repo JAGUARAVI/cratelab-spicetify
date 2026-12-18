@@ -13,14 +13,17 @@ import {
   disposeLiveTrackBus,
   LiveTrackBus,
   quantizeBeat,
+  type LiveMidiNoteHandle,
 } from "../audio/DawTransport";
 import {
   getDrumPresetGrid,
   importCustomDrumKitFiles,
   loadCustomDrumSample,
   loadDrumKitFromHub,
+  triggerDrumVoice,
 } from "../audio/DrumSynth";
 import { createDefaultParams, FX_PRESETS, NODE_DEFINITIONS } from "../audio/NodeDefinitions";
+import { getDefaultSynthPatch } from "../audio/ProSynthEngine";
 import { applySlicePatch } from "../audio/sliceEdits";
 import { applyCorrectedAssetToTrack, autotuneAssetLabel } from "../autotune/apply";
 import type { PsolaRegion } from "../autotune/psola";
@@ -80,11 +83,23 @@ import {
   mixerEngine,
   renderArrangementAudio,
   renderBusStem,
+  renderGroupStem,
   renderMasterMix,
   renderTrackFreezeAudio,
   renderTrackStem,
   resolveEffectiveFxBusId,
 } from "../audio/MixerEngine";
+import {
+  computeRoutingPlan,
+  createMixGroup,
+  createMixVca,
+  newLaneRoutingConnectionId,
+  newRoutingConnectionId,
+  normalizeMixRouting,
+  routingTopologySignature,
+} from "../audio/routing";
+import { analyzeStereoBuffer } from "../audio/dynamics/metering";
+import { isDynamicsNodeType } from "../audio/NodeGraphEngine";
 import { blobToBytes, createZip } from "../audio/ZipWriter";
 import {
   isParallelRenderSupported,
@@ -94,10 +109,17 @@ import {
   resolveRenderConcurrency,
 } from "../audio/ParallelRender";
 import { encodeWav, renderSliceToWav, triggerDownload } from "../audio/WavExporter";
+import { analysisToMidi } from "../analysis/toMidi";
+import { analyzeSample } from "../analysis/analyze";
+import { describeAnalysis, type SampleAnalysis } from "../analysis/types";
+import { exportAudio, type ExportAudioOptions, type ExportReport } from "../audio/export/exportAudio";
+import { MP3_BLOCKER, probeCapabilities, type CapabilityReport } from "../audio/export/codecs";
 import { AgentBridgeClient } from "../bridge/agentBridge";
 import { libraryClient } from "../library/libraryClient";
 import { SampleBrowser } from "../library/SampleBrowser";
 import type { SampleAsset } from "../library/types";
+import type { LoopEntry } from "../library/loopLibrary";
+import { getLoopBlob, listLoops, allLoopTags } from "../library/loopLibrary";
 import type { ProjectAsset, ProjectAssetKind } from "../samples/assetContract";
 import { makeAssetId, projectAssets, referencedAssetIds } from "../samples/assetRegistry";
 import {
@@ -113,6 +135,31 @@ import {
 } from "../samples/clipModel";
 import type { SampleDropPayload } from "../samples/clipDrag";
 import { migrateProjectSession } from "../samples/migration";
+import {
+  captureSceneAtBeat,
+  clampLauncherQuantum,
+  createPattern,
+  createScene,
+  duplicatePattern,
+  findPattern,
+  makePatternClip,
+  normalizePatternClips,
+  patternLengthBeats,
+  removePattern,
+  renamePattern,
+  sanitizeAutomationLanes,
+  sanitizeScenes,
+  sanitizeTrackPatternClips,
+  sanitizeTrackPatterns,
+  updatePatternClip,
+} from "../patterns/model";
+import { migratePatternSession } from "../patterns/migration";
+import {
+  EMPTY_LAUNCHER_STATE,
+  LauncherRuntimeSnapshot,
+  SceneLauncherRuntime,
+} from "../patterns/launcher";
+import { PatternsWorkspace } from "./patterns/PatternsWorkspace";
 import { audioBufferToWavBase64, decodeWavBase64 } from "../samples/audioTransfer";
 import { createToneBuffer } from "../samples/testTone";
 import { runMultiSampleLiveTest, runMultiSampleSelfTest } from "../samples/selfTest";
@@ -151,22 +198,33 @@ import {
   saveSessionMirror,
 } from "../store/persistence";
 import {
+  AutomationClip,
+  AutomationMode,
   ChannelStrip,
+  ChordEvent,
+  ChordTrackState,
   DawTrack,
   DawTrackType,
   DrumLaneId,
   DrumPattern,
+  DrumStepDynamics,
   FxBus,
   FxGraphState,
   FxNodeData,
+  GrooveTemplate,
   KeyboardLayout,
   LoopRegion,
+  MacroKnob,
   Marker,
+  ModRoute,
+  ParameterLink,
 
   MasterStrip,
   MixExportOptions,
   MixReturn,
+  MixRouting,
   MixState,
+  MixVca,
   ModController,
   ModControllerParam,
   ModControllerWave,
@@ -174,6 +232,7 @@ import {
   PlayMode,
   ProjectMarker,
   QuantizeGrid,
+  SamplerMapping,
   SequencerEvent,
   Slice,
   SynthPatch,
@@ -181,18 +240,35 @@ import {
   TempoMap,
   TimeSignature,
   TrackMetadata,
+  TrackFolder,
+  TakeLane,
+  Take,
+  Crossfade,
   AutomationLane,
   RenderQuality,
+  LauncherScene,
+  LauncherState,
+  LauncherActiveSlot,
+  PatternClip,
+  TrackPattern,
+  FollowActionConfig,
 } from "../types";
 import { announce, looksLikeError } from "./a11y";
 import { buildCommands, CommandDef } from "./commands";
 import { CommandPalette } from "./CommandPalette";
 import { DawSequencer } from "./DawSequencer";
-import { playheadStore } from "./playheadStore";
-import { beatsPerBar, normalizeTimeSignature, stepInBar, totalBeats as meterTotalBeats } from "../arrangement/meter";
+import { playheadStore, readPlayheadBeat } from "./playheadStore";
+import {
+  beatsPerBar,
+  normalizeTimeSignature,
+  stepInBar,
+  stepsPerBar,
+  totalBeats as meterTotalBeats,
+} from "../arrangement/meter";
 import {
   isConstantTempoMap,
   normalizeTempoMap,
+  secondsAtBeat,
   tempoAtBeat,
   tempoMapDurationSeconds,
   tempoMapRange,
@@ -201,13 +277,143 @@ import {
 import {
   defaultParamValue,
   isAutomationParam,
+  makeAutomationClip,
   makeAutomationPoint,
+  makeMacroKnob,
+  makeModRoute,
+  makeParameterLink,
   setAutomationLane,
 } from "../automation/automation";
+import { AutomationRecorder } from "../automation/recording";
+import {
+  isAutomationMode,
+  sanitizeAutomationClips,
+  sanitizeAutomationMode,
+  sanitizeMacros,
+  sanitizeModRoutes,
+  sanitizeParameterLinks,
+} from "../automation/schema";
+import {
+  chordEventSymbol,
+  chordEventsToSteps,
+  chordTrackDefaults,
+  dedupeSteps,
+  detectChordsFromSteps,
+  generateProgression,
+  padChords,
+  PROGRESSION_PRESETS,
+  sanitizeChordTrack,
+} from "../composition/chords";
+import type { ChordRhythm } from "../composition/chords";
+import {
+  applyGroove,
+  applyGrooveToDrums,
+  applyNoteSwing,
+  extractGroove,
+  findGroovePreset,
+  GROOVE_PRESETS,
+  humanizeSteps,
+  quantizeSteps,
+  setNoteFlam,
+  setNoteProbability,
+  setNoteRatchet,
+} from "../composition/groove";
+import {
+  arpeggiate,
+  fitStepsToScale,
+  repeatSteps,
+  setStepVelocity,
+  strumSteps,
+} from "../composition/transform";
+import { parseChordSymbol } from "../composition/theory";
+import { triggerProSynthVoice } from "../audio/ProSynthEngine";
 import { parseSmf, writeSmf } from "../midi/smf";
 import { buildArrangementSmf, planMidiImport } from "../midi/arrangementMidi";
 import { base64ToBytes, bytesToBase64, saveMidiViaBridge } from "../midi/midiBridge";
+import MidiPanel from "./MidiPanel";
+import {
+  MidiRouter,
+  midiMappingStore,
+  startWebMidiInput,
+  type MidiClockState,
+  type MidiExpression,
+  type MidiInputDevice,
+  type MidiInputHandle,
+  type MidiPlayedNote,
+  type MidiPlayedNoteOff,
+  type MidiRouterSink,
+} from "../midi";
+import { snapAutotuneMidiNote } from "../autotune/midi";
+import { defaultTrackInstrument } from "../instruments/resolve";
+import { instrumentForMidiProgram } from "../instruments/midi";
+import { prepareInstrumentTracks } from "../instruments/engine";
+import { saveFileViaBridge } from "../midi/midiBridge";
+import {
+  CONTROLLER_PRESETS,
+  ControllerSettings,
+  DEFAULT_CONTROLLER_SETTINGS,
+  ParsedMidiEvent,
+  bindingsForPreset,
+  getControllerPreset,
+  learnBinding,
+  loadControllerSettings,
+  matchControllerPreset,
+  parseMidiMessage as parseControllerMidiMessage,
+  isWebMidiSupported,
+  resolveMidiEvent,
+  saveControllerSettings,
+} from "../midi/controllerPresets";
+import {
+  Score,
+  buildScoreFromArrangement,
+  keySignatureFromString,
+  scoreToSmf,
+} from "../notation/scoreModel";
+import { applyScoreToTracks, summarizeScore } from "../notation/scoreEdit";
+import { musicXmlStats, scoreToMusicXml } from "../notation/musicxml";
+import { scoreToSvg } from "../notation/scoreSvg";
+import { printScoreSvg } from "../notation/printScore";
+import {
+  VideoClip,
+  VideoSessionState,
+  createVideoClip,
+  deleteVideoBlob,
+  sanitizeVideoSession,
+  saveVideoBlob,
+  videoDurationLabel,
+} from "../video/videoModel";
+import {
+  buildVideoSyncPlan,
+  buildVideoExportPackage,
+} from "../video/videoExport";
+import { detectVideoPlayback, probeVideoFile, snapFrameRate } from "../video/videoSync";
+import {
+  CHANNEL_LAYOUTS,
+  AMBISONIC_NOTE,
+  encodeMultichannelWav,
+  getChannelLayout,
+  upmixStereoToLayout,
+} from "../audio/multichannelWav";
+import { featureUnavailable } from "../agent/errors";
 import { ARRANGEMENT_TEMPLATES, findTemplate } from "../arrangement/templates";
+import {
+  applyCompRange,
+  clearComp,
+  makeCrossfadeId,
+  makeFolderId,
+  makeTakeId,
+  makeTakeLaneId,
+  removeTakeFromLane,
+  sanitizeTrackFolders,
+  setActiveTake,
+  upsertTake,
+} from "../arrangement/takes";
+import {
+  rippleDeleteAcrossTracks,
+  rippleDeleteTrackRange,
+  rippleInsertAcrossTracks,
+} from "../arrangement/ripple";
+import { TakeRecorder, takeRecordingSupported } from "../samples/takeRecorder";
 import {
   clampBars,
   clampPlaybackSpeed,
@@ -217,6 +423,12 @@ import {
 } from "../arrangement/sanitize";
 import { EmptyState, LoadingOverlay } from "./EmptyState";
 import { HelpPanel } from "./HelpPanel";
+import { ScoreEditor } from "./ScoreEditor";
+import { VideoPanel } from "./VideoPanel";
+import { MultichannelPanel, MultichannelExportInfo } from "./MultichannelPanel";
+import { LoopLibraryPanel } from "./LoopLibraryPanel";
+import { ControllerPanel } from "./ControllerPanel";
+import { ProWorkspace, ProTab } from "./ProWorkspace";
 import {
   IconChevron,
   IconCommand,
@@ -239,18 +451,41 @@ import {
   IconUnlock,
   IconUpload,
   IconWave,
+  IconScore,
+  IconVideo,
 } from "./Icons";
 import { EditableNumber } from "./EditableNumber";
 import { Mixer, MixerExportOptions } from "./Mixer";
+import { AnalysisPanel } from "./AnalysisPanel";
+import { ExportDialog } from "./ExportDialog";
 import { resetPanelLayout, ResizeHandle } from "./layout";
 import { NodeEditor } from "./NodeEditor";
+import { effectiveNodeParamsAtBeat } from "../audio/creative/fxAutomation";
 import { OnboardingTour } from "./OnboardingTour";
 import { isOverlayOpen } from "./overlayLock";
 import { PadKeyboard } from "./PadKeyboard";
 import { ShortcutSheet } from "./ShortcutSheet";
 import { SliceInspector } from "./SliceInspector";
+import { SamplerMappingEditor } from "./SamplerMappingEditor";
+import { SamplerToolsPanel } from "./SamplerToolsPanel";
 import { TEMPLATES, getTemplate, TemplateId } from "./templates";
 import { ReadyMap } from "./ReadyMap";
+import {
+  releasePadPerformance,
+  resetPadRoundRobin,
+  triggerPadPerformance,
+  type PadPerformanceResult,
+} from "../sampler/padPerformance";
+import {
+  DEFAULT_GRANULAR_SETTINGS,
+  createEmptyMapping,
+  createMappingFromSlices,
+  createSamplerZone,
+  sanitizeSamplerMapping,
+} from "../sampler/mappingModel";
+import { exportMappingJson, exportMappingSfz, importMapping } from "../sampler/mappingIO";
+import { resolveZonePlay } from "../sampler/zonePlayback";
+import { createAudioBufferFromChannels } from "../sampler/sampleEdits";
 import { RenderStatusBar } from "./RenderStatusBar";
 import { SessionMenu } from "./SessionMenu";
 import type { RenderChunkUi, RenderStatusUi, TrackFreezeUi } from "./renderUiTypes";
@@ -268,7 +503,17 @@ import {
 } from "./uiPreferences";
 import { WaveformCanvas } from "./WaveformCanvas";
 
-type WorkspaceTab = "sampler" | "library" | "sequencer" | "fusion" | "split" | "mixer";
+type WorkspaceTab =
+  | "sampler"
+  | "library"
+  | "analyze"
+  | "sequencer"
+  | "patterns"
+  | "score"
+  | "pro"
+  | "fusion"
+  | "split"
+  | "mixer";
 
 /** Fresh default FX return buses (also used when applying a template). */
 function createDefaultFxBuses(): FxBus[] {
@@ -355,6 +600,13 @@ export const AppShell: React.FC = () => {
     bars: [],
   });
   const [buffer, setBuffer] = useState<AudioBuffer | null>(null);
+  const [loadedAssetId, setLoadedAssetId] = useState<string | null>(null);
+  const [sampleAnalysis, setSampleAnalysis] = useState<SampleAnalysis | null>(null);
+  const [analysisBusy, setAnalysisBusy] = useState(false);
+  const [analysisProgress, setAnalysisProgress] = useState<{ done: number; total: number } | null>(null);
+  const [libraryVersion, setLibraryVersion] = useState(0);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [capabilityReport, setCapabilityReport] = useState<CapabilityReport | null>(null);
   const [slices, setSlices] = useState<Slice[]>([]);
   const [selectedSliceId, setSelectedSliceId] = useState<string | null>(null);
   const [activeSliceIds, setActiveSliceIds] = useState<Set<string>>(new Set());
@@ -366,9 +618,22 @@ export const AppShell: React.FC = () => {
   const [fxGraph, setFxGraph] = useState<FxGraphState>(() =>
     JSON.parse(JSON.stringify(FX_PRESETS[0].graph))
   );
+  const [mappingOpen, setMappingOpen] = useState(true);
+  const padVoicesRef = useRef<Map<number, PadPerformanceResult>>(new Map());
+  const zoneVoicesRef = useRef<Map<string, string | null>>(new Map());
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(() => {
     const q = new URLSearchParams(window.location.search).get("tab");
-    if (q === "sequencer" || q === "fusion" || q === "sampler" || q === "split" || q === "library" || q === "mixer") {
+    if (
+      q === "sequencer" ||
+      q === "fusion" ||
+      q === "sampler" ||
+      q === "split" ||
+      q === "library" ||
+      q === "mixer" ||
+      q === "score" ||
+      q === "pro" ||
+      q === "analyze"
+    ) {
       return q;
     }
     return "sampler";
@@ -400,7 +665,13 @@ export const AppShell: React.FC = () => {
   const samplePanelCollapsed = prefs.collapsed["sample.panel"] ?? false;
   const cachePanelOpen = prefs.collapsed["sequencer.cachePanel"] === false;
   const [autoSampleHidden, setAutoSampleHidden] = useState(
-    () => activeTab === "sequencer" || activeTab === "mixer" || activeTab === "fusion"
+    () =>
+      activeTab === "sequencer" ||
+      activeTab === "mixer" ||
+      activeTab === "fusion" ||
+      activeTab === "score" ||
+      activeTab === "pro" ||
+      activeTab === "analyze"
   );
   const prevWorkspaceTabRef = useRef<WorkspaceTab>(activeTab);
   const samplePanelHidden = samplePanelCollapsed || autoSampleHidden;
@@ -425,10 +696,19 @@ export const AppShell: React.FC = () => {
   const [isDawPlaying, setIsDawPlaying] = useState(false);
   const [isRecordingPattern, setIsRecordingPattern] = useState(false);
   const [dawTracks, setDawTracks] = useState<DawTrack[]>(() => createDefaultDawTracks());
+  const [trackFolders, setTrackFolders] = useState<TrackFolder[]>([]);
+  const [rippleEnabled, setRippleEnabled] = useState(false);
+  const [recordingTakeTrackId, setRecordingTakeTrackId] = useState<string | null>(null);
+  const [recordingTakeStatus, setRecordingTakeStatus] = useState<string>("");
   const [selectedTrackId, setSelectedTrackId] = useState<string>(
     () => new URLSearchParams(window.location.search).get("track") || "trk-sampler-1"
   );
   const [activeSamplerTrackId, setActiveSamplerTrackId] = useState<string | null>(null);
+  const [midiPanelOpen, setMidiPanelOpen] = useState(false);
+  const [midiEnabled, setMidiEnabled] = useState(false);
+  const [midiDevices, setMidiDevices] = useState<MidiInputDevice[]>([]);
+  const [midiStatus, setMidiStatus] = useState("MIDI input is off");
+  const [midiClockState, setMidiClockState] = useState<MidiClockState | null>(null);
   const [drumKit, setDrumKit] = useState<string>("trap-808");
   const [isIsolating, setIsIsolating] = useState(false);
   const [loopRegion, setLoopRegion] = useState<LoopRegion>({ enabled: false, startBeat: 0, endBeat: 16 });
@@ -518,6 +798,7 @@ export const AppShell: React.FC = () => {
     projectAssets.list()
   );
   const lastClipUndoRef = useRef(0);
+  const lastCrossfadeUndoRef = useRef(0);
 
   // ---------------------------------------------------------------------------
   // Per-sampler-track chop banks (multiple independent chopped samples)
@@ -645,9 +926,17 @@ export const AppShell: React.FC = () => {
 
   // Arrangement structure & drawn automation (workstream C)
   const [automation, setAutomation] = useState<AutomationLane[]>([]);
+  const [automationMode, setAutomationMode] = useState<AutomationMode>("read");
+  const [automationClips, setAutomationClips] = useState<AutomationClip[]>([]);
+  const [macros, setMacros] = useState<MacroKnob[]>([]);
+  const [modRoutes, setModRoutes] = useState<ModRoute[]>([]);
+  const [parameterLinks, setParameterLinks] = useState<ParameterLink[]>([]);
   const [markers, setMarkers] = useState<Marker[]>([]);
   const [timeSignature, setTimeSignature] = useState<TimeSignature>({ numerator: 4, denominator: 4 });
   const [countInBars, setCountInBars] = useState<number>(0);
+  // Composition tools: chord track + reusable groove templates.
+  const [chordTrack, setChordTrack] = useState<ChordTrackState>(() => chordTrackDefaults());
+  const [grooveTemplates, setGrooveTemplates] = useState<GrooveTemplate[]>([]);
 
   const tempoTotalBeats = useMemo(
     () => meterTotalBeats(dawBars, timeSignature),
@@ -660,6 +949,11 @@ export const AppShell: React.FC = () => {
     }
     return normalizeTempoMap(tempoMap, projectBpm, tempoTotalBeats);
   }, [tempoMap, projectBpm, tempoTotalBeats]);
+  /** True song duration under the tempo map, shared by pro delivery panels. */
+  const proSongDurationSec = useMemo(
+    () => secondsAtBeat(effectiveTempoMap, tempoTotalBeats, tempoTotalBeats, projectBpm),
+    [effectiveTempoMap, tempoTotalBeats, projectBpm]
+  );
   /** Store only genuinely variable maps; a fixed map is represented by `null`. */
   const applyTempoMap = useCallback(
     (
@@ -678,6 +972,42 @@ export const AppShell: React.FC = () => {
     [projectBpm, dawBars, timeSignature]
   );
 
+  // Scene launcher / pattern workspace (workstream W6)
+  const [launcherScenes, setLauncherScenes] = useState<LauncherScene[]>([]);
+  const [launcherQuantize, setLauncherQuantize] = useState<number>(4);
+  const [launcherPerformanceMode, setLauncherPerformanceMode] = useState<boolean>(false);
+  const [launcherSnapshot, setLauncherSnapshot] = useState<LauncherRuntimeSnapshot>({
+    active: [],
+    pending: [],
+    performanceMode: false,
+    quantizeBeats: 4,
+  });
+  const [selectedPatternByTrack, setSelectedPatternByTrack] = useState<Record<string, string>>(
+    {}
+  );
+  // --- Pro extras: notation, video sync, multichannel, loops, controllers ---
+  const [scoreDraft, setScoreDraft] = useState<Score | null>(null);
+  const [scoreDirty, setScoreDirty] = useState(false);
+  const [scoreStatus, setScoreStatus] = useState<string>("");
+  const [video, setVideo] = useState<VideoSessionState>({ clip: null });
+  const [videoStatus, setVideoStatus] = useState<string>("");
+  const [proTab, setProTab] = useState<ProTab>("video");
+  const [multichannelLast, setMultichannelLast] = useState<MultichannelExportInfo | null>(null);
+  const [multichannelStatus, setMultichannelStatus] = useState<string>("");
+  const [controllerSettings, setControllerSettings] = useState<ControllerSettings>(() =>
+    loadControllerSettings()
+  );
+  const [midiConnected, setMidiConnected] = useState(false);
+  const [midiError, setMidiError] = useState<string | null>(null);
+  const [midiLearningBindingId, setMidiLearningBindingId] = useState<string | null>(null);
+  const [midiLastMessage, setMidiLastMessage] = useState<{
+    type: "cc" | "note";
+    number: number;
+    channel: number;
+    value: number;
+    deviceName: string;
+  } | null>(null);
+
   // --- Render cache / performance playback descriptors -------------------
   const renderFingerprintState = useMemo<RenderFingerprintState>(
     () => ({
@@ -694,7 +1024,12 @@ export const AppShell: React.FC = () => {
       mix,
       controllers,
       automation,
+      automationClips,
+      macros,
+      modRoutes,
+      parameterLinks,
       drumKit,
+      folders: trackFolders,
     }),
     [
       projectBpm,
@@ -710,7 +1045,12 @@ export const AppShell: React.FC = () => {
       mix,
       controllers,
       automation,
+      automationClips,
+      macros,
+      modRoutes,
+      parameterLinks,
       drumKit,
+      trackFolders,
     ]
   );
   const performanceFingerprint = useMemo(
@@ -895,11 +1235,22 @@ export const AppShell: React.FC = () => {
     drumKit: string;
     selectedTrackId: string;
     automation: AutomationLane[];
+    automationMode: AutomationMode;
+    automationClips: AutomationClip[];
+    macros: MacroKnob[];
+    modRoutes: ModRoute[];
+    parameterLinks: ParameterLink[];
+    chordTrack: ChordTrackState;
+    grooveTemplates: GrooveTemplate[];
     markers: Marker[];
     timeSignature: TimeSignature;
     countInBars: number;
 
     mix: MixState;
+    launcherScenes: LauncherScene[];
+    launcherQuantize: number;
+    launcherPerformanceMode: boolean;
+    folders: TrackFolder[];
   };
   const [undoStack, setUndoStack] = useState<HistorySnapshot[]>([]);
   const [redoStack, setRedoStack] = useState<HistorySnapshot[]>([]);
@@ -921,9 +1272,37 @@ export const AppShell: React.FC = () => {
   const heldKeysRef = useRef<Map<string, { voiceKey: string; triggerMode: Slice["triggerMode"] }>>(
     new Map()
   );
+  const takeRecorderRef = useRef<TakeRecorder | null>(null);
+  const takeRecordMetaRef = useRef<{
+    trackId: string;
+    laneId: string;
+    startBeat: number;
+    wasRunning: boolean;
+  } | null>(null);
   const agentClientRef = useRef<AgentBridgeClient | null>(null);
   const seqTimersRef = useRef<number[]>([]);
   const dawTransportRef = useRef<DawTransport | null>(null);
+  const midiRouterRef = useRef<MidiRouter | null>(null);
+  const midiInputRef = useRef<MidiInputHandle | null>(null);
+  const midiVoicesRef = useRef(
+    new Map<string, { handle: LiveMidiNoteHandle | null; channel: number; samplerVoiceKey?: string }>()
+  );
+  const midiTransportActionsRef = useRef<{
+    play: () => void;
+    stop: () => void;
+    record: () => void;
+    tapTempo: () => void;
+    loop: () => void;
+  }>({
+    play: () => undefined,
+    stop: () => undefined,
+    record: () => undefined,
+    tapTempo: () => undefined,
+    loop: () => undefined,
+  });
+  const midiClockUiRef = useRef({ at: 0, bpm: 0 });
+  const midiControlQueueRef = useRef<Array<{ trackId: string; update: (track: DawTrack) => DawTrack }>>([]);
+  const midiControlFrameRef = useRef<number | null>(null);
   const lastDawUiRef = useRef(0);
   const defaultFxBusIdRef = useRef("fx-1");
   const lastFxMirrorRef = useRef<{ busId: string; graph: FxGraphState } | null>(null);
@@ -971,6 +1350,41 @@ export const AppShell: React.FC = () => {
       flashStatus(`Library preload failed: ${String((err as Error)?.message || err)}`);
     });
   }, [flashStatus]);
+
+  // Decode the samples behind every assigned instrument as soon as the session
+  // is restored (or an instrument/preset is assigned), so the first note is not
+  // late. Keyed by instrument identity so MIDI CC / fader edits do not retrigger
+  // loading on every drag frame.
+  const instrumentPreloadKey = dawTracks
+    .filter((candidate) => candidate.instrument && candidate.instrument.enabled !== false)
+    .map((candidate) => {
+      const inst = candidate.instrument!;
+      const grainSource =
+        typeof inst.params?.grainSource === "string" ? inst.params.grainSource : "";
+      return `${inst.instrumentId}:${inst.presetId}:${grainSource}`;
+    })
+    .join("|");
+  useEffect(() => {
+    const instrumentTracks = dawTracks.filter(
+      (candidate) => candidate.instrument && candidate.instrument.enabled !== false
+    );
+    if (instrumentTracks.length === 0) return;
+    let cancelled = false;
+    const ctx = audioEngine.ensureContext();
+    prepareInstrumentTracks(ctx, instrumentTracks)
+      .then((results) => {
+        if (cancelled) return;
+        const failure = results.find((result) => result.error);
+        if (failure) flashStatus(`Instrument content failed: ${failure.error}`);
+      })
+      .catch((error) => {
+        if (!cancelled) flashStatus(`Instrument content failed: ${String(error)}`);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [instrumentPreloadKey, flashStatus]);
 
   const refreshAssetList = useCallback(() => {
     setProjectAssetList(projectAssets.list());
@@ -1479,10 +1893,23 @@ export const AppShell: React.FC = () => {
       setTimeSignature(timeSignature);
       setMarkers(markers);
       setAutomation([]);
+      setAutomationMode("read");
+      setAutomationClips([]);
+      setMacros([]);
+      setModRoutes([]);
+      setParameterLinks([]);
+      setChordTrack(chordTrackDefaults());
+      setGrooveTemplates([]);
       setControllers([]);
       setCountInBars(0);
       setLoopRegion({ enabled: false, startBeat: 0, endBeat: Math.min(totalBeats, 16) });
       setLastMixReport(null);
+      setLauncherScenes([]);
+      setLauncherPerformanceMode(false);
+      setSelectedPatternByTrack({});
+      setLauncherSnapshot({ active: [], pending: [], performanceMode: false, quantizeBeats: 4 });
+      transport?.resetLauncher();
+      transport?.setPerformanceMode(false);
 
       // Reset FX buses and the active Fusion graph to pristine defaults.
       const defaultBuses = createDefaultFxBuses();
@@ -1535,8 +1962,25 @@ export const AppShell: React.FC = () => {
     drumKit,
     timeSignature,
     automation,
+    automationMode,
+    automationClips,
+    macros,
+    modRoutes,
+    parameterLinks,
+    chordTrack,
+    grooveTemplates,
     markers,
     countInBars,
+    launcherScenes,
+    launcherQuantize,
+    launcherPerformanceMode,
+    launcher: {
+      scenes: launcherScenes,
+      quantizeBeats: launcherQuantize,
+      performanceMode: launcherPerformanceMode,
+    } as LauncherState,
+    launcherPerformance: undefined as ReturnType<DawTransport["getLauncherPerformance"]> | undefined,
+    folders: trackFolders,
 
     mix,
   });
@@ -1559,8 +2003,25 @@ export const AppShell: React.FC = () => {
     drumKit,
     timeSignature,
     automation,
+    automationMode,
+    automationClips,
+    macros,
+    modRoutes,
+    parameterLinks,
+    chordTrack,
+    grooveTemplates,
     markers,
     countInBars,
+    launcherScenes,
+    launcherQuantize,
+    launcherPerformanceMode,
+    launcher: {
+      scenes: launcherScenes,
+      quantizeBeats: launcherQuantize,
+      performanceMode: launcherPerformanceMode,
+    } satisfies LauncherState,
+    launcherPerformance: dawTransportRef.current?.getLauncherPerformance(),
+    folders: trackFolders,
 
     mix,
   };
@@ -1593,6 +2054,7 @@ export const AppShell: React.FC = () => {
     ? `${liveSampler.id}:${liveSampler.fxBusId || ""}:${liveSampler.sendToFx ? 1 : 0}:${liveSampler.stereoWidth ?? 1}`
     : "";
   const busIdKey = fxBuses.map((b) => b.id).join(",");
+  const groupTopologyKey = mix.routing ? routingTopologySignature(mix.routing) : "";
   const manualBusRef = useRef<LiveTrackBus | null>(null);
 
   // Keep the live multi-bus graph in sync with the bus rack. Offline bounce
@@ -1600,6 +2062,17 @@ export const AppShell: React.FC = () => {
   useEffect(() => {
     audioEngine.syncFxBuses(fxBuses, projectBpm);
   }, [fxBuses, projectBpm]);
+
+  // Native-only failures must be visible: a creative node that cannot run
+  // never falls back to a dry passthrough.
+  useEffect(() => {
+    audioEngine.onCreativeFxError = (error) => {
+      flashStatus(`Creative FX unavailable: ${error.message}`);
+    };
+    return () => {
+      audioEngine.onCreativeFxError = undefined;
+    };
+  }, [flashStatus]);
 
   useEffect(() => {
     const sampler = dawRef.current.tracks.find((t) => t.type === "sampler");
@@ -1627,14 +2100,34 @@ export const AppShell: React.FC = () => {
     const masterDest = audioEngine.getMasterOutput();
     if (!masterDest) return;
     const fxTarget = target !== masterDest ? target : null;
+    const current = latestRef.current;
+    const plan = computeRoutingPlan(current.dawTracks, current.mix);
+    const rebuiltGroups = mixerEngine.syncLiveGroups(
+      ctx,
+      masterDest,
+      plan.routing,
+      current.mix.strips,
+      plan
+    );
+    void rebuiltGroups;
+    const strip = current.mix.strips[sampler.id] || defaultChannelStrip(sampler.id);
     const bus = createLiveTrackBus(
       ctx,
       masterDest,
       fxTarget,
-      sampler.volume,
+      sampler.volume * (plan.vcaGain.get(sampler.id) ?? 1),
       sampler.pan,
       sampler.stereoWidth ?? 1,
-      fxTarget ? 1 : 1
+      fxTarget ? 1 : 0,
+      strip,
+      sampler.id,
+      `manual:${sampler.id}`,
+      plan.connectionsBySource.get(sampler.id) ?? [],
+      plan.delaysByConnectionId,
+      (targetId) =>
+        targetId === "master"
+          ? masterDest
+          : mixerEngine.getLiveGroupInput(targetId) ?? masterDest
     );
     manualBusRef.current = bus;
     audioEngine.setDefaultDest(bus.input);
@@ -1647,7 +2140,7 @@ export const AppShell: React.FC = () => {
     // tearing down the chain. FX graph param edits reuse the same bus input, so
     // only the bus count participates here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [busIdKey, projectBpm, samplerRoutingKey]);
+  }, [busIdKey, projectBpm, samplerRoutingKey, groupTopologyKey]);
 
   // Keep the performance bus level/pan and channel strip in sync with the mix.
   useEffect(() => {
@@ -1657,9 +2150,19 @@ export const AppShell: React.FC = () => {
     const ctx = audioEngine.getContext();
     if (!ctx) return;
     const at = ctx.currentTime;
-    bus.input.gain.setTargetAtTime(Math.max(0, Math.min(1.5, sampler.volume)), at, 0.02);
+    const strip = mix.strips[sampler.id] || defaultChannelStrip(sampler.id);
+    const plan = computeRoutingPlan(dawTracks, mix);
+    const volume = Math.max(
+      0,
+      Math.min(1.5, sampler.volume * (plan.vcaGain.get(sampler.id) ?? 1))
+    );
+    bus.routingConnections = plan.connectionsBySource.get(sampler.id) ?? [];
+    bus.routingDelays = plan.delaysByConnectionId;
+    bus.node.gain.setTargetAtTime(volume, at, 0.02);
     bus.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, sampler.pan)), at, 0.02);
-  }, [mix.strips, dawTracks]);
+    bus.stripRef = strip;
+    mixerEngine.getLiveChannel(ctx, sampler.id, strip, volume, bus.channelKey);
+  }, [mix, dawTracks]);
 
   // Guard against a stale active bus id (e.g. a restored session whose active
   // bus was later removed): edits would otherwise be mirrored into no bus at all.
@@ -1715,11 +2218,22 @@ export const AppShell: React.FC = () => {
       drumKit: d.drumKit,
       selectedTrackId: d.selectedTrackId,
       automation: JSON.parse(JSON.stringify(d.automation)) as AutomationLane[],
+      automationMode: d.automationMode,
+      automationClips: JSON.parse(JSON.stringify(d.automationClips)) as AutomationClip[],
+      macros: JSON.parse(JSON.stringify(d.macros)) as MacroKnob[],
+      modRoutes: JSON.parse(JSON.stringify(d.modRoutes)) as ModRoute[],
+      parameterLinks: JSON.parse(JSON.stringify(d.parameterLinks)) as ParameterLink[],
+      chordTrack: JSON.parse(JSON.stringify(d.chordTrack)) as ChordTrackState,
+      grooveTemplates: JSON.parse(JSON.stringify(d.grooveTemplates)) as GrooveTemplate[],
       markers: JSON.parse(JSON.stringify(d.markers)) as Marker[],
       timeSignature: { ...d.timeSignature },
       countInBars: d.countInBars,
 
       mix: JSON.parse(JSON.stringify(d.mix)) as MixState,
+      launcherScenes: JSON.parse(JSON.stringify(d.launcherScenes || [])) as LauncherScene[],
+      launcherQuantize: d.launcherQuantize,
+      launcherPerformanceMode: d.launcherPerformanceMode,
+      folders: JSON.parse(JSON.stringify(d.folders || [])) as TrackFolder[],
     };
   }, []);
 
@@ -1738,11 +2252,25 @@ export const AppShell: React.FC = () => {
     setActiveFxBusId(snap.activeFxBusId);
     setControllers(snap.controllers);
     setAutomation(snap.automation || []);
+    setAutomationMode(sanitizeAutomationMode(snap.automationMode));
+    setAutomationClips(snap.automationClips || []);
+    setMacros(snap.macros || []);
+    setModRoutes(snap.modRoutes || []);
+    setParameterLinks(snap.parameterLinks || []);
+    setChordTrack(sanitizeChordTrack(snap.chordTrack));
+    setGrooveTemplates(snap.grooveTemplates || []);
     setMarkers(snap.markers || []);
     setTimeSignature(snap.timeSignature || { numerator: 4, denominator: 4 });
     setCountInBars(snap.countInBars ?? 0);
+    setLauncherScenes(snap.launcherScenes || []);
+    setLauncherQuantize(clampLauncherQuantum(snap.launcherQuantize, 4));
+    setLauncherPerformanceMode(Boolean(snap.launcherPerformanceMode));
+    if (dawTransportRef.current) {
+      dawTransportRef.current.setPerformanceMode(Boolean(snap.launcherPerformanceMode));
+    }
 
     if (snap.mix) setMix(ensureMixState(snap.mix, snap.dawTracks));
+    setTrackFolders(snap.folders || []);
     setPlaybackSpeed(clampPlaybackSpeed(snap.playbackSpeed));
     audioEngine.setPlaybackSpeed(clampPlaybackSpeed(snap.playbackSpeed));
     if (snap.drumKit && snap.drumKit !== dawRef.current.drumKit) {
@@ -1800,6 +2328,525 @@ export const AppShell: React.FC = () => {
     flashStatus("Redo");
   }, [redoStack, captureHistorySnapshot, applyHistorySnapshot, flashStatus]);
 
+  // --- Pattern library / clips / scenes ---------------------------------
+  const patternTotalBeats = useCallback(
+    () => meterTotalBeats(dawRef.current.bars, dawRef.current.timeSignature),
+    []
+  );
+
+  const handleSelectPattern = useCallback((trackId: string, patternId: string) => {
+    setSelectedPatternByTrack((prev) => ({ ...prev, [trackId]: patternId }));
+    setDawTracks((prev) =>
+      prev.map((track) =>
+        track.id === trackId ? { ...track, activePatternId: patternId } : track
+      )
+    );
+  }, []);
+
+  const handleCreatePattern = useCallback(
+    (trackId: string, fromTrack: boolean) => {
+      const track = dawRef.current.tracks.find((entry) => entry.id === trackId);
+      if (!track) return;
+      pushUndoSnapshot();
+      const pattern = createPattern(track, {
+        fromTrack,
+        totalBeats: patternTotalBeats(),
+        beatsPerBar: beatsPerBar(dawRef.current.timeSignature),
+        stepsPerBar: beatsPerBar(dawRef.current.timeSignature) * 4,
+      });
+      setDawTracks((prev) =>
+        prev.map((entry) =>
+          entry.id === trackId
+            ? {
+                ...entry,
+                patterns: [...(entry.patterns || []), pattern],
+                activePatternId: pattern.id,
+              }
+            : entry
+        )
+      );
+      setSelectedPatternByTrack((prev) => ({ ...prev, [trackId]: pattern.id }));
+      flashStatus(`Created pattern "${pattern.name}" on ${track.name}`);
+    },
+    [flashStatus, patternTotalBeats, pushUndoSnapshot]
+  );
+
+  const handleDuplicatePattern = useCallback(
+    (trackId: string, patternId: string) => {
+      const track = dawRef.current.tracks.find((entry) => entry.id === trackId);
+      const pattern = track ? findPattern(track, patternId) : null;
+      if (!track || !pattern) return;
+      pushUndoSnapshot();
+      const copy = duplicatePattern(pattern, track.patterns || []);
+      setDawTracks((prev) =>
+        prev.map((entry) =>
+          entry.id === trackId
+            ? {
+                ...entry,
+                patterns: [...(entry.patterns || []), copy],
+                activePatternId: copy.id,
+              }
+            : entry
+        )
+      );
+      setSelectedPatternByTrack((prev) => ({ ...prev, [trackId]: copy.id }));
+      flashStatus(`Duplicated "${pattern.name}" → "${copy.name}"`);
+    },
+    [flashStatus, pushUndoSnapshot]
+  );
+
+  const handleRenamePattern = useCallback(
+    (trackId: string, patternId: string, name: string) => {
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId
+            ? {
+                ...track,
+                patterns: (track.patterns || []).map((pattern) =>
+                  pattern.id === patternId ? renamePattern(pattern, name) : pattern
+                ),
+              }
+            : track
+        )
+      );
+      flashStatus("Pattern renamed");
+    },
+    [flashStatus, pushUndoSnapshot]
+  );
+
+  const handleDeletePattern = useCallback(
+    (trackId: string, patternId: string) => {
+      const track = dawRef.current.tracks.find((entry) => entry.id === trackId);
+      if (!track) return;
+      pushUndoSnapshot();
+      const result = removePattern(track.patterns || [], track.patternClips || [], patternId);
+      setDawTracks((prev) =>
+        prev.map((entry) =>
+          entry.id === trackId
+            ? {
+                ...entry,
+                patterns: result.patterns,
+                patternClips: result.patternClips,
+                activePatternId:
+                  entry.activePatternId === patternId
+                    ? result.patterns[0]?.id
+                    : entry.activePatternId,
+              }
+            : entry
+        )
+      );
+      setLauncherScenes((prev) =>
+        prev.map((scene) => {
+          const slots = { ...scene.slots };
+          for (const [trackKey, slot] of Object.entries(slots)) {
+            if (slot?.patternId === patternId) slots[trackKey] = { ...slot, patternId: null };
+          }
+          return { ...scene, slots };
+        })
+      );
+      setSelectedPatternByTrack((prev) => {
+        const next = { ...prev };
+        if (next[trackId] === patternId) {
+          if (result.patterns[0]) next[trackId] = result.patterns[0].id;
+          else delete next[trackId];
+        }
+        return next;
+      });
+      flashStatus(
+        `Deleted pattern (${result.removedClipIds.length} clip${
+          result.removedClipIds.length === 1 ? "" : "s"
+        } removed)`
+      );
+    },
+    [flashStatus, pushUndoSnapshot]
+  );
+
+  const handleConvertTrackToPatterns = useCallback(
+    (trackId: string, patternId: string) => {
+      const track = dawRef.current.tracks.find((entry) => entry.id === trackId);
+      if (!track) return;
+      pushUndoSnapshot();
+      const totalBeats = patternTotalBeats();
+      const existing = findPattern(track, patternId);
+      const fallback = existing
+        ? null
+        : createPattern(track, {
+            fromTrack: true,
+            totalBeats,
+            beatsPerBar: beatsPerBar(dawRef.current.timeSignature),
+            stepsPerBar: beatsPerBar(dawRef.current.timeSignature) * 4,
+          });
+      const targetId = existing?.id || fallback!.id;
+      setDawTracks((prev) =>
+        prev.map((entry) => {
+          if (entry.id !== trackId) return entry;
+          const patterns = fallback ? [...(entry.patterns || []), fallback] : entry.patterns || [];
+          const pattern = patterns.find((candidate) => candidate.id === targetId);
+          if (!pattern) return entry;
+          const clip = makePatternClip(entry.id, pattern.id, 0, totalBeats, {
+            loop: true,
+            name: pattern.name,
+            color: pattern.color,
+          });
+          return {
+            ...entry,
+            patterns,
+            patternClips: [clip],
+            activePatternId: pattern.id,
+          };
+        })
+      );
+      setSelectedPatternByTrack((prev) => ({ ...prev, [trackId]: targetId }));
+      flashStatus(`Arrangement now plays patterns on ${track.name}`);
+    },
+    [flashStatus, patternTotalBeats, pushUndoSnapshot]
+  );
+
+  const handleAddPatternClip = useCallback(
+    (trackId: string, patternId: string, startBeat: number) => {
+      const track = dawRef.current.tracks.find((entry) => entry.id === trackId);
+      const pattern = track ? findPattern(track, patternId) : null;
+      if (!track || !pattern) return;
+      const totalBeats = patternTotalBeats();
+      const start = Math.max(0, Math.min(totalBeats - 0.25, Number(startBeat) || 0));
+      const end = Math.min(totalBeats, start + patternLengthBeats(pattern));
+      const clip = makePatternClip(trackId, patternId, start, Math.max(start + 0.25, end), {
+        loop: true,
+        name: pattern.name,
+        color: pattern.color,
+      });
+      setDawTracks((prev) =>
+        prev.map((entry) =>
+          entry.id === trackId
+            ? {
+                ...entry,
+                patternClips: normalizePatternClips(
+                  [...(entry.patternClips || []), clip],
+                  totalBeats
+                ),
+              }
+            : entry
+        )
+      );
+      flashStatus(`Placed "${pattern.name}" at beat ${clip.startBeat}`);
+    },
+    [flashStatus, patternTotalBeats]
+  );
+
+  const handleUpdatePatternClip = useCallback(
+    (trackId: string, clipId: string, patch: Partial<PatternClip>) => {
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId
+            ? {
+                ...track,
+                patternClips: (track.patternClips || []).map((clip) =>
+                  clip.id === clipId ? updatePatternClip(clip, patch) : clip
+                ),
+              }
+            : track
+        )
+      );
+    },
+    []
+  );
+
+  const handleRemovePatternClip = useCallback(
+    (trackId: string, clipId: string) => {
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId
+            ? {
+                ...track,
+                patternClips: (track.patternClips || []).filter((clip) => clip.id !== clipId),
+              }
+            : track
+        )
+      );
+    },
+    [pushUndoSnapshot]
+  );
+
+  const handleSetClipAutomation = useCallback(
+    (trackId: string, clipId: string, lanes: AutomationLane[] | null) => {
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId
+            ? {
+                ...track,
+                patternClips: (track.patternClips || []).map((clip) => {
+                  if (clip.id !== clipId) return clip;
+                  if (lanes === null) {
+                    const { automation: _automation, ...rest } = clip;
+                    return rest;
+                  }
+                  return {
+                    ...clip,
+                    automation: lanes.map((lane) => ({
+                      ...lane,
+                      points: lane.points.map((point) => ({ ...point })),
+                    })),
+                  };
+                }),
+              }
+            : track
+        )
+      );
+    },
+    []
+  );
+
+  const handleUpdatePatternAutomation = useCallback(
+    (trackId: string, patternId: string, lanes: AutomationLane[]) => {
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId
+            ? {
+                ...track,
+                patterns: (track.patterns || []).map((pattern) =>
+                  pattern.id === patternId
+                    ? { ...pattern, automation: lanes, updatedAt: Date.now() }
+                    : pattern
+                ),
+              }
+            : track
+        )
+      );
+    },
+    []
+  );
+
+  const handleAddScene = useCallback(() => {
+    pushUndoSnapshot();
+    setLauncherScenes((prev) => [
+      ...prev,
+      createScene(`Scene ${prev.length + 1}`, dawRef.current.tracks, prev.length),
+    ]);
+  }, [pushUndoSnapshot]);
+
+  const handleRenameScene = useCallback(
+    (sceneId: string, name: string) => {
+      setLauncherScenes((prev) =>
+        prev.map((scene) =>
+          scene.id === sceneId
+            ? { ...scene, name: (name || "").trim().slice(0, 80) || scene.name }
+            : scene
+        )
+      );
+    },
+    []
+  );
+
+  const handleDeleteScene = useCallback(
+    (sceneId: string) => {
+      pushUndoSnapshot();
+      if (launcherSnapshot.active.some((slot) => slot.sceneId === sceneId)) {
+        dawTransportRef.current?.stopAllClips();
+      }
+      setLauncherScenes((prev) => prev.filter((scene) => scene.id !== sceneId));
+    },
+    [launcherSnapshot.active, pushUndoSnapshot]
+  );
+
+  const handleSetSceneSlotPattern = useCallback(
+    (trackId: string, sceneId: string, patternId: string | null) => {
+      setLauncherScenes((prev) =>
+        prev.map((scene) =>
+          scene.id === sceneId
+            ? {
+                ...scene,
+                slots: {
+                  ...scene.slots,
+                  [trackId]: { ...(scene.slots[trackId] || {}), patternId },
+                },
+              }
+            : scene
+        )
+      );
+    },
+    []
+  );
+
+  const handleSetSceneFollow = useCallback(
+    (trackId: string, sceneId: string, follow: FollowActionConfig | undefined) => {
+      setLauncherScenes((prev) =>
+        prev.map((scene) => {
+          if (scene.id !== sceneId) return scene;
+          const current = scene.slots[trackId] || { patternId: null };
+          const next = { ...current };
+          if (follow) next.follow = follow;
+          else delete next.follow;
+          return { ...scene, slots: { ...scene.slots, [trackId]: next } };
+        })
+      );
+    },
+    []
+  );
+
+  const handleLaunchScene = useCallback(
+    (sceneId: string) => {
+      try {
+        dawTransportRef.current?.launchScene(sceneId);
+        setIsDawPlaying(true);
+        flashStatus("Scene launched");
+      } catch (err: any) {
+        flashStatus(`Could not launch scene: ${err?.message || err}`);
+      }
+    },
+    [flashStatus]
+  );
+
+  const handleLaunchSlot = useCallback(
+    (trackId: string, sceneId: string) => {
+      try {
+        dawTransportRef.current?.launchSlot(trackId, sceneId);
+        setIsDawPlaying(true);
+      } catch (err: any) {
+        flashStatus(`Could not launch clip: ${err?.message || err}`);
+      }
+    },
+    [flashStatus]
+  );
+
+  const handleStopTrackClip = useCallback((trackId: string) => {
+    dawTransportRef.current?.stopTrack(trackId);
+  }, []);
+
+  const handleStopAllClips = useCallback(() => {
+    dawTransportRef.current?.stopAllClips();
+    flashStatus("Stopped all clips");
+  }, [flashStatus]);
+
+  const handleSetLauncherQuantize = useCallback((beats: number) => {
+    setLauncherQuantize(clampLauncherQuantum(beats, 4));
+  }, []);
+
+  const handleToggleLauncherPerformance = useCallback(() => {
+    const next = !launcherPerformanceMode;
+    setLauncherPerformanceMode(next);
+    dawTransportRef.current?.setPerformanceMode(next);
+    flashStatus(next ? "Performance mode: launcher only" : "Performance mode off — arrangement plays under clips");
+  }, [flashStatus, launcherPerformanceMode]);
+
+  const handleCaptureLauncherScene = useCallback(() => {
+    pushUndoSnapshot();
+    const active = launcherSnapshot.active.map((slot) => ({
+      trackId: slot.trackId,
+      patternId: slot.patternId,
+    }));
+    const scene = captureSceneAtBeat(
+      dawRef.current.tracks,
+      launcherScenes,
+      readPlayheadBeat(),
+      `Scene ${launcherScenes.length + 1}`,
+      active
+    );
+    setLauncherScenes((prev) => [...prev, scene]);
+    flashStatus("Captured scene from the playhead");
+  }, [flashStatus, launcherScenes, launcherSnapshot.active, pushUndoSnapshot]);
+  const automationLanesRef = useRef(automation);
+  automationLanesRef.current = automation;
+  const automationModeRef = useRef(automationMode);
+  automationModeRef.current = automationMode;
+  const automationRecorderRef = useRef<AutomationRecorder | null>(null);
+  const automationTouchTimersRef = useRef(new Map<string, number>());
+  const automationWasRunningRef = useRef(false);
+
+  /**
+   * Records a live control movement into the drawn envelope according to the
+   * selected automation mode. Returns the beat that was written so the UI can
+   * show a readout. Read mode is a strict no-op.
+   */
+  const recordLiveAutomation = useCallback(
+    (
+      trackId: string,
+      param: AutomationLane["param"],
+      value: number,
+      phase: "begin" | "move" | "end" = "move"
+    ): { recorded: boolean; beat: number } => {
+      const mode = automationModeRef.current;
+      const transport = dawTransportRef.current;
+      if (mode === "read" || !transport?.isRunning() || transport.isCountingIn()) {
+        return { recorded: false, beat: 0 };
+      }
+      const beat = transport.getCurrentBeat();
+      let recorder = automationRecorderRef.current;
+      if (!recorder || recorder.getMode() !== mode) {
+        recorder = new AutomationRecorder(automationLanesRef.current, mode, {
+          quantizeBeats: 0.25,
+        });
+        automationRecorderRef.current = recorder;
+      }
+      if (phase === "begin") recorder.beginTouch(trackId, param, beat, value);
+      else if (phase === "end") recorder.endTouch(trackId, param, beat);
+      else recorder.write(trackId, param, beat, value);
+      setAutomation(recorder.getLanes());
+      return { recorded: true, beat };
+    },
+    []
+  );
+
+  /** Starts a recording pass when the transport starts in a write mode. */
+  const beginAutomationPass = useCallback(() => {
+    const mode = automationModeRef.current;
+    if (mode === "read") return;
+    automationRecorderRef.current = new AutomationRecorder(automationLanesRef.current, mode, {
+      quantizeBeats: 0.25,
+    });
+  }, []);
+
+  /** Finalizes the pass and commits the recorded lanes (one undo step). */
+  const finishAutomationPass = useCallback(() => {
+    const recorder = automationRecorderRef.current;
+    if (!recorder) return;
+    const lanes = recorder.stop();
+    automationRecorderRef.current = null;
+    if (recorder.getMode() !== "read") {
+      setAutomation(lanes);
+    }
+  }, []);
+
+  /** Touch-mode release helper: end the gesture 220 ms after the last move. */
+  const scheduleAutomationRelease = useCallback(
+    (trackId: string, param: AutomationLane["param"]) => {
+      if (automationModeRef.current !== "touch") return;
+      const key = `${trackId}:${param}`;
+      const timers = automationTouchTimersRef.current;
+      const existing = timers.get(key);
+      if (existing !== undefined) window.clearTimeout(existing);
+      timers.set(
+        key,
+        window.setTimeout(() => {
+          timers.delete(key);
+          recordLiveAutomation(trackId, param, 0, "end");
+        }, 220)
+      );
+    },
+    [recordLiveAutomation]
+  );
+
+  useEffect(() => {
+    // Latch mode needs the clock to keep writing after the control is released.
+    if (automationMode !== "latch") return;
+    const timer = window.setInterval(() => {
+      const recorder = automationRecorderRef.current;
+      const transport = dawTransportRef.current;
+      if (!recorder || !transport?.isRunning()) return;
+      recorder.tick(transport.getCurrentBeat());
+      setAutomation(recorder.getLanes());
+    }, 60);
+    return () => window.clearInterval(timer);
+  }, [automationMode]);
+
+  // If the transport stops from anywhere (loop disabled end-of-song, external
+  // stop, unmount), commit the recorded pass exactly once.
+  useEffect(() => {
+    const running = isDawPlaying;
+    if (automationWasRunningRef.current && !running) finishAutomationPass();
+    automationWasRunningRef.current = running;
+  }, [isDawPlaying, finishAutomationPass]);
   useEffect(() => {
     const transport = new DawTransport(
       () => dawRef.current,
@@ -1813,8 +2860,28 @@ export const AppShell: React.FC = () => {
         // Written to an external store instead of React state: only the small
         // playhead leaves subscribe, so playback no longer re-renders the shell.
         playheadStore.set(beat, step16);
+
+        // Apply drawn FX-node automation on the same transport tick. Only
+        // parameters with an enabled lane are written, and the graph engine
+        // ignores unchanged values, so this is cheap during normal playback.
+        const live = latestRef.current;
+        const applyGraphAutomation = (
+          graph: FxGraphState,
+          busId: string | null
+        ) => {
+          if (!graph.paramAutomation || graph.paramAutomation.length === 0) return;
+          for (const node of graph.nodes) {
+            const params = effectiveNodeParamsAtBeat(node, graph, beat);
+            if (params === node.params) continue;
+            if (busId) audioEngine.updateBusNodeParams(busId, node.id, params);
+            else audioEngine.updateNodeParams(node.id, params);
+          }
+        };
+        applyGraphAutomation(live.fxGraph, null);
+        for (const bus of live.fxBuses) applyGraphAutomation(bus.graph, bus.id);
       }
     );
+    transport.setLauncherChangeHandler((snapshot) => setLauncherSnapshot(snapshot));
     dawTransportRef.current = transport;
     return () => {
       transport.stop();
@@ -1856,6 +2923,7 @@ export const AppShell: React.FC = () => {
     if (!t) return;
     if (t.isRunning()) {
       t.pause();
+      finishAutomationPass();
       // The 30 fps UI throttle can swallow the transport's final emit, which
       // left the playhead visually ahead of the actual paused position.
       lastDawUiRef.current = 0;
@@ -1865,6 +2933,10 @@ export const AppShell: React.FC = () => {
       audioEngine.stopAllVoices();
       flashStatus("Paused");
     } else {
+      if (automationModeRef.current !== "read") {
+        pushUndoSnapshot();
+        beginAutomationPass();
+      }
       t.start();
       setIsDawPlaying(true);
       const countIn = dawRef.current.countInBars;
@@ -1878,12 +2950,13 @@ export const AppShell: React.FC = () => {
       // caching immediately in the background instead of waiting for a click.
       autoRenderKickRef.current(true);
     }
-  }, [flashStatus]);
+  }, [flashStatus, finishAutomationPass, beginAutomationPass, pushUndoSnapshot]);
 
   const handleStopRewind = useCallback(() => {
     const t = dawTransportRef.current;
     if (!t) return;
     t.stop();
+    finishAutomationPass();
     // Transport rewinds to the loop start and emits once, but the throttled
     // callback may drop that emit — force the UI playhead back explicitly.
     lastDawUiRef.current = 0;
@@ -1892,7 +2965,7 @@ export const AppShell: React.FC = () => {
     setIsRecordingPattern(false);
     audioEngine.stopAllVoices();
     flashStatus("Stopped & rewound");
-  }, [flashStatus]);
+  }, [flashStatus, finishAutomationPass]);
 
   const handleSeekBeat = useCallback((beat: number) => {
     dawTransportRef.current?.seekToBeat(beat);
@@ -1901,9 +2974,21 @@ export const AppShell: React.FC = () => {
 
   // Stable so memoized mixer channel strips don't re-render on shell updates.
   const handleMixerUpdateTrack = useCallback((id: string, patch: Partial<DawTrack>) => {
+    if (typeof patch.volume === "number") {
+      recordLiveAutomation(id, "volume", patch.volume, "move");
+      scheduleAutomationRelease(id, "volume");
+    }
+    if (typeof patch.pan === "number") {
+      recordLiveAutomation(id, "pan", patch.pan, "move");
+      scheduleAutomationRelease(id, "pan");
+    }
+    if (typeof patch.fxSendLevel === "number") {
+      recordLiveAutomation(id, "send", patch.fxSendLevel, "move");
+      scheduleAutomationRelease(id, "send");
+    }
     setDawTracks((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
     setMix((prev) => (prev.activeSnapshotId ? { ...prev, activeSnapshotId: null } : prev));
-  }, []);
+  }, [recordLiveAutomation, scheduleAutomationRelease]);
 
   const handleTapTempo = useCallback(() => {
     const now = performance.now();
@@ -1965,10 +3050,23 @@ export const AppShell: React.FC = () => {
         activeFxBusId: d.activeFxBusId,
         controllers: d.controllers,
         automation: d.automation,
+        automationMode: d.automationMode,
+        automationClips: d.automationClips,
+        macros: d.macros,
+        modRoutes: d.modRoutes,
+        parameterLinks: d.parameterLinks,
+        chordTrack: d.chordTrack,
+        grooveTemplates: d.grooveTemplates,
         markers: d.markers,
         timeSignature: d.timeSignature,
         countInBars: d.countInBars,
+        launcher: {
+          scenes: launcherScenes,
+          quantizeBeats: launcherQuantize,
+          performanceMode: launcherPerformanceMode,
+        },
         mix: d.mix,
+        video: video.clip ? { clip: video.clip } : undefined,
         assets,
         assetAudio,
       };
@@ -1980,7 +3078,7 @@ export const AppShell: React.FC = () => {
     } catch (err) {
       flashStatus(`Could not export project: ${String(err)}`);
     }
-  }, [track, fxGraph, flashStatus]);
+  }, [track, fxGraph, flashStatus, launcherScenes, launcherQuantize, launcherPerformanceMode, video.clip]);
 
   const handleLoadProjectJson = useCallback(
     async (file: File) => {
@@ -2050,13 +3148,22 @@ export const AppShell: React.FC = () => {
           Array.isArray(data.fxBuses) && data.fxBuses.length > 0
             ? (data.fxBuses as FxBus[])
             : dawRef.current.fxBuses;
+        const loadBars = data.bars ?? dawRef.current.bars;
+        const loadTimeSignature = data.timeSignature || dawRef.current.timeSignature;
+        const patternMigration = migratePatternSession(
+          { ...data, tracks: rawTracks, bars: loadBars, timeSignature: loadTimeSignature },
+          {
+            createDefaultScene: true,
+            totalBeats: meterTotalBeats(loadBars, loadTimeSignature),
+          }
+        );
         const sanitized = sanitizeLoadedArrangement({
           bpm: data.projectBpm ?? projectBpm,
           tempoMap: data.tempoMap,
           playbackSpeed: data.playbackSpeed ?? 1,
-          bars: data.bars ?? dawRef.current.bars,
-          timeSignature: data.timeSignature,
-          tracks: rawTracks,
+          bars: loadBars,
+          timeSignature: loadTimeSignature,
+          tracks: patternMigration.tracks,
           fxBuses: loadedBuses,
           automation: Array.isArray(data.automation) ? data.automation : [],
           controllers: Array.isArray(data.controllers) ? data.controllers : [],
@@ -2065,6 +3172,13 @@ export const AppShell: React.FC = () => {
             data.loopRegion && typeof data.loopRegion === "object"
               ? (data.loopRegion as LoopRegion)
               : undefined,
+          automationMode: data.automationMode,
+          automationClips: data.automationClips,
+          macros: data.macros,
+          modRoutes: data.modRoutes,
+          parameterLinks: data.parameterLinks,
+          chordTrack: data.chordTrack,
+          grooveTemplates: data.grooveTemplates,
         });
         const tracks = sanitized.tracks;
         if (data.track && typeof data.track === "object") {
@@ -2076,6 +3190,18 @@ export const AppShell: React.FC = () => {
           typeof data.swing === "number" ? Math.max(0, Math.min(0.65, data.swing)) : 0
         );
         setTimeSignature(sanitized.timeSignature);
+        setLauncherScenes(patternMigration.launcher.scenes);
+        setLauncherQuantize(patternMigration.launcher.quantizeBeats);
+        setLauncherPerformanceMode(patternMigration.launcher.performanceMode);
+        setLauncherSnapshot({
+          active: [],
+          pending: [],
+          performanceMode: patternMigration.launcher.performanceMode,
+          quantizeBeats: patternMigration.launcher.quantizeBeats,
+        });
+        setSelectedPatternByTrack({});
+        dawTransportRef.current?.resetLauncher();
+        dawTransportRef.current?.setPerformanceMode(patternMigration.launcher.performanceMode);
         setProjectBpm(sanitized.bpm);
         applyTempoMap(sanitized.tempoMap, {
           bpm: sanitized.bpm,
@@ -2106,12 +3232,20 @@ export const AppShell: React.FC = () => {
         });
         setControllers(sanitized.controllers);
         setAutomation(sanitized.automation);
+        setAutomationMode(sanitized.automationMode);
+        setAutomationClips(sanitized.automationClips);
+        setMacros(sanitized.macros);
+        setModRoutes(sanitized.modRoutes);
+        setParameterLinks(sanitized.parameterLinks);
+        setChordTrack(sanitized.chordTrack);
+        setGrooveTemplates(sanitized.grooveTemplates);
         setMarkers(sanitized.markers);
         setCountInBars(
           typeof data.countInBars === "number"
             ? Math.max(0, Math.min(2, data.countInBars))
             : 0
         );
+        setVideo(sanitizeVideoSession(data.video));
         if (Array.isArray(data.fxBuses) && data.fxBuses.length > 0) {
           setFxBuses(loadedBuses);
           const activeId =
@@ -2235,15 +3369,42 @@ export const AppShell: React.FC = () => {
         assets: projectAssets.list(),
         assetAudio,
         automation: d.automation,
+        automationMode: d.automationMode,
+        automationClips: d.automationClips,
+        macros: d.macros,
+        modRoutes: d.modRoutes,
+        parameterLinks: d.parameterLinks,
+        chordTrack: d.chordTrack,
+        grooveTemplates: d.grooveTemplates,
         markers: d.markers,
         timeSignature: d.timeSignature,
         countInBars: d.countInBars,
+        launcher: {
+          scenes: launcherScenes,
+          quantizeBeats: launcherQuantize,
+          performanceMode: launcherPerformanceMode,
+        },
 
         mix: d.mix,
+        folders: d.folders || [],
+        video: video.clip ? { clip: video.clip } : undefined,
         audioWav,
       };
     },
-    [buffer, track, projectBpm, effectiveTempoMap, drumKit, fxGraph, activeFxBusId, projectAssetList]
+    [
+      buffer,
+      track,
+      projectBpm,
+      effectiveTempoMap,
+      drumKit,
+      fxGraph,
+      activeFxBusId,
+      projectAssetList,
+      launcherScenes,
+      launcherQuantize,
+      launcherPerformanceMode,
+      video.clip,
+    ]
   );
 
   const applyFullSession = useCallback(
@@ -2261,18 +3422,42 @@ export const AppShell: React.FC = () => {
         Array.isArray(sess.fxBuses) && sess.fxBuses.length > 0
           ? sess.fxBuses
           : dawRef.current.fxBuses;
+      const rawBars = typeof sess.bars === "number" ? sess.bars : dawRef.current.bars;
+      const rawTimeSignature = sess.timeSignature || dawRef.current.timeSignature;
+      // Schema-4 and older sessions have one implicit pattern per track. This
+      // snapshots it into the library (or sanitizes an existing one) without
+      // dropping any legacy fields.
+      const patternMigration = migratePatternSession(
+        {
+          ...(sess as unknown as Record<string, unknown>),
+          bars: rawBars,
+          timeSignature: rawTimeSignature,
+          tracks: restoredTracksRaw,
+        },
+        {
+          createDefaultScene: true,
+          totalBeats: meterTotalBeats(rawBars, rawTimeSignature),
+        }
+      );
       const sanitized = sanitizeLoadedArrangement({
         bpm: typeof sess.projectBpm === "number" ? sess.projectBpm : sess.track?.bpm,
         tempoMap: sess.tempoMap,
         playbackSpeed: sess.playbackSpeed,
-        bars: typeof sess.bars === "number" ? sess.bars : dawRef.current.bars,
-        timeSignature: sess.timeSignature,
-        tracks: restoredTracksRaw,
+        bars: rawBars,
+        timeSignature: rawTimeSignature,
+        tracks: patternMigration.tracks,
         fxBuses: restoredBusesRaw,
         automation: Array.isArray(sess.automation) ? sess.automation : [],
         controllers: Array.isArray(sess.controllers) ? sess.controllers : [],
         markers: Array.isArray(sess.markers) ? sess.markers : [],
         loopRegion: sess.loopRegion,
+        automationMode: sess.automationMode,
+        automationClips: sess.automationClips,
+        macros: sess.macros,
+        modRoutes: sess.modRoutes,
+        parameterLinks: sess.parameterLinks,
+        chordTrack: sess.chordTrack,
+        grooveTemplates: sess.grooveTemplates,
       });
       const restoredTracks = sanitized.tracks;
       const restoredBuses = restoredBusesRaw;
@@ -2334,6 +3519,12 @@ export const AppShell: React.FC = () => {
         );
       }
       setDawTracks(restoredTracks);
+      const restoredFolders = sanitizeTrackFolders(sess.folders);
+      setTrackFolders(restoredFolders);
+      if (restoredFolders.length === 0 && restoredTracks.some((t) => t.folderId)) {
+        // A session with dangling folder ids must not render invisible groups.
+        setDawTracks((prev) => prev.map((t) => (t.folderId ? { ...t, folderId: null } : t)));
+      }
       // Keep an explicit ?track= deep link or the current selection when that
       // track still exists; only fall back to the first track otherwise.
       setSelectedTrackId((current) => {
@@ -2354,11 +3545,33 @@ export const AppShell: React.FC = () => {
       if (Array.isArray(sess.fxBuses) && sess.fxBuses.length > 0) setFxBuses(restoredBuses);
       setControllers(sanitized.controllers);
       setAutomation(sanitized.automation);
+      setAutomationMode(sanitized.automationMode);
+      setAutomationClips(sanitized.automationClips);
+      setMacros(sanitized.macros);
+      setModRoutes(sanitized.modRoutes);
+      setParameterLinks(sanitized.parameterLinks);
+      setChordTrack(sanitized.chordTrack);
+      setGrooveTemplates(sanitized.grooveTemplates);
       setMarkers(sanitized.markers);
       setTimeSignature(sanitized.timeSignature);
       setCountInBars(
         typeof sess.countInBars === "number" ? Math.max(0, Math.min(2, sess.countInBars)) : 0
       );
+      setLauncherScenes(patternMigration.launcher.scenes);
+      setLauncherQuantize(patternMigration.launcher.quantizeBeats);
+      setLauncherPerformanceMode(patternMigration.launcher.performanceMode);
+      setLauncherSnapshot({
+        active: [],
+        pending: [],
+        performanceMode: patternMigration.launcher.performanceMode,
+        quantizeBeats: patternMigration.launcher.quantizeBeats,
+      });
+      setSelectedPatternByTrack({});
+      if (dawTransportRef.current) {
+        dawTransportRef.current.resetLauncher();
+        dawTransportRef.current.setPerformanceMode(patternMigration.launcher.performanceMode);
+      }
+      setVideo(sanitizeVideoSession(sess.video));
 
       if (sess.mix) {
         setMix(ensureMixState(sess.mix, restoredTracks));
@@ -2579,7 +3792,7 @@ export const AppShell: React.FC = () => {
       if (saved) hasSavedSinceBootRef.current = true;
     }, 1800);
     return () => window.clearTimeout(timer);
-  }, [persistenceReady, track, projectBpm, effectiveTempoMap, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, automation, markers, timeSignature, countInBars, mix, buildFullSession, flashStatus]);
+  }, [persistenceReady, track, projectBpm, effectiveTempoMap, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, automation, automationMode, automationClips, macros, modRoutes, parameterLinks, chordTrack, grooveTemplates, markers, timeSignature, countInBars, mix, video.clip, buildFullSession, flashStatus]);
 
   // Keep the loaded-session identity in sync with persistent browser storage.
   useEffect(() => {
@@ -2592,7 +3805,7 @@ export const AppShell: React.FC = () => {
   useEffect(() => {
     if (!persistenceReady || suppressSessionDirtyRef.current) return;
     setSessionDirty(true);
-  }, [track, projectBpm, effectiveTempoMap, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, automation, markers, timeSignature, countInBars, mix]);
+  }, [track, projectBpm, effectiveTempoMap, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, automation, automationMode, automationClips, macros, modRoutes, parameterLinks, chordTrack, grooveTemplates, markers, timeSignature, countInBars, mix, video.clip]);
 
   const handleSaveNamedSession = useCallback(async () => {
     const defaultName = `${track.name} (${projectBpm} BPM)`;
@@ -2764,6 +3977,32 @@ export const AppShell: React.FC = () => {
       flashStatus(`Recorded ${count} chop notes`);
     }
   }, [isRecordingPattern, flashStatus]);
+
+  const handleToggleLoop = useCallback(() => {
+    setLoopRegion((lr) => ({ ...lr, enabled: !lr.enabled }));
+  }, []);
+
+  // MIDI transport buttons call the same handlers as the UI, through a ref so
+  // the router never captures a stale callback.
+  useEffect(() => {
+    midiTransportActionsRef.current = {
+      play: () => {
+        if (!dawTransportRef.current?.isRunning()) handleToggleDawPlay();
+      },
+      stop: () => {
+        if (dawTransportRef.current?.isRunning()) handleStopRewind();
+      },
+      record: handleToggleRecordPattern,
+      tapTempo: handleTapTempo,
+      loop: handleToggleLoop,
+    };
+  }, [
+    handleToggleDawPlay,
+    handleStopRewind,
+    handleToggleRecordPattern,
+    handleTapTempo,
+    handleToggleLoop,
+  ]);
 
   // --- Multi-sample clip engine -------------------------------------------
   /** Decodes a dropped file into a *new* asset (never touches the main buffer). */
@@ -2977,16 +4216,29 @@ export const AppShell: React.FC = () => {
   const handleRemoveSampleClip = useCallback(
     (trackId: string, clipId: string) => {
       pushUndoSnapshot();
+      const d = dawRef.current;
+      const track = d.tracks.find((t) => t.id === trackId);
+      const target = (track?.clips || []).find((clip) => clip.id === clipId);
       setDawTracks((prev) =>
-        prev.map((t) =>
-          t.id === trackId ? { ...t, clips: (t.clips || []).filter((c) => c.id !== clipId) } : t
-        )
+        prev.map((t) => {
+          if (t.id !== trackId) return t;
+          if (rippleEnabled && target) {
+            return rippleDeleteTrackRange(t, target.startBeat, target.endBeat, {
+              bpm: d.bpm,
+              playbackSpeed: d.playbackSpeed,
+            });
+          }
+          return { ...t, clips: (t.clips || []).filter((c) => c.id !== clipId) };
+        })
       );
+      if (rippleEnabled && target) {
+        flashStatus(`Ripple-deleted ${target.endBeat - target.startBeat} beats`);
+      }
       // PCM intentionally stays cached: clips can be restored by Undo right
       // after deletion, and the registry's LRU byte budget is what bounds
       // memory for genuinely unused assets.
     },
-    [pushUndoSnapshot, refreshAssetList]
+    [flashStatus, pushUndoSnapshot, refreshAssetList, rippleEnabled]
   );
 
   const handleAssignTrackAsset = useCallback(
@@ -3002,6 +4254,474 @@ export const AppShell: React.FC = () => {
       flashStatus(
         `Track "${track.name}" now uses "${projectAssets.get(assetId)?.name || assetId}"`
       );
+    },
+    [flashStatus, pushUndoSnapshot]
+  );
+
+  // -------------------------------------------------------------------------
+  // Arrangement folders
+  // -------------------------------------------------------------------------
+  const handleAddTrackFolder = useCallback(() => {
+    pushUndoSnapshot();
+    const id = makeFolderId();
+    setTrackFolders((prev) => {
+      const folder: TrackFolder = {
+        id,
+        name: `Folder ${prev.length + 1}`,
+        color: ["#38bdf8", "#f472b6", "#a78bfa", "#fbbf24", "#34d399"][prev.length % 5],
+        collapsed: false,
+        muted: false,
+        solo: false,
+        parentId: null,
+      };
+      return [...prev, folder];
+    });
+    // Moving the selected track in immediately makes the new folder visible and
+    // usable instead of an empty header floating below the stack.
+    const selected = selectedTrackId;
+    if (selected) {
+      setDawTracks((prev) =>
+        prev.map((track) => (track.id === selected ? { ...track, folderId: id } : track))
+      );
+    }
+    flashStatus("Folder created");
+  }, [flashStatus, pushUndoSnapshot, selectedTrackId]);
+
+  const handleUpdateTrackFolder = useCallback(
+    (folderId: string, patch: Partial<TrackFolder>) => {
+      // Collapse/name edits are presentation-only; mute/solo change what the
+      // arrangement sounds like and should be undoable.
+      if (patch.muted !== undefined || patch.solo !== undefined) pushUndoSnapshot();
+      setTrackFolders((prev) =>
+        prev.map((folder) => (folder.id === folderId ? { ...folder, ...patch } : folder))
+      );
+    },
+    [pushUndoSnapshot]
+  );
+
+  const handleRemoveTrackFolder = useCallback(
+    (folderId: string) => {
+      pushUndoSnapshot();
+      setTrackFolders((prev) => {
+        const folder = prev.find((entry) => entry.id === folderId);
+        // Children move up to the removed folder's parent rather than vanishing.
+        return prev
+          .filter((entry) => entry.id !== folderId)
+          .map((entry) =>
+            entry.parentId === folderId ? { ...entry, parentId: folder?.parentId || null } : entry
+          );
+      });
+      setDawTracks((prev) => prev.map((track) => (track.folderId === folderId ? { ...track, folderId: null } : track)));
+      flashStatus("Folder removed (tracks kept)");
+    },
+    [flashStatus, pushUndoSnapshot]
+  );
+
+  const handleAssignTrackFolder = useCallback(
+    (trackId: string, folderId: string | null) => {
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId ? { ...track, folderId: folderId || null } : track
+        )
+      );
+    },
+    [pushUndoSnapshot]
+  );
+
+  // -------------------------------------------------------------------------
+  // Take lanes, comping and crossfades
+  // -------------------------------------------------------------------------
+  const addTakeToTrack = useCallback(
+    (
+      trackId: string,
+      assetId: string,
+      name: string,
+      startBeat: number,
+      endBeat: number,
+      source: Take["source"]
+    ): { laneId: string; takeId: string } | null => {
+      const d = dawRef.current;
+      const track = d.tracks.find((entry) => entry.id === trackId);
+      if (!track) return null;
+      const laneId = makeTakeLaneId();
+      const takeId = makeTakeId();
+      const take: Take = {
+        id: takeId,
+        laneId,
+        assetId,
+        name,
+        startBeat: Math.max(0, startBeat),
+        endBeat: Math.max(startBeat + 0.25, endBeat),
+        offsetSec: 0,
+        gain: 1,
+        source,
+        recordedAt: Date.now(),
+      };
+      setDawTracks((prev) =>
+        prev.map((entry) => {
+          if (entry.id !== trackId) return entry;
+          const lanes = entry.takeLanes || [];
+          const existing = lanes.find((lane) => lane.name === name && lane.takes.length === 0);
+          if (existing) {
+            return {
+              ...entry,
+              takeLanes: lanes.map((lane) =>
+                lane.id === existing.id ? upsertTake(lane, take) : lane
+              ),
+            };
+          }
+          const lane: TakeLane = {
+            id: laneId,
+            trackId,
+            name,
+            color: entry.color,
+            activeTakeId: takeId,
+            takes: [take],
+            comp: [],
+            crossfadeSec: 0.012,
+          };
+          return { ...entry, takeLanes: [...lanes, lane] };
+        })
+      );
+      return { laneId, takeId };
+    },
+    []
+  );
+
+  const handleStartTakeRecording = useCallback(
+    async (trackId: string) => {
+      if (recordingTakeTrackId) return;
+      if (!takeRecordingSupported()) {
+        flashStatus("Take recording needs microphone access (getUserMedia + MediaRecorder).");
+        return;
+      }
+      const recorder = new TakeRecorder();
+      try {
+        await recorder.start();
+        takeRecorderRef.current = recorder;
+        const transport = dawTransportRef.current;
+        takeRecordMetaRef.current = {
+          trackId,
+          laneId: "",
+          startBeat: transport?.isRunning() ? transport.getCurrentBeat() : transport?.getCurrentBeat() ?? 0,
+          wasRunning: Boolean(transport?.isRunning()),
+        };
+        setRecordingTakeTrackId(trackId);
+        setRecordingTakeStatus("Recording take… click Stop when done");
+        flashStatus("Recording take from microphone/input");
+      } catch (err) {
+        recorder.cancel();
+        takeRecorderRef.current = null;
+        setRecordingTakeTrackId(null);
+        setRecordingTakeStatus("");
+        flashStatus(String((err as Error)?.message || err));
+      }
+    },
+    [flashStatus, recordingTakeTrackId]
+  );
+
+  const handleStopTakeRecording = useCallback(async () => {
+    const recorder = takeRecorderRef.current;
+    const meta = takeRecordMetaRef.current;
+    if (!recorder || !meta) return;
+    setRecordingTakeStatus("Decoding take…");
+    try {
+      const ctx = audioEngine.ensureContext();
+      const recorded = await recorder.stop(ctx);
+      const transport = dawTransportRef.current;
+      const nowBeat = transport?.getCurrentBeat() ?? meta.startBeat;
+      const naturalBeats = Math.max(
+        0.25,
+        beatsForAsset(recorded.durationSec, dawRef.current.bpm, dawRef.current.playbackSpeed)
+      );
+      const startBeat = meta.startBeat;
+      const endBeat = meta.wasRunning
+        ? Math.max(startBeat + 0.25, nowBeat)
+        : startBeat + naturalBeats;
+      const label = `Take ${new Date().toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      })}`;
+      const assetId = registerLoadedAsset(recorded.buffer, label, "capture");
+      pushUndoSnapshot();
+      addTakeToTrack(meta.trackId, assetId, label, startBeat, endBeat, "recorded");
+      flashStatus(`Recorded “${label}” (${recorded.durationSec.toFixed(2)}s) into a take lane`);
+    } catch (err) {
+      flashStatus(`Take recording failed: ${String((err as Error)?.message || err)}`);
+    } finally {
+      takeRecorderRef.current = null;
+      takeRecordMetaRef.current = null;
+      setRecordingTakeTrackId(null);
+      setRecordingTakeStatus("");
+    }
+  }, [addTakeToTrack, flashStatus, pushUndoSnapshot, registerLoadedAsset]);
+
+  const handleImportTakeFile = useCallback(
+    async (trackId: string, file: File) => {
+      const assetId = await importSampleFile(file);
+      if (!assetId) return;
+      const asset = projectAssets.get(assetId);
+      const durationSec = asset?.durationSec ?? 1;
+      const transport = dawTransportRef.current;
+      const startBeat = snapBeat(transport?.getCurrentBeat() ?? 0, 0.25);
+      const endBeat =
+        startBeat + Math.max(0.25, beatsForAsset(durationSec, dawRef.current.bpm, dawRef.current.playbackSpeed));
+      pushUndoSnapshot();
+      addTakeToTrack(
+        trackId,
+        assetId,
+        file.name.replace(/\.[^.]+$/, "") || asset?.name || "Imported take",
+        startBeat,
+        endBeat,
+        "imported"
+      );
+      flashStatus(`Imported “${asset?.name || file.name}” as an editable take`);
+    },
+    [addTakeToTrack, flashStatus, importSampleFile, pushUndoSnapshot]
+  );
+
+  const handleUpdateTake = useCallback(
+    (trackId: string, laneId: string, takeId: string, patch: Partial<Take>) => {
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId
+            ? {
+                ...track,
+                takeLanes: (track.takeLanes || []).map((lane) =>
+                  lane.id === laneId
+                    ? {
+                        ...lane,
+                        takes: lane.takes.map((take) =>
+                          take.id === takeId ? { ...take, ...patch, id: take.id, laneId } : take
+                        ),
+                      }
+                    : lane
+                ),
+              }
+            : track
+        )
+      );
+    },
+    [pushUndoSnapshot]
+  );
+
+  const handleRemoveTake = useCallback(
+    (trackId: string, laneId: string, takeId: string) => {
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((track) => {
+          if (track.id !== trackId) return track;
+          const lanes = (track.takeLanes || [])
+            .map((lane) => (lane.id === laneId ? removeTakeFromLane(lane, takeId) : lane))
+            .filter((lane): lane is TakeLane => lane !== null);
+          return { ...track, takeLanes: lanes };
+        })
+      );
+    },
+    [pushUndoSnapshot]
+  );
+
+  const handleUpdateTakeLane = useCallback(
+    (trackId: string, laneId: string, patch: Partial<TakeLane>) => {
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId
+            ? {
+                ...track,
+                takeLanes: (track.takeLanes || []).map((lane) =>
+                  lane.id === laneId ? { ...lane, ...patch, id: lane.id, trackId } : lane
+                ),
+              }
+            : track
+        )
+      );
+    },
+    [pushUndoSnapshot]
+  );
+
+  const handleRemoveTakeLane = useCallback(
+    (trackId: string, laneId: string) => {
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId
+            ? { ...track, takeLanes: (track.takeLanes || []).filter((lane) => lane.id !== laneId) }
+            : track
+        )
+      );
+    },
+    [pushUndoSnapshot]
+  );
+
+  const handleSetActiveTake = useCallback(
+    (trackId: string, laneId: string, takeId: string) => {
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId
+            ? {
+                ...track,
+                takeLanes: (track.takeLanes || []).map((lane) =>
+                  lane.id === laneId ? setActiveTake(lane, takeId) : lane
+                ),
+              }
+            : track
+        )
+      );
+    },
+    [pushUndoSnapshot]
+  );
+
+  const handleCompRange = useCallback(
+    (trackId: string, laneId: string, takeId: string, startBeat: number, endBeat: number) => {
+      pushUndoSnapshot();
+      const currentTrack = dawRef.current.tracks.find((track) => track.id === trackId);
+      const currentLane = currentTrack?.takeLanes?.find((lane) => lane.id === laneId);
+      if (currentLane) {
+        const painted = applyCompRange(currentLane, takeId, startBeat, endBeat);
+        flashStatus(`Comp: ${painted.comp.length} segment${painted.comp.length === 1 ? "" : "s"}`);
+      }
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId
+            ? {
+                ...track,
+                takeLanes: (track.takeLanes || []).map((lane) =>
+                  lane.id === laneId
+                    ? applyCompRange(lane, takeId, startBeat, endBeat)
+                    : lane
+                ),
+              }
+            : track
+        )
+      );
+    },
+    [flashStatus, pushUndoSnapshot]
+  );
+
+  const handleClearComp = useCallback(
+    (trackId: string, laneId: string) => {
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId
+            ? {
+                ...track,
+                takeLanes: (track.takeLanes || []).map((lane) =>
+                  lane.id === laneId ? clearComp(lane) : lane
+                ),
+              }
+            : track
+        )
+      );
+    },
+    [pushUndoSnapshot]
+  );
+
+  const handleSetCrossfade = useCallback(
+    (trackId: string, leftClipId: string, rightClipId: string, lengthBeats: number, curve: Crossfade["curve"] = "equalPower") => {
+      // A crossfade drag updates on every mousemove; coalesce into one undo
+      // entry per gesture instead of one per pixel.
+      const now = Date.now();
+      if (now - lastCrossfadeUndoRef.current > 700) {
+        lastCrossfadeUndoRef.current = now;
+        pushUndoSnapshot();
+      }
+      setDawTracks((prev) =>
+        prev.map((track) => {
+          if (track.id !== trackId) return track;
+          const rest = (track.crossfades || []).filter(
+            (xfade) => !(xfade.leftClipId === leftClipId && xfade.rightClipId === rightClipId)
+          );
+          if (!(lengthBeats > 0.0001)) {
+            return { ...track, crossfades: rest };
+          }
+          return {
+            ...track,
+            crossfades: [
+              ...rest,
+              {
+                id: makeCrossfadeId(),
+                trackId,
+                leftClipId,
+                rightClipId,
+                lengthBeats: Math.max(0.0001, lengthBeats),
+                curve,
+              },
+            ],
+          };
+        })
+      );
+    },
+    [pushUndoSnapshot]
+  );
+
+  const handleRemoveCrossfade = useCallback(
+    (trackId: string, leftClipId: string, rightClipId: string) => {
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((track) =>
+          track.id === trackId
+            ? {
+                ...track,
+                crossfades: (track.crossfades || []).filter(
+                  (xfade) =>
+                    !(xfade.leftClipId === leftClipId && xfade.rightClipId === rightClipId)
+                ),
+              }
+            : track
+        )
+      );
+    },
+    [pushUndoSnapshot]
+  );
+
+  // -------------------------------------------------------------------------
+  // Ripple editing
+  // -------------------------------------------------------------------------
+  const handleRippleDeleteRange = useCallback(
+    (startBeat: number, endBeat: number) => {
+      const start = Math.max(0, Math.min(startBeat, endBeat));
+      const end = Math.max(startBeat, endBeat);
+      if (!(end - start > 0.0001)) {
+        flashStatus("Select a loop range or a clip to ripple delete");
+        return;
+      }
+      pushUndoSnapshot();
+      const state = dawRef.current;
+      setDawTracks((prev) =>
+        rippleDeleteAcrossTracks(prev, start, end, {
+          bpm: state.bpm,
+          playbackSpeed: state.playbackSpeed,
+        })
+      );
+      setLoopRegion((prev) =>
+        prev.enabled && prev.startBeat >= end
+          ? { ...prev, startBeat: prev.startBeat - (end - start), endBeat: prev.endBeat - (end - start) }
+          : prev
+      );
+      flashStatus(`Ripple-deleted ${(end - start).toFixed(2)} beats across all tracks`);
+    },
+    [flashStatus, pushUndoSnapshot]
+  );
+
+  const handleRippleInsertBars = useCallback(
+    (count = 1) => {
+      const state = dawRef.current;
+      const atBeat = dawTransportRef.current?.getCurrentBeat() ?? 0;
+      const lengthBeats = beatsPerBar(state.timeSignature) * Math.max(1, Math.round(count));
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        rippleInsertAcrossTracks(prev, atBeat, lengthBeats, {
+          bpm: state.bpm,
+          playbackSpeed: state.playbackSpeed,
+        })
+      );
+      flashStatus(`Inserted ${count} bar${count === 1 ? "" : "s"} at beat ${atBeat.toFixed(2)}`);
     },
     [flashStatus, pushUndoSnapshot]
   );
@@ -3029,6 +4749,12 @@ export const AppShell: React.FC = () => {
       pushUndoSnapshot();
       const nt = createNewDawTrack(type, dawTracks.length);
       setDawTracks((prev) => [...prev, nt]);
+      setLauncherScenes((prev) =>
+        prev.map((scene) => ({
+          ...scene,
+          slots: { ...scene.slots, [nt.id]: { patternId: null } },
+        }))
+      );
       setSelectedTrackId(nt.id);
       flashStatus(`Added track: ${nt.name}`);
     },
@@ -3064,6 +4790,744 @@ export const AppShell: React.FC = () => {
   const handleUpdateAutomation = useCallback((lanes: AutomationLane[]) => {
     setAutomation(lanes);
   }, []);
+
+  const handleChangeAutomationMode = useCallback(
+    (mode: AutomationMode) => {
+      pushUndoSnapshot();
+      finishAutomationPass();
+      setAutomationMode(mode);
+      flashStatus(`Automation mode: ${mode}`);
+    },
+    [flashStatus, finishAutomationPass, pushUndoSnapshot]
+  );
+
+  // ---------------------------------------------------------------------------
+  // Composition tools: chord track, generation, detection, note transforms,
+  // groove templates and per-step drum dynamics.
+  // ---------------------------------------------------------------------------
+  const resolveCompositionTrack = useCallback(
+    (trackId: string | undefined, type: DawTrackType): DawTrack | null => {
+      const tracks = dawRef.current.tracks;
+      if (trackId) {
+        const found = tracks.find((t) => t.id === trackId);
+        if (!found) throw new Error(`Track '${trackId}' not found.`);
+        if (found.type !== type) {
+          throw new Error(`Track '${found.name}' is ${found.type}; this tool needs a ${type} track.`);
+        }
+        return found;
+      }
+      return (
+        tracks.find((t) => t.id === dawRef.current.selectedTrackId && t.type === type) ||
+        tracks.find((t) => t.type === type) ||
+        null
+      );
+    },
+    []
+  );
+
+  const handleUpdateChordTrack = useCallback(
+    (patch: Partial<ChordTrackState>) => {
+      pushUndoSnapshot();
+      setChordTrack((prev) => sanitizeChordTrack({ ...prev, ...patch }));
+    },
+    [pushUndoSnapshot]
+  );
+
+  const handleSaveChordSet = useCallback(
+    (name?: string): { setId: string; name: string; chordCount: number } => {
+      const current = dawRef.current.chordTrack;
+      if (current.events.length === 0) {
+        throw new Error("The chord track has no chords to save. Generate or detect a progression first.");
+      }
+      pushUndoSnapshot();
+      const base = (name && name.trim()) || `Chord set ${current.sets.length + 1}`;
+      const setId = `set-${Date.now().toString(36)}`;
+      const chordSet = {
+        id: setId,
+        name: base.slice(0, 80),
+        key: current.key,
+        scale: current.scale,
+        events: JSON.parse(JSON.stringify(current.events)) as ChordEvent[],
+      };
+      setChordTrack((prev) => ({
+        ...prev,
+        sets: [...prev.sets, chordSet],
+        activeSetId: setId,
+        padMode: "set",
+      }));
+      flashStatus(`Saved chord set "${base}" (${chordSet.events.length} chords)`);
+      return { setId, name: base, chordCount: chordSet.events.length };
+    },
+    [flashStatus, pushUndoSnapshot]
+  );
+
+  const handleGenerateChords = useCallback(
+    (args: {
+      trackId?: string;
+      key?: number | string;
+      scale?: string;
+      presetId?: string;
+      degrees?: number[];
+      qualityOverrides?: ChordEvent["quality"][];
+      seventh?: boolean;
+      barsPerChord?: number;
+      bars?: number;
+      startBeat?: number;
+      octave?: number;
+      inversionStrategy?: "root" | "voiceLead" | "seeded";
+      seed?: number | string;
+      rhythm?: ChordRhythm;
+      pulseSteps?: number;
+      gateSteps?: number;
+      velocity?: number;
+      bass?: boolean;
+      replace?: boolean;
+      writeSteps?: boolean;
+    }): {
+      trackId: string;
+      presetId: string | null;
+      chordCount: number;
+      noteCount: number;
+      chords: string[];
+      events: ChordEvent[];
+    } => {
+      const current = dawRef.current;
+      const keyArg = args.key;
+      const key =
+        typeof keyArg === "string"
+          ? (() => {
+              const parsed = parseChordSymbol(keyArg);
+              return parsed ? parsed.root : current.chordTrack.key;
+            })()
+          : typeof keyArg === "number" && Number.isFinite(keyArg)
+            ? ((Math.round(keyArg) % 12) + 12) % 12
+            : current.chordTrack.key;
+      const scale = args.scale || current.chordTrack.scale;
+      const bars = args.bars ?? current.bars;
+      const generated = generateProgression({
+        key,
+        scale,
+        presetId: args.presetId,
+        degrees: args.degrees,
+        qualityOverrides: args.qualityOverrides,
+        seventh: args.seventh,
+        barsPerChord: args.barsPerChord,
+        bars,
+        startBeat: args.startBeat,
+        octave: args.octave,
+        inversionStrategy: args.inversionStrategy,
+        seed: args.seed,
+      });
+      const sig = current.timeSignature;
+      const totalSteps = current.bars * stepsPerBar(sig);
+      const steps = chordEventsToSteps(generated.events, {
+        rhythm: args.rhythm || "hold",
+        pulseSteps: args.pulseSteps,
+        gateSteps: args.gateSteps,
+        velocity: args.velocity,
+        bass: args.bass,
+        totalSteps,
+        startStep: args.startBeat ? Math.round(args.startBeat * 4) : 0,
+      });
+
+      pushUndoSnapshot();
+      const shouldWrite = args.writeSteps !== false;
+      if (shouldWrite) {
+        let target = resolveCompositionTrack(args.trackId, "synth");
+        let created = false;
+        if (!target) {
+          target = createNewDawTrack("synth", current.tracks.length, "Chords");
+          created = true;
+        }
+        const targetId = target.id;
+        const replace = args.replace !== false && !created;
+        const nextSteps = replace
+          ? steps
+          : dedupeSteps([...(target.synthSteps || []), ...steps]);
+        setDawTracks((prev) => {
+          if (created) {
+            return [...prev, { ...target!, synthSteps: nextSteps }];
+          }
+          return prev.map((t) => (t.id === targetId ? { ...t, synthSteps: nextSteps } : t));
+        });
+        if (created) setSelectedTrackId(targetId);
+        setChordTrack((prev) => ({
+          ...prev,
+          key: generated.key,
+          scale: generated.scale,
+          events: generated.events,
+        }));
+        const symbols = generated.events.map((event) => chordEventSymbol(event));
+        flashStatus(
+          `Generated ${generated.events.length} chords (${symbols.join(" – ")}) on ${
+            created ? "new synth track" : target.name
+          }`
+        );
+        return {
+          trackId: targetId,
+          presetId: generated.presetId,
+          chordCount: generated.events.length,
+          noteCount: nextSteps.length,
+          chords: symbols,
+          events: generated.events,
+        };
+      }
+      setChordTrack((prev) => ({
+        ...prev,
+        key: generated.key,
+        scale: generated.scale,
+        events: generated.events,
+      }));
+      return {
+        trackId: args.trackId || "",
+        presetId: generated.presetId,
+        chordCount: generated.events.length,
+        noteCount: 0,
+        chords: generated.events.map((event) => chordEventSymbol(event)),
+        events: generated.events,
+      };
+    },
+    [flashStatus, pushUndoSnapshot, resolveCompositionTrack]
+  );
+
+  const handleSetChordTrack = useCallback(
+    (args: {
+      key?: number | string;
+      scale?: string;
+      enabled?: boolean;
+      padMode?: "set" | "degrees";
+      activeSetId?: string;
+      clear?: boolean;
+      events?: Array<{
+        beat?: number;
+        durationBeats?: number;
+        chord?: string;
+        root?: number;
+        quality?: ChordEvent["quality"];
+        inversion?: number;
+        octave?: number;
+      }>;
+      sets?: ChordTrackState["sets"];
+    }): ChordTrackState => {
+      const current = dawRef.current.chordTrack;
+      let key = current.key;
+      if (typeof args.key === "number" && Number.isFinite(args.key)) {
+        key = ((Math.round(args.key) % 12) + 12) % 12;
+      } else if (typeof args.key === "string") {
+        const parsed = parseChordSymbol(args.key);
+        if (parsed) key = parsed.root;
+      }
+      const events = args.clear
+        ? []
+        : Array.isArray(args.events)
+          ? args.events.map((item, index) => {
+              const parsed = item.chord ? parseChordSymbol(item.chord) : null;
+              const root =
+                parsed?.root ??
+                (typeof item.root === "number" ? ((Math.round(item.root) % 12) + 12) % 12 : 0);
+              const quality = (parsed?.quality || item.quality || "maj") as ChordEvent["quality"];
+              return {
+                id: `chord-agent-${index}-${root}`,
+                beat: Math.max(0, Number(item.beat ?? index * 4)),
+                durationBeats: Math.max(0.25, Number(item.durationBeats ?? 4)),
+                root,
+                quality,
+                inversion: Math.max(
+                  0,
+                  Math.min(3, Math.round(Number(item.inversion ?? parsed?.inversion ?? 0)))
+                ),
+                octave: Math.max(0, Math.min(7, Math.round(Number(item.octave ?? 3)))),
+              };
+            })
+          : current.events;
+      pushUndoSnapshot();
+      const next = sanitizeChordTrack({
+        ...current,
+        key,
+        scale: args.scale || current.scale,
+        enabled: args.enabled ?? current.enabled,
+        padMode: args.padMode || current.padMode,
+        activeSetId: args.activeSetId || current.activeSetId,
+        sets: Array.isArray(args.sets) ? args.sets : current.sets,
+        events,
+      });
+      setChordTrack(next);
+      flashStatus(
+        `Chord track: ${next.events.length} chord(s) in ${next.scale} — pad mode ${next.padMode}`
+      );
+      return next;
+    },
+    [flashStatus, pushUndoSnapshot]
+  );
+
+  const handleDetectChords = useCallback(
+    (args: {
+      trackId?: string;
+      startBeat?: number;
+      endBeat?: number;
+      windowBeats?: number;
+      minConfidence?: number;
+      octave?: number;
+      append?: boolean;
+    }): { trackId: string; chordCount: number; chords: string[]; events: ChordEvent[] } => {
+      const target = resolveCompositionTrack(args.trackId, "synth");
+      if (!target) throw new Error("No synth track to detect chords from.");
+      const events = detectChordsFromSteps(target.synthSteps || [], {
+        startBeat: args.startBeat,
+        endBeat: args.endBeat,
+        windowBeats: args.windowBeats,
+        minConfidence: args.minConfidence,
+        octave: args.octave,
+      });
+      if (events.length === 0) {
+        throw new Error(
+          "No confident chords found in that range. Add sustained chord notes (2+ simultaneous pitches) first."
+        );
+      }
+      pushUndoSnapshot();
+      const existing = args.append ? dawRef.current.chordTrack.events : [];
+      const merged = [...existing, ...events].sort((a, b) => a.beat - b.beat);
+      setChordTrack((prev) => sanitizeChordTrack({ ...prev, events: merged }));
+      const chords = events.map((event) => chordEventSymbol(event));
+      flashStatus(`Detected ${events.length} chords on ${target.name}: ${chords.join(" – ")}`);
+      return { trackId: target.id, chordCount: events.length, chords, events };
+    },
+    [flashStatus, pushUndoSnapshot, resolveCompositionTrack]
+  );
+
+  const handleComposeTransform = useCallback(
+    (args: {
+      trackId?: string;
+      op:
+        | "arp"
+        | "strum"
+        | "repeat"
+        | "quantize"
+        | "humanize"
+        | "probability"
+        | "ratchet"
+        | "flam"
+        | "swing"
+        | "fitScale"
+        | "velocity";
+      startBeat?: number;
+      endBeat?: number;
+      pattern?: "up" | "down" | "updown" | "downup" | "asPlayed" | "random";
+      rateSteps?: number;
+      octaves?: number;
+      gate?: number;
+      spreadSteps?: number;
+      order?: "up" | "down" | "random";
+      velocitySpread?: number;
+      divisionSteps?: number;
+      repeats?: number;
+      velocityDecay?: number;
+      grid?: number;
+      strength?: number;
+      swing?: number;
+      timingSteps?: number;
+      velocity?: number;
+      probability?: number;
+      ratchet?: number;
+      flam?: number;
+      root?: number;
+      scale?: string;
+      fitMode?: "nearest" | "up" | "down";
+      seed?: number | string;
+    }): { trackId: string; op: string; before: number; after: number } => {
+      const target = resolveCompositionTrack(args.trackId, "synth");
+      if (!target) throw new Error("No synth track to edit.");
+      const steps = target.synthSteps || [];
+      if (steps.length === 0) throw new Error(`Track '${target.name}' has no notes to edit.`);
+      const startStep = args.startBeat === undefined ? 0 : Math.round(args.startBeat * 4);
+      const endStep = args.endBeat === undefined ? undefined : Math.round(args.endBeat * 4);
+      const range = { fromStep: startStep, toStep: endStep };
+      let next = steps;
+      switch (args.op) {
+        case "arp": {
+          const result = arpeggiate(steps, {
+            pattern: args.pattern,
+            rateSteps: args.rateSteps,
+            octaves: args.octaves,
+            gate: args.gate,
+            startStep,
+            endStep,
+            seed: args.seed,
+            velocity: args.velocity,
+          });
+          next = result.steps;
+          break;
+        }
+        case "strum":
+          next = strumSteps(steps, {
+            spreadSteps: args.spreadSteps,
+            order: args.order,
+            velocitySpread: args.velocitySpread,
+            seed: args.seed,
+            fromStep: startStep,
+            toStep: endStep,
+          });
+          break;
+        case "repeat":
+          next = repeatSteps(steps, {
+            divisionSteps: args.divisionSteps,
+            repeats: args.repeats,
+            velocityDecay: args.velocityDecay,
+            fromStep: startStep,
+            toStep: endStep,
+          });
+          break;
+        case "quantize":
+          next = quantizeSteps(steps, {
+            gridSteps: args.grid,
+            strength: args.strength,
+            swing: args.swing,
+            ...range,
+          });
+          break;
+        case "humanize":
+          next = humanizeSteps(steps, {
+            timingSteps: args.timingSteps,
+            velocity: args.velocity,
+            seed: args.seed ?? "humanize",
+            ...range,
+          });
+          break;
+        case "probability":
+          next = setNoteProbability(steps, args.probability ?? 0.5, range);
+          break;
+        case "ratchet":
+          next = setNoteRatchet(steps, args.ratchet ?? 2, range);
+          break;
+        case "flam":
+          next = setNoteFlam(steps, args.flam ?? 0.2, range);
+          break;
+        case "swing":
+          next = applyNoteSwing(steps, args.swing ?? 0.25, range);
+          break;
+        case "fitScale":
+          next = fitStepsToScale(steps, {
+            root: args.root ?? dawRef.current.chordTrack.key,
+            scale: (args.scale || dawRef.current.chordTrack.scale) as any,
+            mode: args.fitMode,
+            ...range,
+          });
+          break;
+        case "velocity":
+          next = setStepVelocity(steps, args.velocity ?? 0.8, range);
+          break;
+        default:
+          throw new Error(`Unknown composition op '${args.op}'.`);
+      }
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((t) => (t.id === target.id ? { ...t, synthSteps: next } : t))
+      );
+      flashStatus(
+        `Composition: ${args.op} on ${target.name} (${steps.length} → ${next.length} notes)`
+      );
+      return { trackId: target.id, op: args.op, before: steps.length, after: next.length };
+    },
+    [flashStatus, pushUndoSnapshot, resolveCompositionTrack]
+  );
+
+  const handleApplyGroove = useCallback(
+    (args: {
+      trackId?: string;
+      templateId?: string;
+      template?: GrooveTemplate;
+      strength?: number;
+      timingAmount?: number;
+      velocityAmount?: number;
+      kind?: "synth" | "drums";
+    }): { trackId: string; applied: boolean; templateId: string; templateName: string } => {
+      const requested = args.trackId
+        ? dawRef.current.tracks.find((t) => t.id === args.trackId)
+        : null;
+      const selected = dawRef.current.tracks.find(
+        (t) => t.id === dawRef.current.selectedTrackId
+      );
+      const kind =
+        args.kind ||
+        (requested
+          ? requested.type === "drums"
+            ? "drums"
+            : "synth"
+          : selected
+            ? selected.type === "drums"
+              ? "drums"
+              : "synth"
+            : dawRef.current.tracks.some((t) => t.type === "drums")
+              ? "drums"
+              : "synth");
+      const template =
+        (args.template && Array.isArray(args.template.cells) ? args.template : null) ||
+        findGroovePreset(args.templateId || "") ||
+        grooveTemplates.find((g) => g.id === args.templateId);
+      if (!template || !Array.isArray(template.cells) || template.cells.length === 0) {
+        throw new Error(`Groove template '${args.templateId || ""}' not found.`);
+      }
+      pushUndoSnapshot();
+      if (kind === "drums") {
+        const target = resolveCompositionTrack(args.trackId, "drums");
+        if (!target || !target.drumGrid) throw new Error("No drum grid to apply the groove to.");
+        const dynamics = applyGrooveToDrums(target.drumGrid, template, target.drumDynamics || {}, {
+          strength: args.strength,
+          timingAmount: args.timingAmount,
+          velocityAmount: args.velocityAmount,
+        });
+        setDawTracks((prev) =>
+          prev.map((t) => (t.id === target.id ? { ...t, drumDynamics: dynamics } : t))
+        );
+        flashStatus(`Applied groove "${template.name}" to ${target.name}`);
+        return { trackId: target.id, applied: true, templateId: template.id, templateName: template.name };
+      }
+      const target = resolveCompositionTrack(args.trackId, "synth");
+      if (!target) throw new Error("No synth track to apply the groove to.");
+      const next = applyGroove(target.synthSteps || [], template, {
+        strength: args.strength,
+        timingAmount: args.timingAmount,
+        velocityAmount: args.velocityAmount,
+      });
+      setDawTracks((prev) =>
+        prev.map((t) => (t.id === target.id ? { ...t, synthSteps: next } : t))
+      );
+      flashStatus(`Applied groove "${template.name}" to ${target.name}`);
+      return { trackId: target.id, applied: true, templateId: template.id, templateName: template.name };
+    },
+    [flashStatus, grooveTemplates, pushUndoSnapshot, resolveCompositionTrack]
+  );
+
+  const handleExtractGroove = useCallback(
+    (args: {
+      trackId?: string;
+      kind?: "synth" | "drums";
+      sizeCells?: number;
+      name?: string;
+      save?: boolean;
+      fromBeat?: number;
+      toBeat?: number;
+    }): GrooveTemplate => {
+      const requested = args.trackId
+        ? dawRef.current.tracks.find((t) => t.id === args.trackId)
+        : null;
+      const selected = dawRef.current.tracks.find(
+        (t) => t.id === dawRef.current.selectedTrackId
+      );
+      const kind =
+        args.kind ||
+        (requested
+          ? requested.type === "drums"
+            ? "drums"
+            : "synth"
+          : selected
+            ? selected.type === "drums"
+              ? "drums"
+              : "synth"
+            : dawRef.current.tracks.some((t) => t.type === "drums")
+              ? "drums"
+              : "synth");
+      let steps: Array<{ step: number; midi: number; velocity: number; offsetSteps?: number }> = [];
+      let sourceName = "Groove";
+      if (kind === "drums") {
+        const target = resolveCompositionTrack(args.trackId, "drums");
+        if (!target || !target.drumGrid) throw new Error("No drum grid to extract from.");
+        sourceName = target.name;
+        const maxLen = Math.max(
+          1,
+          ...Object.values(target.drumGrid).map((lane) => lane?.length || 0)
+        );
+        for (const [laneId, lane] of Object.entries(target.drumGrid)) {
+          if (!lane) continue;
+          const dyn = target.drumDynamics?.[laneId as DrumLaneId];
+          for (let step = 0; step < maxLen; step++) {
+            if (!lane[step % lane.length]) continue;
+            steps.push({
+              step,
+              midi: 36,
+              velocity:
+                dyn?.velocity && dyn.velocity.length > 0
+                  ? dyn.velocity[step % dyn.velocity.length]
+                  : 0.9,
+              offsetSteps:
+                dyn?.offsetSteps && dyn.offsetSteps.length > 0
+                  ? dyn.offsetSteps[step % dyn.offsetSteps.length]
+                  : 0,
+            });
+          }
+        }
+      } else {
+        const target = resolveCompositionTrack(args.trackId, "synth");
+        if (!target) throw new Error("No synth track to extract from.");
+        sourceName = target.name;
+        steps = target.synthSteps || [];
+      }
+      if (steps.length === 0) throw new Error("The selected track has no notes/hits to extract.");
+      const fromStep = args.fromBeat === undefined ? undefined : Math.round(args.fromBeat * 4);
+      const toStep = args.toBeat === undefined ? undefined : Math.round(args.toBeat * 4);
+      const template = extractGroove(steps, {
+        sizeCells: args.sizeCells ?? 16,
+        name: args.name || `${sourceName} groove`,
+        fromStep,
+        toStep,
+      });
+      const save = args.save !== false;
+      if (save) {
+        pushUndoSnapshot();
+        setGrooveTemplates((prev) => [
+          ...prev.filter((g) => g.id !== template.id),
+          template,
+        ]);
+      }
+      flashStatus(`Extracted groove "${template.name}" from ${sourceName}`);
+      return template;
+    },
+    [flashStatus, pushUndoSnapshot, resolveCompositionTrack]
+  );
+
+  const handleSaveGroove = useCallback(
+    (template: GrooveTemplate) => {
+      pushUndoSnapshot();
+      setGrooveTemplates((prev) => [...prev.filter((g) => g.id !== template.id), template]);
+      flashStatus(`Saved groove "${template.name}"`);
+    },
+    [flashStatus, pushUndoSnapshot]
+  );
+
+  const handleSetDrumDynamics = useCallback(
+    (args: {
+      trackId?: string;
+      lane: DrumLaneId;
+      step?: number;
+      velocity?: number | number[];
+      probability?: number | number[];
+      offsetSteps?: number | number[];
+    }): { trackId: string; lane: DrumLaneId; updated: boolean } => {
+      const target = resolveCompositionTrack(args.trackId, "drums");
+      if (!target || !target.drumGrid) throw new Error("No drum track found.");
+      if (!(args.lane in target.drumGrid)) throw new Error(`Unknown drum lane '${args.lane}'.`);
+      const laneSteps = target.drumGrid[args.lane] || [];
+      const length = Math.max(1, laneSteps.length);
+      const current = target.drumDynamics?.[args.lane] || {};
+      const applyValue = (
+        existing: number[] | undefined,
+        value: number | number[] | undefined,
+        clamp: (v: number) => number,
+        fallback: number
+      ): number[] | undefined => {
+        if (value === undefined) return existing;
+        if (Array.isArray(value)) {
+          const next = Array.from({ length }, (_, i) => clamp(Number(value[i] ?? value[value.length - 1] ?? fallback)));
+          return next;
+        }
+        const next = Array.from({ length }, (_, i) => existing?.[i] ?? clamp(fallback));
+        if (args.step !== undefined) {
+          const index = ((Math.round(args.step) % length) + length) % length;
+          next[index] = clamp(Number(value));
+        } else {
+          for (let i = 0; i < next.length; i++) next[i] = clamp(Number(value));
+        }
+        return next;
+      };
+      const velocity = applyValue(current.velocity, args.velocity, (v) => Math.max(0.02, Math.min(1, v)), 0.9);
+      const probability = applyValue(current.probability, args.probability, (v) => Math.max(0, Math.min(1, v)), 1);
+      const offsets = applyValue(current.offsetSteps, args.offsetSteps, (v) => Math.max(-1, Math.min(1, v)), 0);
+      // Pointer painting emits many updates in one gesture; coalesce them into
+      // one undo entry like the piano roll's drag edits.
+      pushAutoUndo();
+      setDawTracks((prev) =>
+        prev.map((t) =>
+          t.id === target.id
+            ? {
+                ...t,
+                drumDynamics: {
+                  ...(t.drumDynamics || {}),
+                  [args.lane]: { velocity, probability, offsetSteps: offsets },
+                },
+              }
+            : t
+        )
+      );
+      return { trackId: target.id, lane: args.lane, updated: true };
+    },
+    [pushAutoUndo, resolveCompositionTrack]
+  );
+
+  const handleAuditionChord = useCallback((notes: number[], velocity = 0.78): boolean => {
+    if (notes.length === 0) return false;
+    const target = resolveCompositionTrack(undefined, "synth");
+    const voice = target?.synthVoice || "junoPad";
+    const patch = target?.synthPatch || getDefaultSynthPatch(voice);
+    try {
+      const ctx = audioEngine.ensureContext();
+      const dest =
+        target?.sendToFx && audioEngine.getFxInput()
+          ? audioEngine.getFxInput()!
+          : audioEngine.getMasterOutput();
+      if (!dest) return false;
+      const now = ctx.currentTime + 0.01;
+      notes.forEach((midi) => {
+        triggerProSynthVoice(
+          ctx,
+          dest,
+          midi,
+          voice,
+          0.9,
+          now,
+          velocity,
+          patch,
+          `chord-pad:${target?.id || "preview"}`
+        );
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }, [resolveCompositionTrack]);
+
+  const handleAuditionChordConfigured = useCallback(
+    (notes: number[]) => {
+      const ok = handleAuditionChord(notes);
+      if (!ok) flashStatus("Could not audition the chord — audio context unavailable.");
+    },
+    [flashStatus, handleAuditionChord]
+  );
+
+  const handleStampChordPad = useCallback(
+    (notes: number[], beat: number): { trackId: string; notes: number; step: number } | null => {
+      const target = resolveCompositionTrack(undefined, "synth");
+      if (!target) {
+        flashStatus("Add a synth track before writing chord pads.");
+        return null;
+      }
+      const current = dawRef.current;
+      const totalSteps = current.bars * stepsPerBar(current.timeSignature);
+      const start = Math.max(0, Math.min(totalSteps - 1, Math.round(beat * 4)));
+      const length = Math.max(1, Math.min(16, totalSteps - start));
+      const stamped = notes.map((midi) => ({
+        step: start,
+        midi,
+        velocity: 0.8,
+        lengthSteps: length,
+      }));
+      pushUndoSnapshot();
+      const next = dedupeSteps([...(target.synthSteps || []), ...stamped]);
+      setDawTracks((prev) =>
+        prev.map((t) => (t.id === target.id ? { ...t, synthSteps: next } : t))
+      );
+      return { trackId: target.id, notes: stamped.length, step: start };
+    },
+    [flashStatus, pushUndoSnapshot, resolveCompositionTrack]
+  );
+
+  const handleDeleteGroove = useCallback(
+    (id: string) => {
+      pushUndoSnapshot();
+      setGrooveTemplates((prev) => prev.filter((g) => g.id !== id));
+      flashStatus("Deleted groove template");
+    },
+    [flashStatus, pushUndoSnapshot]
+  );
 
   const handleAddMarker = useCallback(
     (kind: Marker["kind"], beatOverride?: number, nameOverride?: string) => {
@@ -3319,6 +5783,8 @@ export const AppShell: React.FC = () => {
       const synthPlans = plan.synthTracks;
       if (synthTarget && synthPlans.length === 1 && mode === "replace") {
         synthTarget.synthSteps = synthPlans[0].steps;
+        const instrumentId = instrumentForMidiProgram(synthPlans[0].program);
+        if (instrumentId) synthTarget.instrument = defaultTrackInstrument(instrumentId);
         if (!synthTarget.name || /^Synth \d+$/.test(synthTarget.name)) synthTarget.name = synthPlans[0].name;
       } else {
         if (mode === "replace" && synthPlans.length > 0) {
@@ -3335,6 +5801,8 @@ export const AppShell: React.FC = () => {
           created.synthVoice = voice;
           created.synthSteps = sp.steps;
           created.muted = false;
+          const instrumentId = instrumentForMidiProgram(sp.program);
+          if (instrumentId) created.instrument = defaultTrackInstrument(instrumentId);
           nextTracks.push(created);
         });
       }
@@ -3401,6 +5869,441 @@ export const AppShell: React.FC = () => {
     [importMidiBytes, flashStatus]
   );
 
+  // --- Notation / score view (real MIDI + MusicXML round-trip) -------------
+  const buildScoreNow = useCallback(() => {
+    const d = dawRef.current;
+    return buildScoreFromArrangement(
+      {
+        bpm: d.bpm,
+        bars: d.bars,
+        slices: d.slices,
+        tracks: d.tracks,
+        timeSignature: d.timeSignature,
+        markers: d.markers,
+        tempoMap: d.tempoMap,
+      },
+      {
+        title: track.name || "CrateLab Score",
+        key: track.key,
+      }
+    );
+  }, [track.name, track.key]);
+
+  useEffect(() => {
+    if (activeTab !== "score" || scoreDirty) return;
+    setScoreDraft(buildScoreNow());
+  }, [
+    activeTab,
+    scoreDirty,
+    dawTracks,
+    projectBpm,
+    dawBars,
+    markers,
+    timeSignature,
+    effectiveTempoMap,
+    buildScoreNow,
+  ]);
+
+  const handleScoreChange = useCallback((next: Score) => {
+    setScoreDraft(next);
+    setScoreDirty(true);
+  }, []);
+
+  const handleScoreRefresh = useCallback(() => {
+    setScoreDraft(buildScoreNow());
+    setScoreDirty(false);
+    setScoreStatus("Rebuilt from the arrangement");
+    flashStatus("Score refreshed from the arrangement");
+  }, [buildScoreNow, flashStatus]);
+
+  const handleScoreApply = useCallback(() => {
+    if (!scoreDraft) return;
+    pushUndoSnapshot();
+    const result = applyScoreToTracks(scoreDraft, dawRef.current.tracks);
+    setDawTracks(result.tracks);
+    setScoreDirty(false);
+    setScoreStatus(
+      `Applied ${result.updated} updated / ${result.created} new part(s)${
+        result.warnings.length ? ` · ${result.warnings[0]}` : ""
+      }`
+    );
+    flashStatus(
+      `Score applied to arrangement (${result.updated} updated, ${result.created} created)${
+        result.warnings.length ? ` · ${result.warnings[0]}` : ""
+      }`
+    );
+  }, [flashStatus, pushUndoSnapshot, scoreDraft]);
+
+  const handleScoreExport = useCallback(
+    async (
+      format: "musicxml" | "midi" | "svg",
+      opts: { download?: boolean; includeData?: boolean; filename?: string } = {}
+    ) => {
+      const score = scoreDraft || buildScoreNow();
+      const base = (track.name || "cratelab_score").replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "");
+      let bytes: Uint8Array;
+      let filename: string;
+      let mime: string;
+      let stats: Record<string, unknown> = {};
+      const requested = typeof opts.filename === "string" ? opts.filename.trim().replace(/[\\/]+/g, "_") : "";
+      if (format === "midi") {
+        bytes = writeSmf(scoreToSmf(score));
+        filename = requested || `${base}_score.mid`;
+        mime = "audio/midi";
+        stats = { notes: summarizeScore(score).noteCount, ppq: score.ppq };
+      } else if (format === "svg") {
+        bytes = new TextEncoder().encode(scoreToSvg(score));
+        filename = requested || `${base}_score.svg`;
+        mime = "image/svg+xml";
+        stats = { parts: score.parts.length };
+      } else {
+        const xml = scoreToMusicXml(score, { composer: track.artist || "CrateLab" });
+        bytes = new TextEncoder().encode(xml);
+        filename = requested || `${base}_score.musicxml`;
+        mime = "application/vnd.recordare.musicxml+xml";
+        stats = musicXmlStats(score);
+      }
+      if (opts.download !== false) {
+        triggerDownload(new Blob([bytes as unknown as BlobPart], { type: mime }), filename);
+      }
+      const savedPath = await saveFileViaBridge(bytes, filename, mime);
+      setScoreStatus(`Exported ${filename}${savedPath ? ` → ${savedPath}` : ""}`);
+      return {
+        filename,
+        format,
+        savedPath,
+        mime,
+        bytes: bytes.byteLength,
+        stats,
+        warnings: score.warnings,
+        ...(opts.includeData === false ? {} : { dataBase64: bytesToBase64(bytes) }),
+      };
+    },
+    [buildScoreNow, scoreDraft, track.artist, track.name]
+  );
+
+  const handleScorePrint = useCallback(() => {
+    const score = scoreDraft || buildScoreNow();
+    try {
+      printScoreSvg(scoreToSvg(score), track.name || "CrateLab Score");
+      setScoreStatus("Opened the print dialog");
+    } catch (err: any) {
+      flashStatus(`Print failed: ${err?.message || err}`);
+    }
+  }, [buildScoreNow, flashStatus, scoreDraft, track.name]);
+
+  // --- Video sync ----------------------------------------------------------
+  const handleVideoImport = useCallback(
+    async (file: File) => {
+      setVideoStatus(`Reading ${file.name}…`);
+      try {
+        const probe = await probeVideoFile(file);
+        let playback: { fps: number | null; hasAudio: boolean | null } = { fps: null, hasAudio: null };
+        try {
+          playback = await detectVideoPlayback(probe.url);
+        } catch {}
+        const clip = createVideoClip(file, {
+          name: file.name,
+          fileName: file.name,
+          durationSec: probe.durationSec,
+          width: probe.width,
+          height: probe.height,
+          fps: playback.fps || 30,
+          hasAudio: playback.hasAudio === true,
+          sizeBytes: file.size,
+        });
+        URL.revokeObjectURL(probe.url);
+        await saveVideoBlob(clip.id, file);
+        const previous = video.clip;
+        setVideo({ clip });
+        if (previous && previous.id !== clip.id) {
+          deleteVideoBlob(previous.id).catch(() => {});
+        }
+        const audioLabel =
+          playback.hasAudio === null
+            ? "audio track not detectable"
+            : playback.hasAudio
+              ? "audio track detected"
+              : "no audio track";
+        const message = `Loaded "${clip.name}" · ${videoDurationLabel(clip)} · ${clip.width}×${clip.height} · ${
+          clip.fps
+        } fps${playback.fps ? " (measured)" : " (default — set fps if needed)"} · ${audioLabel}`;
+        setVideoStatus(message);
+        flashStatus(message);
+      } catch (err: any) {
+        setVideoStatus(`Video import failed: ${err?.message || err}`);
+        flashStatus(`⚠ Video import failed: ${err?.message || err}`);
+      }
+    },
+    [flashStatus, video.clip]
+  );
+
+  const handleVideoUpdate = useCallback((patch: Partial<VideoClip>) => {
+    setVideo((prev) => {
+      if (!prev.clip) return prev;
+      const next = sanitizeVideoSession({ clip: { ...prev.clip, ...patch } });
+      return next.clip ? next : prev;
+    });
+  }, []);
+
+  const handleVideoRemove = useCallback(() => {
+    const current = video.clip;
+    setVideo({ clip: null });
+    setVideoStatus("Video removed");
+    if (current) deleteVideoBlob(current.id).catch(() => {});
+  }, [video.clip]);
+
+  const handleVideoExportAudio = useCallback(
+    async (opts: { download?: boolean; includeData?: boolean; filename?: string } = {}) => {
+      const clip = video.clip;
+      if (!clip) throw new Error("No video is loaded. Import a video before exporting audio for picture.");
+      setVideoStatus("Rendering audio for video…");
+      const d = dawRef.current;
+      const sourceBuffer = projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer;
+      const rendered = await queueHeavyRender(() =>
+        renderArrangementAudio(sourceBuffer, fxGraph, d, {
+          applyMaster: true,
+          includeReturns: true,
+          parallel: true,
+        })
+      );
+      const left = rendered.buffer.getChannelData(0);
+      const right =
+        rendered.buffer.numberOfChannels > 1 ? rendered.buffer.getChannelData(1) : left;
+      const plan = buildVideoSyncPlan({
+        bpm: d.bpm,
+        bars: d.bars,
+        timeSignature: d.timeSignature,
+        markers: d.markers,
+        fps: clip.fps,
+        offsetSec: clip.offsetSec,
+        videoDurationSec: clip.durationSec,
+        videoName: clip.name,
+        tempoMap: d.tempoMap,
+      });
+      const requested =
+        typeof opts.filename === "string" ? opts.filename.trim().replace(/[\\/]+/g, "_") : "";
+      const requestedBase = requested.replace(/\.[a-z0-9]+$/i, "");
+      const pkg = buildVideoExportPackage({
+        left,
+        right,
+        sampleRate: rendered.buffer.sampleRate,
+        plan,
+        bitDepth: 24,
+        fileNameBase: requestedBase || `${track.name}_${clip.name}`,
+      });
+      const customWavName = requested
+        ? /\.[a-z0-9]+$/i.test(requested)
+          ? requested
+          : `${requested}.wav`
+        : "";
+      const wavFilename = customWavName || `${pkg.fileNameBase}_video_audio.wav`;
+      const csvFilename = `${pkg.fileNameBase}_sync.csv`;
+      const jsonFilename = `${pkg.fileNameBase}_sync.json`;
+      if (opts.download !== false) {
+        triggerDownload(
+          new Blob([pkg.wav as unknown as BlobPart], { type: "audio/wav" }),
+          wavFilename
+        );
+        triggerDownload(new Blob([pkg.csv], { type: "text/csv" }), csvFilename);
+        triggerDownload(new Blob([pkg.json], { type: "application/json" }), jsonFilename);
+      }
+      const [wavPath, csvPath, jsonPath] = await Promise.all([
+        saveFileViaBridge(pkg.wav, wavFilename, "audio/wav"),
+        saveFileViaBridge(new TextEncoder().encode(pkg.csv), csvFilename, "text/csv"),
+        saveFileViaBridge(new TextEncoder().encode(pkg.json), jsonFilename, "application/json"),
+      ]);
+      const message = `Video audio exported · ${plan.markers.length} cue point(s) · ${plan.startTimecode} → ${
+        plan.endTimecode
+      }${wavPath ? ` → ${wavPath}` : ""}`;
+      setVideoStatus(message);
+      flashStatus(message);
+      return {
+        filename: wavFilename,
+        savedPath: wavPath,
+        csvPath,
+        jsonPath,
+        sampleRate: rendered.buffer.sampleRate,
+        channels: 2,
+        durationSec: plan.durationSec,
+        fps: plan.fps,
+        offsetSec: plan.offsetSec,
+        startTimecode: plan.startTimecode,
+        endTimecode: plan.endTimecode,
+        markers: plan.markers.length,
+        warnings: pkg.warnings,
+        plan,
+        ...(opts.includeData === false
+          ? {}
+          : { dataBase64: bytesToBase64(pkg.wav) }),
+      };
+    },
+    [buffer, flashStatus, fxGraph, track.name, video.clip]
+  );
+
+  // --- Multichannel / ambisonic export ------------------------------------
+  const handleExportMultichannel = useCallback(
+    async (
+      layoutId: string,
+      bitDepth: 16 | 24 | 32 = 24,
+      opts: { download?: boolean; includeData?: boolean; filename?: string } = {}
+    ) => {
+      const layout = getChannelLayout(layoutId);
+      setMultichannelStatus(`Rendering ${layout.label}…`);
+      const d = dawRef.current;
+      const sourceBuffer = projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer;
+      try {
+        const rendered = await queueHeavyRender(() =>
+          renderArrangementAudio(sourceBuffer, fxGraph, d, {
+            applyMaster: true,
+            includeReturns: true,
+            parallel: true,
+          })
+        );
+        const left = rendered.buffer.getChannelData(0);
+        const right =
+          rendered.buffer.numberOfChannels > 1 ? rendered.buffer.getChannelData(1) : left;
+        const channels = upmixStereoToLayout(left, right, layout, rendered.buffer.sampleRate);
+        const bytes = encodeMultichannelWav({
+          channels,
+          sampleRate: rendered.buffer.sampleRate,
+          layout,
+          bitDepth,
+          metadata: {
+            description: `${track.name || "CrateLab"} — ${layout.label}`,
+            originator: "CrateLab",
+            originatorReference: `cratelab-${layout.id}`,
+            markers: d.markers
+              .filter((marker) => marker.beat >= 0)
+              .map((marker) => ({
+                name: marker.name,
+                sample: Math.round(
+                  secondsAtBeat(
+                    d.tempoMap,
+                    marker.beat,
+                    meterTotalBeats(d.bars, d.timeSignature),
+                    d.bpm
+                  ) * rendered.buffer.sampleRate
+                ),
+              })),
+          },
+        });
+        const base = (track.name || "cratelab").replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "");
+        const requested =
+          typeof opts.filename === "string" ? opts.filename.trim().replace(/[\\/]+/g, "_") : "";
+        const filename =
+          requested ||
+          `${base}_${layout.id.replace(/[^a-z0-9]+/gi, "_")}_${bitDepth === 32 ? "32f" : bitDepth}.wav`;
+        if (opts.download !== false) {
+          triggerDownload(new Blob([bytes as unknown as BlobPart], { type: "audio/wav" }), filename);
+        }
+        const savedPath = await saveFileViaBridge(bytes, filename, "audio/wav");
+        const warnings: string[] = [];
+        if (layout.ambisonic) warnings.push("Open AmbiX (ACN/SN3D); Dolby Atmos object authoring is not available.");
+        else if (layout.channels > 2) warnings.push("Matrix upmix from the stereo master, not a discrete object mix.");
+        const info: MultichannelExportInfo = {
+          layoutId: layout.id,
+          label: layout.label,
+          channels: layout.channels,
+          mask: layout.mask,
+          bitDepth,
+          bytes: bytes.byteLength,
+          sampleRate: rendered.buffer.sampleRate,
+          durationSec: rendered.buffer.duration,
+          warnings,
+        };
+        setMultichannelLast(info);
+        setMultichannelStatus(
+          `Exported ${filename} · ${layout.channels} ch · mask 0x${layout.mask.toString(16)}${
+            savedPath ? ` → ${savedPath}` : ""
+          }`
+        );
+        flashStatus(`Multichannel export: ${layout.label} (${layout.channels} ch)`);
+        return {
+          ...info,
+          filename,
+          savedPath,
+          ...(opts.includeData === false ? {} : { dataBase64: bytesToBase64(bytes) }),
+        };
+      } catch (err: any) {
+        setMultichannelStatus(`Multichannel export failed: ${err?.message || err}`);
+        throw err;
+      }
+    },
+    [buffer, flashStatus, fxGraph, track.name]
+  );
+
+  const handleLoopToProject = useCallback(
+    (entry: LoopEntry, decoded: AudioBuffer) => {
+      const assetId = `loop-${entry.id}`;
+      const bpm =
+        entry.bpm && entry.bpm >= 40 && entry.bpm <= 300 ? entry.bpm : projectBpm;
+      projectAssets.registerBuffer(
+        {
+          assetId,
+          name: entry.name,
+          kind: "import",
+          type: "loop",
+          license: "user-import",
+          createdAt: Date.now(),
+        },
+        decoded
+      );
+      refreshAssetList();
+      const next = sliceByBpm(decoded.duration, bpm, 4, layout);
+      const targetId = samplerTargetId();
+      commitSlices(next, targetId);
+      assignSampleToTrack(targetId, assetId, next);
+      setSelectedSliceId(next[0]?.id || null);
+      if (targetId) setActiveSamplerTrackId(targetId);
+      if (entry.bpm && entry.bpm >= 40 && entry.bpm <= 300) {
+        setProjectBpm(clampProjectBpm(entry.bpm, projectBpm));
+      }
+      setTrack((prev) => ({
+        ...prev,
+        uri: `cratelab:loop:${entry.id}`,
+        name: entry.name,
+        artist: "Local loop library",
+        bpm,
+        key: entry.key || prev.key,
+        durationSec: decoded.duration,
+        beats: [],
+        bars: [],
+      }));
+      flashStatus(`Added local loop "${entry.name}" (${decoded.duration.toFixed(2)}s, ${next.length} slices)`);
+    },
+    [
+      assignSampleToTrack,
+      commitSlices,
+      flashStatus,
+      layout,
+      projectBpm,
+      refreshAssetList,
+    ]
+  );
+
+  // Refs keep the long-lived agent bridge closure on the newest pro-extras
+  // state without forcing the bridge to reconnect on every score/video edit.
+  const scoreDraftRef = useRef<Score | null>(scoreDraft);
+  scoreDraftRef.current = scoreDraft;
+  const scoreDirtyRef = useRef(scoreDirty);
+  scoreDirtyRef.current = scoreDirty;
+  const buildScoreNowRef = useRef(buildScoreNow);
+  buildScoreNowRef.current = buildScoreNow;
+  const handleScoreExportRef = useRef(handleScoreExport);
+  handleScoreExportRef.current = handleScoreExport;
+  const videoStateRef = useRef<VideoSessionState>(video);
+  videoStateRef.current = video;
+  const handleVideoUpdateRef = useRef(handleVideoUpdate);
+  handleVideoUpdateRef.current = handleVideoUpdate;
+  const handleVideoExportAudioRef = useRef(handleVideoExportAudio);
+  handleVideoExportAudioRef.current = handleVideoExportAudio;
+  const handleExportMultichannelRef = useRef(handleExportMultichannel);
+  handleExportMultichannelRef.current = handleExportMultichannel;
+  const handleLoopToProjectRef = useRef(handleLoopToProject);
+  handleLoopToProjectRef.current = handleLoopToProject;
+  const controllerSettingsRef = useRef(controllerSettings);
+  controllerSettingsRef.current = controllerSettings;
 
   // --- Mix console: strips, snapshots, delivery ---
   const sanitizeFileName = useCallback(
@@ -3414,6 +6317,16 @@ export const AppShell: React.FC = () => {
       strips: { ...prev.strips, [trackId]: strip },
       activeSnapshotId: null,
     }));
+  }, []);
+
+  const handleChangeRouting = useCallback((routing: MixRouting) => {
+    setMix((prev) => {
+      const normalized = normalizeMixRouting(routing, dawRef.current.tracks);
+      return ensureMixState(
+        { ...prev, routing: normalized, activeSnapshotId: null },
+        dawRef.current.tracks
+      );
+    });
   }, []);
 
   const handleChangeMaster = useCallback((patch: Partial<MasterStrip>) => {
@@ -3470,6 +6383,7 @@ export const AppShell: React.FC = () => {
             strips: snapshot.strips,
             master: snapshot.master,
             returns: snapshot.returns || prev.returns,
+            routing: snapshot.routing ?? prev.routing,
           },
           dawRef.current.tracks
         );
@@ -3478,6 +6392,7 @@ export const AppShell: React.FC = () => {
           strips: restored.strips,
           master: { ...snapshot.master },
           returns: restored.returns,
+          routing: restored.routing,
           activeSnapshotId: snapshot.id,
         };
       });
@@ -3498,6 +6413,195 @@ export const AppShell: React.FC = () => {
     },
     [bridgeOnline]
   );
+
+  // --- Sample intelligence & delivery -------------------------------------
+  const bumpLibraryVersion = useCallback(() => setLibraryVersion((v) => v + 1), []);
+
+  const analyzeCurrentSample = useCallback(async () => {
+    if (analysisBusy) return;
+    setAnalysisBusy(true);
+    try {
+      let analysis: SampleAnalysis | null = null;
+      if (loadedAssetId && libraryClient.getAsset(loadedAssetId)) {
+        analysis = await libraryClient.analyzeAsset(loadedAssetId);
+      } else if (buffer) {
+        const channels: Float32Array[] = [];
+        for (let c = 0; c < buffer.numberOfChannels; c++) channels.push(buffer.getChannelData(c));
+        analysis = analyzeSample({ sampleRate: buffer.sampleRate, channels });
+      }
+      if (!analysis) {
+        flashStatus("Load a sample before analysing");
+        return;
+      }
+      setSampleAnalysis(analysis);
+      bumpLibraryVersion();
+      flashStatus(
+        `Analysed: ${analysis.bpm ? `${analysis.bpm.toFixed(1)} BPM` : "tempo unclear"} · ${
+          analysis.key?.name ?? "key unclear"
+        } · ${analysis.tags.slice(0, 4).join(", ")}`
+      );
+    } catch (err) {
+      flashStatus(`⚠ Analysis failed: ${String((err as Error)?.message || err)}`);
+    } finally {
+      setAnalysisBusy(false);
+    }
+  }, [analysisBusy, buffer, loadedAssetId, bumpLibraryVersion, flashStatus]);
+
+  const analyzeLibrarySamples = useCallback(async () => {
+    if (analysisBusy) return;
+    setAnalysisBusy(true);
+    try {
+      await libraryClient.init();
+      const ids = libraryClient.unanalyzedAssetIds();
+      if (ids.length === 0) {
+        flashStatus("Every library asset is already analysed");
+        return;
+      }
+      const result = await libraryClient.analyzeAssets(ids, {
+        onProgress: (done, total) => setAnalysisProgress({ done, total }),
+      });
+      bumpLibraryVersion();
+      flashStatus(
+        `Analysed ${result.analyzed} sample${result.analyzed === 1 ? "" : "s"}${
+          result.failed.length ? ` — ${result.failed.length} failed` : ""
+        }`
+      );
+    } catch (err) {
+      flashStatus(`⚠ Library analysis failed: ${String((err as Error)?.message || err)}`);
+    } finally {
+      setAnalysisProgress(null);
+      setAnalysisBusy(false);
+    }
+  }, [analysisBusy, bumpLibraryVersion, flashStatus]);
+
+  const applyDetectedBpm = useCallback(
+    (bpm: number) => {
+      const next = clampProjectBpm(bpm);
+      setProjectBpm(next);
+      flashStatus(`Project tempo set to ${next.toFixed(2)} BPM from analysis`);
+    },
+    [flashStatus]
+  );
+
+  const applyDetectedKey = useCallback(
+    (name: string) => {
+      setTrack((prev) => ({ ...prev, key: name }));
+      flashStatus(`Project key tagged ${name}`);
+    },
+    [flashStatus]
+  );
+
+  const sliceToDetectedGrid = useCallback(async () => {
+    if (!sampleAnalysis?.bpm) {
+      flashStatus("Analyse the sample to detect a grid first");
+      return;
+    }
+    let source: AudioBuffer | null = buffer;
+    if (!source && loadedAssetId) {
+      try {
+        source = await libraryClient.getAudioBuffer(loadedAssetId);
+      } catch {
+        source = null;
+      }
+    }
+    if (!source) {
+      flashStatus("Load a sample before slicing");
+      return;
+    }
+    const beatsPerBar = sampleAnalysis.beatGrid?.beatsPerBar ?? 4;
+    const next = sliceByBpm(source.duration, sampleAnalysis.bpm, beatsPerBar, layout, 32);
+    const keyed = reassignKeyBindings(next, layout);
+    setSlices(keyed);
+    setSelectedSliceId(keyed[0]?.id ?? null);
+    flashStatus(
+      `Sliced on the detected ${sampleAnalysis.bpm.toFixed(1)} BPM grid (${keyed.length} chops)`
+    );
+  }, [buffer, loadedAssetId, sampleAnalysis, layout, flashStatus]);
+
+  const exportAnalysisMidi = useCallback(() => {
+    if (!sampleAnalysis) {
+      flashStatus("Analyse a sample before exporting MIDI");
+      return;
+    }
+    try {
+      const result = analysisToMidi(sampleAnalysis, {
+        bpm: sampleAnalysis.bpm ?? projectBpm,
+        quantizeBeats: 0.25,
+      });
+      const base = sanitizeFileName(track.name || "CrateLab");
+      triggerDownload(
+        new Blob([result.bytes as unknown as BlobPart], { type: "audio/midi" }),
+        `${base}_${Math.round(result.bpm)}bpm_analysis.mid`
+      );
+      flashStatus(
+        `MIDI exported: ${result.noteCount} notes, ${result.drumCount} drum hits${
+          result.quantized ? " (quantised)" : ""
+        }`
+      );
+    } catch (err) {
+      flashStatus(`⚠ MIDI export failed: ${String((err as Error)?.message || err)}`);
+    }
+  }, [sampleAnalysis, projectBpm, track.name, flashStatus, sanitizeFileName]);
+
+  const sendMelodyToSynth = useCallback(() => {
+    if (!sampleAnalysis || sampleAnalysis.notes.length === 0) {
+      flashStatus("No melody detected to send");
+      return;
+    }
+    const bpm = sampleAnalysis.bpm ?? projectBpm;
+    const stepsPerSecond = (bpm / 60) * 4;
+    const steps = sampleAnalysis.notes.slice(0, 64).map((note) => ({
+      step: Math.max(0, Math.round(note.startSec * stepsPerSecond)),
+      midi: note.midi,
+      velocity: Math.max(0.1, Math.min(1, note.velocity / 127)),
+      lengthSteps: Math.max(1, Math.round(note.durationSec * stepsPerSecond)),
+    }));
+    const created = createNewDawTrack("synth", dawRef.current.tracks.length, "Analysed Melody");
+    const withSteps = { ...created, synthSteps: steps, volume: 0.8 };
+    setDawTracks((prev) => [...prev, withSteps]);
+    setSelectedTrackId(withSteps.id);
+    flashStatus(`Created a synth track with ${steps.length} analysed notes`);
+  }, [sampleAnalysis, projectBpm, flashStatus]);
+
+  const handleExportDelivery = useCallback(
+    async (opts: ExportAudioOptions): Promise<ExportReport> => {
+      const st = dawRef.current;
+      let channels: Float32Array[] = [];
+      let rate = 44100;
+      if (st.tracks.length > 0) {
+        flashStatus("Rendering the arrangement for delivery…");
+        const sourceBuf = projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer;
+        const rendered = await renderArrangementAudio(sourceBuf, fxGraph, st, {
+          mix: ensureMixState(mix, st.tracks),
+          applyMaster: true,
+          includeReturns: true,
+          playbackActive: Boolean(isDawPlayingRef.current),
+        });
+        rate = rendered.buffer.sampleRate;
+        for (let c = 0; c < rendered.buffer.numberOfChannels; c++) {
+          channels.push(rendered.buffer.getChannelData(c));
+        }
+      } else if (buffer) {
+        rate = buffer.sampleRate;
+        for (let c = 0; c < buffer.numberOfChannels; c++) channels.push(buffer.getChannelData(c));
+      } else {
+        throw new Error("Nothing to export — load a sample or add tracks first.");
+      }
+      const result = await exportAudio(channels, rate, opts);
+      const saved = await saveRenderBlob(result.blob, result.filename);
+      flashStatus(
+        `${result.filename} exported · ${result.report.truePeakDb.toFixed(2)} dBTP${saved ? ` → ${saved}` : ""}`
+      );
+      return result.report;
+    },
+    [buffer, fxGraph, mix, saveRenderBlob, flashStatus]
+  );
+
+  const probeExportFormats = useCallback(async (rate: number) => {
+    const report = await probeCapabilities(rate);
+    setCapabilityReport(report);
+    return report;
+  }, []);
 
   const handleExportMaster = useCallback(
     async (opts: MixerExportOptions) => {
@@ -3561,7 +6665,13 @@ export const AppShell: React.FC = () => {
   );
 
   const handleExportStems = useCallback(
-    async (opts: MixerExportOptions & { scope: "tracks" | "buses" | "both"; busId?: string }) => {
+    async (
+      opts: MixerExportOptions & {
+        scope: "tracks" | "buses" | "groups" | "both" | "all";
+        busId?: string;
+        groupId?: string;
+      }
+    ) => {
       const st = dawRef.current;
       if (st.tracks.length === 0) {
         flashStatus("No tracks to export");
@@ -3608,7 +6718,7 @@ export const AppShell: React.FC = () => {
         await new Promise<void>((resolve) => setTimeout(resolve, 25));
       };
 
-      if (opts.scope !== "buses") {
+      if (opts.scope !== "buses" && opts.scope !== "groups") {
         for (let i = 0; i < st.tracks.length; i++) {
           const t = st.tracks[i];
           flashStatus(`Rendering stem ${i + 1}/${st.tracks.length}: ${t.name}…`);
@@ -3619,7 +6729,7 @@ export const AppShell: React.FC = () => {
         }
       }
 
-      if (opts.scope !== "tracks") {
+      if (opts.scope === "buses" || opts.scope === "both" || opts.scope === "all") {
         const buses = st.fxBuses || [];
         for (const bus of buses) {
           if (opts.busId && bus.id !== opts.busId) continue;
@@ -3631,6 +6741,25 @@ export const AppShell: React.FC = () => {
           const stemName = uniqueName(`${base}_Bus_${sanitizeFileName(bus.name)}.wav`);
           await collectStem(stemName, () =>
             renderBusStem(sourceBuf, fxGraph, st, bus.id, opts)
+          );
+        }
+      }
+
+      if (opts.scope === "groups" || opts.scope === "all") {
+        const plan = computeRoutingPlan(st.tracks, st.mix ?? ensureMixState(undefined, st.tracks));
+        // Export top-level group stems. Nested group processing is included in
+        // its parent stem; exporting every nested bus would double-count when
+        // the stems are summed.
+        for (const group of plan.routing.groups) {
+          if (opts.groupId && group.id !== opts.groupId) continue;
+          const outputs = plan.connectionsBySource.get(group.id) ?? [];
+          const topLevel = outputs.some((c) => c.targetId === "master");
+          if (!topLevel) continue;
+          if ((plan.tracksByGroup.get(group.id) ?? []).length === 0) continue;
+          flashStatus(`Rendering group stem "${group.name}"…`);
+          const stemName = uniqueName(`${base}_Group_${sanitizeFileName(group.name)}.wav`);
+          await collectStem(stemName, () =>
+            renderGroupStem(sourceBuf, fxGraph, st, group.id, opts)
           );
         }
       }
@@ -3950,7 +7079,11 @@ export const AppShell: React.FC = () => {
       // next segment. Keep the existing 120 s cache boundaries (and a single
       // full-range entry) for clip projects so parallel rendering never adds new
       // seams to cached playback; clip-free projects can use smaller chunks.
-      const hasClipLanes = state.tracks.some((track) => (track.clips?.length ?? 0) > 0);
+      const hasClipLanes = state.tracks.some(
+        (track) =>
+          (track.clips?.length ?? 0) > 0 ||
+          (track.takeLanes?.some((lane) => lane.takes.length > 0) ?? false)
+      );
       // Long full renders are split even below the 300 s safety threshold when
       // parallel contexts are available, so a 1–5 minute song actually has
       // multiple chunks to render at once.
@@ -4242,6 +7375,7 @@ export const AppShell: React.FC = () => {
       const hasContent =
         (track.events && track.events.length > 0) ||
         (track.clips && track.clips.length > 0) ||
+        Boolean(track.takeLanes?.some((lane) => lane.takes.length > 0)) ||
         (track.synthSteps && track.synthSteps.length > 0) ||
         (track.drumGrid && Object.values(track.drumGrid).some((row) => row.some(Boolean)));
       if (!hasContent) {
@@ -4661,6 +7795,333 @@ export const AppShell: React.FC = () => {
 
   const selectedSlice = slices.find((s) => s.id === selectedSliceId) || slices[0] || null;
 
+  const updateSamplerMapping = useCallback((mapping: SamplerMapping) => {
+    const trackId = activeSamplerTrackRef.current?.id;
+    if (!trackId) return;
+    setDawTracks((prev) =>
+      prev.map((t) => (t.id === trackId ? { ...t, samplerMapping: mapping } : t))
+    );
+  }, []);
+
+  const triggerMappedPad = useCallback(
+    (padIndex: number, velocity = 0.9) => {
+      const track = activeSamplerTrackRef.current;
+      if (!track) return;
+      const mapping = track.samplerMapping || createEmptyMapping();
+      const result = triggerPadPerformance(
+        {
+          trackId: track.id,
+          mapping,
+          slices: slicesRef.current,
+          defaultBuffer: activeBufferRef.current,
+          resolveBuffer: (assetId) => projectAssets.getBuffer(assetId),
+          playbackSpeed,
+        },
+        padIndex,
+        { velocity }
+      );
+      padVoicesRef.current.set(padIndex, result);
+    },
+    [playbackSpeed]
+  );
+
+  const releaseMappedPad = useCallback((padIndex: number) => {
+    const result = padVoicesRef.current.get(padIndex);
+    if (!result) return;
+    releasePadPerformance(result, "gate");
+    padVoicesRef.current.delete(padIndex);
+  }, []);
+
+  /**
+   * Auditions one mapping zone directly. Granular zones are not necessarily on
+   * a pad, so the mapping editor needs a real engine path that resolves the
+   * zone and plays it through the same `scheduleMappedVoice` graph used by the
+   * arrangement.
+   */
+  const triggerMappedZoneById = useCallback(
+    (zoneId: string) => {
+      const track = activeSamplerTrackRef.current;
+      const mapping = track?.samplerMapping;
+      if (!track || !mapping) return;
+      const zone = mapping.zones.find((candidate) => candidate.id === zoneId);
+      if (!zone) return;
+      const buffer = zone.assetId
+        ? projectAssets.getBuffer(zone.assetId)
+        : activeBufferRef.current;
+      if (!buffer) {
+        flashStatus("Zone has no decoded audio yet — load or decode its sample first.");
+        return;
+      }
+      const slice =
+        zone.sliceIndex !== undefined ? slicesRef.current[zone.sliceIndex] || null : null;
+      const play = resolveZonePlay(zone, {
+        key: zone.rootKey,
+        velocity: 0.9,
+        playbackSpeed,
+        assetDurationSec: buffer.duration,
+        slice,
+      });
+      if (!play) return;
+      const voiceKey = `zone-audition:${track.id}:${zone.id}`;
+      const result = audioEngine.triggerMappedZone(buffer, play, {
+        voiceKey,
+        chokeGroup: zone.chokeGroup,
+      });
+      zoneVoicesRef.current.set(zone.id, result);
+    },
+    [flashStatus, playbackSpeed]
+  );
+
+  const releaseMappedZoneById = useCallback((zoneId: string) => {
+    const track = activeSamplerTrackRef.current;
+    const zone = track?.samplerMapping?.zones.find((candidate) => candidate.id === zoneId);
+    const voiceKey = zoneVoicesRef.current.get(zoneId);
+    if (voiceKey) audioEngine.releaseVoice(voiceKey, zone?.triggerMode ?? "gate");
+    zoneVoicesRef.current.delete(zoneId);
+  }, []);
+
+  // --- MIDI controller presets, learn and hardware actions -----------------
+  const controllerRuntimeRef = useRef({
+    settings: controllerSettings,
+    learning: midiLearningBindingId,
+  });
+  controllerRuntimeRef.current = {
+    settings: controllerSettings,
+    learning: midiLearningBindingId,
+  };
+
+  const applyControllerAction = useCallback(
+    (action: ReturnType<typeof resolveMidiEvent>) => {
+      if (!action) return;
+      const target = action.target;
+      if (target.kind === "transport") {
+        if (target.action === "play") handleToggleDawPlay();
+        else if (target.action === "stop" || target.action === "rewind") handleStopRewind();
+        else if (target.action === "record") handleToggleRecordPattern();
+        return;
+      }
+      if (target.kind === "slice") {
+        const slice = slicesRef.current[target.index];
+        if (slice) triggerSlice(slice, 0, Math.max(0.2, Math.min(1, action.normalized || 1)));
+        return;
+      }
+      if (target.kind === "drum") {
+        try {
+          const ctx = audioEngine.ensureContext();
+          const master = audioEngine.getMasterOutput();
+          if (master) triggerDrumVoice(ctx, master, target.lane, ctx.currentTime, Math.max(0.2, action.normalized));
+        } catch {}
+        return;
+      }
+      if (target.kind === "master") {
+        if (target.param === "dim") {
+          setMix((prev) => ({
+            ...prev,
+            master: { ...prev.master, dim: action.normalized >= 0.5 },
+          }));
+          return;
+        }
+        const db = Math.max(-24, Math.min(12, 20 * Math.log10(Math.max(0.001, action.value))));
+        setMix((prev) => ({
+          ...prev,
+          master: { ...prev.master, inputTrimDb: Math.round(db * 10) / 10 },
+        }));
+        return;
+      }
+      const applyTrackParam = (track: DawTrack, param: "volume" | "pan" | "send" | "filterCutoff") => {
+        if (param === "volume") return { ...track, volume: Math.max(0, Math.min(1.4, action.value)) };
+        if (param === "pan") return { ...track, pan: Math.max(-1, Math.min(1, action.value)) };
+        if (param === "send") {
+          return { ...track, fxSendLevel: Math.max(0, Math.min(1, action.value)) };
+        }
+        if (track.type === "synth") {
+          const patch = track.synthPatch || { ...getDefaultSynthPatch(track.synthVoice || "junoPad") };
+          return {
+            ...track,
+            synthPatch: {
+              ...patch,
+              filterCutoff: Math.max(40, Math.min(18000, Math.round(action.value))),
+            },
+          };
+        }
+        // Non-synth tracks have no per-voice filter; use the channel EQ mid band
+        // as the real tonal control and keep it inside the musical range.
+        setMix((prev) => {
+          const strip = prev.strips[track.id];
+          if (!strip) return prev;
+          return {
+            ...prev,
+            strips: {
+              ...prev.strips,
+              [track.id]: {
+                ...strip,
+                eq: {
+                  ...strip.eq,
+                  midFreq: Math.max(200, Math.min(6000, Math.round(action.value))),
+                },
+              },
+            },
+          };
+        });
+        return track;
+      };
+      if (target.kind === "track") {
+        const trackId = dawRef.current.selectedTrackId;
+        setDawTracks((prev) =>
+          prev.map((track) => (track.id === trackId ? applyTrackParam(track, target.param) : track))
+        );
+        return;
+      }
+      if (target.kind === "trackIndex") {
+        const track = dawRef.current.tracks[target.index];
+        if (!track) return;
+        setDawTracks((prev) =>
+          prev.map((entry) => (entry.id === track.id ? applyTrackParam(entry, target.param) : entry))
+        );
+      }
+    },
+    [handleStopRewind, handleToggleDawPlay, handleToggleRecordPattern, triggerSlice]
+  );
+
+  const handleHardwareNote = useCallback(
+    (event: ParsedMidiEvent) => {
+      if (event.type !== "note") return;
+      const voiceKey = `midi:${activeSamplerIdRef.current || "main"}:${event.number}`;
+      if (event.value === 0) {
+        audioEngine.releaseVoice(voiceKey, "gate");
+        return;
+      }
+      const velocity = Math.max(0.01, Math.min(1, event.value / 127));
+      let slice: Slice | null = null;
+      let chromaticOffset = 0;
+      if (playMode === "chromatic" && selectedSlice) {
+        slice = selectedSlice;
+        chromaticOffset = event.number - 60;
+      } else if (slices.length > 0) {
+        const index = (event.number - 36 + 128) % slices.length;
+        slice = slices[index] || null;
+      }
+      if (!slice) return;
+      audioEngine.triggerSlice(slice, {
+        chromaticOffset,
+        velocity,
+        voiceKey,
+        buffer: activeBufferRef.current ?? undefined,
+      });
+    },
+    [playMode, selectedSlice, slices]
+  );
+
+  const handleControllerMidi = useCallback(
+    (event: ParsedMidiEvent, deviceName: string) => {
+      setMidiLastMessage({
+        type: event.type,
+        number: event.number,
+        channel: event.channel,
+        value: event.value,
+        deviceName,
+      });
+      const runtime = controllerRuntimeRef.current;
+      if (runtime.learning) {
+        if (event.type === "note" && event.value === 0) return;
+        const next = learnBinding(runtime.settings, runtime.learning, {
+          type: event.type,
+          number: event.number,
+          channel: event.channel,
+        });
+        setControllerSettings(next);
+        saveControllerSettings(next);
+        setMidiLearningBindingId(null);
+        setMidiError(null);
+        flashStatus(
+          `MIDI learned ${event.type.toUpperCase()} ${event.number}${
+            event.channel !== undefined ? ` ch${event.channel + 1}` : ""
+          }`
+        );
+        return;
+      }
+      const preset = getControllerPreset(runtime.settings.presetId);
+      const bindings = bindingsForPreset(preset, runtime.settings.overrides);
+      const action = resolveMidiEvent(bindings, event);
+      if (action) {
+        applyControllerAction(action);
+        return;
+      }
+      // Unmapped notes still play the sampler; mapped pads are handled above so
+      // a preset never double-triggers the same slice.
+      handleHardwareNote(event);
+    },
+    [applyControllerAction, flashStatus, handleHardwareNote]
+  );
+  const controllerMidiHandlerRef = useRef(handleControllerMidi);
+  controllerMidiHandlerRef.current = handleControllerMidi;
+
+  const handleRequestMidiAccess = useCallback(async () => {
+    if (!isWebMidiSupported()) {
+      const message = "Web MIDI is not available in this browser (needs Chromium/Spotify).";
+      setMidiError(message);
+      flashStatus(`⚠ ${message}`);
+      return;
+    }
+    setMidiError(null);
+    setMidiEnabled(true);
+    flashStatus("Requesting Web MIDI access…");
+  }, [flashStatus]);
+
+  // A connected controller with a known preset is selected automatically while
+  // the user has not chosen a specific preset yet.
+  useEffect(() => {
+    if (midiDevices.length === 0) return;
+    const matched = midiDevices
+      .map((device) => matchControllerPreset(device.name))
+      .find((preset) => Boolean(preset));
+    if (!matched) return;
+    const current = controllerRuntimeRef.current.settings;
+    if (current.presetId !== "generic-8") return;
+    const next: ControllerSettings = {
+      ...current,
+      presetId: matched.id,
+      deviceId: midiDevices[0]?.id || null,
+      deviceName: midiDevices[0]?.name || null,
+      overrides: current.overrides.filter((override) =>
+        matched.bindings.some((binding) => binding.id === override.bindingId)
+      ),
+    };
+    setControllerSettings(next);
+    saveControllerSettings(next);
+    flashStatus(`MIDI connected · matched preset "${matched.name}"`);
+  }, [midiDevices, flashStatus]);
+
+  const handleControllerPresetChange = useCallback((presetId: string) => {
+    const preset = getControllerPreset(presetId);
+    setControllerSettings((prev) => {
+      const next: ControllerSettings = {
+        ...prev,
+        presetId: preset.id,
+        overrides: prev.overrides.filter((override) =>
+          preset.bindings.some((binding) => binding.id === override.bindingId)
+        ),
+      };
+      saveControllerSettings(next);
+      return next;
+    });
+    setMidiLearningBindingId(null);
+  }, []);
+
+  const handleControllerLearn = useCallback((bindingId: string | null) => {
+    setMidiLearningBindingId(bindingId);
+  }, []);
+
+  const handleControllerResetMappings = useCallback(() => {
+    setControllerSettings((prev) => {
+      const next = { ...prev, overrides: [] };
+      saveControllerSettings(next);
+      return next;
+    });
+    setMidiLearningBindingId(null);
+    flashStatus("Controller mappings reset to the preset");
+  }, [flashStatus]);
+
   // Suspend Spotify's built-in Mousetrap keyboard shortcuts while CrateLab is mounted
   useEffect(() => {
     if (!lockSpotifyKeys) return;
@@ -5036,7 +8497,12 @@ export const AppShell: React.FC = () => {
     prevWorkspaceTabRef.current = activeTab;
     const sampleTab = (tab: WorkspaceTab) => tab === "sampler" || tab === "split";
     const arrangementTab = (tab: WorkspaceTab) =>
-      tab === "sequencer" || tab === "mixer" || tab === "fusion";
+      tab === "sequencer" ||
+      tab === "mixer" ||
+      tab === "fusion" ||
+      tab === "score" ||
+      tab === "pro" ||
+      tab === "analyze";
     if (sampleTab(previous) && arrangementTab(activeTab)) {
       if (!(prefs.collapsed["sample.panel"] ?? false)) setAutoSampleHidden(true);
     } else if (sampleTab(activeTab)) {
@@ -5060,57 +8526,344 @@ export const AppShell: React.FC = () => {
     return () => document.removeEventListener("click", onClick);
   }, []);
 
-  // Web MIDI Support
+  // MIDI controllers: one router per enabled session. Notes play the selected
+  // synth/instrument track (or the selected sampler chromatically), CCs drive
+  // the persisted mapping, and clock/transport follow external hardware.
   useEffect(() => {
-    if (!navigator.requestMIDIAccess) return;
-    let midiAccess: MIDIAccess | null = null;
+    if (!midiEnabled) {
+      midiInputRef.current?.stop();
+      midiInputRef.current = null;
+      midiRouterRef.current = null;
+      for (const voice of midiVoicesRef.current.values()) {
+        voice.handle?.release();
+      }
+      midiVoicesRef.current.clear();
+      setMidiDevices([]);
+      setMidiConnected(false);
+      setMidiStatus("MIDI input is off");
+      return;
+    }
 
-    const onMessage = (ev: MIDIMessageEvent) => {
-      const data = ev.data;
-      if (!data || data.length < 3) return;
-      const [status, note, vel] = data;
-      const cmd = status & 0xf0;
-      if (cmd === 0x90 && vel > 0) {
-        if (playMode === "chromatic" && selectedSlice) {
-          audioEngine.triggerSlice(selectedSlice, {
-            chromaticOffset: note - 60,
-            velocity: vel / 127,
-            voiceKey: `midi:${activeSamplerIdRef.current || "main"}:${note}`,
-            buffer: activeBufferRef.current ?? undefined,
+    const queueTrackUpdate = (trackId: string, update: (track: DawTrack) => DawTrack) => {
+      midiControlQueueRef.current.push({ trackId, update });
+      if (midiControlFrameRef.current !== null) return;
+      const flush = () => {
+        midiControlFrameRef.current = null;
+        const queued = midiControlQueueRef.current;
+        if (queued.length === 0) return;
+        midiControlQueueRef.current = [];
+        setDawTracks((prev) => {
+          let next = prev;
+          for (const item of queued) {
+            next = next.map((track) =>
+              track.id === item.trackId ? item.update(track) : track
+            );
+          }
+          return next;
+        });
+      };
+      midiControlFrameRef.current =
+        typeof requestAnimationFrame === "function"
+          ? requestAnimationFrame(flush)
+          : (setTimeout(flush, 16) as unknown as number);
+    };
+
+    const selectedTrack = (): DawTrack | null => {
+      const state = latestRef.current;
+      return (
+        state.dawTracks.find((track) => track.id === state.selectedTrackId) ||
+        state.dawTracks.find((track) => track.type === "synth") ||
+        null
+      );
+    };
+
+    const playMidiNote = (note: MidiPlayedNote) => {
+      const track = selectedTrack();
+      if (!track) {
+        flashStatus("MIDI: add a synth or instrument track first");
+        return;
+      }
+      const previous = midiVoicesRef.current.get(note.id);
+      previous?.handle?.release();
+      if (previous?.samplerVoiceKey) {
+        audioEngine.releaseVoice(previous.samplerVoiceKey, "gate");
+      }
+
+      if (track.type === "synth") {
+        const handle =
+          dawTransportRef.current?.triggerLiveMidiNote(
+            track.id,
+            note.midi,
+            note.velocity
+          ) || null;
+        if (!handle) return;
+        handle.setBendCents(note.bendCents);
+        handle.setPressure(note.pressure);
+        midiVoicesRef.current.set(note.id, { handle, channel: note.channel });
+        return;
+      }
+
+      if (track.type === "drums") {
+        dawTransportRef.current?.triggerLiveDrumNote(
+          track.id,
+          note.sourceMidi,
+          note.velocity
+        );
+        midiVoicesRef.current.set(note.id, { handle: null, channel: note.channel });
+        return;
+      }
+
+      if (track.type === "sampler") {
+        const state = latestRef.current;
+        const trackSlices =
+          Array.isArray(track.slices) && track.slices.length > 0
+            ? track.slices
+            : state.slices;
+        if (trackSlices.length === 0) return;
+        const selectedSlice =
+          state.playMode === "chromatic"
+            ? trackSlices.find((slice) => slice.id === state.selectedSliceId) || trackSlices[0]
+            : trackSlices[((note.sourceMidi - 36) % trackSlices.length + trackSlices.length) % trackSlices.length];
+        if (!selectedSlice) return;
+        const buffer = projectAssets.getBuffer(track.assetId || LEGACY_ASSET_ID) || state.buffer;
+        const voiceKey = `midi:${track.id}:${note.sourceMidi}`;
+        audioEngine.triggerSlice(selectedSlice, {
+          chromaticOffset: state.playMode === "chromatic" ? note.midi - 60 : 0,
+          velocity: note.velocity,
+          voiceKey,
+          buffer: buffer ?? undefined,
+        });
+        midiVoicesRef.current.set(note.id, {
+          handle: null,
+          channel: note.channel,
+          samplerVoiceKey: voiceKey,
+        });
+      }
+    };
+
+    const releaseMidiNote = (note: MidiPlayedNoteOff) => {
+      const voice = midiVoicesRef.current.get(note.id);
+      if (!voice) return;
+      voice.handle?.release();
+      if (voice.samplerVoiceKey) audioEngine.releaseVoice(voice.samplerVoiceKey, "gate");
+      midiVoicesRef.current.delete(note.id);
+    };
+
+    const applyExpression = (update: MidiExpression) => {
+      const voices: Array<[string, { handle: LiveMidiNoteHandle | null; channel: number }]> = [];
+      if (update.id) {
+        const voice = midiVoicesRef.current.get(update.id);
+        if (voice) voices.push([update.id, voice]);
+      } else {
+        for (const [id, voice] of midiVoicesRef.current) {
+          if (voice.channel === update.channel) voices.push([id, voice]);
+        }
+      }
+      for (const [, voice] of voices) {
+        if (!voice.handle) continue;
+        if (update.bendCents !== undefined) voice.handle.setBendCents(update.bendCents);
+        if (update.pressure !== undefined) voice.handle.setPressure(update.pressure);
+        if (update.timbre !== undefined) voice.handle.setTimbre(update.timbre);
+      }
+    };
+
+    const applyControl: MidiRouterSink["control"] = (mapping, value) => {
+      const target = mapping.target;
+      if (target.kind === "transport") return;
+      const track = selectedTrack();
+      if (!track) return;
+      if (target.kind === "macro") {
+        if (!track.instrument) return;
+        queueTrackUpdate(track.id, (current) => {
+          if (!current.instrument) return current;
+          return {
+            ...current,
+            instrument: {
+              ...current.instrument,
+              macros: {
+                ...current.instrument.macros,
+                [target.macroId]: Math.max(0, Math.min(1, value)),
+              },
+            },
+          };
+        });
+        return;
+      }
+      if (target.kind === "instrumentParam") {
+        if (track.instrument) {
+          queueTrackUpdate(track.id, (current) => {
+            if (!current.instrument) return current;
+            return {
+              ...current,
+              instrument: {
+                ...current.instrument,
+                params: { ...(current.instrument.params || {}), [target.param]: value },
+              },
+            };
+          });
+        } else if (track.synthPatch && target.param in track.synthPatch) {
+          queueTrackUpdate(track.id, (current) => ({
+            ...current,
+            synthPatch: { ...(current.synthPatch || {}), [target.param]: value } as DawTrack["synthPatch"],
+          }));
+        }
+        return;
+      }
+      if (target.param === "volume") {
+        queueTrackUpdate(track.id, (current) => ({
+          ...current,
+          volume: Math.max(0, Math.min(1.5, value)),
+        }));
+      } else if (target.param === "pan") {
+        queueTrackUpdate(track.id, (current) => ({
+          ...current,
+          pan: Math.max(-1, Math.min(1, value)),
+        }));
+      } else if (target.param === "send") {
+        queueTrackUpdate(track.id, (current) => ({
+          ...current,
+          fxSendLevel: Math.max(0, Math.min(1, value)),
+          sendToFx: value > 0.001 || current.sendToFx,
+        }));
+      } else if (target.param === "fxSendLevel") {
+        queueTrackUpdate(track.id, (current) => ({
+          ...current,
+          fxSendLevel: Math.max(0, Math.min(1, value)),
+        }));
+      } else if (target.param === "filterCutoff") {
+        if (track.instrument) {
+          queueTrackUpdate(track.id, (current) => {
+            if (!current.instrument) return current;
+            return {
+              ...current,
+              instrument: {
+                ...current.instrument,
+                params: { ...(current.instrument.params || {}), filterCutoff: value },
+              },
+            };
           });
         } else {
-          const idx = (note - 36 + 128) % Math.max(1, slices.length);
-          const s = slices[idx];
-          if (s) audioEngine.triggerSlice(s, {
-            velocity: vel / 127,
-            voiceKey: `midi:${activeSamplerIdRef.current || "main"}:${note}`,
-            buffer: activeBufferRef.current ?? undefined,
-          });
+          queueTrackUpdate(track.id, (current) => ({
+            ...current,
+            synthPatch: {
+              ...(current.synthPatch || {}),
+              filterCutoff: Math.max(40, Math.min(18000, value)),
+            } as DawTrack["synthPatch"],
+          }));
         }
-      } else if (cmd === 0x80 || (cmd === 0x90 && vel === 0)) {
-        audioEngine.releaseVoice(`midi:${note}`, "gate");
       }
     };
 
-    navigator
-      .requestMIDIAccess()
-      .then((access) => {
-        midiAccess = access;
-        for (const input of access.inputs.values()) {
-          input.onmidimessage = onMessage;
-        }
-      })
-      .catch(() => {});
+    const handleTransport = (action: MidiRouterSink["transport"] extends never ? never : string) => {
+      const actions = midiTransportActionsRef.current;
+      if (action === "play") actions.play();
+      else if (action === "stop") actions.stop();
+      else if (action === "record") actions.record();
+      else if (action === "tapTempo") actions.tapTempo();
+      else if (action === "loop") actions.loop();
+    };
+
+    const handleClock = (state: MidiClockState) => {
+      const config = midiMappingStore.snapshot().clock;
+      const now = performance.now();
+      if (now - midiClockUiRef.current.at > 200 || Math.abs(state.bpm - midiClockUiRef.current.bpm) > 0.4) {
+        midiClockUiRef.current = { at: now, bpm: state.bpm };
+        setMidiClockState(state);
+      }
+      if (!config.followBpm || !state.confident || state.bpm <= 0) return;
+      const nextBpm = Math.max(
+        config.minBpm,
+        Math.min(config.maxBpm, Math.round(state.bpm * 10) / 10)
+      );
+      if (Math.abs(nextBpm - latestRef.current.projectBpm) < 0.4) return;
+      setProjectBpm(nextBpm);
+      setTempoMapStateRaw(null);
+      audioEngine.setBpm(nextBpm, latestRef.current.fxGraph);
+    };
+
+    const router = new MidiRouter({
+      store: midiMappingStore,
+      sink: {
+        noteOn: playMidiNote,
+        noteOff: releaseMidiNote,
+        expression: applyExpression,
+        control: applyControl,
+        transport: (action) => handleTransport(action),
+        clock: (state, event) => {
+          handleClock(state);
+          if (event.type === "songPosition" && midiMappingStore.snapshot().clock.followTransport) {
+            const beat = Math.max(0, state.beatsSinceStart);
+            dawTransportRef.current?.seekToBeat(beat);
+            playheadStore.set(beat, stepInBar(beat, latestRef.current.timeSignature));
+          }
+        },
+        programChange: (program) => {
+          const track = selectedTrack();
+          if (!track?.instrument) return;
+          const instrumentId = instrumentForMidiProgram(program);
+          if (!instrumentId) return;
+          queueTrackUpdate(track.id, (current) => ({
+            ...current,
+            instrument: defaultTrackInstrument(instrumentId),
+          }));
+        },
+      },
+      snapNote: (midi) => {
+        const state = midiMappingStore.snapshot();
+        if (!state.snapNotes) return midi;
+        return snapAutotuneMidiNote(midi, state.snapSettings, { midi });
+      },
+    });
+    midiRouterRef.current = router;
+
+    const input = startWebMidiInput({
+      onMessage: (data, timestamp, device) => {
+        const parsedController = parseControllerMidiMessage(data);
+        if (parsedController) controllerMidiHandlerRef.current(parsedController, device.name);
+        router.handle(data, timestamp, device.name);
+      },
+      onDevicesChanged: (devices) => {
+        setMidiDevices(devices);
+        setMidiConnected(devices.length > 0);
+        setMidiStatus(
+          devices.length === 0
+            ? "MIDI on · waiting for a controller"
+            : `${devices.length} MIDI input${devices.length === 1 ? "" : "s"} connected`
+        );
+      },
+      onReady: (devices) => {
+        setMidiDevices(devices);
+        setMidiConnected(devices.length > 0);
+        setMidiStatus(
+          devices.length === 0
+            ? "MIDI on · waiting for a controller"
+            : `${devices.length} MIDI input${devices.length === 1 ? "" : "s"} connected`
+        );
+      },
+      onError: (message) => {
+        setMidiStatus(message);
+        flashStatus(message);
+      },
+    });
+    midiInputRef.current = input;
 
     return () => {
-      if (midiAccess) {
-        for (const input of midiAccess.inputs.values()) {
-          input.onmidimessage = null;
+      input.stop();
+      midiInputRef.current = null;
+      midiRouterRef.current = null;
+      if (midiControlFrameRef.current !== null) {
+        if (typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(midiControlFrameRef.current);
         }
+        midiControlFrameRef.current = null;
       }
+      for (const voice of midiVoicesRef.current.values()) {
+        voice.handle?.release();
+        if (voice.samplerVoiceKey) audioEngine.releaseVoice(voice.samplerVoiceKey, "gate");
+      }
+      midiVoicesRef.current.clear();
     };
-  }, [playMode, slices, selectedSlice]);
-
+  }, [midiEnabled, flashStatus]);
   // Slice operations
   const insertSliceAt = (timeSec: number) => {
     const buf = activeBufferRef.current;
@@ -5314,6 +9067,43 @@ export const AppShell: React.FC = () => {
     ]
   );
 
+  const handlePreviewSampleTools = useCallback(
+    (channels: Float32Array[], sampleRate: number, startSec: number) => {
+      const ctx = audioEngine.ensureContext();
+      const buffer = createAudioBufferFromChannels(ctx, channels, sampleRate);
+      audioEngine.stopPreview();
+      const playing = audioEngine.togglePreview(startSec, buffer);
+      setIsPreviewing(playing);
+    },
+    []
+  );
+
+  const handleStopSampleToolsPreview = useCallback(() => {
+    audioEngine.stopPreview();
+    setIsPreviewing(false);
+  }, []);
+
+  const handleCommitSampleTools = useCallback(
+    (channels: Float32Array[], sampleRate: number, label: string, summary: string) => {
+      const sampler = activeSamplerTrackRef.current;
+      if (!sampler) {
+        pushToast({ kind: "error", message: "Select a sampler track before rendering sample tools." });
+        return;
+      }
+      pushUndoSnapshot();
+      const ctx = audioEngine.ensureContext();
+      const buffer = createAudioBufferFromChannels(ctx, channels, sampleRate);
+      const assetId = registerLoadedAsset(buffer, label, "generated");
+      setDawTracks((prev) => applyCorrectedAssetToTrack(prev, sampler.id, assetId));
+      flashStatus(`Rendered “${label}” and switched the sampler track to the new asset`);
+      pushToast({
+        kind: "success",
+        message: `${label} added · ${summary.slice(0, 120)}${summary.length > 120 ? "…" : ""}`,
+      });
+    },
+    [flashStatus, pushToast, pushUndoSnapshot, registerLoadedAsset]
+  );
+
   const handleToggleJamRecord = async () => {
     if (!isRecordingJam) {
       const ok = audioEngine.startRecording();
@@ -5400,13 +9190,26 @@ export const AppShell: React.FC = () => {
     tempoMap: effectiveTempoMap,
     timeSignature,
     automation,
+    automationMode,
+    automationClips,
+    macros,
+    modRoutes,
+    parameterLinks,
+    chordTrack,
+    grooveTemplates,
     markers,
     countInBars,
     selectedTrackId,
     drumKit,
     quantize,
-
+    launcherScenes,
+    launcherQuantize,
+    launcherPerformanceMode,
+    launcherSnapshot,
+    loadedAssetId,
+    sampleAnalysis,
     mix,
+    folders: trackFolders,
   });
   latestRef.current = {
     track,
@@ -5433,13 +9236,26 @@ export const AppShell: React.FC = () => {
     tempoMap: effectiveTempoMap,
     timeSignature,
     automation,
+    automationMode,
+    automationClips,
+    macros,
+    modRoutes,
+    parameterLinks,
+    chordTrack,
+    grooveTemplates,
     markers,
     countInBars,
     selectedTrackId,
     drumKit,
     quantize,
-
+    launcherScenes,
+    launcherQuantize,
+    launcherPerformanceMode,
+    launcherSnapshot,
+    loadedAssetId,
+    sampleAnalysis,
     mix,
+    folders: trackFolders,
   };
 
   // --- Sample library integration -------------------------------------
@@ -5455,6 +9271,7 @@ export const AppShell: React.FC = () => {
       // Register the library asset in the project registry so this track can
       // keep playing/editing its own chopped sample independently. The global
       // `buffer` remains the legacy-main sample for old projects.
+      setLoadedAssetId(asset.id);
       projectAssets.registerBuffer(
         {
           assetId: asset.id,
@@ -5661,6 +9478,25 @@ export const AppShell: React.FC = () => {
             ? "No sample"
             : projectAssets.get(t.assetId || LEGACY_ASSET_ID)?.name || t.assetId || LEGACY_ASSET_ID,
           clips: t.clips || [],
+          patterns: (t.patterns || []).map((pattern) => ({
+            id: pattern.id,
+            name: pattern.name,
+            lengthBeats: pattern.lengthBeats,
+            events: pattern.content.events?.length || 0,
+            synthNotes: pattern.content.synthSteps?.length || 0,
+            drumHits: pattern.content.drumGrid
+              ? Object.values(pattern.content.drumGrid).reduce(
+                  (sum, lane) => sum + (lane || []).filter(Boolean).length,
+                  0
+                )
+              : 0,
+            automationLanes: pattern.automation.length,
+          })),
+          patternClips: t.patternClips || [],
+          activePatternId: t.activePatternId || null,
+          folderId: t.folderId || null,
+          takeLanes: t.takeLanes || [],
+          crossfades: t.crossfades || [],
           sliceCount: (Array.isArray(t.slices) ? t.slices : s.slices).length,
           slices: (Array.isArray(t.slices) ? t.slices : s.slices).map((sl) => ({
             index: sl.index,
@@ -5686,9 +9522,35 @@ export const AppShell: React.FC = () => {
         })),
         controllers: s.controllers,
         automation: s.automation,
+        automationMode: s.automationMode,
+        automationClips: s.automationClips,
+        macros: s.macros,
+        modRoutes: s.modRoutes,
+        parameterLinks: s.parameterLinks,
+        chordTrack: {
+          enabled: s.chordTrack.enabled,
+          key: s.chordTrack.key,
+          scale: s.chordTrack.scale,
+          padMode: s.chordTrack.padMode,
+          events: s.chordTrack.events,
+          sets: s.chordTrack.sets.map((set) => ({
+            id: set.id,
+            name: set.name,
+            chordCount: set.events.length,
+          })),
+        },
+        grooveTemplates: s.grooveTemplates,
         markers: s.markers,
         timeSignature: s.timeSignature,
         countInBars: s.countInBars,
+        launcher: {
+          scenes: s.launcherScenes,
+          quantizeBeats: s.launcherQuantize,
+          performanceMode: s.launcherPerformanceMode,
+          active: s.launcherSnapshot.active,
+          pending: s.launcherSnapshot.pending,
+        },
+        folders: s.folders || [],
 
         mix: {
           master: s.mix.master,
@@ -5700,6 +9562,7 @@ export const AppShell: React.FC = () => {
             savedAt: snap.savedAt,
           })),
           strips: s.mix.strips,
+          routing: s.mix.routing,
         },
       },
     };
@@ -5712,8 +9575,7 @@ export const AppShell: React.FC = () => {
       agentClientRef.current?.pushState(buildStateSnapshot());
     }, 150);
     return () => window.clearTimeout(t);
-  }, [agentConnected, track, buffer, slices, fxGraph, activeTab, playMode, layout, drumPattern, drumVol, dawTracks, dawBars, swing, loopRegion, fxBuses, controllers, playbackSpeed, effectiveTempoMap, projectAssetList, automation, markers, timeSignature, countInBars, buildStateSnapshot]);
-
+  }, [agentConnected, track, buffer, slices, fxGraph, activeTab, playMode, layout, drumPattern, drumVol, dawTracks, dawBars, swing, loopRegion, fxBuses, controllers, playbackSpeed, effectiveTempoMap, projectAssetList, automation, automationMode, automationClips, macros, modRoutes, parameterLinks, chordTrack, grooveTemplates, markers, timeSignature, countInBars, launcherScenes, launcherQuantize, launcherPerformanceMode, launcherSnapshot, buildStateSnapshot]);
   // Latest session/project callbacks for the long-lived agent bridge closure.
   const buildFullSessionRef = useRef(buildFullSession);
   buildFullSessionRef.current = buildFullSession;
@@ -6810,6 +10672,153 @@ export const AppShell: React.FC = () => {
             };
           }
 
+          case "get_sampler_mapping": {
+            const trackId = args.trackId
+              ? String(args.trackId)
+              : dawRef.current.tracks.find((t) => t.type === "sampler")?.id;
+            const track = dawRef.current.tracks.find((t) => t.id === trackId);
+            if (!track) throw new Error(`Unknown sampler track: ${trackId || "(none)"}`);
+            if (track.type !== "sampler") throw new Error(`Track ${track.id} is not a sampler track.`);
+            return {
+              trackId: track.id,
+              trackName: track.name,
+              slices: (track.slices || slicesRef.current).length,
+              mapping: track.samplerMapping || null,
+            };
+          }
+
+          case "set_sampler_mapping": {
+            const trackId = args.trackId
+              ? String(args.trackId)
+              : dawRef.current.tracks.find((t) => t.type === "sampler")?.id;
+            const track = dawRef.current.tracks.find((t) => t.id === trackId);
+            if (!track) throw new Error(`Unknown sampler track: ${trackId || "(none)"}`);
+            if (track.type !== "sampler") throw new Error(`Track ${track.id} is not a sampler track.`);
+            const trackSlices = Array.isArray(track.slices) ? track.slices : slicesRef.current;
+            let base =
+              args.buildFromSlices === true
+                ? createMappingFromSlices(trackSlices)
+                : track.samplerMapping
+                  ? sanitizeSamplerMapping(track.samplerMapping) || createEmptyMapping()
+                  : createEmptyMapping();
+            if (args.mapping && typeof args.mapping === "object") {
+              const parsed = sanitizeSamplerMapping(args.mapping);
+              if (!parsed) throw new Error("mapping has no usable zones or pads.");
+              base = parsed;
+            } else if (typeof args.json === "string" && args.json.trim()) {
+              base = importMapping(args.json, { sampleRate: activeBufferRef.current?.sampleRate });
+            }
+            if (typeof args.enabled === "boolean") base = { ...base, enabled: args.enabled };
+            pushUndoSnapshot();
+            setDawTracks((prev) =>
+              prev.map((t) => (t.id === track.id ? { ...t, samplerMapping: base } : t))
+            );
+            flashStatus(
+              `MCP: ${track.name} mapping — ${base.zones.length} zones · ${base.pads.length} pads`
+            );
+            return {
+              trackId: track.id,
+              enabled: base.enabled,
+              zones: base.zones.length,
+              pads: base.pads.length,
+              chordSets: base.chordSets.length,
+              mapping: base,
+            };
+          }
+
+          case "trigger_pad": {
+            const trackId = args.trackId
+              ? String(args.trackId)
+              : activeSamplerTrackRef.current?.id ||
+                dawRef.current.tracks.find((t) => t.type === "sampler")?.id;
+            const track = dawRef.current.tracks.find((t) => t.id === trackId);
+            if (!track) throw new Error(`Unknown sampler track: ${trackId || "(none)"}`);
+            if (track.type !== "sampler") throw new Error(`Track ${track.id} is not a sampler track.`);
+            const mapping = track.samplerMapping || createEmptyMapping();
+            const trackSlices = Array.isArray(track.slices) ? track.slices : slicesRef.current;
+            const result = triggerPadPerformance(
+              {
+                trackId: track.id,
+                mapping,
+                slices: trackSlices,
+                defaultBuffer: projectAssets.getBuffer(track.assetId || LEGACY_ASSET_ID),
+                resolveBuffer: (id) => projectAssets.getBuffer(id),
+                playbackSpeed,
+              },
+              Number(args.padIndex),
+              {
+                velocity:
+                  typeof args.velocity === "number" ? Number(args.velocity) : undefined,
+                chordSetId:
+                  typeof args.chordSetId === "string" ? args.chordSetId : undefined,
+              }
+            );
+            padVoicesRef.current.set(Number(args.padIndex), result);
+            return {
+              trackId: track.id,
+              padIndex: result.padIndex,
+              padIndices: result.padIndices,
+              keys: result.keys,
+              voices: result.voiceKeys.length,
+              zones: result.ticks.map((t) => ({
+                zoneId: t.zone.id,
+                name: t.zone.name,
+                key: t.key,
+                velocity: t.play.velocity,
+                loop: t.play.loopEnabled,
+                chokeGroup: t.play.chokeGroup,
+              })),
+            };
+          }
+
+          case "import_sampler_mapping": {
+            const trackId = args.trackId
+              ? String(args.trackId)
+              : dawRef.current.tracks.find((t) => t.type === "sampler")?.id;
+            const track = dawRef.current.tracks.find((t) => t.id === trackId);
+            if (!track) throw new Error(`Unknown sampler track: ${trackId || "(none)"}`);
+            if (track.type !== "sampler") throw new Error(`Track ${track.id} is not a sampler track.`);
+            const mapping = importMapping(String(args.text || ""), {
+              sampleRate:
+                typeof args.sampleRate === "number" ? Number(args.sampleRate) : undefined,
+            });
+            pushUndoSnapshot();
+            setDawTracks((prev) =>
+              prev.map((t) => (t.id === track.id ? { ...t, samplerMapping: mapping } : t))
+            );
+            flashStatus(`MCP: imported ${mapping.zones.length} mapping zones into ${track.name}`);
+            return {
+              trackId: track.id,
+              zones: mapping.zones.length,
+              pads: mapping.pads.length,
+              mapping,
+            };
+          }
+
+          case "export_sampler_mapping": {
+            const trackId = args.trackId
+              ? String(args.trackId)
+              : dawRef.current.tracks.find((t) => t.type === "sampler")?.id;
+            const track = dawRef.current.tracks.find((t) => t.id === trackId);
+            if (!track) throw new Error(`Unknown sampler track: ${trackId || "(none)"}`);
+            if (track.type !== "sampler") throw new Error(`Track ${track.id} is not a sampler track.`);
+            const mapping = track.samplerMapping;
+            if (!mapping) throw new Error(`Track ${track.name} has no sampler mapping to export.`);
+            const format = args.format === "sfz" ? "sfz" : "json";
+            const sampleRate =
+              typeof args.sampleRate === "number" ? Number(args.sampleRate) : undefined;
+            const text =
+              format === "sfz"
+                ? exportMappingSfz(mapping, { sampleRate })
+                : exportMappingJson(mapping);
+            return {
+              trackId: track.id,
+              format,
+              bytes: text.length,
+              text,
+            };
+          }
+
           case "verify_multisample_engine": {
             const opts = {
               frequencyA: typeof args.frequencyA === "number" ? args.frequencyA : undefined,
@@ -6914,6 +10923,628 @@ export const AppShell: React.FC = () => {
             return { updated: true, trackCount: dawRef.current.tracks.length };
           }
 
+          case "list_patterns": {
+            const filter = typeof args.trackId === "string" ? args.trackId : null;
+            return {
+              tracks: dawRef.current.tracks
+                .filter((track) => !filter || track.id === filter)
+                .map((track) => ({
+                  trackId: track.id,
+                  trackName: track.name,
+                  type: track.type,
+                  activePatternId: track.activePatternId || null,
+                  usesPatternArrangement:
+                    Boolean(track.patternClips && track.patternClips.length > 0),
+                  patterns: (track.patterns || []).map((pattern) => ({
+                    id: pattern.id,
+                    name: pattern.name,
+                    lengthBeats: pattern.lengthBeats,
+                    events: pattern.content.events?.length || 0,
+                    drumHits: pattern.content.drumGrid
+                      ? Object.values(pattern.content.drumGrid).reduce(
+                          (sum, lane) => sum + (lane || []).filter(Boolean).length,
+                          0
+                        )
+                      : 0,
+                    synthNotes: pattern.content.synthSteps?.length || 0,
+                    automationLanes: pattern.automation.length,
+                  })),
+                  clips: track.patternClips || [],
+                })),
+            };
+          }
+
+          case "create_pattern": {
+            const trackId =
+              (typeof args.trackId === "string" && args.trackId) ||
+              dawRef.current.tracks.find((t) => t.id === dawRef.current.selectedTrackId)?.id ||
+              dawRef.current.tracks.find((t) => t.type === "sampler")?.id ||
+              dawRef.current.tracks[0]?.id;
+            const track = dawRef.current.tracks.find((entry) => entry.id === trackId);
+            if (!track) throw new Error("No track available for a pattern.");
+            pushUndoSnapshot();
+            const pattern = createPattern(track, {
+              name: typeof args.name === "string" ? args.name : undefined,
+              fromTrack: args.fromTrack !== false,
+              lengthBeats:
+                typeof args.lengthBeats === "number" ? args.lengthBeats : undefined,
+              totalBeats: patternTotalBeats(),
+              beatsPerBar: beatsPerBar(dawRef.current.timeSignature),
+              stepsPerBar: beatsPerBar(dawRef.current.timeSignature) * 4,
+            });
+            const shouldAddClip = Boolean(args.addClip);
+            const totalBeats = patternTotalBeats();
+            setDawTracks((prev) =>
+              prev.map((entry) =>
+                entry.id === track.id
+                  ? {
+                      ...entry,
+                      patterns: [...(entry.patterns || []), pattern],
+                      activePatternId: pattern.id,
+                      ...(shouldAddClip
+                        ? {
+                            patternClips: normalizePatternClips(
+                              [
+                                ...(entry.patternClips || []),
+                                makePatternClip(
+                                  entry.id,
+                                  pattern.id,
+                                  0,
+                                  Math.min(totalBeats, patternLengthBeats(pattern)),
+                                  { loop: true, name: pattern.name, color: pattern.color }
+                                ),
+                              ],
+                              totalBeats
+                            ),
+                          }
+                        : {}),
+                    }
+                  : entry
+              )
+            );
+            setSelectedPatternByTrack((prev) => ({ ...prev, [track.id]: pattern.id }));
+            flashStatus(`MCP: created pattern "${pattern.name}" on ${track.name}`);
+            return { pattern, trackId: track.id };
+          }
+
+          case "duplicate_pattern": {
+            const patternId = String(args.patternId);
+            const track =
+              dawRef.current.tracks.find((entry) => entry.id === args.trackId) ||
+              dawRef.current.tracks.find((entry) =>
+                (entry.patterns || []).some((pattern) => pattern.id === patternId)
+              );
+            const source = track
+              ? (track.patterns || []).find((pattern) => pattern.id === patternId)
+              : null;
+            if (!track || !source) throw new Error(`Unknown pattern: ${patternId}`);
+            pushUndoSnapshot();
+            const copy = duplicatePattern(
+              source,
+              track.patterns || [],
+              typeof args.name === "string" ? args.name : undefined
+            );
+            setDawTracks((prev) =>
+              prev.map((entry) =>
+                entry.id === track.id
+                  ? {
+                      ...entry,
+                      patterns: [...(entry.patterns || []), copy],
+                      activePatternId: copy.id,
+                    }
+                  : entry
+              )
+            );
+            setSelectedPatternByTrack((prev) => ({ ...prev, [track.id]: copy.id }));
+            flashStatus(`MCP: duplicated pattern "${source.name}"`);
+            return { pattern: copy, trackId: track.id };
+          }
+
+          case "rename_pattern": {
+            const patternId = String(args.patternId);
+            const track =
+              dawRef.current.tracks.find((entry) => entry.id === args.trackId) ||
+              dawRef.current.tracks.find((entry) =>
+                (entry.patterns || []).some((pattern) => pattern.id === patternId)
+              );
+            if (!track) throw new Error(`Unknown pattern: ${patternId}`);
+            pushUndoSnapshot();
+            setDawTracks((prev) =>
+              prev.map((entry) =>
+                entry.id === track.id
+                  ? {
+                      ...entry,
+                      patterns: (entry.patterns || []).map((pattern) =>
+                        pattern.id === patternId
+                          ? renamePattern(pattern, String(args.name))
+                          : pattern
+                      ),
+                    }
+                  : entry
+              )
+            );
+            return { patternId, name: String(args.name), trackId: track.id };
+          }
+
+          case "delete_pattern": {
+            const patternId = String(args.patternId);
+            const track =
+              dawRef.current.tracks.find((entry) => entry.id === args.trackId) ||
+              dawRef.current.tracks.find((entry) =>
+                (entry.patterns || []).some((pattern) => pattern.id === patternId)
+              );
+            if (!track) throw new Error(`Unknown pattern: ${patternId}`);
+            pushUndoSnapshot();
+            const result = removePattern(
+              track.patterns || [],
+              track.patternClips || [],
+              patternId
+            );
+            setDawTracks((prev) =>
+              prev.map((entry) =>
+                entry.id === track.id
+                  ? {
+                      ...entry,
+                      patterns: result.patterns,
+                      patternClips: result.patternClips,
+                      activePatternId:
+                        entry.activePatternId === patternId
+                          ? result.patterns[0]?.id
+                          : entry.activePatternId,
+                    }
+                  : entry
+              )
+            );
+            setLauncherScenes((prev) =>
+              prev.map((scene) => {
+                const slots = { ...scene.slots };
+                for (const [trackKey, slot] of Object.entries(slots)) {
+                  if (slot?.patternId === patternId) {
+                    slots[trackKey] = { ...slot, patternId: null };
+                  }
+                }
+                return { ...scene, slots };
+              })
+            );
+            setSelectedPatternByTrack((prev) => {
+              if (prev[track.id] !== patternId) return prev;
+              const next = { ...prev };
+              if (result.patterns[0]) next[track.id] = result.patterns[0].id;
+              else delete next[track.id];
+              return next;
+            });
+            return { patternId, removedClips: result.removedClipIds, trackId: track.id };
+          }
+
+          case "set_pattern_content": {
+            const patternId = String(args.patternId);
+            const track =
+              dawRef.current.tracks.find((entry) => entry.id === args.trackId) ||
+              dawRef.current.tracks.find((entry) =>
+                (entry.patterns || []).some((pattern) => pattern.id === patternId)
+              );
+            if (!track) throw new Error(`Unknown pattern: ${patternId}`);
+            const existing = (track.patterns || []).find((pattern) => pattern.id === patternId);
+            if (!existing) throw new Error(`Unknown pattern: ${patternId}`);
+            const content = { ...existing.content };
+            if (Array.isArray(args.events)) content.events = args.events;
+            if (args.drumGrid && typeof args.drumGrid === "object") {
+              content.drumGrid = args.drumGrid;
+            }
+            if (Array.isArray(args.synthSteps)) content.synthSteps = args.synthSteps;
+            const sanitized = sanitizeTrackPatterns(
+              [{ ...existing, content, lengthBeats: args.lengthBeats ?? existing.lengthBeats }],
+              track.id,
+              {
+                beatsPerBar: beatsPerBar(dawRef.current.timeSignature),
+                stepsPerBar: beatsPerBar(dawRef.current.timeSignature) * 4,
+              }
+            )[0];
+            if (!sanitized) throw new Error("Pattern content could not be sanitized.");
+            pushUndoSnapshot();
+            setDawTracks((prev) =>
+              prev.map((entry) =>
+                entry.id === track.id
+                  ? {
+                      ...entry,
+                      patterns: (entry.patterns || []).map((pattern) =>
+                        pattern.id === patternId ? sanitized : pattern
+                      ),
+                    }
+                  : entry
+              )
+            );
+            return { pattern: sanitized, trackId: track.id };
+          }
+
+          case "add_pattern_clip": {
+            const patternId = String(args.patternId);
+            const track =
+              dawRef.current.tracks.find((entry) => entry.id === args.trackId) ||
+              dawRef.current.tracks.find((entry) =>
+                (entry.patterns || []).some((pattern) => pattern.id === patternId)
+              );
+            const pattern = track
+              ? (track.patterns || []).find((entry) => entry.id === patternId)
+              : null;
+            if (!track || !pattern) throw new Error(`Unknown pattern: ${patternId}`);
+            const totalBeats = patternTotalBeats();
+            const startBeat = Math.max(0, Number(args.startBeat) || 0);
+            const endBeat =
+              typeof args.endBeat === "number"
+                ? Number(args.endBeat)
+                : Math.min(totalBeats, startBeat + patternLengthBeats(pattern));
+            const clip = makePatternClip(track.id, pattern.id, startBeat, endBeat, {
+              loop: args.loop !== false,
+              gain: typeof args.gain === "number" ? args.gain : 1,
+              velocityScale: typeof args.velocityScale === "number" ? args.velocityScale : 1,
+              transposeSemitones:
+                typeof args.transposeSemitones === "number" ? args.transposeSemitones : 0,
+              name: pattern.name,
+              color: pattern.color,
+            });
+            pushUndoSnapshot();
+            setDawTracks((prev) =>
+              prev.map((entry) =>
+                entry.id === track.id
+                  ? {
+                      ...entry,
+                      patternClips: normalizePatternClips(
+                        [...(entry.patternClips || []), clip],
+                        totalBeats
+                      ),
+                    }
+                  : entry
+              )
+            );
+            return { clip, trackId: track.id };
+          }
+
+          case "update_pattern_clip": {
+            const clipId = String(args.clipId);
+            const track =
+              dawRef.current.tracks.find((entry) => entry.id === args.trackId) ||
+              dawRef.current.tracks.find((entry) =>
+                (entry.patternClips || []).some((clip) => clip.id === clipId)
+              );
+            const clip = track
+              ? (track.patternClips || []).find((entry) => entry.id === clipId)
+              : null;
+            if (!track || !clip) throw new Error(`Unknown pattern clip: ${clipId}`);
+            const patch: Partial<PatternClip> & { automation?: AutomationLane[] } = {};
+            for (const key of [
+              "startBeat",
+              "endBeat",
+              "gain",
+              "velocityScale",
+              "transposeSemitones",
+            ] as const) {
+              if (typeof args[key] === "number") patch[key] = Number(args[key]);
+            }
+            if (typeof args.loop === "boolean") patch.loop = args.loop;
+            if (typeof args.muted === "boolean") patch.muted = args.muted;
+            if (Array.isArray(args.automationPoints)) {
+              let lanes = clip.automation ? clip.automation.map((l) => ({ ...l, points: [...l.points] })) : [];
+              const byParam = new Map<string, Array<{ beat: number; value: number; curve?: any }>>();
+              for (const point of args.automationPoints) {
+                if (!point || typeof point !== "object") continue;
+                const param = String(point.param || "volume");
+                if (!["volume", "pan", "filterCutoff", "send"].includes(param)) continue;
+                const list = byParam.get(param) || [];
+                list.push({
+                  beat: Math.max(0, Number(point.beat) || 0),
+                  value: Number(point.value) || 0,
+                  curve: point.curve,
+                });
+                byParam.set(param, list);
+              }
+              for (const [param, points] of byParam) {
+                lanes = setAutomationLane(
+                  lanes,
+                  track.id,
+                  param as any,
+                  points.map((point) =>
+                    makeAutomationPoint(point.beat, point.value, param as any, point.curve)
+                  )
+                );
+              }
+              patch.automation = lanes;
+            }
+            pushUndoSnapshot();
+            setDawTracks((prev) =>
+              prev.map((entry) =>
+                entry.id === track.id
+                  ? {
+                      ...entry,
+                      patternClips: normalizePatternClips(
+                        (entry.patternClips || []).map((entryClip) =>
+                          entryClip.id === clipId
+                            ? updatePatternClip(
+                                args.clearAutomation === true
+                                  ? (() => {
+                                      const { automation: _a, ...rest } = entryClip;
+                                      return rest as PatternClip;
+                                    })()
+                                  : entryClip,
+                                patch
+                              )
+                            : entryClip
+                        ),
+                        patternTotalBeats()
+                      ),
+                    }
+                  : entry
+              )
+            );
+            return { clipId, trackId: track.id, patch };
+          }
+
+          case "remove_pattern_clip": {
+            const clipId = String(args.clipId);
+            const track =
+              dawRef.current.tracks.find((entry) => entry.id === args.trackId) ||
+              dawRef.current.tracks.find((entry) =>
+                (entry.patternClips || []).some((clip) => clip.id === clipId)
+              );
+            if (!track) throw new Error(`Unknown pattern clip: ${clipId}`);
+            pushUndoSnapshot();
+            setDawTracks((prev) =>
+              prev.map((entry) =>
+                entry.id === track.id
+                  ? {
+                      ...entry,
+                      patternClips: (entry.patternClips || []).filter(
+                        (clip) => clip.id !== clipId
+                      ),
+                    }
+                  : entry
+              )
+            );
+            return { clipId, trackId: track.id, removed: true };
+          }
+
+          case "set_pattern_automation": {
+            const patternId = String(args.patternId);
+            const track =
+              dawRef.current.tracks.find((entry) => entry.id === args.trackId) ||
+              dawRef.current.tracks.find((entry) =>
+                (entry.patterns || []).some((pattern) => pattern.id === patternId)
+              );
+            const pattern = track
+              ? (track.patterns || []).find((entry) => entry.id === patternId)
+              : null;
+            if (!track || !pattern) throw new Error(`Unknown pattern: ${patternId}`);
+            let lanes = Array.isArray(args.lanes)
+              ? sanitizeAutomationLanes(args.lanes, track.id)
+              : pattern.automation;
+            if (Array.isArray(args.points) && typeof args.param === "string") {
+              const param = String(args.param);
+              if (!["volume", "pan", "filterCutoff", "send"].includes(param)) {
+                throw new Error(`Unknown automation param: ${param}`);
+              }
+              const points = args.points
+                .filter((point: any) => point && typeof point === "object")
+                .map((point: any) =>
+                  makeAutomationPoint(
+                    Number(point.beat) || 0,
+                    Number(point.value) || 0,
+                    param as any,
+                    point.curve
+                  )
+                );
+              lanes = setAutomationLane(lanes, track.id, param as any, points);
+            }
+            pushUndoSnapshot();
+            setDawTracks((prev) =>
+              prev.map((entry) =>
+                entry.id === track.id
+                  ? {
+                      ...entry,
+                      patterns: (entry.patterns || []).map((entryPattern) =>
+                        entryPattern.id === patternId
+                          ? { ...entryPattern, automation: lanes, updatedAt: Date.now() }
+                          : entryPattern
+                      ),
+                    }
+                  : entry
+              )
+            );
+            return { patternId, trackId: track.id, automationLanes: lanes.length };
+          }
+
+          case "list_scenes": {
+            return {
+              scenes: launcherScenes,
+              quantizeBeats: launcherQuantize,
+              performanceMode: launcherPerformanceMode,
+              active: launcherSnapshot.active,
+              pending: launcherSnapshot.pending,
+            };
+          }
+
+          case "create_scene": {
+            pushUndoSnapshot();
+            const scene = createScene(
+              typeof args.name === "string" ? args.name : `Scene ${launcherScenes.length + 1}`,
+              dawRef.current.tracks,
+              launcherScenes.length
+            );
+            if (args.slots && typeof args.slots === "object") {
+              for (const [trackId, patternId] of Object.entries(args.slots as Record<string, unknown>)) {
+                if (!(trackId in scene.slots)) continue;
+                scene.slots[trackId] = {
+                  patternId: typeof patternId === "string" ? patternId : null,
+                };
+              }
+            }
+            const sanitized = sanitizeScenes(
+              [scene],
+              dawRef.current.tracks,
+              new Map(
+                dawRef.current.tracks.map((track) => [
+                  track.id,
+                  new Set((track.patterns || []).map((pattern) => pattern.id)),
+                ])
+              )
+            )[0];
+            setLauncherScenes((prev) => [...prev, sanitized || scene]);
+            return { scene: sanitized || scene };
+          }
+
+          case "update_scene": {
+            const sceneId = String(args.sceneId);
+            if (!launcherScenes.some((scene) => scene.id === sceneId)) {
+              throw new Error(`Unknown scene: ${sceneId}`);
+            }
+            pushUndoSnapshot();
+            setLauncherScenes((prev) =>
+              prev.map((scene) => {
+                if (scene.id !== sceneId) return scene;
+                const slots = { ...scene.slots };
+                if (args.slots && typeof args.slots === "object") {
+                  for (const [trackId, patternId] of Object.entries(
+                    args.slots as Record<string, unknown>
+                  )) {
+                    if (!(trackId in slots)) continue;
+                    slots[trackId] = {
+                      ...(slots[trackId] || { patternId: null }),
+                      patternId: typeof patternId === "string" ? patternId : null,
+                    };
+                  }
+                }
+                if (args.follow && typeof args.follow === "object") {
+                  const action = String((args.follow as any).action || "none");
+                  const afterBars = Math.max(1, Math.min(64, Number((args.follow as any).afterBars) || 4));
+                  for (const trackId of Object.keys(args.slots || {})) {
+                    if (!(trackId in slots)) continue;
+                    if (action === "none") {
+                      const next = { ...slots[trackId] };
+                      delete next.follow;
+                      slots[trackId] = next;
+                    } else {
+                      slots[trackId] = {
+                        ...slots[trackId],
+                        follow: { action: action as any, afterBars },
+                      };
+                    }
+                  }
+                }
+                return {
+                  ...scene,
+                  ...(typeof args.name === "string" && args.name.trim()
+                    ? { name: args.name.trim() }
+                    : {}),
+                  slots,
+                };
+              })
+            );
+            return { sceneId, updated: true };
+          }
+
+          case "delete_scene": {
+            const sceneId = String(args.sceneId);
+            if (!launcherScenes.some((scene) => scene.id === sceneId)) {
+              throw new Error(`Unknown scene: ${sceneId}`);
+            }
+            if (launcherSnapshot.active.some((slot) => slot.sceneId === sceneId)) {
+              dawTransportRef.current?.stopAllClips();
+            }
+            pushUndoSnapshot();
+            setLauncherScenes((prev) => prev.filter((scene) => scene.id !== sceneId));
+            return { sceneId, deleted: true };
+          }
+
+          case "launch_scene": {
+            const sceneId = String(args.sceneId);
+            dawTransportRef.current?.launchScene(sceneId);
+            setIsDawPlaying(true);
+            flashStatus("MCP: launched scene");
+            return { sceneId, launched: true };
+          }
+
+          case "launch_scene_slot": {
+            const sceneId = String(args.sceneId);
+            const trackId = String(args.trackId);
+            dawTransportRef.current?.launchSlot(trackId, sceneId);
+            setIsDawPlaying(true);
+            return { sceneId, trackId, launched: true };
+          }
+
+          case "stop_clip": {
+            const trackId = String(args.trackId);
+            dawTransportRef.current?.stopTrack(trackId);
+            return { trackId, stopping: true };
+          }
+
+          case "stop_all_clips": {
+            dawTransportRef.current?.stopAllClips();
+            return { stopping: true };
+          }
+
+          case "set_launcher_quantize": {
+            const beats = clampLauncherQuantum(Number(args.beats), launcherQuantize);
+            setLauncherQuantize(beats);
+            return { quantizeBeats: beats };
+          }
+
+          case "set_follow_action": {
+            const sceneId = String(args.sceneId);
+            const trackId = String(args.trackId);
+            const action = String(args.action);
+            if (!["none", "next", "previous", "random", "stop"].includes(action)) {
+              throw new Error(`Unknown follow action: ${action}`);
+            }
+            const afterBars = Math.max(1, Math.min(64, Number(args.afterBars) || 4));
+            setLauncherScenes((prev) =>
+              prev.map((scene) => {
+                if (scene.id !== sceneId) return scene;
+                const current = scene.slots[trackId] || { patternId: null };
+                const next = { ...current };
+                if (action === "none") delete next.follow;
+                else next.follow = { action: action as any, afterBars };
+                return { ...scene, slots: { ...scene.slots, [trackId]: next } };
+              })
+            );
+            return { sceneId, trackId, action, afterBars };
+          }
+
+          case "set_performance_mode": {
+            const enabled = Boolean(args.enabled);
+            setLauncherPerformanceMode(enabled);
+            dawTransportRef.current?.setPerformanceMode(enabled);
+            flashStatus(
+              enabled ? "MCP: performance mode on" : "MCP: performance mode off"
+            );
+            return { performanceMode: enabled };
+          }
+
+          case "capture_scene": {
+            pushUndoSnapshot();
+            const active = launcherSnapshot.active.map((slot) => ({
+              trackId: slot.trackId,
+              patternId: slot.patternId,
+            }));
+            const scene = captureSceneAtBeat(
+              dawRef.current.tracks,
+              launcherScenes,
+              readPlayheadBeat(),
+              typeof args.name === "string" ? args.name : undefined,
+              active
+            );
+            setLauncherScenes((prev) => [...prev, scene]);
+            return { scene, captured: true };
+          }
+
+          case "get_launcher_state": {
+            return {
+              scenes: launcherScenes,
+              quantizeBeats: launcherQuantize,
+              performanceMode: launcherPerformanceMode,
+              active: launcherSnapshot.active,
+              pending: launcherSnapshot.pending,
+            };
+          }
+
           case "toggle_live_fx": {
             const enable = Boolean(args.enabled);
             if (typeof args.gain === "number") {
@@ -6997,6 +11628,204 @@ export const AppShell: React.FC = () => {
             };
           }
 
+          case "get_score": {
+            const score = scoreDraftRef.current || buildScoreNowRef.current();
+            const summary = summarizeScore(score);
+            return {
+              ...summary,
+              keyLabel: `${score.key.fifths}:${score.key.mode}`,
+              tempoMap: score.tempoMap || null,
+              dirty: scoreDirtyRef.current,
+              markers: score.markers,
+              ...(args.includeNotes === true
+                ? {
+                    parts: score.parts.map((part) => ({
+                      id: part.id,
+                      name: part.name,
+                      trackId: part.trackId,
+                      clef: part.clef,
+                      percussion: part.percussion,
+                      channel: part.channel,
+                      notes: part.notes.map((note) => ({
+                        id: note.id,
+                        pitch: note.pitch,
+                        beat: note.beat,
+                        durationBeats: note.durationBeats,
+                        velocity: note.velocity,
+                        voice: note.voice,
+                      })),
+                    })),
+                  }
+                : {}),
+            };
+          }
+
+          case "export_score": {
+            const format = args.format === "midi" || args.format === "svg" ? args.format : "musicxml";
+            return await handleScoreExportRef.current(format, {
+              download: args.download !== false,
+              includeData: args.includeData !== false,
+              filename: typeof args.filename === "string" ? args.filename : undefined,
+            });
+          }
+
+          case "get_channel_layouts":
+            return {
+              layouts: CHANNEL_LAYOUTS.map((layout) => ({
+                id: layout.id,
+                label: layout.label,
+                channels: layout.channels,
+                mask: layout.mask,
+                maskHex: `0x${layout.mask.toString(16)}`,
+                speakers: layout.speakers,
+                ambisonic: layout.ambisonic || null,
+                note: layout.note || null,
+              })),
+              note: AMBISONIC_NOTE,
+              dolbyAtmos: false,
+            };
+
+          case "export_multichannel": {
+            const layoutId = String(args.layout || "5.1");
+            const layout = getChannelLayout(layoutId);
+            const bitDepth = args.bitDepth === 16 || args.bitDepth === 32 ? args.bitDepth : 24;
+            if (!CHANNEL_LAYOUTS.some((entry) => entry.id === layout.id)) {
+              throw new Error(`Unknown channel layout '${layoutId}'.`);
+            }
+            return await handleExportMultichannelRef.current(layout.id, bitDepth, {
+              download: args.download !== false,
+              includeData: args.includeData === true,
+              filename: typeof args.filename === "string" ? args.filename : undefined,
+            });
+          }
+
+          case "get_video_state": {
+            const clip = videoStateRef.current.clip;
+            if (!clip) return { clip: null, settings: null, markers: [], warnings: [] };
+            const l = latestRef.current;
+            const plan = buildVideoSyncPlan({
+              bpm: l.projectBpm,
+              bars: l.dawBars,
+              timeSignature: l.timeSignature,
+              markers: l.markers,
+              fps: clip.fps,
+              offsetSec: clip.offsetSec,
+              videoDurationSec: clip.durationSec,
+              videoName: clip.name,
+              tempoMap: l.tempoMap,
+            });
+            return {
+              clip,
+              settings: {
+                fps: clip.fps,
+                offsetSec: clip.offsetSec,
+                dropFrame: plan.dropFrame,
+                muted: clip.muted,
+                volume: clip.volume,
+              },
+              plan,
+              warnings: plan.warnings,
+            };
+          }
+
+          case "set_video_sync": {
+            const clip = videoStateRef.current.clip;
+            if (!clip) {
+              featureUnavailable(
+                "Video sync",
+                "Import a video in Pro → Video before setting an offset or frame rate."
+              );
+            }
+            const patch: Partial<VideoClip> = {};
+            if (typeof args.offsetSec === "number") {
+              const limit = clip.durationSec > 0 ? clip.durationSec : 24 * 3600;
+              patch.offsetSec = Math.max(-limit, Math.min(limit, args.offsetSec));
+            }
+            if (typeof args.fps === "number") {
+              if (!(args.fps >= 1 && args.fps <= 240)) throw new Error("fps must be between 1 and 240.");
+              patch.fps = snapFrameRate(args.fps);
+            }
+            if (typeof args.muted === "boolean") patch.muted = args.muted;
+            if (typeof args.volume === "number") {
+              patch.volume = Math.max(0, Math.min(1, args.volume));
+            }
+            handleVideoUpdateRef.current(patch);
+            return {
+              clip: { ...clip, ...patch },
+              settings: {
+                fps: patch.fps ?? clip.fps,
+                offsetSec: patch.offsetSec ?? clip.offsetSec,
+              },
+            };
+          }
+
+          case "export_video_audio": {
+            if (!videoStateRef.current.clip) {
+              featureUnavailable(
+                "Video export",
+                "Import a video in Pro → Video; the export needs the clip offset and duration."
+              );
+            }
+            return await handleVideoExportAudioRef.current({
+              download: args.download !== false,
+              includeData: args.includeData === true,
+              filename: typeof args.filename === "string" ? args.filename : undefined,
+            });
+          }
+
+          case "list_loops": {
+            const entries = await listLoops();
+            return {
+              count: entries.length,
+              entries,
+              tags: allLoopTags(entries),
+              storage: typeof indexedDB !== "undefined" ? "indexeddb" : "unavailable",
+              note: "Local loop library only; no cloud marketplace.",
+            };
+          }
+
+          case "load_loop": {
+            const id = String(args.id || args.loopId || "");
+            const entries = await listLoops();
+            const entry = entries.find((row) => row.id === id || row.name.toLowerCase() === id.toLowerCase());
+            if (!entry) throw new Error(`Loop '${id}' was not found in the local library.`);
+            const blob = await getLoopBlob(entry.id);
+            if (!blob) throw new Error(`Loop audio for '${entry.name}' is missing from local storage.`);
+            const ctx = audioEngine.ensureContext();
+            const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
+            handleLoopToProjectRef.current(entry, decoded);
+            return {
+              loaded: true,
+              id: entry.id,
+              name: entry.name,
+              bpm: entry.bpm,
+              key: entry.key,
+              durationSec: decoded.duration,
+            };
+          }
+
+          case "list_controller_presets": {
+            const settings = controllerSettingsRef.current;
+            return {
+              presets: CONTROLLER_PRESETS.map((preset) => ({
+                id: preset.id,
+                name: preset.name,
+                vendor: preset.vendor,
+                description: preset.description,
+                match: preset.match,
+                bindings: preset.bindings.map((binding) => ({
+                  id: binding.id,
+                  label: binding.label,
+                  message: binding.message,
+                  mode: binding.mode,
+                  target: binding.target,
+                })),
+              })),
+              current: settings,
+              note: "Web MIDI requires a user gesture in the Pro → Controllers tab.",
+            };
+          }
+
           case "set_automation": {
             const trackId = String(args.trackId || cur.selectedTrackId || "");
             const track = cur.dawTracks.find((t) => t.id === trackId);
@@ -7062,6 +11891,209 @@ export const AppShell: React.FC = () => {
               pointCount: lane?.points.length ?? 0,
               points: lane?.points ?? [],
             };
+          }
+
+          case "set_automation_mode": {
+            const mode = args.mode ?? args.automationMode;
+            if (!isAutomationMode(mode)) {
+              throw new Error("set_automation_mode requires mode read|write|latch|touch|trim.");
+            }
+            pushUndoSnapshot();
+            finishAutomationPass();
+            setAutomationMode(mode);
+            return { automationMode: mode };
+          }
+
+          case "set_automation_clip": {
+            const trackId = String(args.trackId || cur.selectedTrackId || "");
+            const track = cur.dawTracks.find((t) => t.id === trackId);
+            if (!track) throw new Error(`Track '${trackId}' not found.`);
+            if (!isAutomationParam(args.param)) {
+              throw new Error("set_automation_clip requires param volume|pan|filterCutoff|send.");
+            }
+            pushUndoSnapshot();
+            if (args.clear) {
+              const clearId = args.id ? String(args.id) : "";
+              setAutomationClips((prev) =>
+                prev.filter((clip) =>
+                  clearId
+                    ? clip.id !== clearId
+                    : !(clip.trackId === trackId && clip.param === args.param)
+                )
+              );
+              return { cleared: true, id: clearId || null, trackId, param: args.param };
+            }
+            const startBeat = Math.max(0, Number(args.startBeat ?? 0));
+            const lengthBeats = Math.max(0.25, Number(args.lengthBeats ?? 4));
+            const points = (Array.isArray(args.points) ? args.points : []).map((p: any) =>
+              makeAutomationPoint(
+                Math.max(0, Math.min(lengthBeats, Number(p?.beat ?? 0))),
+                Number(p?.value ?? defaultParamValue(args.param, track)),
+                args.param,
+                p?.curve === "ease" || p?.curve === "hold" ? p.curve : "linear"
+              )
+            );
+            if (points.length === 0) {
+              throw new Error("set_automation_clip requires at least one point.");
+            }
+            const clip = makeAutomationClip(trackId, args.param, startBeat, lengthBeats, points);
+            clip.repeats = Math.max(1, Math.min(64, Math.round(Number(args.repeats ?? 1))));
+            clip.enabled = args.enabled !== false;
+            if (args.id) clip.id = String(args.id);
+            setAutomationClips((prev) => {
+              const exists = prev.some((c) => c.id === clip.id);
+              return exists ? prev.map((c) => (c.id === clip.id ? clip : c)) : [...prev, clip];
+            });
+            flashStatus(`MCP: automation clip ${args.param} on ${track.name}`);
+            return { clip };
+          }
+
+          case "create_macro": {
+            const name = String(args.name || `Macro ${cur.macros.length + 1}`);
+            const macro = makeMacroKnob(name, []);
+            if (typeof args.value === "number") {
+              macro.value = Math.max(0, Math.min(1, args.value));
+            }
+            pushUndoSnapshot();
+            setMacros((prev) => [...prev, macro]);
+            return { macro };
+          }
+
+          case "set_macro": {
+            const ref = String(args.id || args.name || "");
+            const target = cur.macros.find((m) => m.id === ref || m.name === ref);
+            if (!target) throw new Error(`Macro '${ref}' not found.`);
+            const patch: Partial<MacroKnob> = {};
+            if (typeof args.value === "number" && Number.isFinite(args.value)) {
+              patch.value = Math.max(0, Math.min(1, args.value));
+            }
+            if (typeof args.name === "string" && args.name.trim()) patch.name = args.name.trim();
+            if (Array.isArray(args.targets)) {
+              patch.targets = args.targets
+                .filter(
+                  (t: any) =>
+                    t &&
+                    cur.dawTracks.some((track) => track.id === t.trackId) &&
+                    isAutomationParam(t.param)
+                )
+                .map((t: any) => ({
+                  trackId: String(t.trackId),
+                  param: t.param,
+                  min: Number(t.min ?? 0),
+                  max: Number(t.max ?? 1),
+                  curve: t.curve === "log" ? "log" : "linear",
+                }));
+            }
+            pushUndoSnapshot();
+            setMacros((prev) => prev.map((m) => (m.id === target.id ? { ...m, ...patch } : m)));
+            return { macro: { ...target, ...patch } };
+          }
+
+          case "remove_macro": {
+            const ref = String(args.id || args.name || "");
+            const target = cur.macros.find((m) => m.id === ref || m.name === ref);
+            if (!target) throw new Error(`Macro '${ref}' not found.`);
+            pushUndoSnapshot();
+            setMacros((prev) => prev.filter((m) => m.id !== target.id));
+            setModRoutes((prev) =>
+              prev.filter((r) => !(r.source.type === "macro" && r.source.macroId === target.id))
+            );
+            return { removed: target.id };
+          }
+
+          case "set_mod_route": {
+            if (!Array.isArray(cur.dawTracks) || cur.dawTracks.length === 0) {
+              throw new Error("No tracks available for a modulation route.");
+            }
+            const targetTrackId = String(args.targetTrackId || cur.selectedTrackId || "");
+            if (!cur.dawTracks.some((t) => t.id === targetTrackId)) {
+              throw new Error(`Target track '${targetTrackId}' not found.`);
+            }
+            if (!isAutomationParam(args.targetParam)) {
+              throw new Error("set_mod_route requires targetParam volume|pan|filterCutoff|send.");
+            }
+            let source: ModRoute["source"];
+            if (args.source && typeof args.source === "object") {
+              if (args.source.type === "macro" && typeof args.source.macroId === "string") {
+                source = { type: "macro", macroId: args.source.macroId };
+              } else {
+                source = {
+                  type: "lfo",
+                  wave: args.source.wave || "sine",
+                  rateBeats: Math.max(0.25, Number(args.source.rateBeats) || 4),
+                  phase: Math.max(0, Math.min(1, Number(args.source.phase) || 0)),
+                };
+              }
+            } else if (typeof args.macroId === "string") {
+              source = { type: "macro", macroId: args.macroId };
+            } else {
+              source = {
+                type: "lfo",
+                wave: args.wave || "sine",
+                rateBeats: Math.max(0.25, Number(args.rateBeats) || 4),
+              };
+            }
+            if (source.type === "macro" && !cur.macros.some((m) => m.id === source.macroId)) {
+              throw new Error(`Macro '${source.macroId}' not found.`);
+            }
+            const route = makeModRoute(
+              source,
+              targetTrackId,
+              args.targetParam,
+              Number(args.amount ?? 0.5),
+              args.mode === "multiply" || args.mode === "replace" ? args.mode : "add"
+            );
+            if (args.id) route.id = String(args.id);
+            pushUndoSnapshot();
+            setModRoutes((prev) => {
+              const exists = prev.some((r) => r.id === route.id);
+              return exists ? prev.map((r) => (r.id === route.id ? route : r)) : [...prev, route];
+            });
+            return { route };
+          }
+
+          case "remove_mod_route": {
+            const id = String(args.id || "");
+            if (!id) throw new Error("remove_mod_route requires id.");
+            pushUndoSnapshot();
+            setModRoutes((prev) => prev.filter((r) => r.id !== id));
+            return { removed: id };
+          }
+
+          case "link_parameter": {
+            const sourceTrackId = String(args.sourceTrackId || cur.selectedTrackId || "");
+            const targetTrackId = String(args.targetTrackId || sourceTrackId);
+            if (!cur.dawTracks.some((t) => t.id === sourceTrackId)) {
+              throw new Error(`Source track '${sourceTrackId}' not found.`);
+            }
+            if (!cur.dawTracks.some((t) => t.id === targetTrackId)) {
+              throw new Error(`Target track '${targetTrackId}' not found.`);
+            }
+            if (!isAutomationParam(args.sourceParam) || !isAutomationParam(args.targetParam)) {
+              throw new Error("link_parameter requires sourceParam and targetParam.");
+            }
+            const link = makeParameterLink(
+              sourceTrackId,
+              args.sourceParam,
+              targetTrackId,
+              args.targetParam,
+              Number(args.amount ?? 0.5)
+            );
+            if (args.id) link.id = String(args.id);
+            pushUndoSnapshot();
+            setParameterLinks((prev) => {
+              const exists = prev.some((l) => l.id === link.id);
+              return exists ? prev.map((l) => (l.id === link.id ? link : l)) : [...prev, link];
+            });
+            return { link };
+          }
+
+          case "remove_parameter_link": {
+            const id = String(args.id || "");
+            if (!id) throw new Error("remove_parameter_link requires id.");
+            pushUndoSnapshot();
+            setParameterLinks((prev) => prev.filter((l) => l.id !== id));
+            return { removed: id };
           }
 
           case "add_marker": {
@@ -7369,8 +12401,9 @@ export const AppShell: React.FC = () => {
 
           case "set_channel_strip": {
             const trackId = String(args.trackId || "");
-            if (!cur.dawTracks.some((t) => t.id === trackId)) {
-              throw new Error(`Track '${trackId}' not found.`);
+            const isGroup = (cur.mix.routing?.groups || []).some((g) => g.id === trackId);
+            if (!isGroup && !cur.dawTracks.some((t) => t.id === trackId)) {
+              throw new Error(`Track or group '${trackId}' not found.`);
             }
             const prev = cur.mix.strips[trackId] || normalizeChannelStrip(undefined, trackId);
             const num = (v: unknown, fallback: number) =>
@@ -7379,6 +12412,7 @@ export const AppShell: React.FC = () => {
               ...prev,
               inputTrimDb: num(args.inputTrimDb, prev.inputTrimDb),
               outputTrimDb: num(args.outputTrimDb, prev.outputTrimDb),
+              latencySamples: num(args.latencySamples, prev.latencySamples ?? 0),
               eq: {
                 ...prev.eq,
                 ...(args.eq && typeof args.eq === "object" ? args.eq : {}),
@@ -7429,6 +12463,381 @@ export const AppShell: React.FC = () => {
             return { trackId, strip };
           }
 
+          case "get_routing": {
+            const plan = computeRoutingPlan(cur.dawTracks, cur.mix);
+            const record = (map: Map<string, number>) =>
+              Object.fromEntries(Array.from(map.entries()).sort(([a], [b]) => a.localeCompare(b)));
+            return {
+              groups: plan.routing.groups,
+              vcas: plan.routing.vcas,
+              connections: plan.routing.connections,
+              laneConnections: plan.routing.laneConnections,
+              effective: {
+                soloActive: plan.soloActive,
+                audibleTracks: Array.from(plan.audibleTracks).sort(),
+                audibleGroups: Array.from(plan.audibleGroups).sort(),
+                vcaGain: record(plan.vcaGain),
+              },
+              pdc: {
+                totalLatencySamples: plan.totalLatencySamples,
+                sourceLatencySamples: record(plan.sourceLatencySamples),
+                groupInputLatencySamples: record(plan.groupInputLatencySamples),
+                groupOutputLatencySamples: record(plan.groupOutputLatencySamples),
+                connectionDelays: record(plan.delaysByConnectionId),
+                laneDelays: record(plan.delaysByLaneConnectionId),
+              },
+            };
+          }
+
+          case "add_group_bus": {
+            const name = String(args.name || "").trim();
+            if (!name) throw new Error("add_group_bus requires a name.");
+            const currentRouting = cur.mix.routing || {
+              groups: [],
+              vcas: [],
+              connections: [],
+              laneConnections: [],
+            };
+            const group = createMixGroup(name, undefined, {
+              color: typeof args.color === "string" ? args.color : undefined,
+              volume: finiteArg(args.volume, 1),
+              pan: finiteArg(args.pan, 0),
+              stereoWidth: finiteArg(args.stereoWidth, 1),
+              muted: args.muted === true,
+              solo: args.solo === true,
+            });
+            const connections = [...currentRouting.connections];
+            const parentRaw = args.parentId;
+            if (typeof parentRaw === "string" && parentRaw && parentRaw !== "master") {
+              if (!currentRouting.groups.some((g) => g.id === parentRaw)) {
+                throw new Error(`Parent group '${parentRaw}' not found.`);
+              }
+              connections.push({
+                id: newRoutingConnectionId(),
+                sourceId: group.id,
+                targetId: parentRaw,
+                gain: 1,
+                tap: "postFader",
+              });
+            }
+            const normalized = normalizeMixRouting(
+              {
+                ...currentRouting,
+                groups: [...currentRouting.groups, group],
+                connections,
+              },
+              cur.dawTracks
+            );
+            setMix((prev) =>
+              ensureMixState(
+                { ...prev, routing: normalized, activeSnapshotId: null },
+                dawRef.current.tracks
+              )
+            );
+            flashStatus(`MCP: added group "${group.name}"`);
+            return { group, routing: normalized };
+          }
+
+          case "update_group_bus": {
+            const groupId = String(args.groupId || args.id || "");
+            const currentRouting = cur.mix.routing;
+            const group = currentRouting?.groups.find((g) => g.id === groupId);
+            if (!currentRouting || !group) {
+              throw new Error(`Group '${groupId}' not found.`);
+            }
+            const patched = {
+              ...group,
+              ...(typeof args.name === "string" ? { name: args.name } : {}),
+              ...(typeof args.color === "string" ? { color: args.color } : {}),
+              ...(typeof args.volume === "number" ? { volume: args.volume } : {}),
+              ...(typeof args.pan === "number" ? { pan: args.pan } : {}),
+              ...(typeof args.stereoWidth === "number" ? { stereoWidth: args.stereoWidth } : {}),
+              ...(typeof args.muted === "boolean" ? { muted: args.muted } : {}),
+              ...(typeof args.solo === "boolean" ? { solo: args.solo } : {}),
+            };
+            let connections = currentRouting.connections;
+            if ("parentId" in args) {
+              const parent = args.parentId;
+              if (parent !== null && parent !== "master" && typeof parent !== "string") {
+                throw new Error("parentId must be a group id, 'master' or null.");
+              }
+              if (typeof parent === "string" && parent && parent !== "master") {
+                if (!currentRouting.groups.some((g) => g.id === parent)) {
+                  throw new Error(`Parent group '${parent}' not found.`);
+                }
+              }
+              connections = connections.filter((c) => c.sourceId !== groupId);
+              if (typeof parent === "string" && parent && parent !== "master") {
+                connections = [
+                  ...connections,
+                  {
+                    id: newRoutingConnectionId(),
+                    sourceId: groupId,
+                    targetId: parent,
+                    gain: 1,
+                    tap: "postFader",
+                  },
+                ];
+              }
+            }
+            const normalized = normalizeMixRouting(
+              {
+                ...currentRouting,
+                groups: currentRouting.groups.map((g) => (g.id === groupId ? patched : g)),
+                connections,
+              },
+              cur.dawTracks
+            );
+            setMix((prev) => ({
+              ...prev,
+              routing: normalized,
+              activeSnapshotId: null,
+            }));
+            flashStatus(`MCP: updated group "${patched.name}"`);
+            return { group: normalized.groups.find((g) => g.id === groupId), routing: normalized };
+          }
+
+          case "remove_group_bus": {
+            const groupId = String(args.groupId || args.id || "");
+            const currentRouting = cur.mix.routing;
+            if (!currentRouting?.groups.some((g) => g.id === groupId)) {
+              throw new Error(`Group '${groupId}' not found.`);
+            }
+            const normalized = normalizeMixRouting(
+              {
+                ...currentRouting,
+                groups: currentRouting.groups.filter((g) => g.id !== groupId),
+                connections: currentRouting.connections.filter(
+                  (c) => c.sourceId !== groupId && c.targetId !== groupId
+                ),
+                laneConnections: currentRouting.laneConnections.filter(
+                  (c) => c.targetId !== groupId
+                ),
+              },
+              cur.dawTracks
+            );
+            setMix((prev) =>
+              ensureMixState(
+                { ...prev, routing: normalized, activeSnapshotId: null },
+                dawRef.current.tracks
+              )
+            );
+            flashStatus(`MCP: removed group ${groupId}`);
+            return { removed: groupId, routing: normalized };
+          }
+
+          case "add_vca": {
+            const name = String(args.name || "").trim();
+            if (!name) throw new Error("add_vca requires a name.");
+            const currentRouting = cur.mix.routing || {
+              groups: [],
+              vcas: [],
+              connections: [],
+              laneConnections: [],
+            };
+            const vca = createMixVca(name, undefined, {
+              gainDb: finiteArg(args.gainDb, 0),
+              color: typeof args.color === "string" ? args.color : undefined,
+              muted: args.muted === true,
+              solo: args.solo === true,
+              memberIds: Array.isArray(args.memberIds) ? (args.memberIds as string[]) : [],
+            });
+            const normalized = normalizeMixRouting(
+              { ...currentRouting, vcas: [...currentRouting.vcas, vca] },
+              cur.dawTracks
+            );
+            setMix((prev) => ({ ...prev, routing: normalized, activeSnapshotId: null }));
+            flashStatus(`MCP: added VCA "${vca.name}"`);
+            return { vca: normalized.vcas.find((v) => v.id === vca.id), routing: normalized };
+          }
+
+          case "update_vca": {
+            const vcaId = String(args.vcaId || args.id || "");
+            const currentRouting = cur.mix.routing;
+            const vca = currentRouting?.vcas.find((v) => v.id === vcaId);
+            if (!currentRouting || !vca) throw new Error(`VCA '${vcaId}' not found.`);
+            const patch: Partial<MixVca> = {
+              ...(typeof args.name === "string" ? { name: args.name } : {}),
+              ...(typeof args.color === "string" ? { color: args.color } : {}),
+              ...(typeof args.gainDb === "number" ? { gainDb: args.gainDb } : {}),
+              ...(typeof args.muted === "boolean" ? { muted: args.muted } : {}),
+              ...(typeof args.solo === "boolean" ? { solo: args.solo } : {}),
+              ...(Array.isArray(args.memberIds) ? { memberIds: args.memberIds as string[] } : {}),
+            };
+            const normalized = normalizeMixRouting(
+              {
+                ...currentRouting,
+                vcas: currentRouting.vcas.map((v) => (v.id === vcaId ? { ...v, ...patch } : v)),
+              },
+              cur.dawTracks
+            );
+            setMix((prev) => ({ ...prev, routing: normalized, activeSnapshotId: null }));
+            return { vca: normalized.vcas.find((v) => v.id === vcaId), routing: normalized };
+          }
+
+          case "remove_vca": {
+            const vcaId = String(args.vcaId || args.id || "");
+            const currentRouting = cur.mix.routing;
+            if (!currentRouting?.vcas.some((v) => v.id === vcaId)) {
+              throw new Error(`VCA '${vcaId}' not found.`);
+            }
+            const normalized = normalizeMixRouting(
+              { ...currentRouting, vcas: currentRouting.vcas.filter((v) => v.id !== vcaId) },
+              cur.dawTracks
+            );
+            setMix((prev) => ({ ...prev, routing: normalized, activeSnapshotId: null }));
+            return { removed: vcaId, routing: normalized };
+          }
+
+          case "set_routing_connection": {
+            const sourceId = String(args.sourceId || "");
+            const targetId = String(args.targetId || "");
+            const currentRouting = cur.mix.routing || {
+              groups: [],
+              vcas: [],
+              connections: [],
+              laneConnections: [],
+            };
+            const isTrack = cur.dawTracks.some((t) => t.id === sourceId);
+            const isGroup = currentRouting.groups.some((g) => g.id === sourceId);
+            if (!isTrack && !isGroup) throw new Error(`Source '${sourceId}' not found.`);
+            if (targetId !== "master" && !currentRouting.groups.some((g) => g.id === targetId)) {
+              throw new Error(`Target '${targetId}' not found.`);
+            }
+            if (sourceId === targetId) throw new Error("A bus cannot route into itself.");
+            if (sourceId === "master") throw new Error("Master is not a routing source.");
+            const existing = currentRouting.connections.find(
+              (c) => c.sourceId === sourceId && c.targetId === targetId
+            );
+            const gain =
+              typeof args.gain === "number" && Number.isFinite(args.gain)
+                ? Math.max(0, Math.min(1.5, args.gain))
+                : existing?.gain ?? 1;
+            const tap =
+              args.tap === "preFader" || args.tap === "postFader"
+                ? args.tap
+                : existing?.tap ?? "postFader";
+            const connection = {
+              id: existing?.id || newRoutingConnectionId(),
+              sourceId,
+              targetId,
+              gain,
+              tap: isGroup ? "postFader" : tap,
+            };
+            const normalized = normalizeMixRouting(
+              {
+                ...currentRouting,
+                connections: [
+                  ...currentRouting.connections.filter(
+                    (c) => !(c.sourceId === sourceId && c.targetId === targetId)
+                  ),
+                  connection,
+                ],
+              },
+              cur.dawTracks
+            );
+            if (
+              !normalized.connections.some(
+                (c) => c.sourceId === sourceId && c.targetId === targetId
+              )
+            ) {
+              throw new Error(
+                "That connection would create a group feedback loop and was rejected."
+              );
+            }
+            setMix((prev) => ({ ...prev, routing: normalized, activeSnapshotId: null }));
+            return {
+              connection: normalized.connections.find(
+                (c) => c.sourceId === sourceId && c.targetId === targetId
+              ),
+              routing: normalized,
+            };
+          }
+
+          case "remove_routing_connection": {
+            const connectionId = String(args.connectionId || "");
+            const sourceId = String(args.sourceId || "");
+            const targetId = String(args.targetId || "");
+            if (!connectionId && (!sourceId || !targetId)) {
+              throw new Error("Provide connectionId or both sourceId and targetId.");
+            }
+            const currentRouting = cur.mix.routing || {
+              groups: [],
+              vcas: [],
+              connections: [],
+              laneConnections: [],
+            };
+            const removed = currentRouting.connections.filter((c) =>
+              connectionId
+                ? c.id === connectionId
+                : c.sourceId === sourceId && c.targetId === targetId
+            );
+            if (removed.length === 0) throw new Error("Routing connection not found.");
+            const normalized = normalizeMixRouting(
+              {
+                ...currentRouting,
+                connections: currentRouting.connections.filter(
+                  (c) => !removed.some((r) => r.id === c.id)
+                ),
+              },
+              cur.dawTracks
+            );
+            setMix((prev) => ({ ...prev, routing: normalized, activeSnapshotId: null }));
+            return { removed: removed.map((c) => c.id), routing: normalized };
+          }
+
+          case "set_drum_lane_output": {
+            const trackId = String(args.trackId || "");
+            const lane = String(args.lane || "");
+            const validLanes = ["kick", "sub808", "snare", "hatClosed", "hatOpen", "perc"];
+            const track = cur.dawTracks.find((t) => t.id === trackId);
+            if (!track || track.type !== "drums") {
+              throw new Error(`Drum track '${trackId}' not found.`);
+            }
+            if (!validLanes.includes(lane)) {
+              throw new Error(`Invalid drum lane '${lane}'.`);
+            }
+            const targetId = typeof args.targetId === "string" ? args.targetId : "";
+            const currentRouting = cur.mix.routing || {
+              groups: [],
+              vcas: [],
+              connections: [],
+              laneConnections: [],
+            };
+            if (targetId && targetId !== "master" && !currentRouting.groups.some((g) => g.id === targetId)) {
+              throw new Error(`Target '${targetId}' not found.`);
+            }
+            const rest = currentRouting.laneConnections.filter(
+              (c) => !(c.trackId === trackId && c.lane === lane)
+            );
+            if (targetId) {
+              const gain =
+                typeof args.gain === "number" && Number.isFinite(args.gain)
+                  ? Math.max(0, Math.min(1.5, args.gain))
+                  : 1;
+              rest.push({
+                id: newLaneRoutingConnectionId(),
+                trackId,
+                lane: lane as DrumLaneId,
+                targetId,
+                gain,
+              });
+            }
+            const normalized = normalizeMixRouting(
+              { ...currentRouting, laneConnections: rest },
+              cur.dawTracks
+            );
+            setMix((prev) => ({ ...prev, routing: normalized, activeSnapshotId: null }));
+            return {
+              trackId,
+              lane,
+              targetId: targetId || null,
+              laneConnections: normalized.laneConnections.filter(
+                (c) => c.trackId === trackId && c.lane === lane
+              ),
+            };
+          }
+
           case "set_master_strip": {
             const prev = cur.mix.master;
             const next = normalizeMasterStrip({
@@ -7442,6 +12851,12 @@ export const AppShell: React.FC = () => {
               ...(typeof args.limiterEnabled === "boolean" ? { limiterEnabled: args.limiterEnabled } : {}),
               ...(typeof args.mono === "boolean" ? { mono: args.mono } : {}),
               ...(typeof args.dim === "boolean" ? { dim: args.dim } : {}),
+              ...(typeof args.truePeakLimiter === "boolean"
+                ? { truePeakLimiter: args.truePeakLimiter }
+                : {}),
+              ...(typeof args.limiterLookaheadMs === "number"
+                ? { limiterLookaheadMs: args.limiterLookaheadMs }
+                : {}),
             });
             setMix((m) => ({ ...m, master: next, activeSnapshotId: null }));
             return { master: next };
@@ -7512,11 +12927,123 @@ export const AppShell: React.FC = () => {
             return report;
           }
 
+          case "get_dynamics_report": {
+            const st = { ...dawRef.current, mix: cur.mix };
+            const sourceBuf = projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer;
+            let rendered = null;
+            if (args.render !== false) {
+              rendered = await queueHeavyRender(() =>
+                renderArrangementAudio(sourceBuf, cur.fxGraph, st, {
+                  applyMaster: true,
+                  includeReturns: true,
+                  playbackActive: Boolean(isDawPlayingRef.current),
+                })
+              );
+            }
+            if (!rendered) {
+              throw new Error(
+                "get_dynamics_report needs a real render; call it with render:true (default)."
+              );
+            }
+            const buf = rendered.buffer;
+            const left = buf.getChannelData(0);
+            const right = buf.numberOfChannels > 1 ? buf.getChannelData(1) : left;
+            const analysis = analyzeStereoBuffer(left, right, {
+              sampleRate: buf.sampleRate,
+              fftSize: 4096,
+              maxFrames: 128,
+            });
+            let peakBin = 0;
+            for (let i = 1; i < analysis.spectrum.db.length; i++) {
+              if (analysis.spectrum.db[i] > analysis.spectrum.db[peakBin]) peakBin = i;
+            }
+            const spectrum =
+              args.includeSpectrum === true
+                ? {
+                    frequencies: Array.from(analysis.spectrum.frequencies),
+                    db: Array.from(analysis.spectrum.db),
+                  }
+                : {
+                    bins: analysis.spectrum.db.length,
+                    peakHz: Number(analysis.spectrum.frequencies[peakBin].toFixed(1)),
+                    peakDb: Number(analysis.spectrum.db[peakBin].toFixed(2)),
+                  };
+            const requestedNode = typeof args.nodeId === "string" ? args.nodeId : null;
+            const perNode: Array<Record<string, unknown>> = [];
+            const collect = (
+              graph: { nodes: Array<{ id: string; type: string; label: string }> },
+              scope: string,
+              busId?: string
+            ) => {
+              for (const n of graph.nodes) {
+                if (!isDynamicsNodeType(n.type as NodeType)) continue;
+                if (requestedNode && n.id !== requestedNode) continue;
+                const meters = busId
+                  ? audioEngine.getBusNodeMeters(busId, n.id)
+                  : audioEngine.getNodeMeters(n.id);
+                perNode.push({
+                  nodeId: n.id,
+                  type: n.type,
+                  label: n.label,
+                  scope,
+                  gainReductionDb: meters?.gainReductionDb ?? null,
+                  bandGainReductionDb: meters?.bandGainReductionDb ?? null,
+                  truePeakDb: meters?.truePeakDb ?? null,
+                  latencySamples: meters?.latencySamples ?? null,
+                  source: meters ? "live-worklet" : "no-signal",
+                });
+              }
+            };
+            collect(cur.fxGraph, "main-graph");
+            for (const bus of cur.fxBuses || []) {
+              collect(bus.graph, "fx-bus", bus.id);
+            }
+            const masterMeters = audioEngine.getMasterLimiterMeters();
+            const worklet = audioEngine.getDynamicsStatus();
+            return {
+              master: {
+                peakDb: Number(analysis.peakDb.toFixed(2)),
+                rmsDb: Number(analysis.rmsDb.toFixed(2)),
+                truePeakDb: Number(analysis.truePeakDb.toFixed(2)),
+                crestDb: Number(analysis.crestDb.toFixed(2)),
+                plrDb: Number(analysis.plrDb.toFixed(2)),
+                dynamicRangeDb: Number(analysis.dynamicRangeDb.toFixed(2)),
+                phaseCorrelation: Number(analysis.phaseCorrelation.toFixed(3)),
+                midRmsDb: Number(analysis.midRmsDb.toFixed(2)),
+                sideRmsDb: Number(analysis.sideRmsDb.toFixed(2)),
+                sideMidRatioDb: Number(analysis.sideMidRatioDb.toFixed(2)),
+              },
+              bands: analysis.bands.map((b) => ({
+                name: b.name,
+                lowHz: b.lowHz,
+                highHz: b.highHz,
+                levelDb: Number.isFinite(b.levelDb) ? Number(b.levelDb.toFixed(2)) : -Infinity,
+              })),
+              spectrum,
+              perNode,
+              masterTruePeakLimiter: {
+                enabled: Boolean(cur.mix.master.truePeakLimiter),
+                gainReductionDb: masterMeters?.gainReductionDb ?? null,
+                truePeakDb: masterMeters?.truePeakDb ?? null,
+                source: masterMeters ? "live-worklet" : "not-engaged",
+              },
+              dynamicsWorklet: {
+                ready: worklet.ready,
+                error: worklet.error ? worklet.error.message : null,
+              },
+              durationSec: Number(buf.duration.toFixed(3)),
+            };
+          }
+
           case "export_stems": {
-            const scope = (args.scope === "buses" || args.scope === "both" ? args.scope : "tracks") as
-              | "tracks"
-              | "buses"
-              | "both";
+            const scope = (
+              args.scope === "buses" ||
+              args.scope === "groups" ||
+              args.scope === "both" ||
+              args.scope === "all"
+                ? args.scope
+                : "tracks"
+            ) as "tracks" | "buses" | "groups" | "both" | "all";
             const format = args.format === "wav24" ? "wav24" : "wav16";
             const normalizeMode =
               args.normalize === "peak" || args.normalize === "lufs" ? args.normalize : "off";
@@ -7528,6 +13055,7 @@ export const AppShell: React.FC = () => {
               fadeInSec: typeof args.fadeInSec === "number" ? args.fadeInSec : 0,
               fadeOutSec: typeof args.fadeOutSec === "number" ? args.fadeOutSec : 0,
               ...(args.busId ? { busId: String(args.busId) } : {}),
+              ...(args.groupId ? { groupId: String(args.groupId) } : {}),
             })) || {
               count: 0,
               savedPaths: [],
@@ -7537,6 +13065,199 @@ export const AppShell: React.FC = () => {
             };
             flashStatus(`MCP: exported ${summary.count} stems`);
             return summary;
+          }
+
+          case "analyze_sample": {
+            const assetId = args.assetId
+              ? String(args.assetId)
+              : args.useCurrentSample === false
+              ? null
+              : cur.loadedAssetId;
+            let analysis: SampleAnalysis;
+            if (assetId && libraryClient.getAsset(assetId)) {
+              analysis = await libraryClient.analyzeAsset(assetId, {
+                skipNotes: args.skipNotes === true,
+                skipDrums: args.skipDrums === true,
+                skipKey: args.skipKey === true,
+              });
+            } else if (cur.buffer) {
+              const channels: Float32Array[] = [];
+              for (let c = 0; c < cur.buffer.numberOfChannels; c++) channels.push(cur.buffer.getChannelData(c));
+              analysis = analyzeSample(
+                { sampleRate: cur.buffer.sampleRate, channels },
+                { skipNotes: args.skipNotes === true, skipDrums: args.skipDrums === true, skipKey: args.skipKey === true }
+              );
+            } else {
+              throw new Error("No sample loaded: pass assetId or load a sample first.");
+            }
+            setSampleAnalysis(analysis);
+            bumpLibraryVersion();
+            flashStatus(`MCP: analysed ${analysis.bpm ? analysis.bpm.toFixed(1) + " BPM" : "sample"}`);
+            return {
+              assetId: assetId ?? null,
+              summary: describeAnalysis(analysis),
+              analysis,
+            };
+          }
+
+          case "get_sample_analysis": {
+            const assetId = String(args.assetId || cur.loadedAssetId || "");
+            const stored = assetId ? libraryClient.getAnalysis(assetId) : cur.sampleAnalysis;
+            if (!stored) {
+              return {
+                ok: false,
+                code: "NOT_ANALYZED",
+                error: assetId
+                  ? `No stored analysis for '${assetId}'. Run analyze_sample first.`
+                  : "No sample analysis available. Run analyze_sample first.",
+              };
+            }
+            return {
+              assetId: assetId || null,
+              summary: describeAnalysis(stored),
+              analysis: args.full === true ? stored : { ...stored, drumHits: stored.drumHits.slice(0, 32), notes: stored.notes.slice(0, 64) },
+            };
+          }
+
+          case "get_smart_collections": {
+            await libraryClient.init();
+            const collections = libraryClient.autoCollections().map((match) => ({
+              id: match.collection.id,
+              name: match.collection.name,
+              description: match.collection.description,
+              count: match.items.length,
+              assetIds: match.items.map((item) => item.id).slice(0, 200),
+            }));
+            return { analyzed: libraryClient.getAnalysisStats().analyzed, collections };
+          }
+
+          case "find_duplicate_samples": {
+            await libraryClient.init();
+            const groups = libraryClient.findDuplicates();
+            return {
+              groups: groups.map((group) => ({
+                hash: group.hash,
+                exact: group.exact,
+                near: group.near.map((n) => ({ id: n.id, score: Number(n.score.toFixed(4)) })),
+              })),
+            };
+          }
+
+          case "find_similar_samples": {
+            const assetId = String(args.assetId || cur.loadedAssetId || "");
+            if (!assetId) throw new Error("Pass assetId (or load a library sample) to find similar samples.");
+            if (!libraryClient.getAnalysis(assetId)) {
+              await libraryClient.analyzeAsset(assetId);
+            }
+            const matches = libraryClient.findSimilar(assetId, typeof args.limit === "number" ? args.limit : 8);
+            return {
+              assetId,
+              matches: matches.map((match) => ({
+                assetId: match.id,
+                name: libraryClient.getAsset(match.id)?.name ?? match.id,
+                score: Number(match.score.toFixed(4)),
+              })),
+            };
+          }
+
+          case "export_analysis_midi": {
+            const assetId = String(args.assetId || cur.loadedAssetId || "");
+            const analysis =
+              (assetId ? libraryClient.getAnalysis(assetId) : null) || cur.sampleAnalysis;
+            if (!analysis) throw new Error("Analyse a sample first (analyze_sample).");
+            const result = analysisToMidi(analysis, {
+              bpm: typeof args.bpm === "number" ? args.bpm : analysis.bpm ?? cur.projectBpm,
+              quantizeBeats: typeof args.quantizeBeats === "number" ? args.quantizeBeats : 0.25,
+              melody: args.melody !== false,
+              drums: args.drums !== false,
+            });
+            const safeName = (cur.track.name || "CrateLab").replace(/[^a-z0-9]+/gi, "_");
+            const filename = String(args.filename || `${safeName}_${Math.round(result.bpm)}bpm_analysis.mid`);
+            if (args.download === true) {
+              triggerDownload(new Blob([result.bytes as unknown as BlobPart], { type: "audio/midi" }), filename);
+            }
+            return {
+              filename,
+              bpm: result.bpm,
+              noteCount: result.noteCount,
+              drumCount: result.drumCount,
+              quantized: result.quantized,
+              dataBase64: bytesToBase64(result.bytes),
+            };
+          }
+
+          case "export_audio": {
+            const format = String(args.format || "wav24");
+            const allowed = ["wav16", "wav24", "wav32f", "flac16", "flac24", "ogg", "aac", "mp3"];
+            if (!allowed.includes(format)) {
+              throw new Error(`Unsupported export format '${format}'. Use one of: ${allowed.join(", ")}.`);
+            }
+            if (format === "mp3") {
+              return { ok: false, code: "FEATURE_UNAVAILABLE", error: MP3_BLOCKER };
+            }
+            if ((format === "ogg" || format === "aac") && !args.allowRealtime) {
+              const caps = await probeCapabilities(cur.buffer?.sampleRate ?? 44100);
+              const cap = caps.capabilities.find((c) => c.format === format);
+              if (!cap?.available || cap.realtime) {
+                return {
+                  ok: false,
+                  code: "FEATURE_UNAVAILABLE",
+                  error: cap?.reason || `${format} encoding is not available in this browser session.`,
+                };
+              }
+            }
+            const st = dawRef.current;
+            let channels: Float32Array[] = [];
+            let rate = 44100;
+            if (st.tracks.length > 0) {
+              const rendered = await queueHeavyRender(() =>
+                renderArrangementAudio(projectAssets.getBuffer(LEGACY_ASSET_ID) || cur.buffer, cur.fxGraph, st, {
+                  mix: ensureMixState(cur.mix, st.tracks),
+                  applyMaster: true,
+                  includeReturns: true,
+                  playbackActive: Boolean(isDawPlayingRef.current),
+                })
+              );
+              rate = rendered.buffer.sampleRate;
+              for (let c = 0; c < rendered.buffer.numberOfChannels; c++) channels.push(rendered.buffer.getChannelData(c));
+            } else if (cur.buffer) {
+              rate = cur.buffer.sampleRate;
+              for (let c = 0; c < cur.buffer.numberOfChannels; c++) channels.push(cur.buffer.getChannelData(c));
+            } else {
+              throw new Error("Nothing to export — load a sample or add tracks first.");
+            }
+            const safeName = (cur.track.name || "CrateLab").replace(/[^a-z0-9]+/gi, "_");
+            const meta = (args.metadata && typeof args.metadata === "object" ? args.metadata : {}) as Record<string, string>;
+            const result = await exportAudio(channels, rate, {
+              format: format as ExportAudioOptions["format"],
+              bitrate: typeof args.bitrate === "number" ? args.bitrate : undefined,
+              normalize: args.normalize === "peak" || args.normalize === "lufs" ? args.normalize : "off",
+              targetLufs: typeof args.targetLufs === "number" ? args.targetLufs : undefined,
+              truePeakDb: typeof args.truePeakDb === "number" ? args.truePeakDb : -1,
+              dither: args.dither === "none" || args.dither === "shaped" || args.dither === "tpdf" ? args.dither : "tpdf",
+              metadata: {
+                title: typeof meta.title === "string" ? meta.title : cur.track.name || "CrateLab Export",
+                artist: typeof meta.artist === "string" ? meta.artist : cur.track.artist || "CrateLab",
+                album: typeof meta.album === "string" ? meta.album : undefined,
+                comment: typeof meta.comment === "string" ? meta.comment : undefined,
+                genre: typeof meta.genre === "string" ? meta.genre : undefined,
+                date: typeof meta.date === "string" ? meta.date : undefined,
+                copyright: typeof meta.copyright === "string" ? meta.copyright : undefined,
+              },
+              filename: String(args.filename || `${safeName}_${cur.projectBpm}bpm.${format === "flac16" || format === "flac24" ? "flac" : format === "ogg" ? "ogg" : format === "aac" ? "aac" : "wav"}`),
+            });
+            let savedPath: string | null = null;
+            if (args.download !== false) {
+              savedPath = await saveRenderBlob(result.blob, result.filename);
+            }
+            flashStatus(`MCP: exported ${result.filename} (${result.report.truePeakDb.toFixed(2)} dBTP)`);
+            return {
+              filename: result.filename,
+              mimeType: result.mimeType,
+              savedPath,
+              report: result.report,
+              dataBase64: args.includeData === true ? bytesToBase64(result.bytes) : undefined,
+            };
           }
 
           case "bounce_master": {
@@ -7809,6 +13530,7 @@ export const AppShell: React.FC = () => {
                   strips: snapshot.strips,
                   master: snapshot.master,
                   returns: snapshot.returns || prev.returns,
+                  routing: snapshot.routing ?? prev.routing,
                 },
                 dawRef.current.tracks
               );
@@ -7817,6 +13539,7 @@ export const AppShell: React.FC = () => {
                 strips: restored.strips,
                 master: { ...snapshot.master },
                 returns: restored.returns,
+                routing: restored.routing,
                 activeSnapshotId: snapshot.id,
               };
             });
@@ -7824,6 +13547,196 @@ export const AppShell: React.FC = () => {
             return { snapshotId: snapshot.id, name: snapshot.name, master: snapshot.master };
           }
 
+
+          // --- Composition tools: chord track, transforms, grooves, drums ---
+          case "get_chord_track": {
+            return {
+              chordTrack: cur.chordTrack,
+              padMode: cur.chordTrack.padMode,
+              pads: padChords(cur.chordTrack).map((pad) => ({
+                index: pad.index,
+                label: pad.label,
+                symbol: pad.symbol,
+                notes: pad.notes,
+              })),
+              progressions: PROGRESSION_PRESETS.map((p) => ({
+                id: p.id,
+                name: p.name,
+                scale: p.scale,
+                degrees: p.degrees,
+                seventh: Boolean(p.seventh),
+                description: p.description,
+              })),
+              chordSets: cur.chordTrack.sets.map((set) => ({
+                id: set.id,
+                name: set.name,
+                key: set.key,
+                scale: set.scale,
+                chordCount: set.events.length,
+              })),
+            };
+          }
+
+          case "set_chord_track": {
+            const next = handleSetChordTrack(args as any);
+            return {
+              key: next.key,
+              scale: next.scale,
+              enabled: next.enabled,
+              padMode: next.padMode,
+              chordCount: next.events.length,
+              events: next.events,
+            };
+          }
+
+          case "generate_chords": {
+            const result = handleGenerateChords({
+              ...(args as any),
+              presetId:
+                (args.presetId ? String(args.presetId) : undefined) ||
+                (args.progression ? String(args.progression) : undefined),
+            } as any);
+            return result;
+          }
+
+          case "detect_chords": {
+            const result = handleDetectChords(args as any);
+            return result;
+          }
+
+          case "save_chord_set": {
+            return handleSaveChordSet(args.name ? String(args.name) : undefined);
+          }
+
+          case "arpeggiate": {
+            return handleComposeTransform({
+              ...(args as any),
+              op: "arp",
+              trackId: args.trackId ? String(args.trackId) : undefined,
+              startBeat: finiteArg(args.startBeat, NaN) || undefined,
+              endBeat: finiteArg(args.endBeat, NaN) || undefined,
+            });
+          }
+
+          case "strum_notes": {
+            return handleComposeTransform({
+              ...(args as any),
+              op: "strum",
+              trackId: args.trackId ? String(args.trackId) : undefined,
+              startBeat: finiteArg(args.startBeat, NaN) || undefined,
+              endBeat: finiteArg(args.endBeat, NaN) || undefined,
+            });
+          }
+
+          case "note_repeat": {
+            return handleComposeTransform({
+              ...(args as any),
+              op: "repeat",
+              trackId: args.trackId ? String(args.trackId) : undefined,
+              startBeat: finiteArg(args.startBeat, NaN) || undefined,
+              endBeat: finiteArg(args.endBeat, NaN) || undefined,
+            });
+          }
+
+          case "quantize_notes": {
+            return handleComposeTransform({
+              ...(args as any),
+              op: "quantize",
+              trackId: args.trackId ? String(args.trackId) : undefined,
+              startBeat: finiteArg(args.startBeat, NaN) || undefined,
+              endBeat: finiteArg(args.endBeat, NaN) || undefined,
+            });
+          }
+
+          case "humanize_notes": {
+            return handleComposeTransform({
+              ...(args as any),
+              op: "humanize",
+              trackId: args.trackId ? String(args.trackId) : undefined,
+              startBeat: finiteArg(args.startBeat, NaN) || undefined,
+              endBeat: finiteArg(args.endBeat, NaN) || undefined,
+            });
+          }
+
+          case "set_note_expression": {
+            const field = String(args.field || "probability");
+            const op =
+              field === "ratchet"
+                ? "ratchet"
+                : field === "flam"
+                  ? "flam"
+                  : field === "swing"
+                    ? "swing"
+                    : "probability";
+            return handleComposeTransform({
+              ...(args as any),
+              op,
+              trackId: args.trackId ? String(args.trackId) : undefined,
+              startBeat: finiteArg(args.startBeat, NaN) || undefined,
+              endBeat: finiteArg(args.endBeat, NaN) || undefined,
+            });
+          }
+
+          case "fit_notes_to_scale": {
+            return handleComposeTransform({
+              ...(args as any),
+              op: "fitScale",
+              trackId: args.trackId ? String(args.trackId) : undefined,
+              startBeat: finiteArg(args.startBeat, NaN) || undefined,
+              endBeat: finiteArg(args.endBeat, NaN) || undefined,
+              root: finiteArg(args.root, cur.chordTrack.key),
+              scale: args.scale ? String(args.scale) : cur.chordTrack.scale,
+            });
+          }
+
+          case "extract_groove": {
+            const template = handleExtractGroove({
+              trackId: args.trackId ? String(args.trackId) : undefined,
+              kind: args.kind === "drums" ? "drums" : args.kind === "synth" ? "synth" : undefined,
+              sizeCells: finiteArg(args.sizeCells, 16),
+              name: args.name ? String(args.name) : undefined,
+              save: args.save !== false,
+              fromBeat: finiteArg(args.fromBeat, NaN) || undefined,
+              toBeat: finiteArg(args.toBeat, NaN) || undefined,
+            });
+            return { template, saved: args.save !== false };
+          }
+
+          case "apply_groove": {
+            return handleApplyGroove({
+              trackId: args.trackId ? String(args.trackId) : undefined,
+              templateId: args.templateId ? String(args.templateId) : undefined,
+              template: args.template && typeof args.template === "object" ? args.template : undefined,
+              strength: typeof args.strength === "number" ? args.strength : undefined,
+              timingAmount: typeof args.timingAmount === "number" ? args.timingAmount : undefined,
+              velocityAmount:
+                typeof args.velocityAmount === "number" ? args.velocityAmount : undefined,
+              kind: args.kind === "drums" || args.kind === "synth" ? args.kind : undefined,
+            });
+          }
+
+          case "list_grooves": {
+            return {
+              presets: GROOVE_PRESETS.map((preset) => ({
+                id: preset.id,
+                name: preset.name,
+                sizeCells: preset.sizeCells,
+                cells: preset.cells,
+              })),
+              saved: cur.grooveTemplates,
+            };
+          }
+
+          case "set_drum_dynamics": {
+            return handleSetDrumDynamics({
+              trackId: args.trackId ? String(args.trackId) : undefined,
+              lane: String(args.lane) as DrumLaneId,
+              step: typeof args.step === "number" ? args.step : undefined,
+              velocity: args.velocity as number | number[] | undefined,
+              probability: args.probability as number | number[] | undefined,
+              offsetSteps: args.offsetSteps as number | number[] | undefined,
+            });
+          }
 
           case "get_capabilities": {
             await libraryClient.init();
@@ -7885,8 +13798,33 @@ export const AppShell: React.FC = () => {
                 clips: t.clips?.length || 0,
               })),
               fxBuses: cur.fxBuses.map((b) => ({ id: b.id, name: b.name, muted: b.muted, nodes: b.graph.nodes.length })),
+              routing: (() => {
+                const plan = computeRoutingPlan(cur.dawTracks, cur.mix);
+                return {
+                  groups: plan.routing.groups.map((g) => ({ id: g.id, name: g.name, volume: g.volume, muted: g.muted, solo: g.solo })),
+                  vcas: plan.routing.vcas.map((v) => ({ id: v.id, name: v.name, gainDb: v.gainDb, members: v.memberIds.length })),
+                  connections: plan.routing.connections.length,
+                  laneConnections: plan.routing.laneConnections.length,
+                  pdcLatencySamples: plan.totalLatencySamples,
+                };
+              })(),
               controllers: cur.controllers.length,
               automationLanes: cur.automation.length,
+              automationMode: cur.automationMode,
+              automationClips: cur.automationClips.length,
+              macros: cur.macros.length,
+              modRoutes: cur.modRoutes.length,
+              parameterLinks: cur.parameterLinks.length,
+              chordTrack: {
+                enabled: cur.chordTrack.enabled,
+                key: cur.chordTrack.key,
+                scale: cur.chordTrack.scale,
+                chords: cur.chordTrack.events.length,
+                padMode: cur.chordTrack.padMode,
+              },
+              chordSets: cur.chordTrack.sets.length,
+              grooveTemplates: cur.grooveTemplates.length,
+              drumDynamicsTracks: cur.dawTracks.filter((t) => t.drumDynamics).length,
               markers: cur.markers.length,
               templates: ARRANGEMENT_TEMPLATES.length,
             };
@@ -7900,18 +13838,34 @@ export const AppShell: React.FC = () => {
               slices: cur.slices,
               tracks: cur.dawTracks,
               fxBuses: cur.fxBuses,
+              routing: cur.mix.routing,
               controllers: cur.controllers,
               automation: cur.automation,
+              automationClips: cur.automationClips,
+              macros: cur.macros,
+              modRoutes: cur.modRoutes,
+              parameterLinks: cur.parameterLinks,
+              chordTrack: cur.chordTrack,
               markers: cur.markers,
               loopRegion: cur.loopRegion,
               quantize: cur.quantize,
               hasAudio: Boolean(cur.buffer),
+              launcher: {
+                scenes: cur.launcherScenes,
+                quantizeBeats: cur.launcherQuantize,
+                performanceMode: cur.launcherPerformanceMode,
+              },
             });
 
           case "get_automation":
             return {
               controllers: cur.controllers,
               automation: cur.automation,
+              automationMode: cur.automationMode,
+              automationClips: cur.automationClips,
+              macros: cur.macros,
+              modRoutes: cur.modRoutes,
+              parameterLinks: cur.parameterLinks,
               lanesAvailable: true,
               params: ["volume", "pan", "filterCutoff", "send"],
             };
@@ -8890,6 +14844,14 @@ export const AppShell: React.FC = () => {
               <button className="cl-btn" onClick={() => void handleExportMidi()} title="Export the arrangement as a Standard MIDI File">
                 Export MIDI
               </button>
+              <button
+                className="cl-btn"
+                onClick={() => setMidiPanelOpen(true)}
+                title="MIDI CC learn, MPE, controller presets, monitor and clock sync"
+                aria-haspopup="dialog"
+              >
+                MIDI Controllers
+              </button>
             </div>
           </details>
           <span className="cl-capture-sep" aria-hidden="true" />
@@ -8909,6 +14871,16 @@ export const AppShell: React.FC = () => {
           >
             <IconCommand size={12} /> Commands
             <kbd className="cl-btn-kbd">{isMac ? "⌘K" : "Ctrl K"}</kbd>
+          </button>
+
+          <button
+            className={`cl-btn ${midiEnabled ? "cl-btn-active" : ""}`}
+            onClick={() => setMidiPanelOpen(true)}
+            aria-haspopup="dialog"
+            title="MIDI controllers, CC learn, MPE and clock sync"
+          >
+            MIDI
+            {midiDevices.length > 0 ? <span className="cl-midi-count">{midiDevices.length}</span> : null}
           </button>
 
           <button
@@ -9259,6 +15231,19 @@ export const AppShell: React.FC = () => {
           </button>
           <button
             role="tab"
+            id="cl-tab-analyze"
+            data-tab="analyze"
+            aria-selected={activeTab === "analyze"}
+            aria-controls="cl-workspace-panel"
+            tabIndex={activeTab === "analyze" ? 0 : -1}
+            className={`cl-tab ${activeTab === "analyze" ? "active" : ""}`}
+            onClick={() => setActiveTab("analyze")}
+            title="Sample intelligence — BPM, beat grid, key, notes, groove, tags and collections"
+          >
+            <IconWave size={13} /> Analyze
+          </button>
+          <button
+            role="tab"
             id="cl-tab-sequencer"
             data-tab="sequencer"
             aria-selected={activeTab === "sequencer"}
@@ -9268,6 +15253,45 @@ export const AppShell: React.FC = () => {
             onClick={() => setActiveTab("sequencer")}
           >
             <IconSequencer size={13} /> Sequencer
+          </button>
+          <button
+            role="tab"
+            id="cl-tab-patterns"
+            data-tab="patterns"
+            aria-selected={activeTab === "patterns"}
+            aria-controls="cl-workspace-panel"
+            tabIndex={activeTab === "patterns" ? 0 : -1}
+            className={`cl-tab ${activeTab === "patterns" ? "active" : ""}`}
+            onClick={() => setActiveTab("patterns")}
+            title="Pattern library, pattern clips and scene launcher"
+          >
+            <IconGrid size={13} /> Patterns
+          </button>
+          <button
+            role="tab"
+            id="cl-tab-score"
+            data-tab="score"
+            aria-selected={activeTab === "score"}
+            aria-controls="cl-workspace-panel"
+            tabIndex={activeTab === "score" ? 0 : -1}
+            className={`cl-tab ${activeTab === "score" ? "active" : ""}`}
+            onClick={() => setActiveTab("score")}
+            title="Score / notation editor with MIDI and MusicXML round-trip"
+          >
+            <IconScore size={13} /> Score
+          </button>
+          <button
+            role="tab"
+            id="cl-tab-pro"
+            data-tab="pro"
+            aria-selected={activeTab === "pro"}
+            aria-controls="cl-workspace-panel"
+            tabIndex={activeTab === "pro" ? 0 : -1}
+            className={`cl-tab ${activeTab === "pro" ? "active" : ""}`}
+            onClick={() => setActiveTab("pro")}
+            title="Video sync, surround/ambisonic export, local loops and MIDI controllers"
+          >
+            <IconVideo size={13} /> Pro
           </button>
           <button
             role="tab"
@@ -9308,6 +15332,15 @@ export const AppShell: React.FC = () => {
         </div>
 
         <div className="cl-tabs-actions">
+          <button
+            type="button"
+            className="cl-btn cl-btn-xs"
+            data-testid="open-export"
+            onClick={() => setExportOpen(true)}
+            title="Delivery — export WAV, FLAC, Ogg Opus or AAC with dither, metadata and true-peak safety"
+          >
+            <IconDownload size={12} /> Export
+          </button>
           <button
             type="button"
             className="cl-btn cl-btn-xs"
@@ -9360,7 +15393,110 @@ export const AppShell: React.FC = () => {
           />
         )}
 
+        {activeTab === "analyze" && (
+          <AnalysisPanel
+            buffer={buffer}
+            assetId={loadedAssetId}
+            trackName={track.name || "Current sample"}
+            projectBpm={projectBpm}
+            analysis={sampleAnalysis}
+            busy={analysisBusy}
+            progress={analysisProgress}
+            libraryVersion={libraryVersion}
+            onAnalyze={analyzeCurrentSample}
+            onAnalyzeLibrary={analyzeLibrarySamples}
+            onApplyBpm={applyDetectedBpm}
+            onApplyKey={applyDetectedKey}
+            onSliceToGrid={sliceToDetectedGrid}
+            onExportMidi={exportAnalysisMidi}
+            onSendMelody={sendMelodyToSynth}
+            onStatus={flashStatus}
+          />
+        )}
 
+
+        {activeTab === "score" && (
+          <ScoreEditor
+            score={scoreDraft || buildScoreNow()}
+            currentBeat={playheadStore.getSnapshot().beat}
+            isPlaying={isDawPlaying}
+            dirty={scoreDirty}
+            onChangeScore={handleScoreChange}
+            onBeginEdit={pushAutoUndo}
+            onSeekBeat={handleSeekBeat}
+            onApplyToArrangement={handleScoreApply}
+            onRefreshFromArrangement={handleScoreRefresh}
+            onExport={(format) => {
+              void handleScoreExport(format).catch((err) =>
+                flashStatus(`Score export failed: ${err?.message || err}`)
+              );
+            }}
+            onPrint={handleScorePrint}
+            statusMessage={scoreStatus}
+          />
+        )}
+        {activeTab === "pro" && (
+          <ProWorkspace
+            active={proTab}
+            onTab={setProTab}
+            video={
+              <VideoPanel
+                video={video.clip}
+                currentBeat={playheadStore.getSnapshot().beat}
+                isPlaying={isDawPlaying}
+                bpm={projectBpm}
+                bars={dawBars}
+                timeSignature={timeSignature}
+                tempoMap={effectiveTempoMap}
+                markers={markers}
+                onImportFile={handleVideoImport}
+                onUpdateVideo={handleVideoUpdate}
+                onRemoveVideo={handleVideoRemove}
+                onExportAudio={handleVideoExportAudio}
+                onSeekBeat={handleSeekBeat}
+                onStatus={setVideoStatus}
+              />
+            }
+            surround={
+              <MultichannelPanel
+                bpm={projectBpm}
+                bars={dawBars}
+                timeSignature={timeSignature}
+                durationSec={proSongDurationSec}
+                sampleRate={renderSampleRate}
+                onExport={(layoutId, bitDepth) =>
+                  handleExportMultichannel(layoutId, bitDepth, { download: true })
+                }
+                lastExport={multichannelLast}
+                statusMessage={multichannelStatus}
+              />
+            }
+            loops={
+              <LoopLibraryPanel
+                projectBpm={projectBpm}
+                getAudioContext={() => audioEngine.ensureContext()}
+                onAddToProject={handleLoopToProject}
+                onStatus={flashStatus}
+              />
+            }
+            controllers={
+              <ControllerPanel
+                settings={controllerSettings}
+                devices={midiDevices}
+                supported={isWebMidiSupported()}
+                connected={midiConnected}
+                lastMessage={midiLastMessage}
+                learningBindingId={midiLearningBindingId}
+                error={midiError}
+                onPresetChange={handleControllerPresetChange}
+                onRequestAccess={handleRequestMidiAccess}
+                onLearn={handleControllerLearn}
+                onResetOverrides={handleControllerResetMappings}
+                onStatus={flashStatus}
+              />
+            }
+          />
+        )}
         {activeTab === "mixer" && (
           <Mixer
             tracks={dawTracks}
@@ -9376,6 +15512,7 @@ export const AppShell: React.FC = () => {
             onSelectTrack={setSelectedTrackId}
             onUpdateTrack={handleMixerUpdateTrack}
             onChangeStrip={handleChangeStrip}
+            onChangeRouting={handleChangeRouting}
             onChangeMaster={handleChangeMaster}
             onChangeReturn={handleChangeReturn}
             onCaptureSnapshot={handleCaptureMixSnapshot}
@@ -9385,6 +15522,45 @@ export const AppShell: React.FC = () => {
             onExportBus={handleExportBus}
             onReport={handleMixReport}
             onTogglePlay={handleToggleDawPlay}
+          />
+        )}
+        {activeTab === "patterns" && (
+          <PatternsWorkspace
+            tracks={dawTracks}
+            selectedTrackId={selectedTrackId}
+            selectedPatternId={selectedPatternByTrack[selectedTrackId] || null}
+            bars={dawBars}
+            bpm={projectBpm}
+            beatsPerBar={beatsPerBar(timeSignature)}
+            scenes={launcherScenes}
+            launcher={launcherSnapshot}
+            quantizeBeats={launcherQuantize}
+            performanceMode={launcherPerformanceMode}
+            onSelectTrack={setSelectedTrackId}
+            onSelectPattern={handleSelectPattern}
+            onCreatePattern={handleCreatePattern}
+            onDuplicatePattern={handleDuplicatePattern}
+            onRenamePattern={handleRenamePattern}
+            onDeletePattern={handleDeletePattern}
+            onConvertTrack={handleConvertTrackToPatterns}
+            onAddClip={handleAddPatternClip}
+            onUpdateClip={handleUpdatePatternClip}
+            onRemoveClip={handleRemovePatternClip}
+            onSetClipAutomation={handleSetClipAutomation}
+            onUpdatePatternAutomation={handleUpdatePatternAutomation}
+            onBeginEdit={pushUndoSnapshot}
+            onLaunchScene={handleLaunchScene}
+            onLaunchSlot={handleLaunchSlot}
+            onStopTrack={handleStopTrackClip}
+            onStopAll={handleStopAllClips}
+            onAddScene={handleAddScene}
+            onRenameScene={handleRenameScene}
+            onDeleteScene={handleDeleteScene}
+            onSetSlotPattern={handleSetSceneSlotPattern}
+            onSetFollow={handleSetSceneFollow}
+            onSetQuantize={handleSetLauncherQuantize}
+            onTogglePerformanceMode={handleToggleLauncherPerformance}
+            onCaptureScene={handleCaptureLauncherScene}
           />
         )}
         {activeTab === "sequencer" && (
@@ -9402,8 +15578,73 @@ export const AppShell: React.FC = () => {
             timeSignature={timeSignature}
             markers={markers}
             automation={automation}
+            automationMode={automationMode}
+            automationClips={automationClips}
+            macros={macros}
+            modRoutes={modRoutes}
+            parameterLinks={parameterLinks}
+            chordTrack={chordTrack}
+            grooveTemplates={grooveTemplates}
             countInBars={countInBars}
             onUpdateAutomation={handleUpdateAutomation}
+            onChangeAutomationMode={handleChangeAutomationMode}
+            onChangeAutomationClips={setAutomationClips}
+            onChangeMacros={setMacros}
+            onChangeModRoutes={setModRoutes}
+            onChangeParameterLinks={setParameterLinks}
+            onUpdateChordTrack={handleUpdateChordTrack}
+            onGenerateChords={(options) => {
+              const cur = dawRef.current;
+              handleGenerateChords({
+                ...options,
+                key: cur.chordTrack.key,
+                scale: cur.chordTrack.scale,
+                bars: Math.max(options.bars, 1),
+              });
+            }}
+            onDetectChords={() => {
+              try {
+                handleDetectChords({});
+              } catch (err) {
+                flashStatus(String((err as Error)?.message || err));
+              }
+            }}
+            onSaveChordSet={() => {
+              try {
+                const saved = handleSaveChordSet();
+                pushToast({ kind: "success", message: `Chord set saved: ${saved.name}` });
+              } catch (err) {
+                flashStatus(String((err as Error)?.message || err));
+              }
+            }}
+            onAuditionChordNote={(midi) => handleAuditionChordConfigured([midi])}
+            onStampChordPad={handleStampChordPad}
+            onSaveGroove={handleSaveGroove}
+            onSetDrumDynamics={(trackId, lane, patch) => {
+              handleSetDrumDynamics({
+                trackId,
+                lane,
+                step: patch.step,
+                velocity: patch.velocity,
+                probability: patch.probability,
+                offsetSteps: patch.offsetSteps,
+              });
+            }}
+            onApplyGrooveToTrack={(trackId, templateId, strength) => {
+              try {
+                handleApplyGroove({ trackId, templateId, strength });
+              } catch (err) {
+                flashStatus(String((err as Error)?.message || err));
+              }
+            }}
+            onExtractGrooveFromTrack={(trackId) => {
+              try {
+                handleExtractGroove({ trackId, save: true });
+                pushToast({ kind: "success", message: "Groove extracted from the selected track" });
+              } catch (err) {
+                flashStatus(String((err as Error)?.message || err));
+              }
+            }}
             onUpdateMarkers={(next) => setMarkers(next)}
             onAddMarker={(kind) => handleAddMarker(kind)}
             onChangeTimeSignature={handleChangeTimeSignature}
@@ -9498,6 +15739,35 @@ export const AppShell: React.FC = () => {
             onRemoveSampleClip={handleRemoveSampleClip}
             onDropSampleOnTrack={handleDropSampleOnTrack}
             onAssignTrackAsset={handleAssignTrackAsset}
+            folders={trackFolders}
+            onAddTrackFolder={handleAddTrackFolder}
+            onUpdateTrackFolder={handleUpdateTrackFolder}
+            onRemoveTrackFolder={handleRemoveTrackFolder}
+            onAssignTrackFolder={handleAssignTrackFolder}
+            rippleEnabled={rippleEnabled}
+            onToggleRipple={() => setRippleEnabled((v) => !v)}
+            onRippleDeleteRange={handleRippleDeleteRange}
+            onRippleInsertBars={handleRippleInsertBars}
+            recordingTakeTrackId={recordingTakeTrackId}
+            recordingTakeStatus={recordingTakeStatus}
+            onStartTakeRecording={(trackId) => {
+              void handleStartTakeRecording(trackId);
+            }}
+            onStopTakeRecording={() => {
+              void handleStopTakeRecording();
+            }}
+            onImportTakeFile={(trackId, file) => {
+              void handleImportTakeFile(trackId, file);
+            }}
+            onSetActiveTake={handleSetActiveTake}
+            onCompRange={handleCompRange}
+            onClearComp={handleClearComp}
+            onUpdateTake={handleUpdateTake}
+            onRemoveTake={handleRemoveTake}
+            onUpdateTakeLane={handleUpdateTakeLane}
+            onRemoveTakeLane={handleRemoveTakeLane}
+            onSetCrossfade={handleSetCrossfade}
+            onRemoveCrossfade={handleRemoveCrossfade}
             selectedSliceIndex={selectedSlice?.index ?? 0}
             tracks={dawTracks}
             selectedTrackId={selectedTrackId}
@@ -9508,17 +15778,83 @@ export const AppShell: React.FC = () => {
               if (!orig) return;
               pushUndoSnapshot();
               const dupId = `trk-${orig.type}-${Date.now().toString(36)}`;
+              const patternIdMap = new Map<string, string>();
+              const patterns = (orig.patterns || []).map((pattern) => {
+                const copy = duplicatePattern(pattern, orig.patterns || []);
+                patternIdMap.set(pattern.id, copy.id);
+                return { ...copy, trackId: dupId };
+              });
+              const suffix = dupId.slice(-5);
+              // Clips, takes, comps and crossfades are track-scoped: re-own and
+              // re-id them so the copy is independent of the original while
+              // asset references stay shared.
+              const clipIdMap = new Map<string, string>();
+              const clips = (orig.clips || []).map((c) => {
+                const nextId = `${c.id}-${suffix}`;
+                clipIdMap.set(c.id, nextId);
+                return { ...c, id: nextId, trackId: dupId };
+              });
+              const takeLanes = (orig.takeLanes || []).map((lane) => {
+                const laneId = `${lane.id}-${suffix}`;
+                const takeIdMap = new Map<string, string>();
+                const takes = lane.takes.map((take) => {
+                  const nextId = `${take.id}-${suffix}`;
+                  takeIdMap.set(take.id, nextId);
+                  return { ...take, id: nextId, laneId };
+                });
+                const activeBase = lane.activeTakeId
+                  ? takeIdMap.get(lane.activeTakeId) || null
+                  : takes[0]?.id || null;
+                return {
+                  ...lane,
+                  id: laneId,
+                  trackId: dupId,
+                  activeTakeId: activeBase || takes[0]?.id || null,
+                  takes,
+                  comp: lane.comp
+                    .filter((segment) => takeIdMap.has(segment.takeId))
+                    .map((segment) => ({
+                      ...segment,
+                      id: `${segment.id}-${suffix}`,
+                      takeId: takeIdMap.get(segment.takeId)!,
+                    })),
+                };
+              });
+              const crossfades = (orig.crossfades || [])
+                .filter(
+                  (xfade) =>
+                    clipIdMap.has(xfade.leftClipId) && clipIdMap.has(xfade.rightClipId)
+                )
+                .map((xfade) => ({
+                  ...xfade,
+                  id: `${xfade.id}-${suffix}`,
+                  trackId: dupId,
+                  leftClipId: clipIdMap.get(xfade.leftClipId)!,
+                  rightClipId: clipIdMap.get(xfade.rightClipId)!,
+                }));
               const dup: DawTrack = {
                 ...JSON.parse(JSON.stringify(orig)),
                 id: dupId,
                 name: `${orig.name} Copy`,
-                // Clips are track-scoped: re-own and re-id them so the copy is
-                // independent of the original (asset references are shared).
-                clips: (orig.clips || []).map((c) => ({
-                  ...c,
-                  id: `${c.id}-${dupId.slice(-5)}`,
-                  trackId: dupId,
-                })),
+                patterns,
+                activePatternId: orig.activePatternId
+                  ? patternIdMap.get(orig.activePatternId)
+                  : patterns[0]?.id,
+                clips,
+                patternClips: (orig.patternClips || [])
+                  .map((clip) => {
+                    const mapped = patternIdMap.get(clip.patternId);
+                    if (!mapped) return null;
+                    return {
+                      ...clip,
+                      id: `${clip.id}-${suffix}`,
+                      trackId: dupId,
+                      patternId: mapped,
+                    };
+                  })
+                  .filter(Boolean) as PatternClip[],
+                ...(takeLanes.length > 0 ? { takeLanes } : { takeLanes: undefined }),
+                ...(crossfades.length > 0 ? { crossfades } : { crossfades: undefined }),
               };
               setDawTracks((prev) => [...prev, dup]);
               setSelectedTrackId(dup.id);
@@ -9535,7 +15871,23 @@ export const AppShell: React.FC = () => {
                 );
               }
               setAutomation((prev) => prev.filter((l) => l.trackId !== id));
+              setAutomationClips((prev) => prev.filter((c) => c.trackId !== id));
               setControllers((prev) => prev.filter((c) => c.targetTrackId !== id));
+              setLauncherScenes((prev) =>
+                prev.map((scene) => {
+                  if (!(id in scene.slots)) return scene;
+                  const slots = { ...scene.slots };
+                  delete slots[id];
+                  return { ...scene, slots };
+                })
+              );
+              setMacros((prev) =>
+                prev.map((m) => ({ ...m, targets: m.targets.filter((t) => t.trackId !== id) }))
+              );
+              setModRoutes((prev) => prev.filter((r) => r.targetTrackId !== id));
+              setParameterLinks((prev) =>
+                prev.filter((l) => l.sourceTrackId !== id && l.targetTrackId !== id)
+              );
               setMix((prev) => {
                 const strips = { ...prev.strips };
                 delete strips[id];
@@ -9545,6 +15897,22 @@ export const AppShell: React.FC = () => {
             onUpdateTrack={(id, patch) => {
               if ("events" in patch || "synthSteps" in patch || "mutedBars" in patch || "drumGrid" in patch) {
                 pushAutoUndo();
+              }
+              if (typeof patch.volume === "number") {
+                recordLiveAutomation(id, "volume", patch.volume, "move");
+                scheduleAutomationRelease(id, "volume");
+              }
+              if (typeof patch.pan === "number") {
+                recordLiveAutomation(id, "pan", patch.pan, "move");
+                scheduleAutomationRelease(id, "pan");
+              }
+              if (typeof patch.fxSendLevel === "number") {
+                recordLiveAutomation(id, "send", patch.fxSendLevel, "move");
+                scheduleAutomationRelease(id, "send");
+              }
+              if (patch.synthPatch && typeof patch.synthPatch.filterCutoff === "number") {
+                recordLiveAutomation(id, "filterCutoff", patch.synthPatch.filterCutoff, "move");
+                scheduleAutomationRelease(id, "filterCutoff");
               }
               setDawTracks((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
             }}
@@ -9749,7 +16117,70 @@ export const AppShell: React.FC = () => {
                   <span className="cl-sampler-track-meta">
                     {slices.length} chop{slices.length === 1 ? "" : "s"}
                     {activeBuffer ? ` · ${activeBuffer.duration.toFixed(2)}s` : " · no audio yet"}
+                    {activeSamplerTrack?.samplerMapping
+                      ? ` · ${activeSamplerTrack.samplerMapping.zones.length} mapping zones`
+                      : ""}
                   </span>
+                  <button
+                    className={`cl-btn cl-btn-xs ${mappingOpen ? "active" : ""}`}
+                    aria-pressed={mappingOpen}
+                    onClick={() => setMappingOpen((open) => !open)}
+                    title="Show multisample zones, drum layers and pad performance"
+                  >
+                    Mapping
+                  </button>
+                  <button
+                    className="cl-btn cl-btn-xs"
+                    disabled={!selectedSlice}
+                    title="Toggle real granular playback for the selected chop and open the mapping editor"
+                    onClick={() => {
+                      if (!selectedSlice) return;
+                      const track = activeSamplerTrackRef.current;
+                      if (!track) return;
+                      pushUndoSnapshot();
+                      const base =
+                        track.samplerMapping ||
+                        (slices.length > 0
+                          ? createMappingFromSlices(slices)
+                          : createEmptyMapping());
+                      const existing = base.zones.find(
+                        (z) => z.sliceIndex === selectedSlice.index
+                      );
+                      const zones = existing
+                        ? base.zones.map((z) =>
+                            z.id === existing.id
+                              ? {
+                                  ...z,
+                                  granular: {
+                                    ...(z.granular || DEFAULT_GRANULAR_SETTINGS),
+                                    enabled: !z.granular?.enabled,
+                                  },
+                                }
+                              : z
+                          )
+                        : [
+                            ...base.zones,
+                            createSamplerZone({
+                              name: selectedSlice.name,
+                              sliceIndex: selectedSlice.index,
+                              gain: selectedSlice.gain,
+                              pan: selectedSlice.pan,
+                              chokeGroup: selectedSlice.chokeGroup,
+                              triggerMode: selectedSlice.triggerMode,
+                              granular: { ...DEFAULT_GRANULAR_SETTINGS, enabled: true },
+                            }),
+                          ];
+                      updateSamplerMapping({ ...base, enabled: true, zones });
+                      setMappingOpen(true);
+                      flashStatus(
+                        existing?.granular?.enabled
+                          ? `Granular off for “${selectedSlice.name}”`
+                          : `Granular on for “${selectedSlice.name}” — adjust grain, spray, scan/cloud and pitch in Mapping`
+                      );
+                    }}
+                  >
+                    Granular
+                  </button>
                 </div>
               </div>
             )}
@@ -9767,10 +16198,15 @@ export const AppShell: React.FC = () => {
                 onLayoutChange={handleLayoutChange}
                 onOctaveShiftChange={setOctaveShift}
                 onPadDown={(s) => {
-                  triggerSlice(s);
+                  if (activeSamplerTrack?.samplerMapping?.enabled) {
+                    triggerMappedPad(s.index, 0.9);
+                  } else {
+                    triggerSlice(s);
+                  }
                 }}
                 onPadUp={(s) => {
                   audioEngine.releaseVoice(`pad:${activeSamplerIdRef.current || "main"}:${s.id}:0`, s.triggerMode);
+                  if (activeSamplerTrack?.samplerMapping?.enabled) releaseMappedPad(s.index);
                 }}
                 onChromaticDown={(semi) => {
                   if (!selectedSlice) return;
@@ -9836,7 +16272,31 @@ export const AppShell: React.FC = () => {
                   onStopPreview={handleStopAutotunePreview}
                   onApply={handleApplyAutotune}
                 />
+                <SamplerToolsPanel
+                  buffer={activeBuffer}
+                  slice={selectedSlice}
+                  onPreview={handlePreviewSampleTools}
+                  onStopPreview={handleStopSampleToolsPreview}
+                  onCommit={handleCommitSampleTools}
+                />
               </>
+            )}
+
+            {activeTab === "sampler" && mappingOpen && (activeBuffer || slices.length > 0) && (
+              <SamplerMappingEditor
+                mapping={activeSamplerTrack?.samplerMapping || null}
+                slices={slices}
+                sampleRate={activeBuffer?.sampleRate}
+                onMappingChange={(mapping) => {
+                  pushUndoSnapshot();
+                  updateSamplerMapping(mapping);
+                }}
+                onTriggerPad={triggerMappedPad}
+                onReleasePad={releaseMappedPad}
+                onTriggerZone={triggerMappedZoneById}
+                onReleaseZone={releaseMappedZoneById}
+                onStatus={flashStatus}
+              />
             )}
           </div>
         )}
@@ -9846,12 +16306,33 @@ export const AppShell: React.FC = () => {
             <NodeEditor
               graph={fxGraph}
               activeBusId={activeFxBusId}
+              totalBeats={dawBars * beatsPerBar(timeSignature)}
               onGraphChange={handleGraphChange}
               onParamChange={handleGraphParamChange}
             />
           </div>
         )}
       </div>
+
+      {midiPanelOpen && (
+      <MidiPanel
+        onClose={() => setMidiPanelOpen(false)}
+        devices={midiDevices}
+        status={midiStatus}
+        enabled={midiEnabled}
+        onToggleEnabled={() => {
+          setMidiEnabled((value) => {
+            const next = !value;
+            setMidiStatus(next ? "Requesting MIDI access…" : "MIDI input is off");
+            return next;
+          });
+        }}
+        selectedTrackName={
+          dawTracks.find((track) => track.id === selectedTrackId)?.name || undefined
+        }
+        clockState={midiClockState}
+      />
+      )}
 
       <HelpPanel
         open={helpOpen}
@@ -9885,6 +16366,23 @@ export const AppShell: React.FC = () => {
       />
 
       <ShortcutSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+      <ExportDialog
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        capabilities={capabilityReport}
+        onProbe={probeExportFormats}
+        projectName={track.name || "CrateLab Project"}
+        projectBpm={projectBpm}
+        projectKey={track.key || "—"}
+        sampleRate={
+          typeof window !== "undefined" && audioEngine.getContext()
+            ? audioEngine.getContext()!.sampleRate
+            : 44100
+        }
+        onExport={handleExportDelivery}
+        onStatus={flashStatus}
+      />
 
       <OnboardingTour
         open={tourOpen}

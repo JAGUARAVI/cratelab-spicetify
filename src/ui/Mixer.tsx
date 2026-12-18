@@ -6,14 +6,22 @@ import {
   ChannelSends,
   ChannelStrip,
   DawTrack,
+  DrumLaneId,
   FxBus,
+  LaneRoutingConnection,
   LoopRegion,
   MasterStrip,
   MixExportOptions,
   MixFormat,
+  MixGroup,
   MixNormalizeMode,
   MixReturn,
+  MixRouting,
   MixState,
+  MixVca,
+  RoutingConnection,
+  RoutingTargetId,
+  RoutingTap,
 } from "../types";
 import { audioEngine } from "../audio/AudioEngine";
 import {
@@ -22,7 +30,15 @@ import {
   LoudnessReport,
   mixerEngine,
 } from "../audio/MixerEngine";
+import {
+  createMixGroup,
+  createMixVca,
+  defaultMixRouting,
+  newLaneRoutingConnectionId,
+  newRoutingConnectionId,
+} from "../audio/routing";
 import { IconDownload, IconMeter, IconPlay, IconStop } from "./Icons";
+import { MasterDynamicsMeters, MasterLimiterMeter } from "./DynamicsMeters";
 
 export interface MixerStripPatch {
   inputTrimDb?: number;
@@ -30,6 +46,7 @@ export interface MixerStripPatch {
   eq?: Partial<ChannelEq>;
   comp?: Partial<ChannelCompressor>;
   sends?: Partial<ChannelSends>;
+  latencySamples?: number;
 }
 
 export interface MixerExportOptions extends MixExportOptions {
@@ -51,13 +68,17 @@ export interface MixerProps {
   onSelectTrack: (id: string) => void;
   onUpdateTrack: (id: string, patch: Partial<DawTrack>) => void;
   onChangeStrip: (trackId: string, strip: ChannelStrip) => void;
+  onChangeRouting: (routing: MixRouting) => void;
   onChangeMaster: (patch: Partial<MasterStrip>) => void;
   onChangeReturn: (id: string, patch: Partial<MixReturn>) => void;
   onCaptureSnapshot: (slot: "A" | "B") => void;
   onRecallSnapshot: (snapshotId: string) => void;
   onExportMaster: (opts: MixerExportOptions) => Promise<unknown> | void;
   onExportStems: (
-    opts: MixerExportOptions & { scope: "tracks" | "buses" | "both" }
+    opts: MixerExportOptions & {
+      scope: "tracks" | "buses" | "groups" | "both" | "all";
+      groupId?: string;
+    }
   ) => Promise<unknown> | void;
   onExportBus: (busId: string, opts: MixExportOptions) => Promise<unknown> | void;
   onReport: () => Promise<unknown> | void;
@@ -85,7 +106,7 @@ function levelPct(db: number): number {
  * of sliders/selects) 20 times a second while the Mixer tab was open.
  */
 const EMPTY_MASTER = { peakDb: -120, rmsDb: -120, momentaryLufs: -70, integratedLufs: -70 };
-const EMPTY_METERS: LiveMixMeters = { channels: {}, master: EMPTY_MASTER };
+const EMPTY_METERS: LiveMixMeters = { channels: {}, groups: {}, master: EMPTY_MASTER };
 let meterSnapshot: LiveMixMeters = EMPTY_METERS;
 const meterListeners = new Set<() => void>();
 
@@ -104,7 +125,7 @@ function subscribeMeters(listener: () => void) {
 function useChannelLevel(trackId: string) {
   return useSyncExternalStore(
     subscribeMeters,
-    () => meterSnapshot.channels[trackId],
+    () => meterSnapshot.channels[trackId] ?? meterSnapshot.groups[trackId],
     () => undefined
   );
 }
@@ -412,6 +433,17 @@ const ChannelStripViewInner: React.FC<{
       <div className="cl-mix-section cl-mix-trims">
         <Slider compact label="IN" value={strip.inputTrimDb} min={-24} max={12} step={0.5} format={(v) => fmt(v, 1, " dB")} onChange={(v) => patchStrip({ inputTrimDb: v })} />
         <Slider compact label="OUT" value={strip.outputTrimDb} min={-24} max={12} step={0.5} format={(v) => fmt(v, 1, " dB")} onChange={(v) => patchStrip({ outputTrimDb: v })} />
+        <Slider
+          compact
+          label="LAT"
+          value={strip.latencySamples ?? 0}
+          min={0}
+          max={96000}
+          step={1}
+          format={(v) => `${Math.round(v)} smp`}
+          title="Declared insert/process latency (samples), compensated across every parallel path"
+          onChange={(v) => patchStrip({ latencySamples: v })}
+        />
         <label className="cl-mix-select-row" title="Output destination">
           <span>BUS</span>
           <select
@@ -478,6 +510,472 @@ const ReturnStrip: React.FC<{
   </div>
 );
 
+const GroupStrip: React.FC<{
+  group: MixGroup;
+  strip: ChannelStrip;
+  onPatchGroup: (id: string, patch: Partial<MixGroup>) => void;
+  onRemoveGroup: (id: string) => void;
+  onPatchStrip: (id: string, patch: MixerStripPatch) => void;
+}> = ({ group, strip, onPatchGroup, onRemoveGroup, onPatchStrip }) => {
+  return (
+    <div
+      className={`cl-mix-strip cl-mix-group-strip ${group.muted ? "muted" : ""}`}
+      style={{ "--cl-strip-color": group.color } as React.CSSProperties}
+    >
+      <div className="cl-mix-strip-head">
+        <span className="cl-mix-strip-dot" />
+        <div className="cl-mix-strip-title">
+          <input
+            className="cl-mix-group-name"
+            value={group.name}
+            aria-label="Group name"
+            onChange={(e) => onPatchGroup(group.id, { name: e.target.value })}
+          />
+          <div className="cl-mix-strip-type">GROUP</div>
+        </div>
+        <button
+          className="cl-mix-close"
+          title="Delete group (its matrix connections are removed)"
+          onClick={() => onRemoveGroup(group.id)}
+        >
+          ×
+        </button>
+      </div>
+      <div className="cl-mix-strip-body">
+        <div className="cl-mix-strip-fader">
+          <input
+            type="range"
+            className="cl-mix-fader"
+            min={0}
+            max={1.5}
+            step={0.01}
+            value={group.volume}
+            title={`Fader ${fmt(20 * Math.log10(Math.max(1e-4, group.volume)), 1, " dB")}`}
+            onChange={(e) => onPatchGroup(group.id, { volume: Number(e.target.value) })}
+          />
+          <EditableNumber
+            className="cl-mix-fader-val"
+            value={20 * Math.log10(Math.max(1e-4, group.volume))}
+            min={-80}
+            max={3.5}
+            step={0.1}
+            format={(v) => `${fmt(v, 1)} dB`}
+            scale={1}
+            suffix="dB"
+            ariaLabel="Group fader level in decibels"
+            onChange={(db) => onPatchGroup(group.id, { volume: Math.min(1.5, Math.max(0, 10 ** (db / 20))) })}
+          />
+        </div>
+        <ChannelMeter trackId={group.id} />
+        <div className="cl-mix-strip-mini">
+          <Slider
+            compact
+            label="PAN"
+            value={group.pan}
+            min={-1}
+            max={1}
+            step={0.01}
+            format={(v) => (Math.abs(v) < 0.02 ? "C" : `${v < 0 ? "L" : "R"}${Math.round(Math.abs(v) * 100)}`)}
+            editScale={100}
+            onChange={(v) => onPatchGroup(group.id, { pan: v })}
+          />
+          <Slider
+            compact
+            label="WID"
+            value={group.stereoWidth ?? 1}
+            min={0}
+            max={2}
+            step={0.01}
+            format={(v) => `${Math.round(v * 100)}%`}
+            onChange={(v) => onPatchGroup(group.id, { stereoWidth: v })}
+          />
+          <div className="cl-mix-ms">
+            <button
+              className={`cl-mix-ms-btn ${group.muted ? "on mute" : ""}`}
+              onClick={() => onPatchGroup(group.id, { muted: !group.muted })}
+              title="Mute group"
+            >
+              M
+            </button>
+            <button
+              className={`cl-mix-ms-btn ${group.solo ? "on solo" : ""}`}
+              onClick={() => onPatchGroup(group.id, { solo: !group.solo })}
+              title="Solo group"
+            >
+              S
+            </button>
+          </div>
+        </div>
+      </div>
+      <div className="cl-mix-section">
+        <div className="cl-mix-section-head">
+          <span>GROUP EQ</span>
+          <button
+            className={`cl-mix-toggle ${strip.eq.enabled ? "on" : ""}`}
+            onClick={() => onPatchStrip(group.id, { eq: { enabled: !strip.eq.enabled } })}
+          >
+            {strip.eq.enabled ? "ON" : "OFF"}
+          </button>
+        </div>
+        <Slider compact label="LF" value={strip.eq.low} min={-18} max={18} step={0.5} format={(v) => fmt(v, 1, " dB")} onChange={(v) => onPatchStrip(group.id, { eq: { low: v } })} />
+        <Slider compact label="MID" value={strip.eq.mid} min={-18} max={18} step={0.5} format={(v) => fmt(v, 1, " dB")} onChange={(v) => onPatchStrip(group.id, { eq: { mid: v } })} />
+        <Slider compact label="HF" value={strip.eq.high} min={-18} max={18} step={0.5} format={(v) => fmt(v, 1, " dB")} onChange={(v) => onPatchStrip(group.id, { eq: { high: v } })} />
+      </div>
+      <div className="cl-mix-section">
+        <div className="cl-mix-section-head">
+          <span>GROUP COMP</span>
+          <button
+            className={`cl-mix-toggle ${strip.comp.enabled ? "on" : ""}`}
+            onClick={() => onPatchStrip(group.id, { comp: { enabled: !strip.comp.enabled } })}
+          >
+            {strip.comp.enabled ? "ON" : "OFF"}
+          </button>
+        </div>
+        <Slider compact label="THR" value={strip.comp.threshold} min={-60} max={0} step={0.5} format={(v) => fmt(v, 1, " dB")} onChange={(v) => onPatchStrip(group.id, { comp: { threshold: v } })} />
+        <Slider compact label="RAT" value={strip.comp.ratio} min={1} max={20} step={0.1} format={(v) => `${fmt(v, 1)}:1`} onChange={(v) => onPatchStrip(group.id, { comp: { ratio: v } })} />
+        <Slider compact label="MIX" value={strip.comp.mix} min={0} max={1} step={0.01} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => onPatchStrip(group.id, { comp: { mix: v } })} />
+      </div>
+      <div className="cl-mix-section">
+        <div className="cl-mix-section-head"><span>GROUP SENDS</span></div>
+        <Slider compact label="VERB" value={strip.sends.reverb} min={0} max={1} step={0.01} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => onPatchStrip(group.id, { sends: { reverb: v } })} />
+        <Slider compact label="DLY" value={strip.sends.delay} min={0} max={1} step={0.01} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => onPatchStrip(group.id, { sends: { delay: v } })} />
+      </div>
+      <div className="cl-mix-section cl-mix-trims">
+        <Slider compact label="IN" value={strip.inputTrimDb} min={-24} max={12} step={0.5} format={(v) => fmt(v, 1, " dB")} onChange={(v) => onPatchStrip(group.id, { inputTrimDb: v })} />
+        <Slider compact label="OUT" value={strip.outputTrimDb} min={-24} max={12} step={0.5} format={(v) => fmt(v, 1, " dB")} onChange={(v) => onPatchStrip(group.id, { outputTrimDb: v })} />
+        <Slider
+          compact
+          label="LAT"
+          value={strip.latencySamples ?? 0}
+          min={0}
+          max={96000}
+          step={1}
+          format={(v) => `${Math.round(v)} smp`}
+          title="Declared insert/process latency compensated across all parallel buses"
+          onChange={(v) => onPatchStrip(group.id, { latencySamples: v })}
+        />
+      </div>
+    </div>
+  );
+};
+
+const VcaStrip: React.FC<{
+  vca: MixVca;
+  tracks: DawTrack[];
+  groups: MixGroup[];
+  onPatchVca: (id: string, patch: Partial<MixVca>) => void;
+  onRemoveVca: (id: string) => void;
+}> = ({ vca, tracks, groups, onPatchVca, onRemoveVca }) => {
+  const members = new Set(vca.memberIds);
+  const toggleMember = (id: string) => {
+    const next = new Set(members);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    onPatchVca(vca.id, { memberIds: Array.from(next) });
+  };
+  return (
+    <div className="cl-mix-vca" style={{ "--cl-strip-color": vca.color } as React.CSSProperties}>
+      <div className="cl-mix-vca-head">
+        <input
+          className="cl-mix-group-name"
+          value={vca.name}
+          aria-label="VCA name"
+          onChange={(e) => onPatchVca(vca.id, { name: e.target.value })}
+        />
+        <button className="cl-mix-close" onClick={() => onRemoveVca(vca.id)} title="Delete VCA">
+          ×
+        </button>
+      </div>
+      <EditableNumber
+        className="cl-mix-vca-gain"
+        value={vca.gainDb}
+        min={-60}
+        max={12}
+        step={0.5}
+        format={(v) => `${fmt(v, 1)} dB`}
+        scale={1}
+        suffix="dB"
+        ariaLabel="VCA gain in decibels"
+        onChange={(v) => onPatchVca(vca.id, { gainDb: v })}
+      />
+      <input
+        type="range"
+        className="cl-mix-vca-fader"
+        min={-60}
+        max={12}
+        step={0.5}
+        value={vca.gainDb}
+        onChange={(e) => onPatchVca(vca.id, { gainDb: Number(e.target.value) })}
+        aria-label="VCA gain"
+      />
+      <div className="cl-mix-vca-flags">
+        <button
+          className={`cl-mix-ms-btn ${vca.muted ? "on mute" : ""}`}
+          onClick={() => onPatchVca(vca.id, { muted: !vca.muted })}
+          title="Mute VCA members"
+        >
+          M
+        </button>
+        <button
+          className={`cl-mix-ms-btn ${vca.solo ? "on solo" : ""}`}
+          onClick={() => onPatchVca(vca.id, { solo: !vca.solo })}
+          title="Solo VCA members"
+        >
+          S
+        </button>
+        <span className="cl-mix-vca-count">{vca.memberIds.length}</span>
+      </div>
+      <details className="cl-mix-vca-members">
+        <summary>Members</summary>
+        <div className="cl-mix-vca-member-list">
+          {tracks.map((t) => (
+            <label key={t.id}>
+              <input type="checkbox" checked={members.has(t.id)} onChange={() => toggleMember(t.id)} />
+              {t.name}
+            </label>
+          ))}
+          {groups.map((g) => (
+            <label key={g.id}>
+              <input type="checkbox" checked={members.has(g.id)} onChange={() => toggleMember(g.id)} />
+              {g.name} (group)
+            </label>
+          ))}
+        </div>
+      </details>
+    </div>
+  );
+};
+
+const ROUTING_LANE_IDS: DrumLaneId[] = ["kick", "sub808", "snare", "hatClosed", "hatOpen", "perc"];
+
+const RoutingMatrix: React.FC<{
+  tracks: DawTrack[];
+  groups: MixGroup[];
+  routing: MixRouting;
+  onChangeRouting: (routing: MixRouting) => void;
+}> = ({ tracks, groups, routing, onChangeRouting }) => {
+  const destinations: RoutingTargetId[] = ["master", ...groups.map((g) => g.id)];
+  const sources: Array<{ id: string; name: string; kind: "track" | "group" }> = [
+    ...tracks.map((t) => ({ id: t.id, name: t.name, kind: "track" as const })),
+    ...groups.map((g) => ({ id: g.id, name: g.name, kind: "group" as const })),
+  ];
+
+  const explicitFor = (sourceId: string) =>
+    routing.connections.filter((c) => c.sourceId === sourceId);
+
+  const cellValue = (sourceId: string, targetId: string): number => {
+    const explicit = explicitFor(sourceId);
+    const match = explicit.find((c) => c.targetId === targetId);
+    if (match) return match.gain;
+    // Legacy/default route: sources with no explicit matrix connections feed
+    // master at unity.
+    return explicit.length === 0 && targetId === "master" ? 1 : 0;
+  };
+
+  const setCell = (sourceId: string, targetId: string, value: number) => {
+    const explicit = explicitFor(sourceId);
+    const existing = explicit.find((c) => c.targetId === targetId);
+    const tap: RoutingTap = existing?.tap ?? (explicit[0]?.tap ?? "postFader");
+    const connections: RoutingConnection[] = routing.connections.filter(
+      (c) => !(c.sourceId === sourceId && c.targetId === targetId)
+    );
+    // A zero-gain explicit cell intentionally silences the source instead of
+    // falling back to the implicit unity master route.
+    if (value > 0 || explicit.length > 0 || targetId === "master") {
+      connections.push({
+        id: existing?.id || newRoutingConnectionId(),
+        sourceId,
+        targetId,
+        gain: clamp(value, 0, 1.5),
+        tap,
+      });
+    }
+    onChangeRouting({ ...routing, connections });
+  };
+
+  const clearSource = (sourceId: string) => {
+    onChangeRouting({
+      ...routing,
+      connections: routing.connections.filter((c) => c.sourceId !== sourceId),
+    });
+  };
+
+  const setTap = (sourceId: string, tap: RoutingTap) => {
+    const explicit = explicitFor(sourceId);
+    if (explicit.length === 0) {
+      onChangeRouting({
+        ...routing,
+        connections: [
+          ...routing.connections,
+          {
+            id: newRoutingConnectionId(),
+            sourceId,
+            targetId: "master",
+            gain: 1,
+            tap,
+          },
+        ],
+      });
+      return;
+    }
+    onChangeRouting({
+      ...routing,
+      connections: routing.connections.map((c) =>
+        c.sourceId === sourceId ? { ...c, tap } : c
+      ),
+    });
+  };
+
+  const tapFor = (sourceId: string): RoutingTap => explicitFor(sourceId)[0]?.tap ?? "postFader";
+
+  const laneConnection = (trackId: string, lane: DrumLaneId): LaneRoutingConnection | undefined =>
+    routing.laneConnections.find((c) => c.trackId === trackId && c.lane === lane);
+
+  const setLane = (trackId: string, lane: DrumLaneId, target: string, gain: number) => {
+    const filtered = routing.laneConnections.filter(
+      (c) => !(c.trackId === trackId && c.lane === lane)
+    );
+    if (target) {
+      filtered.push({
+        id:
+          routing.laneConnections.find((c) => c.trackId === trackId && c.lane === lane)?.id ||
+          newLaneRoutingConnectionId(),
+        trackId,
+        lane,
+        targetId: target,
+        gain: clamp(gain, 0, 1.5),
+      });
+    }
+    onChangeRouting({ ...routing, laneConnections: filtered });
+  };
+
+  const drumTracks = tracks.filter((t) => t.type === "drums");
+
+  return (
+    <div className="cl-routing">
+      <div className="cl-routing-head">
+        <span>ROUTING MATRIX</span>
+        <span className="cl-routing-hint">
+          Cell gain 0–1.5 · POST/PRE fader tap · nested groups can feed each other (cycles are rejected)
+        </span>
+      </div>
+      <div className="cl-routing-matrix-wrap">
+        <table className="cl-routing-matrix">
+          <thead>
+            <tr>
+              <th>Source</th>
+              <th>Tap</th>
+              {destinations.map((id) => (
+                <th key={id}>
+                  {id === "master" ? "Master" : groups.find((g) => g.id === id)?.name || id}
+                </th>
+              ))}
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {sources.map((source) => (
+              <tr key={source.id} className={source.kind === "group" ? "group-row" : ""}>
+                <th title={`${source.kind}: ${source.id}`}>{source.name}</th>
+                <td>
+                  {source.kind === "track" ? (
+                    <select
+                      value={tapFor(source.id)}
+                      onChange={(e) => setTap(source.id, e.target.value as RoutingTap)}
+                      title="Tap point for this track's matrix outputs"
+                    >
+                      <option value="postFader">POST</option>
+                      <option value="preFader">PRE</option>
+                    </select>
+                  ) : (
+                    <span className="cl-routing-na">POST</span>
+                  )}
+                </td>
+                {destinations.map((target) => {
+                  const disabled = source.id === target;
+                  return (
+                    <td key={target} className={disabled ? "disabled" : ""}>
+                      {disabled ? (
+                        <span className="cl-routing-na">—</span>
+                      ) : (
+                        <EditableNumber
+                          className="cl-routing-cell"
+                          value={cellValue(source.id, target)}
+                          min={0}
+                          max={1.5}
+                          step={0.05}
+                          format={(v) => (v > 0 ? `${Math.round(v * 100)}%` : "off")}
+                          scale={100}
+                          ariaLabel={`${source.name} to ${target} gain`}
+                          onChange={(v) => setCell(source.id, target, v)}
+                        />
+                      )}
+                    </td>
+                  );
+                })}
+                <td>
+                  <button
+                    className="cl-chip cl-routing-clear"
+                    onClick={() => clearSource(source.id)}
+                    title="Remove explicit outputs and return to a unity master route"
+                  >
+                    Reset
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {drumTracks.length > 0 && (
+        <div className="cl-routing-lanes">
+          <div className="cl-routing-lanes-head">DRUM MULTI-OUT</div>
+          {drumTracks.map((track) => (
+            <div className="cl-routing-lane-track" key={track.id}>
+              <div className="cl-routing-lane-name">{track.name}</div>
+              {ROUTING_LANE_IDS.map((lane) => {
+                const connection = laneConnection(track.id, lane);
+                return (
+                  <div className="cl-routing-lane-row" key={lane}>
+                    <span>{lane}</span>
+                    <select
+                      value={connection?.targetId ?? ""}
+                      aria-label={`${track.name} ${lane} output`}
+                      onChange={(e) =>
+                        setLane(track.id, lane, e.target.value, connection?.gain ?? 1)
+                      }
+                    >
+                      <option value="">Main instrument bus</option>
+                      <option value="master">Master</option>
+                      {groups.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name}
+                        </option>
+                      ))}
+                    </select>
+                    <EditableNumber
+                      className="cl-routing-lane-gain"
+                      value={connection?.gain ?? 1}
+                      min={0}
+                      max={1.5}
+                      step={0.05}
+                      format={(v) => `${Math.round(v * 100)}%`}
+                      scale={100}
+                      ariaLabel={`${track.name} ${lane} gain`}
+                      onChange={(v) => setLane(track.id, lane, connection?.targetId ?? "", v)}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const Mixer: React.FC<MixerProps> = ({
   tracks,
   mix,
@@ -492,6 +990,7 @@ export const Mixer: React.FC<MixerProps> = ({
   onSelectTrack,
   onUpdateTrack,
   onChangeStrip,
+  onChangeRouting,
   onChangeMaster,
   onChangeReturn,
   onCaptureSnapshot,
@@ -605,6 +1104,60 @@ export const Mixer: React.FC<MixerProps> = ({
 
   const snapshotA = mix.snapshots.find((s) => s.name === "A");
   const snapshotB = mix.snapshots.find((s) => s.name === "B");
+  const routing = mix.routing ?? defaultMixRouting();
+  const groups = routing.groups;
+  const vcas = routing.vcas;
+
+  const patchGroup = useCallback(
+    (id: string, patch: Partial<MixGroup>) => {
+      onChangeRouting({
+        ...routing,
+        groups: routing.groups.map((g) => (g.id === id ? { ...g, ...patch } : g)),
+      });
+    },
+    [routing, onChangeRouting]
+  );
+
+  const addGroup = useCallback(() => {
+    const group = createMixGroup(`Group ${routing.groups.length + 1}`);
+    onChangeRouting({ ...routing, groups: [...routing.groups, group] });
+  }, [routing, onChangeRouting]);
+
+  const removeGroup = useCallback(
+    (id: string) => {
+      onChangeRouting({
+        ...routing,
+        groups: routing.groups.filter((g) => g.id !== id),
+        connections: routing.connections.filter(
+          (c) => c.sourceId !== id && c.targetId !== id
+        ),
+        laneConnections: routing.laneConnections.filter((c) => c.targetId !== id),
+      });
+    },
+    [routing, onChangeRouting]
+  );
+
+  const patchVca = useCallback(
+    (id: string, patch: Partial<MixVca>) => {
+      onChangeRouting({
+        ...routing,
+        vcas: routing.vcas.map((v) => (v.id === id ? { ...v, ...patch } : v)),
+      });
+    },
+    [routing, onChangeRouting]
+  );
+
+  const addVca = useCallback(() => {
+    const vca = createMixVca(`VCA ${routing.vcas.length + 1}`);
+    onChangeRouting({ ...routing, vcas: [...routing.vcas, vca] });
+  }, [routing, onChangeRouting]);
+
+  const removeVca = useCallback(
+    (id: string) => {
+      onChangeRouting({ ...routing, vcas: routing.vcas.filter((v) => v.id !== id) });
+    },
+    [routing, onChangeRouting]
+  );
 
   const exportOpts = useMemo(
     () => ({ format, normalize, targetLufs, fadeInSec, fadeOutSec }),
@@ -630,10 +1183,17 @@ export const Mixer: React.FC<MixerProps> = ({
         <div className="cl-mixer-title">
           <IconMeter size={14} /> Mix Console
           <span className="cl-mixer-sub">
-            {tracks.length} channels · {buses.length} FX buses · {projectBpm} BPM
+            {tracks.length} channels · {groups.length} groups · {vcas.length} VCAs ·{" "}
+            {buses.length} FX buses · {projectBpm} BPM
           </span>
         </div>
         <div className="cl-mixer-top-actions">
+          <button className="cl-btn cl-btn-sm" onClick={addGroup} title="Add a nested group bus">
+            + Group
+          </button>
+          <button className="cl-btn cl-btn-sm" onClick={addVca} title="Add a VCA fader">
+            + VCA
+          </button>
           <button className={`cl-btn cl-btn-sm ${isPlaying ? "cl-btn-active" : ""}`} onClick={onTogglePlay}>
             {isPlaying ? <IconStop size={11} /> : <IconPlay size={11} />}
             {isPlaying ? "Stop" : "Play"}
@@ -672,6 +1232,20 @@ export const Mixer: React.FC<MixerProps> = ({
 
       <div className="cl-mixer-scroll">
         <div className="cl-mixer-channels">
+          {vcas.length > 0 && (
+            <div className="cl-mixer-vcas">
+              {vcas.map((vca) => (
+                <VcaStrip
+                  key={vca.id}
+                  vca={vca}
+                  tracks={tracks}
+                  groups={groups}
+                  onPatchVca={patchVca}
+                  onRemoveVca={removeVca}
+                />
+              ))}
+            </div>
+          )}
           {tracks.map((track) => (
             <ChannelStripView
               key={track.id}
@@ -686,6 +1260,16 @@ export const Mixer: React.FC<MixerProps> = ({
               onPatchStrip={patchStrip}
             />
           ))}
+          {groups.map((group) => (
+            <GroupStrip
+              key={group.id}
+              group={group}
+              strip={mix.strips[group.id] ?? defaultChannelStrip(group.id)}
+              onPatchGroup={patchGroup}
+              onRemoveGroup={removeGroup}
+              onPatchStrip={patchStrip}
+            />
+          ))}
 
           <div className="cl-mix-master">
             <div className="cl-mix-master-head">
@@ -695,6 +1279,33 @@ export const Mixer: React.FC<MixerProps> = ({
               </span>
             </div>
             <MasterMeterSection lastReport={lastReport} master={mix.master} />
+
+            <div className="cl-mix-section cl-mix-dynamics">
+              <div className="cl-mix-section-head">
+                <span>MASTER DYNAMICS</span>
+                <MasterLimiterMeter enabled={Boolean(mix.master.truePeakLimiter)} />
+              </div>
+              <button
+                className={`cl-chip ${mix.master.truePeakLimiter ? "active" : ""}`}
+                title="Replace the stock limiter with the real lookahead true-peak limiter (AudioWorklet, 4x inter-sample detection)."
+                onClick={() => onChangeMaster({ truePeakLimiter: !mix.master.truePeakLimiter })}
+              >
+                TRUE-PEAK LIMITER {mix.master.truePeakLimiter ? "ON" : "OFF"}
+              </button>
+              {mix.master.truePeakLimiter && (
+                <Slider
+                  compact
+                  label="LOOK"
+                  value={mix.master.limiterLookaheadMs ?? 4}
+                  min={0.5}
+                  max={10}
+                  step={0.5}
+                  format={(v) => `${v.toFixed(1)} ms`}
+                  onChange={(v) => onChangeMaster({ limiterLookaheadMs: v })}
+                />
+              )}
+              <MasterDynamicsMeters compact />
+            </div>
 
             <div className="cl-mix-section">
               <div className="cl-mix-section-head">
@@ -833,7 +1444,10 @@ export const Mixer: React.FC<MixerProps> = ({
                 <button className="cl-btn cl-btn-sm" disabled={!!busy} onClick={() => run("stems", () => onExportStems({ ...exportOpts, scope: "buses" }))}>
                   <IconDownload size={11} /> Export Bus Stems
                 </button>
-                <button className="cl-btn cl-btn-sm" disabled={!!busy} onClick={() => run("stems", () => onExportStems({ ...exportOpts, scope: "both" }))}>
+                <button className="cl-btn cl-btn-sm" disabled={!!busy} onClick={() => run("stems", () => onExportStems({ ...exportOpts, scope: "groups" }))}>
+                  <IconDownload size={11} /> Export Group Stems
+                </button>
+                <button className="cl-btn cl-btn-sm" disabled={!!busy} onClick={() => run("stems", () => onExportStems({ ...exportOpts, scope: "all" }))}>
                   <IconDownload size={11} /> Export All Stems
                 </button>
                 <button className="cl-btn cl-btn-sm" disabled={!!busy || !exportBusId} onClick={() => run("bus", () => onExportBus(exportBusId, exportOpts))}>
@@ -847,6 +1461,12 @@ export const Mixer: React.FC<MixerProps> = ({
               </div>
             </div>
           </div>
+          <RoutingMatrix
+            tracks={tracks}
+            groups={groups}
+            routing={routing}
+            onChangeRouting={onChangeRouting}
+          />
         </div>
       </div>
     </div>

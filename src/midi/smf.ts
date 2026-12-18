@@ -45,6 +45,17 @@ export interface SmfProgramChange {
   program: number;
 }
 
+/**
+ * Key signature meta event (0x59). `fifths` is the signed circle-of-fifths
+ * position (-7..7) and `mode` follows the MIDI convention (0 = major,
+ * 1 = minor).
+ */
+export interface SmfKeySignature {
+  tick: number;
+  fifths: number;
+  mode: "major" | "minor";
+}
+
 export interface SmfTrack {
   index: number;
   name?: string;
@@ -54,6 +65,10 @@ export interface SmfTrack {
   timeSignatures: SmfTimeSignature[];
   markers: SmfMarker[];
   programChanges: SmfProgramChange[];
+  /** Key changes; optional so older callers/tests stay source-compatible. */
+  keySignatures?: SmfKeySignature[];
+  /** Non-serialized link back to the DAW track that produced this part. */
+  sourceTrackId?: string;
 }
 
 export interface SmfFile {
@@ -243,6 +258,7 @@ function parseTrack(
     timeSignatures: [],
     markers: [],
     programChanges: [],
+    keySignatures: [],
   };
   let tick = 0;
   let runningStatus = 0;
@@ -308,6 +324,18 @@ function parseTrack(
               tick,
               numerator: Math.max(1, payload[0]),
               denominator: Math.max(1, Math.pow(2, payload[1])),
+            });
+          }
+          break;
+        }
+        case 0x59: {
+          if (payload.length >= 2) {
+            // MIDI stores the circle-of-fifths position as a signed byte.
+            const raw = payload[0] > 127 ? payload[0] - 256 : payload[0];
+            track.keySignatures!.push({
+              tick,
+              fifths: Math.max(-7, Math.min(7, raw)),
+              mode: payload[1] === 1 ? "minor" : "major",
             });
           }
           break;
@@ -481,6 +509,10 @@ function serializeTrack(track: SmfTrack, ppq: number): number[] {
   for (const ts of track.timeSignatures || []) {
     const denomPow = Math.max(0, Math.round(Math.log2(Math.max(1, ts.denominator))));
     push(ts.tick, 1, metaEvent(0x58, [Math.max(1, Math.min(255, ts.numerator)), denomPow, 24, 8]));
+  }
+  for (const key of track.keySignatures || []) {
+    const fifths = Math.max(-7, Math.min(7, Math.round(key.fifths)));
+    push(key.tick, 1, metaEvent(0x59, [fifths < 0 ? fifths + 256 : fifths, key.mode === "minor" ? 1 : 0]));
   }
   for (const tempo of track.tempos || []) {
     const micros = Math.max(1, Math.min(0xffffff, Math.round(60_000_000 / Math.max(1, tempo.bpm))));

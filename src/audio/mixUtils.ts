@@ -1,4 +1,5 @@
-import { DawTrack, ModController } from "../types";
+import { DawTrack, ModController, TrackFolder } from "../types";
+import { effectiveClips, getAudibleTracks } from "../arrangement/takes";
 
 /**
  * Pure arrangement/mix helpers shared by the live DawTransport scheduler and the
@@ -6,9 +7,8 @@ import { DawTrack, ModController } from "../types";
  * or master bounce sounds like what the mixer plays live.
  */
 
-export function getActiveTracks(tracks: DawTrack[]): DawTrack[] {
-  const hasSolo = tracks.some((t) => t.solo);
-  return tracks.filter((t) => (hasSolo ? t.solo : !t.muted));
+export function getActiveTracks(tracks: DawTrack[], folders: TrackFolder[] = []): DawTrack[] {
+  return getAudibleTracks(tracks, folders);
 }
 
 export function evalModController(ctrl: ModController, beat: number): number {
@@ -140,8 +140,9 @@ export function extractSidechainHits(track: DawTrack | undefined, totalBeats: nu
     return hits;
   }
 
-  if (track.type === "sampler" && track.events) {
-    for (const ev of track.events) push(ev.beatStart);
+  if (track.type === "sampler" && (track.events || (track.clips?.length || 0) > 0 || (track.takeLanes?.length || 0) > 0)) {
+    for (const ev of track.events || []) push(ev.beatStart);
+    for (const clip of effectiveClips(track)) push(clip.startBeat);
     return hits.sort((a, b) => a - b);
   }
 

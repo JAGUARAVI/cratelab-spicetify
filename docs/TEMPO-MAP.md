@@ -52,6 +52,11 @@ Common model:
 - Project BPM remains the fallback/base tempo. A project with no map, an empty
   map or a one-point map at the base tempo is the historic fixed-tempo project.
 - Song events remain beat-based. Audio is scheduled at map-derived seconds.
+- Composition micro-timing (groove offsets, flam/ratchet hits, per-note swing)
+  and note gates convert beat/16th offsets into local seconds through the same
+  schedule, so generated and transformed notes follow step and ramp tempo maps.
+  Automation recording stores beats from the transport playhead and clips/macros/
+  modulation routes resolve on the beat timeline, independent of tempo changes.
 
 ### Engine integration
 

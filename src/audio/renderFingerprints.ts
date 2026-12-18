@@ -1,18 +1,25 @@
 import {
+  AutomationClip,
   AutomationLane,
   AutomationPoint,
   DawTrack,
   FxBus,
   FxGraphState,
-  MixState,
+  MixRouting,
+  MacroKnob,  MixState,
   ModController,
+  ModRoute,
+  ParameterLink,
   Slice,
   TempoMap,
   TimeSignature,
+  TrackFolder,
 } from "../types";
 import { isConstantTempoMap } from "../arrangement/tempoMap";
+import { effectiveClips } from "../arrangement/takes";
 import { tempoMapSignatureFull, tempoMapSignatureThrough } from "../arrangement/tempoScheduling";
 import { renderFingerprint } from "./RenderCache";
+import { instrumentFingerprint } from "../instruments/resolve";
 
 export interface RenderFingerprintState {
   bpm: number;
@@ -28,7 +35,14 @@ export interface RenderFingerprintState {
   mix: MixState;
   controllers: ModController[];
   automation: AutomationLane[];
+  /** Automation blocks, macros, links and matrix routes also change audio. */
+  automationClips?: AutomationClip[];
+  macros?: MacroKnob[];
+  modRoutes?: ModRoute[];
+  parameterLinks?: ParameterLink[];
   drumKit: string;
+  /** Arrangement folders (mute/solo change what a performance render contains). */
+  folders?: TrackFolder[];
 }
 
 /**
@@ -53,6 +67,40 @@ function tempoMapPayload(
 }
 
 /**
+ * Group/VCA/matrix state is baked into a performance render (it is pre-master
+ * but post-routing). Cached playback is one pre-mixed buffer and cannot be
+ * re-routed live, so any routing change must invalidate the cache. An empty
+ * legacy routing block is omitted to keep pre-group caches valid.
+ */
+function routingPayload(routing: MixRouting | undefined): unknown {
+  if (!routing) return undefined;
+  const empty =
+    routing.groups.length === 0 &&
+    routing.vcas.length === 0 &&
+    routing.connections.length === 0 &&
+    routing.laneConnections.length === 0;
+  if (empty) return undefined;
+  return {
+    groups: routing.groups,
+    vcas: routing.vcas,
+    connections: routing.connections,
+    laneConnections: routing.laneConnections,
+  };
+}
+
+/**
+ * Adds the resolved instrument fingerprint to a track payload. It includes the
+ * library/content version in addition to the raw state, so changing a preset
+ * or upgrading bundled samples invalidates the same render cache entries as the
+ * synth path.
+ */
+function withInstrumentVersion<T extends { instrument?: unknown }>(track: T): T {
+  const instrument = (track as { instrument?: Parameters<typeof instrumentFingerprint>[0] }).instrument;
+  const fingerprint = instrumentFingerprint(instrument);
+  return fingerprint ? ({ ...track, instrumentEngine: fingerprint } as T) : track;
+}
+
+/**
  * Fingerprint for a full/section performance-mix render. Master-strip changes
  * are intentionally omitted because performance caches render pre-master and
  * play through the live master chain.
@@ -71,14 +119,22 @@ export function performanceRenderFingerprint(state: RenderFingerprintState): str
     playbackSpeed: state.playbackSpeed,
     drumKit: state.drumKit,
     projectSlices: state.slices,
-    tracks: state.tracks.map((track) => ({ ...track, freeze: undefined })),
+    tracks: state.tracks.map((track) => withInstrumentVersion({ ...track, freeze: undefined })),
     fxBuses: state.fxBuses,
     fxGraph: state.fxGraph,
     controllers: state.controllers,
     automation: state.automation,
+    automationClips: state.automationClips || [],
+    macros: state.macros || [],
+    modRoutes: state.modRoutes || [],
+    parameterLinks: state.parameterLinks || [],
+    ...(Array.isArray(state.folders) && state.folders.length > 0
+      ? { folders: state.folders }
+      : {}),
     mix: {
       strips: state.mix.strips,
       returns: state.mix.returns,
+      routing: routingPayload(state.mix.routing),
     },
   });
 }
@@ -98,7 +154,7 @@ function sourceTrack(track: DawTrack): Record<string, unknown> {
     color: _color,
     ...source
   } = track;
-  return source;
+  return withInstrumentVersion(source);
 }
 
 /**
@@ -138,6 +194,14 @@ export function trackFreezeFingerprint(
         }
       : null,
     automation: state.automation.filter((lane) => lane.trackId === track.id),
+    automationClips: (state.automationClips || []).filter((clip) => clip.trackId === track.id),
+    macros: (state.macros || []).filter((macro) =>
+      macro.targets.some((target) => target.trackId === track.id)
+    ),
+    modRoutes: (state.modRoutes || []).filter((route) => route.targetTrackId === track.id),
+    parameterLinks: (state.parameterLinks || []).filter(
+      (link) => link.sourceTrackId === track.id || link.targetTrackId === track.id
+    ),
     controllers: state.controllers.filter((ctrl) => ctrl.targetTrackId === track.id),
     sidechainSource: sidechainTrack
       ? {
@@ -211,7 +275,9 @@ function projectedTrackForRange(
   startBeat: number,
   endBeat: number,
   barLength: number,
-  barSteps: number
+  barSteps: number,
+  bpm: number,
+  playbackSpeed: number
 ): DawTrack | null {
   const minBar = Math.floor(startBeat / barLength);
   const maxBar = Math.max(minBar, Math.ceil(endBeat / barLength));
@@ -222,15 +288,31 @@ function projectedTrackForRange(
     return bars;
   };
 
+  // Pattern clips suppress the legacy timeline and are their own source. A
+  // pattern-only sampler/synth track has no legacy events, so without this
+  // branch its cached sections would never invalidate after pattern edits.
+  const patternClips = (track.patternClips || []).filter(
+    (clip) => clip.startBeat < endBeat + 0.0001 && clip.endBeat > startBeat - 0.0001
+  );
+  if (patternClips.length > 0) {
+    const patternIds = new Set(patternClips.map((clip) => clip.patternId));
+    return {
+      ...track,
+      freeze: undefined,
+      patterns: (track.patterns || []).filter((pattern) => patternIds.has(pattern.id)),
+      patternClips,
+    };
+  }
+
   if (track.type === "sampler") {
     const events = (track.events || []).filter(
       (event) => event.beatStart >= startBeat - 0.0001 && event.beatStart <= endBeat + 0.0001
     );
-    const clips = (track.clips || []).filter(
+    const clips = effectiveClips(track, bpm, playbackSpeed).filter(
       (clip) => clip.startBeat < endBeat + 0.0001 && clip.endBeat > startBeat - 0.0001
     );
     if (events.length === 0 && clips.length === 0) return null;
-    return { ...track, freeze: undefined, events, clips };
+    return { ...track, freeze: undefined, events, clips, takeLanes: undefined, crossfades: undefined };
   }
 
   if (track.type === "drums") {
@@ -323,7 +405,15 @@ export function performanceSectionFingerprint(
   const projectedTracks: DawTrack[] = [];
   const includedTrackIds = new Set<string>();
   for (const track of state.tracks) {
-    const projected = projectedTrackForRange(track, dependencyStart, rawEnd, barLength, barSteps);
+    const projected = projectedTrackForRange(
+      track,
+      dependencyStart,
+      rawEnd,
+      barLength,
+      barSteps,
+      state.bpm,
+      state.playbackSpeed
+    );
     if (!projected) continue;
     projectedTracks.push(projected);
     includedTrackIds.add(track.id);
@@ -331,9 +421,10 @@ export function performanceSectionFingerprint(
 
   const hasContent = projectedTracks.length > 0;
   const samplerUsed = projectedTracks.some((track) => track.type === "sampler");
+  const groupIds = new Set((state.mix?.routing?.groups || []).map((group) => group.id));
   const strips: MixState["strips"] = {};
   for (const [trackId, strip] of Object.entries(state.mix?.strips || {})) {
-    if (includedTrackIds.has(trackId)) strips[trackId] = strip;
+    if (includedTrackIds.has(trackId) || groupIds.has(trackId)) strips[trackId] = strip;
   }
 
   return renderFingerprint({
@@ -352,14 +443,18 @@ export function performanceSectionFingerprint(
     endBeat: rawEnd,
     lookBehindBeats: lookBehind,
     projectSlices: samplerUsed ? state.slices : [],
-    tracks: projectedTracks,
+    tracks: projectedTracks.map((track) => withInstrumentVersion(track)),
     fxBuses: hasContent ? state.fxBuses : [],
     fxGraph: hasContent ? state.fxGraph : { nodes: [], connections: [] },
     controllers: (state.controllers || []).filter((ctrl) => includedTrackIds.has(ctrl.targetTrackId)),
     automation: projectedAutomation(state.automation || [], includedTrackIds, dependencyStart, rawEnd),
+    ...(Array.isArray(state.folders) && state.folders.length > 0
+      ? { folders: state.folders }
+      : {}),
     mix: {
       strips,
       returns: hasContent ? state.mix?.returns || [] : [],
+      routing: routingPayload(state.mix?.routing),
     },
   });
 }

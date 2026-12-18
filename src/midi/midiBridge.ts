@@ -1,19 +1,23 @@
 import { BRIDGE_URL } from "../bridge/spotifyBridge";
 
 /**
- * Persist a MIDI file next to bounced WAVs through the local CrateLab Hub.
+ * Persist a file next to bounced WAVs through the local CrateLab Hub.
  * The hub's `/agent/save-wav` endpoint writes arbitrary bytes into the renders
  * folder, which is exactly what an export needs. Returns null when the hub is
  * not running (the browser download still succeeds).
  */
-export async function saveMidiViaBridge(bytes: Uint8Array, filename: string): Promise<string | null> {
+export async function saveFileViaBridge(
+  bytes: Uint8Array,
+  filename: string,
+  mime = "application/octet-stream"
+): Promise<string | null> {
   try {
     const res = await fetch(
       `${BRIDGE_URL}/agent/save-wav?filename=${encodeURIComponent(filename)}`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/octet-stream" },
-        body: new Blob([bytes as unknown as BlobPart], { type: "audio/midi" }),
+        headers: { "Content-Type": mime },
+        body: new Blob([bytes as unknown as BlobPart], { type: mime }),
       }
     );
     if (!res.ok) return null;
@@ -22,6 +26,10 @@ export async function saveMidiViaBridge(bytes: Uint8Array, filename: string): Pr
   } catch {
     return null;
   }
+}
+
+export async function saveMidiViaBridge(bytes: Uint8Array, filename: string): Promise<string | null> {
+  return saveFileViaBridge(bytes, filename, "audio/midi");
 }
 
 export function bytesToBase64(bytes: Uint8Array): string {

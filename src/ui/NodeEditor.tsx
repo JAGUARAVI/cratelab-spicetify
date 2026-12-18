@@ -5,9 +5,13 @@ import {
   createDefaultParams,
   FX_PRESETS,
   NODE_DEFINITIONS,
+  NODE_PRESETS,
+  type NodePresetDef,
   PRESET_NODE_VARIANTS,
   type PresetNodeVariant,
 } from "../audio/NodeDefinitions";
+import { NodeAutomationStrip } from "./NodeAutomationStrip";
+import type { PitchReport } from "../audio/creative/types";
 import {
   deleteUserFxChain,
   loadUserFxChains,
@@ -22,10 +26,14 @@ import {
   isAutotuneNode,
 } from "../autotune/nodeBridge";
 import type { AutotuneParams } from "../autotune/types";
+import { NodeDynamicsMeter } from "./DynamicsMeters";
+import { isDynamicsNodeType } from "../audio/NodeGraphEngine";
 
 interface NodeEditorProps {
   graph: FxGraphState;
   activeBusId?: string;
+  /** Song length in beats, used to scale the automation editor. */
+  totalBeats?: number;
   onGraphChange: (next: FxGraphState, structural: boolean) => void;
   onParamChange: (nodeId: string, params: Record<string, number | string | boolean>) => void;
 }
@@ -38,6 +46,7 @@ const CATEGORY_ORDER: Array<{ id: NodeCategory; label: string }> = [
   { id: "tone", label: "Filters & Tone" },
   { id: "character", label: "Character & Grit" },
   { id: "dynamics", label: "Dynamics" },
+  { id: "creative", label: "Creative & Pitch" },
   { id: "routing", label: "Routing & Scope" },
 ];
 
@@ -172,6 +181,7 @@ function makeBezier(x1: number, y1: number, x2: number, y2: number): string {
 export const NodeEditor: React.FC<NodeEditorProps> = ({
   graph,
   activeBusId,
+  totalBeats = 32,
   onGraphChange,
   onParamChange,
 }) => {
@@ -207,6 +217,23 @@ export const NodeEditor: React.FC<NodeEditorProps> = ({
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const selectedNode = graph.nodes.find((n) => n.id === selectedNodeId) || null;
+  const [pitchReport, setPitchReport] = useState<PitchReport | null>(null);
+  const selectedIsPitch = selectedNode?.type === "pitchcorrect";
+
+  // The pitch-correction worklet posts a detection/correction report ~10 Hz.
+  // Poll the engine (which owns the port listener) only while this node is
+  // selected, so no background work runs for unopened nodes.
+  useEffect(() => {
+    if (!selectedNode || !selectedIsPitch) {
+      setPitchReport(null);
+      return;
+    }
+    const nodeId = selectedNode.id;
+    const read = () => setPitchReport(audioEngine.getPitchReport(nodeId, activeBusId));
+    read();
+    const timer = window.setInterval(read, 250);
+    return () => window.clearInterval(timer);
+  }, [selectedNode?.id, selectedIsPitch, activeBusId]);
 
   const clientToWorld = (clientX: number, clientY: number) => {
     const rect = stageRef.current?.getBoundingClientRect();
@@ -377,6 +404,16 @@ export const NodeEditor: React.FC<NodeEditorProps> = ({
     const patch = autotuneNodeParamPatch(selectedNode, next);
     if (Object.keys(patch).length === 0) return;
     const nextParams = { ...selectedNode.params, ...patch };
+    const nextNodes = graph.nodes.map((n) =>
+      n.id === selectedNode.id ? { ...n, params: nextParams } : n
+    );
+    onGraphChange({ nodes: nextNodes, connections: graph.connections }, false);
+    onParamChange(selectedNode.id, nextParams);
+  };
+
+  const applyNodePreset = (preset: NodePresetDef) => {
+    if (!selectedNode) return;
+    const nextParams = { ...selectedNode.params, ...preset.params };
     const nextNodes = graph.nodes.map((n) =>
       n.id === selectedNode.id ? { ...n, params: nextParams } : n
     );
@@ -846,6 +883,10 @@ export const NodeEditor: React.FC<NodeEditorProps> = ({
               <strong>{selectedNode.label}</strong>
             </div>
 
+            {isDynamicsNodeType(selectedNode.type) && (
+              <NodeDynamicsMeter nodeId={selectedNode.id} busId={activeBusId} />
+            )}
+
             {NODE_DEFINITIONS[selectedNode.type].deletable && (
               <div className="cl-node-insp-actions">
                 <button
@@ -860,6 +901,72 @@ export const NodeEditor: React.FC<NodeEditorProps> = ({
                 >
                   Delete
                 </button>
+              </div>
+            )}
+
+            {(NODE_PRESETS[selectedNode.type]?.length ?? 0) > 0 && (
+              <div className="cl-param-row">
+                <label>Preset</label>
+                <select
+                  className="cl-select"
+                  aria-label="Node preset"
+                  defaultValue=""
+                  onChange={(e) => {
+                    const preset = NODE_PRESETS[selectedNode.type]?.find(
+                      (candidate) => candidate.id === e.target.value
+                    );
+                    if (preset) applyNodePreset(preset);
+                    e.currentTarget.value = "";
+                  }}
+                >
+                  <option value="" disabled>
+                    Load a factory preset…
+                  </option>
+                  {NODE_PRESETS[selectedNode.type]?.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {selectedNode.type === "pitchcorrect" && (
+              <div
+                className="cl-strip-group"
+                style={{
+                  display: "block",
+                  padding: "6px 8px",
+                  background: "#0b111b",
+                  border: "1px solid #223046",
+                  borderRadius: 6,
+                  fontSize: 11,
+                  lineHeight: 1.5,
+                }}
+                aria-live="polite"
+              >
+                <div style={{ fontWeight: 700, color: "#a3e635" }}>PITCH REPORT</div>
+                {pitchReport ? (
+                  <>
+                    <div>
+                      Detected <strong>{pitchReport.detectedHz.toFixed(1)} Hz</strong>
+                      {" → "}
+                      <strong>
+                        {pitchReport.note || "—"} ({pitchReport.targetHz.toFixed(1)} Hz)
+                      </strong>
+                    </div>
+                    <div>
+                      Correction <strong>{pitchReport.correctionCents.toFixed(1)}¢</strong>
+                      {" · applied "}
+                      {pitchReport.appliedCents.toFixed(1)}¢ · conf{" "}
+                      {Math.round(pitchReport.confidence * 100)}%
+                    </div>
+                  </>
+                ) : (
+                  <div style={{ opacity: 0.7 }}>
+                    Waiting for monophonic audio through this node…
+                  </div>
+                )}
               </div>
             )}
 
@@ -934,6 +1041,15 @@ export const NodeEditor: React.FC<NodeEditorProps> = ({
                 );
               })
             )}
+
+            <NodeAutomationStrip
+              graph={graph}
+              node={selectedNode}
+              totalBeats={totalBeats}
+              onChange={(lanes) =>
+                onGraphChange({ ...graph, paramAutomation: lanes }, false)
+              }
+            />
           </div>
         )}
       </div>

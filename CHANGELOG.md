@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased — C6 sample intelligence & delivery
+
+- Sample intelligence: BPM/beat-grid (downbeat, meter, confidence,
+  alternatives), key detection (Krumhansl–Kessler + tuning + mode ambiguity),
+  monophonic audio-to-MIDI, drum lane transcription, groove/swing extraction,
+  loudness/spectral summary, auto tags and roles for arbitrary samples.
+- Smart collections, harmonic/timbral similarity and exact/near duplicate
+  detection over stored analyses (IndexedDB v2 `analysis` store).
+- Analyze workspace tab with waveform/beat-grid and piano-roll overlays,
+  apply-BPM/key, slice-to-grid, MIDI export and melody-to-synth actions;
+  Library smart-collection sidebar and analysis badges.
+- Delivery pipeline: real in-browser FLAC 16/24-bit encoder (bit-exact against
+  the reference decoder), dither/noise shaping, 4× true-peak limiter, BS.1770
+  LUFS normalisation, WAV/FLAC metadata, presets and batch naming, plus Ogg
+  Opus/AAC where the browser exposes a codec. Export dialog + `export_audio`.
+- MP3 documented as unavailable (no royalty-free in-browser encoder; LAME is
+  LGPL) and fails closed with `FEATURE_UNAVAILABLE`.
+- New agent tools: `analyze_sample`, `get_sample_analysis`,
+  `get_smart_collections`, `find_duplicate_samples`, `find_similar_samples`,
+  `export_analysis_midi`, `export_audio` (111 tools total).
+- Tests: 40 new Node checks (analysis accuracy, MIDI, export formats, FLAC
+  reference round-trip, dither, true peak, loudness, containers, presets) and a
+  headless-browser analysis/export UI test.
+
 All notable changes to CrateLab are documented here. The project follows
 [Semantic Versioning](https://semver.org/).
 
@@ -7,6 +31,106 @@ All notable changes to CrateLab are documented here. The project follows
 
 ### Added
 
+- Pattern library, pattern clips and a scene/clip launcher: named per-track
+  patterns with a pure editing model, arrangement clips with loop/gain/
+  velocity/transpose overrides and pattern-local automation, a quantized scene
+  launcher with follow actions and performance mode, session/project migration,
+  sample-accurate offline launcher replay through the tempo map, MCP tools and a
+  real Patterns workspace. See `docs/PATTERNS-ROUTING.md`.
+- Group buses, VCAs and a routing matrix inside the Web Audio mixer: nested
+  groups with their own channel strip, pre/post-fader matrix sends, per-source
+  and per-lane gains, VCA faders/mute/solo, drum multi-out lanes, solo/mute
+  propagation and sample-accurate delay compensation for serial, parallel and
+  nested paths. Routing and pattern state persist through sessions/project JSON
+  and render identically in live playback, bounces, stems and group stems.
+- Dynamics, mastering and creative FX (C4):
+  - AudioWorklet dynamics processors: 3-band dynamic EQ, LR4 multiband
+    compressor, transient shaper, split/broadband de-esser, gate/downward
+    expander, 4× true-peak lookahead limiter and a complete mastering chain.
+  - Spectrum, true-peak, phase-correlation, mid/side, dynamic-range and per-band
+    metering, including an isolated master meter block and inspector gain
+    reduction readouts.
+  - Convolution reverb with five real, licensed impulse responses (four rooms/
+    plate/spring from the MIT itsmusician IR-Library and a CC0 4×12 Vintage-30
+    cabinet), plus tape, console, amp simulation, bitcrusher, channel vocoder,
+    pitch correction, granular and spectral-freeze nodes.
+  - Beat-based FX parameter automation for every numeric node parameter, with
+    live transport evaluation and sample-aware offline scheduling (including a
+    per-quantum timeline for the dynamics worklet).
+  - Node presets and three new chains (`tape_cathedral`, `vocal_android`,
+    `glitch_cloud`), master true-peak limiter controls, MCP catalog/report
+    integration, and live/offline parity tests. See `docs/DYNAMICS.md` and
+    `docs/CREATIVE-FX.md`.
+- Multisample mapping, drum layering and pad performance: velocity layers,
+  deterministic cycle/random round robin, key/velocity zones, real crossfade
+  loops, per-zone filter/LFO and start/end modulation, choke groups, stacked
+  pads, chord sets and lossless JSON/SFZ mapping. Live playback, bounces and
+  stems resolve the same zones. See `docs/SAMPLER-MAPPING.md`.
+- Real granular sampler/FX mode per zone: grain size, overlap, position, spray,
+  per-grain pitch/pitch-spread, reverse, Hann/Hamming/triangle/Tukey/rect
+  windows, fixed/scan/cloud modes, scan speed and per-grain pan. One grain
+  scheduler drives live playback, bounce and stems; grain count is bounded. See
+  `docs/GRANULAR.md`.
+- Non-destructive sample tools: offline WSOLA and phase-vocoder time-stretch,
+  duration-preserving pitch shift, cepstral formant shift, band-limited
+  resample, TPDF/noise-shaped dither and a command stack with undo/redo. Render
+  as a new project asset without mutating the source. See
+  `docs/SAMPLE-TOOLS.md`.
+- Composition and groove workstream: a project chord track with key/scale,
+  reusable chord sets, pad-performance modes, deterministic voice-led chord
+  generation, chord detection from synth notes, chord-aware piano-roll
+  highlighting/ruler/stamping, a piano-roll Compose bar (arpeggiator, strum,
+  note repeat, probability, ratchet/flam, per-note swing, strength quantize with
+  swing, seeded humanize, scale fit), groove templates (extracted per-16th
+  timing/velocity tables with MPC/triplet/boom-bap/trap presets), per-step drum
+  dynamics (velocity/probability/micro-timing) and MCP composition tools.
+  Composition timing follows the variable-BPM tempo map. See
+  `docs/COMPOSITION-AUTOMATION.md`.
+- Automation recording (write/latch/touch/trim/read), repeating automation
+  clips with inline point editing, macro knobs, one-way parameter links and the
+  LFO/macro modulation matrix, resolved identically live and offline, persisted
+  in sessions/project JSON/undo and exposed through MCP.
+- Arrangement depth (workstream C7): track folders with collapse and
+  mute/solo propagation, take lanes with drag-to-comp editing, equal-power
+  comp/overlap crossfades, drawn clip envelopes, per-clip region gain, and
+  ripple delete/insert across clips, takes and comps. Recorded/imported audio
+  becomes an editable take (microphone via `getUserMedia` + `MediaRecorder`, or
+  file import), with real project assets, undo and v5 session persistence.
+  Live playback, bounces, stems, freezes and the render cache all resolve
+  through the same `effectiveClips` path. See `docs/TAKES-COMPING.md`.
+- Pro extras workstream:
+  - **Score / notation** tab with an engraved SVG staff editor, note hit
+    targets, inspector editing, transpose/quantize, and apply-back to synth,
+    drum and new tracks. MIDI round-trip preserves key, meter, markers and the
+    variable tempo map; MusicXML 4.0 and printable SVG export are real
+    interchange documents. Sampler parts are explicitly read-only when applying
+    notation because their source is the slice bank.
+  - **Video** tab with local import (Blob in IndexedDB), measured frame rate,
+    real audio-track detection, frame-accurate rAF sync through seek/play and
+    the tempo map, per-frame offset nudging and an audio-for-video delivery of
+    24-bit Broadcast-WAVE with BWF time reference, cue points and CSV/JSON
+    frame sheets. Picture is not re-encoded.
+  - **Surround / Ambisonic** tab exporting WAVE_FORMAT_EXTENSIBLE 5.1, 7.1,
+    5.1.4, 7.1.4, quad and open AmbiX (ACN/SN3D) 1st–3rd order with correct
+    masks, `bext` coding history and cue markers; real decode/downmix for
+    verification. Dolby Atmos authoring/certification remains unavailable and
+    is stated in the UI, docs and MCP.
+  - **Loop Library** tab with local-only folder/file import, SHA-256 duplicate
+    skipping, BPM/key/tag metadata, search/favourites, looped preview and
+    add-to-project through the sampler path.
+  - **Controllers** tab with real Web MIDI access, five editable controller
+    presets, per-control learn, persisted overrides and a live message monitor
+    driving transport/track/master/slice/drum targets. A single shared Web MIDI
+    service now owns input handlers so controller presets and sampler note
+    playing no longer overwrite each other's MIDI callbacks.
+  - MCP tools `get_score`, `export_score`, `get_video_state`, `set_video_sync`,
+    `export_video_audio`, `get_channel_layouts`, `export_multichannel`,
+    `list_loops`, `load_loop` and `list_controller_presets`, with filename/
+    outputPath support and variable-tempo video/MIDI timing.
+  - Pro panel layout styles and narrow-container responsive rules; repaired a
+    leading `+` diff-marker artefact that had been committed into the Auto-Tune
+    CSS block.
+  - See `docs/PRO-EXTRAS.md`.
 - Variable-BPM tempo maps: global step/ramp tempo points drive the live
   transport and offline renders (playhead, seek, loops, count-in, metronome,
   swing, sampler/drum/synth events and note gates), persist through sessions,

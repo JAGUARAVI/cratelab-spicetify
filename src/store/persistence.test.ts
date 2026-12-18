@@ -95,6 +95,84 @@ function session(): FullDawSession {
     ],
     timeSignature: { numerator: 3, denominator: 4 },
     countInBars: 2,
+    automationMode: "touch",
+    automationClips: [
+      {
+        id: "aclip-1",
+        trackId: "t1",
+        param: "volume",
+        startBeat: 4,
+        lengthBeats: 4,
+        repeats: 2,
+        enabled: true,
+        points: [
+          { id: "ap1", beat: 0, value: 0.2, curve: "linear" },
+          { id: "ap2", beat: 4, value: 1, curve: "ease" },
+        ],
+      },
+    ],
+    macros: [
+      {
+        id: "macro-1",
+        name: "Tone",
+        value: 0.4,
+        targets: [{ trackId: "t1", param: "filterCutoff", min: 300, max: 6000, curve: "log" }],
+      },
+    ],
+    modRoutes: [
+      {
+        id: "route-1",
+        enabled: true,
+        source: { type: "lfo", wave: "pump", rateBeats: 4 },
+        targetTrackId: "t1",
+        targetParam: "volume",
+        amount: 0.5,
+        mode: "multiply",
+      },
+    ],
+    parameterLinks: [
+      {
+        id: "link-1",
+        enabled: true,
+        sourceTrackId: "t1",
+        sourceParam: "volume",
+        targetTrackId: "t1",
+        targetParam: "send",
+        amount: 0.3,
+      },
+    ],
+    chordTrack: {
+      enabled: true,
+      key: 0,
+      scale: "major",
+      padMode: "degrees",
+      activeSetId: "set-pop-c",
+      sets: [
+        {
+          id: "set-pop-c",
+          name: "Pop in C",
+          key: 0,
+          scale: "major",
+          events: [
+            { id: "c1", beat: 0, durationBeats: 4, root: 0, quality: "maj", inversion: 0, octave: 3 },
+          ],
+        },
+      ],
+      events: [
+        { id: "c1", beat: 0, durationBeats: 4, root: 0, quality: "maj", inversion: 0, octave: 3 },
+        { id: "c2", beat: 4, durationBeats: 4, root: 7, quality: "dom7", inversion: 1, octave: 3 },
+      ],
+    },
+    grooveTemplates: [
+      {
+        id: "groove-test",
+        name: "Test groove",
+        sizeCells: 16,
+        cells: Array.from({ length: 16 }, () => ({ offsetSteps: 0.02, velocity: 0.8, hits: 1 })),
+        source: "extract",
+        createdAt: 42,
+      },
+    ],
   };
 }
 
@@ -111,6 +189,13 @@ describe("session persistence (schema 4)", () => {
     assert.deepEqual(loaded!.tempoMap, source.tempoMap);
     assert.deepEqual(loaded!.timeSignature, { numerator: 3, denominator: 4 });
     assert.equal(loaded!.countInBars, 2);
+    assert.equal(loaded!.automationMode, "touch");
+    assert.deepEqual(loaded!.automationClips, source.automationClips);
+    assert.deepEqual(loaded!.macros, source.macros);
+    assert.deepEqual(loaded!.modRoutes, source.modRoutes);
+    assert.deepEqual(loaded!.parameterLinks, source.parameterLinks);
+    assert.deepEqual(loaded!.chordTrack, source.chordTrack);
+    assert.deepEqual(loaded!.grooveTemplates, source.grooveTemplates);
     assert.equal(loaded!.bars, 8);
     assert.deepEqual(loaded!.loopRegion, { enabled: true, startBeat: 4, endBeat: 12 });
   });
@@ -131,6 +216,13 @@ describe("session persistence (schema 4)", () => {
     delete legacy.markers;
     delete legacy.timeSignature;
     delete legacy.countInBars;
+    delete legacy.automationMode;
+    delete legacy.automationClips;
+    delete legacy.macros;
+    delete legacy.modRoutes;
+    delete legacy.parameterLinks;
+    delete legacy.chordTrack;
+    delete legacy.grooveTemplates;
     delete legacy.audioWav;
     store.set("cratelab_autosave_mirror_v1", JSON.stringify(legacy));
     const loaded = loadSessionMirror();
@@ -139,6 +231,13 @@ describe("session persistence (schema 4)", () => {
     assert.equal(loaded!.markers, undefined);
     assert.equal(loaded!.timeSignature, undefined);
     assert.equal(loaded!.countInBars, undefined);
+    assert.equal(loaded!.automationMode, undefined);
+    assert.equal(loaded!.automationClips, undefined);
+    assert.equal(loaded!.macros, undefined);
+    assert.equal(loaded!.modRoutes, undefined);
+    assert.equal(loaded!.parameterLinks, undefined);
+    assert.equal(loaded!.chordTrack, undefined);
+    assert.equal(loaded!.grooveTemplates, undefined);
     // Consumers default these fields; the core arrangement must still be intact.
     assert.equal(loaded!.tracks.length, 1);
     assert.equal(loaded!.tracks[0].synthSteps?.length, 1);

@@ -1,7 +1,8 @@
 import { DrumLaneId, DrumStepGrid, Marker, SynthStep, TimeSignature, DawTrack, SequencerEvent } from "../types";
 import { beatsPerBar, normalizeTimeSignature, stepsPerBar, totalBeats } from "../arrangement/meter";
 import { DEFAULT_PPQ, SmfFile, SmfMarker, SmfNote, SmfTrack } from "./smf";
-
+import { midiProgramForTrackInstrument } from "../instruments/midi";
+import { expandSynthNote } from "../composition/performance";
 /**
  * Arrangement <-> MIDI mapping for CrateLab.
  *
@@ -202,10 +203,15 @@ export function buildArrangementSmf(state: MidiExportState): MidiExportResult {
     }
     const mutedBars = new Set(state.respectMute === false ? [] : track.mutedBars || []);
     const notes: SmfNote[] = [];
+    const programChanges: SmfTrack["programChanges"] = [];
     let ch = GM_DRUM_CHANNEL;
     if (track.type !== "drums") {
       ch = allocChannel();
       melodicChannelCount += 1;
+      const program = midiProgramForTrackInstrument(track.instrument);
+      if (program !== undefined) {
+        programChanges.push({ tick: 0, channel: ch, program: Math.max(0, Math.min(127, Math.round(program))) });
+      }
     }
 
     if (track.type === "sampler") {
@@ -236,13 +242,32 @@ export function buildArrangementSmf(state: MidiExportState): MidiExportResult {
             if (muted.has(lane)) continue;
             const arr = track.drumGrid[lane];
             if (!arr || arr.length === 0) continue;
-            const cell = arr[(b * steps + s) % arr.length];
+            const index = (b * steps + s) % arr.length;
+            const cell = arr[index];
             if (!cell) continue;
+            const dynamics = track.drumDynamics?.[lane];
+            const velArr = dynamics?.velocity;
+            const offsetArr = dynamics?.offsetSteps;
+            const probabilityArr = dynamics?.probability;
+            const probability =
+              probabilityArr && probabilityArr.length > 0
+                ? probabilityArr[index % probabilityArr.length]
+                : 1;
+            if (probability <= 0) continue;
+            const velocity =
+              velArr && velArr.length > 0
+                ? Math.round(127 * Math.max(0.02, Math.min(1, velArr[index % velArr.length])))
+                : 100;
+            const offsetTicks = Math.round(
+              (offsetArr && offsetArr.length > 0
+                ? offsetArr[index % offsetArr.length]
+                : 0) * ticksPerStep
+            );
             notes.push({
-              tick: Math.round(beat * ticksPerBeat),
+              tick: Math.max(0, Math.round(beat * ticksPerBeat) + offsetTicks),
               durationTicks: Math.max(1, Math.round(ticksPerStep / 2)),
               note: drumLaneToMidiNote(lane),
-              velocity: 100,
+              velocity,
               channel: GM_DRUM_CHANNEL,
             });
           }
@@ -253,13 +278,17 @@ export function buildArrangementSmf(state: MidiExportState): MidiExportResult {
         const beat = step.step * 0.25;
         if (beat >= bars * perBar) continue;
         if (mutedBars.has(Math.floor(beat / perBar))) continue;
-        notes.push({
-          tick: Math.round(step.step * ticksPerStep),
-          durationTicks: Math.max(1, Math.round((step.lengthSteps ?? 2) * ticksPerStep)),
-          note: Math.max(0, Math.min(127, Math.round(step.midi))),
-          velocity: Math.max(1, Math.min(127, Math.round((step.velocity ?? 0.8) * 127))),
-          channel: ch,
-        });
+        for (const hit of expandSynthNote(step, track.id, step.step)) {
+          const hitBeat = beat + hit.offsetSteps * 0.25;
+          if (hitBeat < 0 || hitBeat >= bars * perBar) continue;
+          notes.push({
+            tick: Math.max(0, Math.round(hitBeat * ticksPerBeat)),
+            durationTicks: Math.max(1, Math.round(hit.lengthSteps * ticksPerStep)),
+            note: Math.max(0, Math.min(127, Math.round(hit.midi))),
+            velocity: Math.max(1, Math.min(127, Math.round(hit.velocity * 127))),
+            channel: ch,
+          });
+        }
       }
     }
 
@@ -272,7 +301,8 @@ export function buildArrangementSmf(state: MidiExportState): MidiExportResult {
       tempos: [],
       timeSignatures: [],
       markers: [],
-      programChanges: [],
+      programChanges,
+      sourceTrackId: track.id,
     });
     trackNotes[track.name || track.id] = notes.length;
   }
@@ -307,7 +337,7 @@ export interface MidiImportPlan {
   timeSignature?: TimeSignature;
   bars: number;
   markers: { beat: number; name: string; kind: "marker" | "section" }[];
-  synthTracks: { name: string; steps: SynthStep[]; channel: number }[];
+  synthTracks: { name: string; steps: SynthStep[]; channel: number; program?: number }[];
   drumTracks: { name: string; grid: DrumStepGrid; bars: number }[];
   warnings: string[];
   stats: { notes: number; importedNotes: number; droppedNotes: number; tracks: number };
@@ -482,10 +512,21 @@ export function planMidiImport(file: SmfFile, options: MidiImportOptions = {}): 
       const name =
         track.name ||
         (synthTracks.length === 0 ? "Imported MIDI" : `Imported MIDI ${synthTracks.length + 1}`);
+      // Program changes can live on the same track (format 1) or on a shared
+      // conductor/merged track (format 0): search both, earliest tick first.
+      const programChangesForChannel = [
+        ...track.programChanges.filter((pc) => pc.channel === channel),
+        ...file.tracks
+          .filter((candidate) => candidate !== track)
+          .flatMap((candidate) => candidate.programChanges.filter((pc) => pc.channel === channel)),
+      ].sort((a, b) => a.tick - b.tick);
       synthTracks.push({
         name,
         channel,
         steps: Array.from(dedupe.values()).sort((a, b) => a.step - b.step || a.midi - b.midi),
+        ...(programChangesForChannel.length > 0
+          ? { program: programChangesForChannel[0].program }
+          : {}),
       });
     }
   }

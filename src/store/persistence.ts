@@ -1,18 +1,28 @@
 import type { ProjectAsset } from "../samples/assetContract";
+import type { VideoSessionState } from "../video/videoModel";
 import {
+  AutomationClip,
   AutomationLane,
+  AutomationMode,
+  ChordTrackState,
   DawTrack,
   FxBus,
   FxGraphState,
+  GrooveTemplate,
   LoopRegion,
+  MacroKnob,
   Marker,
   MixState,
+  LauncherState,
   ModController,
+  ModRoute,
+  ParameterLink,
   ProjectMarker,
   SamplerProject,
   Slice,
   TempoMap,
   TimeSignature,
+  TrackFolder,
   TrackMetadata,
 } from "../types";
 
@@ -29,10 +39,14 @@ export interface SavedFxChain {
 
 /**
  * v4 adds the project asset registry + multi-sample clips, drawn automation,
- * arrangement markers, meter, count-in and the mix console. v3 and older
- * sessions load unchanged through `migrateProjectSession`.
+ * arrangement markers, meter, count-in and the mix console. v5 adds per-track
+ * pattern libraries, pattern clips and the scene launcher plus arrangement
+ * folders, take lanes/comping, clip envelopes/crossfades and video-sync
+ * metadata (the video blob itself lives in the dedicated local video store).
+ * v3 and older sessions load unchanged through `migrateProjectSession` /
+ * `migratePatternSession`.
  */
-export const SESSION_SCHEMA_VERSION = 4;
+export const SESSION_SCHEMA_VERSION = 5;
 
 export interface FullDawSession {
   /** Schema version of the serialized session (4 adds assets/clips/automation/meter). */
@@ -78,6 +92,20 @@ export interface FullDawSession {
   assetAudio?: Record<string, ArrayBuffer>;
   /** Drawn breakpoint automation (added in schema 4). */
   automation?: AutomationLane[];
+  /** Automation record mode (read/write/latch/touch/trim). */
+  automationMode?: AutomationMode;
+  /** Self-contained repeating automation blocks. */
+  automationClips?: AutomationClip[];
+  /** Macro knobs and their parameter targets. */
+  macros?: MacroKnob[];
+  /** Modulation-matrix routes (LFO/macro → parameter). */
+  modRoutes?: ModRoute[];
+  /** One-way parameter links. */
+  parameterLinks?: ParameterLink[];
+  /** Chord track + reusable chord sets. */
+  chordTrack?: ChordTrackState;
+  /** User-extracted groove templates. */
+  grooveTemplates?: GrooveTemplate[];
   /** Arrangement markers/sections (added in schema 4). */
   markers?: Marker[];
   /** Project meter (added in schema 4, defaults to 4/4). */
@@ -86,6 +114,12 @@ export interface FullDawSession {
   countInBars?: number;
   /** Mix console state (channel strips, master strip, returns, A/B snapshots). */
   mix?: MixState;
+  /** Scene launcher scenes, quantum and performance mode (schema 5). */
+  launcher?: LauncherState;
+  /** Arrangement folders (added in schema 5). */
+  folders?: TrackFolder[];
+  /** Video-sync metadata (clip blob lives in the local video store). */
+  video?: VideoSessionState;
   audioWav?: ArrayBuffer | null; // Full captured / AI-isolated WAV recording!
 }
 

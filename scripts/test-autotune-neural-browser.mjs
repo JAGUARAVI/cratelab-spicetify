@@ -38,6 +38,7 @@ await esbuild.build({
   outfile: path.join(tmp, "harness.js"),
   nodePaths: [path.join(research, "node_modules")],
   logLevel: "warning",
+  loader: { ".wav": "dataurl", ".css": "text" },
 });
 await esbuild.build({
   entryPoints: [path.join(root, "src", "autotune", "neural", "neuralPitchWorker.ts")],
@@ -48,6 +49,7 @@ await esbuild.build({
   outfile: path.join(tmp, "neural-worker.js"),
   nodePaths: [path.join(research, "node_modules")],
   logLevel: "warning",
+  loader: { ".wav": "dataurl", ".css": "text" },
 });
 const ortEntry = path.join(tmp, "ort-entry.mjs");
 fs.writeFileSync(
@@ -69,6 +71,7 @@ await esbuild.build({
   outfile: path.join(tmp, "ort-bundle.mjs"),
   nodePaths: [path.join(research, "node_modules")],
   logLevel: "warning",
+  loader: { ".wav": "dataurl", ".css": "text" },
 });
 
 const ortDist = path.join(research, "node_modules", "onnxruntime-web", "dist");

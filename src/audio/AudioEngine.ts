@@ -2,11 +2,25 @@ import { DrumPattern, FxBus, FxGraphState, MasterStrip, Slice } from "../types";
 import type { ResolvedClipPlay } from "../samples/clipScheduler";
 import { getReversedBuffer } from "./bufferUtils";
 import { triggerClipVoice } from "./ClipVoice";
+import type { ResolvedZonePlay } from "../sampler/zonePlayback";
+import { scheduleMappedVoice } from "../sampler/voiceGraph";
 import { DrumMachine } from "./DrumMachine";
 import { createMasterChain, defaultMasterStrip, MasterChain } from "./MixerEngine";
 import { graphStructureSignature, NodeGraphEngine } from "./NodeGraphEngine";
 import { encodeWav } from "./WavExporter";
 import { buildMasterChain } from "./masterSpec";
+import {
+  ensureDynamicsWorklet,
+  graphUsesDynamicsNodes,
+  isDynamicsWorkletReady,
+} from "./dynamics/worklet";
+import type { DynamicsMeters } from "./dynamics/kernels";
+import {
+  ensureCreativeWorklets,
+  graphNeedsCreativeWorklets,
+  isCreativeWorkletReady,
+} from "./creative/worklets";
+import type { PitchReport } from "./creative/types";
 
 interface ActiveVoice {
   id: string;
@@ -24,6 +38,9 @@ interface ActiveVoice {
   release: number;
   /** Destination the voice was routed to (used to scope choke groups per track bus). */
   dest: AudioNode;
+  /** Extra sources/nodes owned by mapped (multisample zone) voices. */
+  extraSources?: AudioScheduledSourceNode[];
+  extraNodes?: AudioNode[];
 }
 
 /**
@@ -37,8 +54,15 @@ export class AudioEngine {
   private drums: DrumMachine | null = null;
   private masterOut: GainNode | null = null;
   private masterAnalyser: AnalyserNode | null = null;
+  private masterAnalyserL: AnalyserNode | null = null;
+  private masterAnalyserR: AnalyserNode | null = null;
+  private masterMeterSink: GainNode | null = null;
   private masterChain: MasterChain | null = null;
   private masterStrip: MasterStrip = defaultMasterStrip();
+  private dynamicsReady: Promise<void> | null = null;
+  private dynamicsError: Error | null = null;
+  /** Called when the dynamics AudioWorklet cannot be installed (typed error). */
+  public onDynamicsError?: (err: Error) => void;
 
   private buffer: AudioBuffer | null = null;
   private activeVoices = new Map<string, ActiveVoice>();
@@ -69,6 +93,16 @@ export class AudioEngine {
       // ~43 ms window: enough for a stable momentary loudness read in the Mixer.
       this.masterAnalyser.fftSize = 2048;
       this.recordStreamDest = this.ctx.createMediaStreamDestination();
+      // Pre-install the dynamics worklet so adding a dynamics node compiles
+      // synchronously once the app is running. Failures are surfaced through
+      // `onDynamicsError` (and any node creation throws a typed error).
+      this.dynamicsError = null;
+      const ready = ensureDynamicsWorklet(this.ctx);
+      this.dynamicsReady = ready;
+      ready.catch((err: Error) => {
+        this.dynamicsError = err;
+        this.onDynamicsError?.(err);
+      });
 
       // Live master strip mirrors the offline master chain (trim -> DC blocker
       // -> mono matrix -> limiter -> safety clip -> dim) so playback and every
@@ -78,6 +112,23 @@ export class AudioEngine {
       this.masterOut.connect(this.masterChain.input);
       this.masterChain.output.connect(this.masterAnalyser);
       this.masterAnalyser.connect(this.ctx.destination);
+
+      // Stereo taps for phase-correlation / mid-side / true-peak metering.
+      // The analysers feed a zero-gain sink so they are pulled by the graph
+      // without adding audible signal.
+      const splitter = this.ctx.createChannelSplitter(2);
+      this.masterAnalyserL = this.ctx.createAnalyser();
+      this.masterAnalyserR = this.ctx.createAnalyser();
+      this.masterAnalyserL.fftSize = 2048;
+      this.masterAnalyserR.fftSize = 2048;
+      this.masterMeterSink = this.ctx.createGain();
+      this.masterMeterSink.gain.value = 0;
+      this.masterChain.output.connect(splitter);
+      splitter.connect(this.masterAnalyserL, 0);
+      splitter.connect(this.masterAnalyserR, 1);
+      this.masterAnalyserL.connect(this.masterMeterSink);
+      this.masterAnalyserR.connect(this.masterMeterSink);
+      this.masterMeterSink.connect(this.ctx.destination);
       // The performance recorder taps the pre-master sum, as before.
       this.masterOut.connect(this.recordStreamDest);
 
@@ -85,6 +136,10 @@ export class AudioEngine {
       this.liveFxGainNode = this.ctx.createGain();
       this.liveFxGainNode.gain.value = 0.85;
       this.liveFxGainNode.connect(this.graph.input);
+      // Creative time/pitch effects are AudioWorklet processors. Register them
+      // as soon as the context exists; graphs that need them are deferred (not
+      // bypassed) until the module reports ready.
+      void ensureCreativeWorklets(this.ctx).catch(() => {});
     }
     if (this.ctx.state === "suspended") {
       this.ctx.resume().catch(() => {});
@@ -121,6 +176,21 @@ export class AudioEngine {
   syncFxBuses(buses: FxBus[], bpm: number) {
     const ctx = this.ensureContext();
     if (!this.masterOut) return;
+    if (buses.some((b) => graphNeedsCreativeWorklets(b.graph)) && !isCreativeWorkletReady(ctx)) {
+      void ensureCreativeWorklets(ctx)
+        .then(() => this.syncFxBuses(buses, bpm))
+        .catch((err: Error) => this.reportCreativeError(err));
+      return;
+    }
+    if (buses.some((b) => graphUsesDynamicsNodes(b.graph)) && !isDynamicsWorkletReady(ctx)) {
+      void (this.dynamicsReady ?? ensureDynamicsWorklet(ctx))
+        .then(() => this.syncFxBuses(buses, bpm))
+        .catch((err: Error) => {
+          this.dynamicsError = err;
+          this.onDynamicsError?.(err);
+        });
+      return;
+    }
     const seen = new Set<string>();
     for (const b of buses) {
       seen.add(b.id);
@@ -133,17 +203,47 @@ export class AudioEngine {
         this.busState.set(b.id, st);
       }
       const sig = graphStructureSignature(b.graph);
+      let compiledNow = true;
       if (st.sig !== sig) {
-        st.engine.compile(b.graph, bpm);
+        const graph = b.graph;
+        const applyCompile = () => {
+          try {
+            st!.engine.compile(graph, bpm);
+            st!.sig = sig;
+            st!.bpm = bpm;
+            st!.graphRef = graph;
+          } catch (err) {
+            const error = err instanceof Error ? err : new Error(String(err));
+            if ((error as { code?: string }).code === "CREATIVE_WORKLET_UNAVAILABLE") {
+              this.reportCreativeError(error);
+            } else {
+              this.dynamicsError = error;
+              this.onDynamicsError?.(error);
+            }
+          }
+        };
+        if (graphUsesDynamicsNodes(graph) && !isDynamicsWorkletReady(ctx)) {
+          compiledNow = false;
+          void (this.dynamicsReady ?? ensureDynamicsWorklet(ctx))
+            .then(applyCompile)
+            .catch((err) => {
+              this.dynamicsError = err instanceof Error ? err : new Error(String(err));
+              this.onDynamicsError?.(this.dynamicsError);
+            });
+        } else {
+          applyCompile();
+        }
       } else if (st.bpm !== bpm) {
         st.engine.setBpm(bpm, b.graph);
       } else if (st.graphRef !== b.graph) {
         // Same topology, new params: push values without re-instantiating nodes.
         for (const n of b.graph.nodes) st.engine.updateNodeParams(n.id, n.params);
       }
-      st.graphRef = b.graph;
-      st.sig = sig;
-      st.bpm = bpm;
+      if (compiledNow) {
+        st.graphRef = b.graph;
+        st.sig = sig;
+        st.bpm = bpm;
+      }
       const targetGain = b.muted ? 0 : Math.max(0, Math.min(1.4, b.volume ?? 1));
       st.gain.gain.setTargetAtTime(targetGain, ctx.currentTime, 0.02);
     }
@@ -221,6 +321,48 @@ export class AudioEngine {
     return this.graph?.getAnalyser(nodeId);
   }
 
+  /** Latest dynamics node meters (gain reduction / true peak). */
+  getNodeMeters(nodeId: string): DynamicsMeters | undefined {
+    return this.graph?.getNodeMeters(nodeId);
+  }
+
+  getBusNodeMeters(busId: string | null | undefined, nodeId: string): DynamicsMeters | undefined {
+    if (!busId || busId === "dry") return undefined;
+    return this.busState.get(busId)?.engine.getNodeMeters(nodeId);
+  }
+
+  /** True-peak limiter gain reduction for the master strip, when active. */
+  getMasterLimiterMeters(): DynamicsMeters | undefined {
+    return this.masterChain?.getMeters?.();
+  }
+
+  /** Stereo master analysers used by the phase / M-S / true-peak meters. */
+  getMasterStereoAnalysers(): { left: AnalyserNode | null; right: AnalyserNode | null } {
+    return { left: this.masterAnalyserL, right: this.masterAnalyserR };
+  }
+
+  /** Healthy/typed-error state of the dynamics AudioWorklet. */
+  getDynamicsStatus(): { ready: boolean; error: Error | null } {
+    const masterError = this.masterChain?.getError?.() ?? null;
+    return {
+      ready: this.ctx ? isDynamicsWorkletReady(this.ctx) : false,
+      error: this.dynamicsError ?? masterError,
+    };
+  }
+
+  /** Whether the master true-peak limiter is active and error-free. */
+  getMasterLimiterStatus(): { enabled: boolean; active: boolean; error: Error | null } {
+    const enabled = Boolean(
+      this.masterStrip.truePeakLimiter && this.masterStrip.limiterEnabled
+    );
+    const error = this.masterChain?.getError?.() ?? null;
+    return {
+      enabled,
+      active: enabled && !error,
+      error,
+    };
+  }
+
   getBuffer(): AudioBuffer | null {
     return this.buffer;
   }
@@ -246,6 +388,8 @@ export class AudioEngine {
         nodes: st.engine.getNodeCount(),
       })),
       masterGraphNodes: this.graph?.getNodeCount() ?? 0,
+      dynamics: this.getDynamicsStatus(),
+      masterTruePeakLimiter: this.getMasterLimiterStatus(),
       bufferDurationSec: this.buffer ? Number(this.buffer.duration.toFixed(3)) : 0,
       playbackSpeed: this.playbackSpeed,
       isPreviewing: this.isPreviewing(),
@@ -286,8 +430,65 @@ export class AudioEngine {
   }
 
   compileGraph(fxGraph: FxGraphState, bpm: number) {
-    this.ensureContext();
-    this.graph?.compile(fxGraph, bpm);
+    const ctx = this.ensureContext();
+    const compile = () => {
+      try {
+        this.graph?.compile(fxGraph, bpm);
+      } catch (err) {
+        const error = err instanceof Error ? err : new Error(String(err));
+        if ((error as { code?: string }).code === "CREATIVE_WORKLET_UNAVAILABLE") {
+          this.reportCreativeError(error);
+        } else {
+          this.dynamicsError = error;
+          this.onDynamicsError?.(error);
+        }
+      }
+    };
+    const needsDynamics =
+      graphUsesDynamicsNodes(fxGraph) && !isDynamicsWorkletReady(ctx);
+    const needsCreative =
+      graphNeedsCreativeWorklets(fxGraph) && !isCreativeWorkletReady(ctx);
+    if (needsDynamics || needsCreative) {
+      // Keep the previous chain audible until the real processors exist; never
+      // swap in a passthrough that pretends the node ran.
+      const pending: Array<Promise<unknown>> = [];
+      if (needsDynamics) pending.push(this.dynamicsReady ?? ensureDynamicsWorklet(ctx));
+      if (needsCreative) pending.push(ensureCreativeWorklets(ctx));
+      void Promise.all(pending)
+        .then(compile)
+        .catch((err: Error) => {
+          if (needsDynamics) {
+            this.dynamicsError = err;
+            this.onDynamicsError?.(err);
+          }
+          if (needsCreative) this.reportCreativeError(err);
+        });
+      return;
+    }
+    compile();
+  }
+
+  /** Registers the creative worklet module early (safe to call repeatedly). */
+  preloadCreativeWorklets(): Promise<void> {
+    const ctx = this.ensureContext();
+    return ensureCreativeWorklets(ctx).catch((err: Error) => {
+      this.reportCreativeError(err);
+      throw err;
+    });
+  }
+
+  /** Reports a typed creative-FX failure to the UI layer (no silent fallback). */
+  onCreativeFxError?: (error: Error) => void;
+
+  private reportCreativeError(error: Error) {
+    this.onCreativeFxError?.(error);
+  }
+
+  /** Latest pitch report for a bus node (falls back to the legacy main graph). */
+  getPitchReport(nodeId: string, busId?: string | null): PitchReport | null {
+    const bus = busId && busId !== "dry" ? this.busState.get(busId) : undefined;
+    if (bus) return bus.engine.getPitchReport(nodeId);
+    return this.graph?.getPitchReport(nodeId) ?? null;
   }
 
   updateNodeParams(nodeId: string, params: Record<string, number | string | boolean>) {
@@ -489,6 +690,98 @@ export class AudioEngine {
   }
 
   /**
+   * Triggers one resolved multisample zone (velocity layer / round robin / pad
+   * layer) with its filter, LFO, loop and sample-start modulation intact.
+   * Shares the slice voice map so choke groups, pause and stopAllVoices behave
+   * exactly like chop voices.
+   */
+  triggerMappedZone(
+    buffer: AudioBuffer | null,
+    play: ResolvedZonePlay,
+    options?: {
+      voiceKey?: string;
+      dest?: AudioNode;
+      when?: number;
+      chokeGroup?: number;
+    }
+  ): string | null {
+    if (!buffer || !play || play.durationSec <= 0.001) return null;
+    const ctx = this.ensureContext();
+    if (!this.graph) return null;
+    const now = ctx.currentTime;
+    const when = Math.max(now, options?.when ?? now);
+    const dest = options?.dest ?? this.defaultDest ?? this.graph.input;
+    const chokeGroup = options?.chokeGroup ?? play.chokeGroup;
+    const voiceKey =
+      options?.voiceKey ||
+      `map:${play.zoneId}:${play.key}:${Math.random().toString(36).slice(2, 6)}`;
+
+    if (this.activeVoices.size >= 96) {
+      let oldestKey: string | null = null;
+      let oldestAt = Infinity;
+      for (const [k, v] of this.activeVoices.entries()) {
+        if (v.startedAt < oldestAt) {
+          oldestAt = v.startedAt;
+          oldestKey = k;
+        }
+      }
+      if (oldestKey) this.stopVoiceInternal(oldestKey, 0.005);
+    }
+
+    if (chokeGroup > 0) {
+      for (const [k, v] of this.activeVoices.entries()) {
+        if (v.chokeGroup === chokeGroup && v.dest === dest && v.startedAt <= when) {
+          this.stopVoiceInternal(k, 0.008, when);
+        }
+      }
+    } else if (this.activeVoices.has(voiceKey)) {
+      this.stopVoiceInternal(voiceKey, 0.006, when);
+    }
+
+    const graph = scheduleMappedVoice(ctx, buffer, play, dest, when);
+    if (!graph) return null;
+
+    const voice: ActiveVoice = {
+      id: voiceKey,
+      sliceId: `zone:${play.zoneId}`,
+      chokeGroup,
+      source: graph.source,
+      envGain: graph.envGain,
+      panner: graph.panner,
+      startedAt: when,
+      sliceStart: play.startSec,
+      sliceEnd: play.endSec,
+      playbackRate: play.playbackRate,
+      reverse: false,
+      release: play.ampReleaseSec,
+      dest,
+      extraSources: graph.extraSources,
+      extraNodes: graph.extraNodes,
+    };
+    this.activeVoices.set(voiceKey, voice);
+    this.addSliceVoice(voice.sliceId);
+
+    graph.lastSource.onended = () => {
+      if (this.activeVoices.get(voiceKey) === voice) {
+        this.activeVoices.delete(voiceKey);
+        this.removeSliceVoice(voice.sliceId);
+      }
+      for (const node of graph.extraNodes) {
+        try {
+          node.disconnect();
+        } catch {}
+      }
+      try {
+        graph.source.disconnect();
+        graph.envGain.disconnect();
+        graph.panner.disconnect();
+      } catch {}
+    };
+
+    return voiceKey;
+  }
+
+  /**
    * Plays one arrangement clip from an asset buffer. Clip voices share the
    * slice voice map so the polyphony cap, pause and stopAllVoices behave the
    * same for clips and chop events.
@@ -586,6 +879,12 @@ export class AudioEngine {
       }
       gain.linearRampToValueAtTime(0.0001, t + fadeSec);
       v.source.stop(t + fadeSec + 0.005);
+      for (const extra of v.extraSources || []) {
+        if (extra === v.source) continue;
+        try {
+          extra.stop(t + fadeSec + 0.005);
+        } catch {}
+      }
     } catch {}
     this.activeVoices.delete(voiceKey);
     this.removeSliceVoice(v.sliceId);

@@ -11,13 +11,16 @@ single connected UI surface (Spotify Desktop or the standalone popout).
 | Capability and project introspection | `get_capabilities`, `get_project_summary`, `get_runtime_stats`, `validate_project`, `get_studio_state` |
 | Spotify | `search_spotify`, `play_spotify_track`, `control_spotify_playback`, `get_spotify_track_sections`, `sync_spotify_track`, `capture_spotify_audio` |
 | Library | `list_sample_packs`, `search_samples`, `get_sample_info`, `load_sample`, `get_library_stats` |
+| Sample intelligence | `analyze_sample`, `get_sample_analysis`, `get_smart_collections`, `find_duplicate_samples`, `find_similar_samples`, `export_analysis_midi` |
 | Sampling and slices | `load_demo_sample`, `analyze_slices`, `listen_and_analyze`, `auto_slice`, `edit_slice`, `batch_edit_slices`, `trigger_slice`, `play_sequence`, `export_slice_wav` |
 | Arrangement | `add_daw_track`, `select_track`, `update_daw_track`, `remove_daw_track`, `assign_sample_to_track`, `add_sample_clip`, `list_track_samples`, `create_test_sample`, `verify_multisample_engine`, `set_arrangement`, `set_drum_pattern`, `set_synth_pattern`, `set_groove` |
 | Sessions and project files | `list_saved_sessions`, `save_named_session`, `load_named_session`, `delete_named_session`, `export_project_json`, `load_project_json` |
 | MIDI | `import_midi`, `export_midi` |
-| Automation and markers | `set_automation`, `get_automation`, `add_marker`, `list_markers`, `remove_marker`, `set_time_signature`, `set_count_in`, `set_clip_fades` |
-| Mixer and delivery | `set_channel_strip`, `set_master_strip`, `set_send_return`, `get_mix_report`, `export_stems`, `bounce_master`, `bounce_selection`, `create_mix_snapshot`, `recall_mix_snapshot`, `bounce_beat_wav` |
+| Automation and markers | `set_automation`, `get_automation`, `set_automation_mode`, `set_automation_clip`, `create_macro`, `set_macro`, `remove_macro`, `set_mod_route`, `remove_mod_route`, `link_parameter`, `remove_parameter_link`, `add_marker`, `list_markers`, `remove_marker`, `set_time_signature`, `set_count_in`, `set_clip_fades` |
+| Composition | `get_chord_track`, `set_chord_track`, `generate_chords`, `detect_chords`, `save_chord_set`, `arpeggiate`, `strum_notes`, `note_repeat`, `quantize_notes`, `humanize_notes`, `set_note_expression`, `fit_notes_to_scale`, `list_grooves`, `extract_groove`, `apply_groove`, `set_drum_dynamics` |
+| Mixer and delivery | `set_channel_strip`, `set_master_strip`, `set_send_return`, `get_mix_report`, `export_stems`, `bounce_master`, `bounce_selection`, `create_mix_snapshot`, `recall_mix_snapshot`, `bounce_beat_wav`, `export_audio` (WAV/FLAC/Ogg Opus/AAC; MP3 returns `FEATURE_UNAVAILABLE`) |
 | Performance and render cache | `get_render_status`, `render_performance_mix`, `set_playback_mode`, `clear_render_cache`, `freeze_track`, `unfreeze_track` |
+| Notation, video and pro extras | `get_score`, `export_score`, `get_video_state`, `set_video_sync`, `export_video_audio`, `get_channel_layouts`, `export_multichannel`, `list_loops`, `load_loop`, `list_controller_presets` |
 | Templates | `list_templates`, `apply_template` |
 | FX and modulation | `toggle_live_fx`, `apply_fx_preset`, `add_fx_node`, `update_fx_node`, `remove_fx_node`, `select_fx_bus`, `update_fx_bus`, `add_fx_bus`, `remove_fx_bus`, `add_mod_controller`, `update_mod_controller`, `remove_mod_controller`, `connect_fx_nodes` |
 | UI and playback | `set_tab`, `set_playback_speed`, `stop_audio` |
@@ -57,6 +60,29 @@ single connected UI surface (Spotify Desktop or the standalone popout).
   `clear_render_cache` stops cached playback and returns bytes freed plus entry
   count. Any edit invalidates the affected cache, and a newer render supersedes
   an in-flight one.
+
+### Notation, video and pro extras
+
+- `get_score` returns the score derived from the arrangement (or the unapplied
+  Score-tab draft) with tempo/meter/key/parts/warnings; `includeNotes` adds the
+  note list. `export_score({format:'musicxml'|'midi'|'svg', filename?, outputPath?})`
+  writes a real interchange file. MIDI keeps the tempo map.
+- `get_video_state` reports clip metadata, measured/default fps and a
+  frame-accurate sync plan that follows the project tempo map.
+  `set_video_sync({offsetSec,fps,muted,volume})` changes the loaded clip;
+  `export_video_audio` writes 24-bit Broadcast-WAVE with BWF time reference and
+  cue points plus CSV/JSON frame sheets. Video is never re-encoded. Both video
+  tools fail with `FEATURE_UNAVAILABLE` when no picture is loaded.
+- `get_channel_layouts` lists the supported speaker masks and open AmbiX orders.
+  `export_multichannel({layout,bitDepth})` renders a real
+  WAVE_FORMAT_EXTENSIBLE file (or AmbiX mask 0). Speaker layouts are a matrix
+  upmix from the stereo master. **Dolby Atmos object authoring, RMU rendering
+  and Dolby certification/encoding are not available** and must not be claimed.
+- `list_loops`/`load_loop` operate on the local loop library only; there is no
+  marketplace. `load_loop` accepts an id or an exact name in the `id` field.
+- `list_controller_presets` reports the editable preset maps. Web MIDI access
+  itself must be granted from the Pro → Controllers button gesture; the MCP
+  server cannot bypass the browser permission prompt.
 
 ### Multi-track chopping and session files
 

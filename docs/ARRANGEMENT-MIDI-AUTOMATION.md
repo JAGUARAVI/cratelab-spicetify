@@ -86,6 +86,10 @@ Zero-dependency parser/writer, no DOM/Node APIs.
   copy/paste/duplicate/delete, clear visible bars, ±12 semitone transpose.
 - All edits flow through `onUpdateTrack({ synthSteps })` so undo, autosave and
   MIDI export see the same data.
+- Compose bar and chord track integration: arp, strum, note repeat, probability,
+  ratchet/flam, per-note swing, strength quantize, seeded humanize, groove
+  apply/extract, scale fit, chord ruler strip, chord-tone row highlight and
+  chord stamping. See `docs/COMPOSITION-AUTOMATION.md`.
 
 ## 4. Automation (`src/automation/automation.ts`)
 
@@ -102,6 +106,10 @@ Zero-dependency parser/writer, no DOM/Node APIs.
   using the same resolver, so a drawn fade sounds identical in both paths.
 - Send automation uses a true dry/wet split (dry → master, wet → FX bus). The
   static `DawTrack.fxSendLevel` (default 1) is the base value.
+- Recording modes (`read`, `write`, `latch`, `touch`, `trim`), repeating
+  automation clips, macro knobs, one-way parameter links and the LFO/macro
+  modulation matrix extend the same resolver. They are documented in
+  `docs/COMPOSITION-AUTOMATION.md`.
 
 ## 5. Structure, meter, count-in, clip fades, templates
 
@@ -119,7 +127,9 @@ Zero-dependency parser/writer, no DOM/Node APIs.
 ## 6. Persistence & undo
 
 - `FullDawSession` schema 4 adds `automation`, `markers`, `timeSignature`,
-  `countInBars`; older sessions load with defaults.
+  `countInBars`, plus the additive composition/automation fields (`chordTrack`,
+  `grooveTemplates`, `automationMode`, `automationClips`, `macros`, `modRoutes`,
+  `parameterLinks`); older sessions load with defaults.
 - Autosave, JSON project export/import, undo/redo snapshots and `get_studio_state`
   all include the new fields.
 - Continuous gestures are coalesced for undo (one snapshot at gesture start plus
@@ -132,6 +142,15 @@ Zero-dependency parser/writer, no DOM/Node APIs.
 | `import_midi` | Import a local `.mid` (`filePath`) or base64; maps drums/synths, tempo, meter, markers |
 | `export_midi` | Format-1 export; browser download, Hub save, `outputPath`, base64 |
 | `set_automation` | Create/replace/clear a drawn envelope |
+| `set_automation_mode` | Select read/write/latch/touch/trim recording |
+| `set_automation_clip` | Create/replace/clear a repeating automation clip |
+| `create_macro` / `set_macro` / `remove_macro` | Macro knobs and parameter targets |
+| `set_mod_route` / `remove_mod_route` | LFO/macro modulation-matrix routes |
+| `link_parameter` / `remove_parameter_link` | One-way parameter links |
+| `get_chord_track` / `set_chord_track` | Read/edit chord track and chord events |
+| `generate_chords` / `detect_chords` / `save_chord_set` | Generate, detect and save progressions |
+| `arpeggiate`, `strum_notes`, `note_repeat`, `quantize_notes`, `humanize_notes`, `set_note_expression`, `fit_notes_to_scale` | Deterministic note transforms |
+| `list_grooves`, `extract_groove`, `apply_groove`, `set_drum_dynamics` | Groove templates and drum step dynamics |
 | `add_marker` | Add a marker or section |
 | `remove_marker` | Remove by id/name/beat |
 | `set_time_signature` | Change project meter |
@@ -158,6 +177,10 @@ Zero-dependency parser/writer, no DOM/Node APIs.
 - Sampler audio does not travel in MIDI; chops export symbolically as notes.
 - `filterCutoff` automation is only offered for synth tracks; other tracks expose
   volume, pan and send.
+- Automation recording covers live fader/pan/send and synth filter-cutoff moves;
+  arbitrary node parameters are not recordable yet.
+- MIDI export does not represent fractional note probability (zero skips the
+  note; ratchet/flam/offsets and drum velocity/offsets are written).
 
 ## 9. Tests
 

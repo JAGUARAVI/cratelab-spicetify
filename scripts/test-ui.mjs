@@ -44,13 +44,17 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><title>CrateLab U
     const actions = [...document.querySelectorAll(".cl-mix-export-actions .cl-btn")].map((b) => b.textContent.trim());
     const hasBounce = actions.some((a) => /Bounce Master/.test(a));
     const hasStems = actions.some((a) => /Track Stems/.test(a));
+    const dynPanel = !!document.querySelector(".cl-dyn-meters .cl-dyn-spectrum");
+    const dynBands = document.querySelectorAll(".cl-dyn-band").length;
+    const tpButton = [...document.querySelectorAll(".cl-chip")].some((b) => /TRUE-PEAK LIMITER/.test(b.textContent));
+    const limMeter = !!document.querySelector(".cl-master-lim-meter");
     const errors = window.__errors.slice(0, 4);
-    const ok = mixer && strips >= 4 && master && meters >= 5 && tabs.some((t) => /Mixer/.test(t)) && hasBounce && hasStems && errors.length === 0;
+    const ok = mixer && strips >= 4 && master && meters >= 5 && dynPanel && dynBands >= 7 && tpButton && limMeter && tabs.some((t) => /Mixer/.test(t)) && hasBounce && hasStems && errors.length === 0;
     fetch("/result", {
       method: "POST",
       body: JSON.stringify({
         ok,
-        results: [{ name: "mix console mounts", ok, detail: "strips=" + strips + " meters=" + meters + " tabs=" + tabs.join("|") + " actions=" + actions.length + " errors=" + errors.join("; ") }]
+        results: [{ name: "mix console mounts", ok, detail: "strips=" + strips + " meters=" + meters + " dynBands=" + dynBands + " tp=" + tpButton + " tabs=" + tabs.join("|") + " actions=" + actions.length + " errors=" + errors.join("; ") }]
       })
     });
   })();
