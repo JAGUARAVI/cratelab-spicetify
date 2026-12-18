@@ -18,7 +18,14 @@ interface TipState {
   hasBuffer: boolean;
   sliceCount: number;
   hasArrangement: boolean;
-  activeTab: "sampler" | "library" | "sequencer" | "fusion" | "split" | "mixer";
+  activeTab:
+    | "sampler"
+    | "library"
+    | "sequencer"
+    | "patterns"
+    | "fusion"
+    | "split"
+    | "mixer";
   controllerCount: number;
   isCapturing: boolean;
 }

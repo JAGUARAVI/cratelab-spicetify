@@ -50,6 +50,42 @@ class MemoryStorage {
 delete (globalThis as any).indexedDB;
 
 function sessionFixture(): FullDawSession {
+  const tracks = createDefaultDawTracks();
+  const drums = tracks.find((track) => track.id === "trk-drums-1")!;
+  drums.patterns = [
+    {
+      id: "pat-1",
+      trackId: drums.id,
+      name: "Verse",
+      color: "#38bdf8",
+      lengthBeats: 4,
+      content: { drumGrid: drums.drumGrid },
+      automation: [
+        {
+          id: "pat-lane",
+          trackId: drums.id,
+          param: "volume",
+          enabled: true,
+          points: [{ id: "pp", beat: 0, value: 0.7, curve: "linear" }],
+        },
+      ],
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+  drums.patternClips = [
+    {
+      id: "pclip-1",
+      trackId: drums.id,
+      patternId: "pat-1",
+      startBeat: 0,
+      endBeat: 32,
+      loop: true,
+      gain: 1,
+      velocityScale: 1,
+      transposeSemitones: 0,
+    },
+  ];
   return {
     schemaVersion: SESSION_SCHEMA_VERSION,
     id: "sess-test",
@@ -72,7 +108,19 @@ function sessionFixture(): FullDawSession {
     swing: 0.18,
     drumKit: "trap-808",
     slices: [],
-    tracks: createDefaultDawTracks(),
+    tracks,
+    launcher: {
+      scenes: [
+        {
+          id: "scene-1",
+          name: "Scene 1",
+          color: "#38bdf8",
+          slots: { [drums.id]: { patternId: "pat-1", follow: { action: "next", afterBars: 2 } } },
+        },
+      ],
+      quantizeBeats: 2,
+      performanceMode: true,
+    },
     selectedTrackId: "trk-sampler-1",
     fxGraph: { nodes: [], connections: [] },
     fxBuses: [{ id: "fx-1", name: "Main", color: "#fff", volume: 1, muted: false, graph: { nodes: [], connections: [] } }],
@@ -110,6 +158,13 @@ test("localStorage mirror round-trips arrangement, controllers and markers witho
   assert.equal(loaded!.controllers[0].name, "Pump");
   assert.deepEqual(loaded!.markers, [{ id: "m1", name: "Drop", beat: 32 }]);
   assert.equal(loaded!.audioWav, null, "mirror must never persist the audio buffer");
+  assert.equal(loaded!.launcher?.quantizeBeats, 2);
+  assert.equal(loaded!.launcher?.performanceMode, true);
+  assert.equal(loaded!.launcher?.scenes[0]?.slots["trk-drums-1"]?.patternId, "pat-1");
+  const drums = loaded!.tracks.find((track) => track.id === "trk-drums-1")!;
+  assert.equal(drums.patterns?.[0]?.name, "Verse");
+  assert.equal(drums.patterns?.[0]?.automation[0]?.points[0]?.value, 0.7);
+  assert.equal(drums.patternClips?.[0]?.endBeat, 32);
 });
 
 test("mirror load rejects missing/corrupt/empty sessions", () => {
@@ -208,6 +263,8 @@ test("full session JSON export/import is lossless for arrangement fields", () =>
   assert.equal(parsed.activeFxBusId, "fx-1");
   assert.equal(parsed.playbackSpeed, 1.25);
   assert.equal(parsed.drumKit, "trap-808");
+  assert.equal(parsed.launcher?.scenes.length, 1);
+  assert.equal(parsed.tracks.find((t) => t.id === "trk-drums-1")?.patternClips?.[0]?.patternId, "pat-1");
   // JSON cannot carry ArrayBuffer data; the real project export omits it, and
   // IndexedDB/mirror paths treat audio as a separate binary attachment.
   assert.equal(parsed.audioWav, undefined || parsed.audioWav);

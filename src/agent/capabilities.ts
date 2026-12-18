@@ -70,6 +70,11 @@ export const AGENT_CAPABILITIES: Record<string, Capability> = {
     available: true,
     detail: "Five arrangement templates that only use shipping features.",
   },
+  patternsAndScenes: {
+    available: true,
+    detail:
+      "Named per-track pattern libraries, pattern arrangement clips with per-clip overrides/automation, scene launcher with quantized launch/stop and follow actions, performance mode and scene capture.",
+  },
   projectValidation: {
     available: true,
     detail: "Structural project checks (slice indices, buses, bars, patterns).",
