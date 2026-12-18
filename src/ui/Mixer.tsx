@@ -38,6 +38,7 @@ import {
   newRoutingConnectionId,
 } from "../audio/routing";
 import { IconDownload, IconMeter, IconPlay, IconStop } from "./Icons";
+import { MasterDynamicsMeters, MasterLimiterMeter } from "./DynamicsMeters";
 
 export interface MixerStripPatch {
   inputTrimDb?: number;
@@ -1278,6 +1279,33 @@ export const Mixer: React.FC<MixerProps> = ({
               </span>
             </div>
             <MasterMeterSection lastReport={lastReport} master={mix.master} />
+
+            <div className="cl-mix-section cl-mix-dynamics">
+              <div className="cl-mix-section-head">
+                <span>MASTER DYNAMICS</span>
+                <MasterLimiterMeter enabled={Boolean(mix.master.truePeakLimiter)} />
+              </div>
+              <button
+                className={`cl-chip ${mix.master.truePeakLimiter ? "active" : ""}`}
+                title="Replace the stock limiter with the real lookahead true-peak limiter (AudioWorklet, 4x inter-sample detection)."
+                onClick={() => onChangeMaster({ truePeakLimiter: !mix.master.truePeakLimiter })}
+              >
+                TRUE-PEAK LIMITER {mix.master.truePeakLimiter ? "ON" : "OFF"}
+              </button>
+              {mix.master.truePeakLimiter && (
+                <Slider
+                  compact
+                  label="LOOK"
+                  value={mix.master.limiterLookaheadMs ?? 4}
+                  min={0.5}
+                  max={10}
+                  step={0.5}
+                  format={(v) => `${v.toFixed(1)} ms`}
+                  onChange={(v) => onChangeMaster({ limiterLookaheadMs: v })}
+                />
+              )}
+              <MasterDynamicsMeters compact />
+            </div>
 
             <div className="cl-mix-section">
               <div className="cl-mix-section-head">

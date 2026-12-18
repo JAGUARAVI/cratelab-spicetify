@@ -22,8 +22,20 @@ import { computeRoutingPlan } from "../src/audio/routing";
 import { encodeWavPcm, renderSliceToWav } from "../src/audio/WavExporter";
 import { extractSidechainHits } from "../src/audio/mixUtils";
 import { createPattern, makePatternClip } from "../src/patterns/model";
-import { DawTrack, LauncherScene, MixState, Slice } from "../src/types";
+import { DawTrack, FxGraphState, LauncherScene, MixState, Slice } from "../src/types";
 import type { ArrangementState } from "../src/audio/DawTransport";
+import {
+  createDynamicsNode,
+  ensureDynamicsWorklet,
+  isDynamicsWorkletReady,
+} from "../src/audio/dynamics/worklet";
+import { createDynamicsDsp } from "../src/audio/dynamics/kernels";
+import { measureTruePeak } from "../src/audio/dynamics/metering";
+import { NodeGraphEngine } from "../src/audio/NodeGraphEngine";
+import { createDefaultParams } from "../src/audio/NodeDefinitions";
+import { ensureCreativeWorklets } from "../src/audio/creative/worklets";
+import { createIrAudioBuffer } from "../src/audio/creative/ir";
+import type { IrId } from "../src/audio/creative/irAssets";
 
 type Result = { name: string; ok: boolean; detail: string };
 const results: Result[] = [];
@@ -170,6 +182,73 @@ function windowRmsSeries(buffer: AudioBuffer, winSec = 0.05): number[] {
 function variance(values: number[]): number {
   const mean = values.reduce((a, b) => a + b, 0) / Math.max(1, values.length);
   return values.reduce((a, b) => a + (b - mean) * (b - mean), 0) / Math.max(1, values.length);
+}
+
+function fxNode(
+  id: string,
+  type: FxGraphState["nodes"][number]["type"],
+  params: Record<string, number | string | boolean>
+): FxGraphState["nodes"][number] {
+  return { id, type, label: type, x: 0, y: 0, bypassed: false, params };
+}
+
+function fxGraph(
+  type: FxGraphState["nodes"][number]["type"],
+  params: Record<string, number | string | boolean>,
+  inputPort = 0
+): FxGraphState {
+  return {
+    nodes: [
+      fxNode("in", "input", {}),
+      fxNode("fx", type, params),
+      fxNode("out", "output", { volume: 1, limiter: false }),
+    ],
+    connections: [
+      { id: "c1", fromNodeId: "in", fromPort: 0, toNodeId: "fx", toPort: inputPort },
+      { id: "c2", fromNodeId: "fx", fromPort: 0, toNodeId: "out", toPort: 0 },
+    ],
+  };
+}
+
+async function renderFxGraph(
+  graph: FxGraphState,
+  seconds: number,
+  fill: (data: Float32Array, sampleRate: number) => void,
+  channels = 2
+): Promise<{ buffer: AudioBuffer; engine: NodeGraphEngine; ctx: OfflineAudioContext }> {
+  const ctx = new OfflineAudioContext(channels, Math.ceil(seconds * SR), SR);
+  await ensureCreativeWorklets(ctx);
+  const engine = new NodeGraphEngine(ctx);
+  engine.compile(graph, BPM);
+  engine.output.connect(ctx.destination);
+  const source = ctx.createBuffer(channels, Math.ceil(seconds * SR), SR);
+  for (let ch = 0; ch < channels; ch++) fill(source.getChannelData(ch), SR);
+  const node = ctx.createBufferSource();
+  node.buffer = source;
+  node.connect(engine.input);
+  node.start(0);
+  const buffer = await ctx.startRendering();
+  return { buffer, engine, ctx };
+}
+
+function maxDiffInWindow(a: AudioBuffer, b: AudioBuffer, fromSec: number, toSec: number): number {
+  let max = 0;
+  const from = Math.max(0, Math.floor(fromSec * SR));
+  const to = Math.min(a.length, b.length, Math.floor(toSec * SR));
+  for (let ch = 0; ch < Math.min(a.numberOfChannels, b.numberOfChannels); ch++) {
+    const da = a.getChannelData(ch);
+    const db = b.getChannelData(ch);
+    for (let i = from; i < to; i++) max = Math.max(max, Math.abs(da[i] - db[i]));
+  }
+  return max;
+}
+
+function bufferFinite(buffer: AudioBuffer): boolean {
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const data = buffer.getChannelData(ch);
+    for (let i = 0; i < data.length; i++) if (!Number.isFinite(data[i])) return false;
+  }
+  return true;
 }
 
 async function main() {
@@ -943,6 +1022,12 @@ async function testParallelRender(source: AudioBuffer) {
       `len=${sequential.buffer.length}/${parallel.buffer.length} lufs=${sequential.report.integratedLufs}/${parallel.report.integratedLufs} delta=${lufsDelta.toFixed(3)} tp=${parallel.report.truePeakDb} seq=${sequentialMs.toFixed(0)}ms par=${parallelMs.toFixed(0)}ms`
     );
   });
+
+  await testConvolutionImpulseResponse();
+  await testCreativeWorkletEffects();
+  await testCreativeAutomation();
+  await testCreativeDeterminism();
+  await testCreativeOfflineMix();
 }
 
 async function testParallelClipBoundary(source: AudioBuffer) {
@@ -1012,6 +1097,321 @@ async function testParallelClipBoundary(source: AudioBuffer) {
       `len=${sequential.buffer.length}/${parallel.buffer.length} lufsΔ=${lufsDelta.toFixed(
         3
       )} rmsΔ=${rmsDelta.toFixed(4)} (${sequentialBoundary.toFixed(3)}/${parallelBoundary.toFixed(3)})`
+    );
+  });
+
+  // --- Dynamics worklet: real DSP and live/offline parity ------------------
+
+  await run("dynamics worklet renders the true-peak limiter", async () => {
+    const frames = SR;
+    const ctx = new OfflineAudioContext(2, frames, SR);
+    await ensureDynamicsWorklet(ctx);
+    const node = createDynamicsNode(ctx, {
+      kind: "limiter",
+      params: { ceiling: -1, lookahead: 5, release: 0.1, stereoLink: true },
+    });
+    const buf = ctx.createBuffer(2, frames, SR);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      for (let i = 0; i < frames; i++) {
+        data[i] = Math.sin((2 * Math.PI * (SR / 4) * i) / SR + Math.PI / 4);
+      }
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(node);
+    node.connect(ctx.destination);
+    src.start(0);
+    const out = await ctx.startRendering();
+    const tpDb = 20 * Math.log10(measureTruePeak(out.getChannelData(0), out.getChannelData(1)));
+
+    // The same kernel run directly (the live-engine code path) must match the
+    // worklet output sample-for-sample.
+    const proc = createDynamicsDsp().create("limiter", SR, {
+      ceiling: -1,
+      lookahead: 5,
+      release: 0.1,
+      stereoLink: true,
+    });
+    const l = buf.getChannelData(0).slice();
+    const r = buf.getChannelData(1).slice();
+    const ol = new Float32Array(frames);
+    const or = new Float32Array(frames);
+    proc.process(l, r, ol, or, frames);
+    let maxDiff = 0;
+    let sumDiff = 0;
+    for (let i = 0; i < frames; i++) {
+      const d = Math.abs(ol[i] - out.getChannelData(0)[i]);
+      if (d > maxDiff) maxDiff = d;
+      sumDiff += d * d;
+    }
+    const rmsDiff = Math.sqrt(sumDiff / frames);
+    record(
+      "dynamics worklet renders the true-peak limiter",
+      isDynamicsWorkletReady(ctx) && tpDb <= -0.8 && rmsDiff < 1e-3,
+      `tp=${tpDb.toFixed(2)}dBTP kernelΔrms=${rmsDiff.toExponential(2)} max=${maxDiff.toExponential(2)}`
+    );
+  });
+
+  await run("Fusion graph compiles and renders a real dynamics node", async () => {
+    const frames = SR;
+    const ctx = new OfflineAudioContext(2, frames, SR);
+    await ensureDynamicsWorklet(ctx);
+    const engine = new NodeGraphEngine(ctx);
+    engine.compile(
+      {
+        nodes: [
+          { id: "in", type: "input", label: "In", x: 0, y: 0, bypassed: false, params: {} },
+          {
+            id: "lim",
+            type: "limiter",
+            label: "Limiter",
+            x: 100,
+            y: 0,
+            bypassed: false,
+            params: { ...createDefaultParams("limiter"), ceiling: -6, lookahead: 4, inputGain: 3 },
+          },
+          { id: "out", type: "output", label: "Out", x: 200, y: 0, bypassed: false, params: { volume: 1, limiter: false } },
+        ],
+        connections: [
+          { id: "c1", fromNodeId: "in", fromPort: 0, toNodeId: "lim", toPort: 0 },
+          { id: "c2", fromNodeId: "lim", fromPort: 0, toNodeId: "out", toPort: 0 },
+        ],
+      },
+      120
+    );
+    engine.output.connect(ctx.destination);
+    const buf = ctx.createBuffer(2, frames, SR);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      for (let i = 0; i < frames; i++) data[i] = 0.8 * Math.sin((2 * Math.PI * 997 * i) / SR);
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(engine.input);
+    src.start(0);
+    const out = await ctx.startRendering();
+    const tpDb = 20 * Math.log10(measureTruePeak(out.getChannelData(0), out.getChannelData(1)));
+    const latency = engine.getNodeLatencySamples("lim");
+    engine.dispose();
+    record(
+      "Fusion graph compiles and renders a real dynamics node",
+      tpDb <= -5.5 && latency > 0,
+      `tp=${tpDb.toFixed(2)}dBTP latency=${latency}`
+    );
+  });
+
+  await run("drawn dynamics automation applies in an offline render", async () => {
+    const frames = Math.round(SR * 1.2);
+    const ctx = new OfflineAudioContext(2, frames, SR);
+    await ensureDynamicsWorklet(ctx);
+    const engine = new NodeGraphEngine(ctx);
+    engine.compile(
+      {
+        nodes: [
+          { id: "in", type: "input", label: "In", x: 0, y: 0, bypassed: false, params: {} },
+          {
+            id: "lim",
+            type: "limiter",
+            label: "Limiter",
+            x: 100,
+            y: 0,
+            bypassed: false,
+            params: { ...createDefaultParams("limiter"), ceiling: -1, lookahead: 4, release: 0.03 },
+          },
+          { id: "out", type: "output", label: "Out", x: 200, y: 0, bypassed: false, params: { volume: 1, limiter: false } },
+        ],
+        connections: [
+          { id: "c1", fromNodeId: "in", fromPort: 0, toNodeId: "lim", toPort: 0 },
+          { id: "c2", fromNodeId: "lim", fromPort: 0, toNodeId: "out", toPort: 0 },
+        ],
+        paramAutomation: [
+          {
+            id: "lane-ceiling",
+            nodeId: "lim",
+            param: "ceiling",
+            enabled: true,
+            points: [
+              { id: "p0", beat: 0, value: -1, curve: "linear" },
+              { id: "p1", beat: 1, value: -18, curve: "linear" },
+            ],
+          },
+        ],
+      },
+      120
+    );
+    engine.output.connect(ctx.destination);
+    const buf = ctx.createBuffer(2, frames, SR);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      for (let i = 0; i < frames; i++) data[i] = 0.9 * Math.sin((2 * Math.PI * 440 * i) / SR);
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(engine.input);
+    src.start(0);
+    const out = await ctx.startRendering();
+    engine.dispose();
+    const windowPeak = (fromSec: number, toSec: number) => {
+      const data = out.getChannelData(0);
+      const from = Math.floor(fromSec * SR);
+      const to = Math.min(data.length, Math.floor(toSec * SR));
+      let peak = 0;
+      for (let i = from; i < to; i++) peak = Math.max(peak, Math.abs(data[i]));
+      return peak;
+    };
+    const early = windowPeak(0.08, 0.3);
+    const late = windowPeak(0.8, 1.1);
+    record(
+      "drawn dynamics automation applies in an offline render",
+      early > 0.5 && late < 0.2 && late < early * 0.5,
+      `early=${early.toFixed(3)} late=${late.toFixed(3)}`
+    );
+  });
+
+  await run("drawn dynamics automation follows a tempo map", async () => {
+    const frames = Math.round(SR * 2);
+    const ctx = new OfflineAudioContext(2, frames, SR);
+    await ensureDynamicsWorklet(ctx);
+    const engine = new NodeGraphEngine(ctx);
+    // 1 s per beat for beat 0..1, then 0.25 s per beat: beat 2 lands at 1.25 s
+    // instead of the 1.0 s a constant-120 BPM interpretation would use.
+    const beatToSeconds = (beat: number) =>
+      beat <= 1 ? beat : 1 + (beat - 1) * 0.25;
+    engine.compile(
+      {
+        nodes: [
+          { id: "in", type: "input", label: "In", x: 0, y: 0, bypassed: false, params: {} },
+          {
+            id: "lim",
+            type: "limiter",
+            label: "Limiter",
+            x: 100,
+            y: 0,
+            bypassed: false,
+            params: { ...createDefaultParams("limiter"), ceiling: -1, lookahead: 4, release: 0.02 },
+          },
+          { id: "out", type: "output", label: "Out", x: 200, y: 0, bypassed: false, params: { volume: 1, limiter: false } },
+        ],
+        connections: [
+          { id: "c1", fromNodeId: "in", fromPort: 0, toNodeId: "lim", toPort: 0 },
+          { id: "c2", fromNodeId: "lim", fromPort: 0, toNodeId: "out", toPort: 0 },
+        ],
+        paramAutomation: [
+          {
+            id: "lane-ceiling",
+            nodeId: "lim",
+            param: "ceiling",
+            enabled: true,
+            points: [
+              { id: "p0", beat: 0, value: -1, curve: "linear" },
+              { id: "p1", beat: 2, value: -18, curve: "hold" },
+            ],
+          },
+        ],
+      },
+      120,
+      { beatToSeconds }
+    );
+    engine.output.connect(ctx.destination);
+    const buf = ctx.createBuffer(2, frames, SR);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      for (let i = 0; i < frames; i++) data[i] = 0.9 * Math.sin((2 * Math.PI * 440 * i) / SR);
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(engine.input);
+    src.start(0);
+    const out = await ctx.startRendering();
+    engine.dispose();
+    const windowPeak = (fromSec: number, toSec: number) => {
+      const data = out.getChannelData(0);
+      const from = Math.floor(fromSec * SR);
+      const to = Math.min(data.length, Math.floor(toSec * SR));
+      let peak = 0;
+      for (let i = from; i < to; i++) peak = Math.max(peak, Math.abs(data[i]));
+      return peak;
+    };
+    const beforeMappedPoint = windowPeak(1.1, 1.22);
+    const afterMappedPoint = windowPeak(1.35, 1.6);
+    record(
+      "drawn dynamics automation follows a tempo map",
+      beforeMappedPoint > 0.6 && afterMappedPoint < 0.2 && afterMappedPoint < beforeMappedPoint * 0.5,
+      `at1.1s=${beforeMappedPoint.toFixed(3)} at1.5s=${afterMappedPoint.toFixed(3)}`
+    );
+  });
+
+  await run("arrangement bounce runs the mastering chain deterministically", async () => {
+    const graph = {
+      nodes: [
+        { id: "in", type: "input" as const, label: "In", x: 0, y: 0, bypassed: false, params: {} },
+        {
+          id: "mst",
+          type: "mastering" as const,
+          label: "Mastering",
+          x: 100,
+          y: 0,
+          bypassed: false,
+          params: {
+            ...createDefaultParams("mastering"),
+            inputGain: 6,
+            glueThreshold: -24,
+            glueRatio: 3,
+            makeup: 2,
+            ceiling: -2,
+            limiterRelease: 0.08,
+            lookahead: 5,
+          },
+        },
+        { id: "out", type: "output" as const, label: "Out", x: 200, y: 0, bypassed: false, params: { volume: 1, limiter: false } },
+      ],
+      connections: [
+        { id: "c1", fromNodeId: "in", fromPort: 0, toNodeId: "mst", toPort: 0 },
+        { id: "c2", fromNodeId: "mst", fromPort: 0, toNodeId: "out", toPort: 0 },
+      ],
+    };
+    const tracks = [
+      baseTrack({ id: "kick", type: "drums", drumGrid: kickGrid(), drumKitId: "trap-808", sendToFx: true, fxBusId: "fx-1" }),
+    ];
+    const mix = ensureMixState(undefined, tracks);
+    const st = arrangement(tracks, mix, 2);
+    // Route the drums through the mastering bus graph.
+    (st.fxBuses as any)[0].graph = graph;
+    const opts = { applyMaster: true, tailSeconds: 1 } as const;
+    const first = await renderArrangementAudio(null, graph, st, opts);
+    const second = await renderArrangementAudio(null, graph, st, opts);
+    let maxDiff = 0;
+    for (let ch = 0; ch < first.buffer.numberOfChannels; ch++) {
+      const a = first.buffer.getChannelData(ch);
+      const b = second.buffer.getChannelData(ch);
+      for (let i = 0; i < a.length; i++) maxDiff = Math.max(maxDiff, Math.abs(a[i] - b[i]));
+    }
+    const tpDb = 20 * Math.log10(measureTruePeak(first.buffer.getChannelData(0), first.buffer.getChannelData(1)));
+    const finite = first.buffer.getChannelData(0).every((v) => Number.isFinite(v));
+    record(
+      "arrangement bounce runs the mastering chain deterministically",
+      tpDb <= -1.7 && maxDiff === 0 && finite,
+      `tp=${tpDb.toFixed(2)}dBTP diff=${maxDiff.toExponential(2)} finite=${finite}`
+    );
+  });
+
+  await run("master true-peak limiter engages in an offline master bounce", async () => {
+    const tracks = [
+      baseTrack({ id: "kick", type: "drums", drumGrid: kickGrid(), drumKitId: "trap-808" }),
+    ];
+    const mix = ensureMixState(undefined, tracks);
+    mix.master.truePeakLimiter = true;
+    mix.master.ceilingDb = -3;
+    mix.master.limiterLookaheadMs = 5;
+    const st = arrangement(tracks, mix, 2);
+    const dryGraph = { nodes: [], connections: [] };
+    const out = await renderArrangementAudio(null, dryGraph, st, { applyMaster: true, tailSeconds: 1 });
+    const tpDb = 20 * Math.log10(measureTruePeak(out.buffer.getChannelData(0), out.buffer.getChannelData(1)));
+    record(
+      "master true-peak limiter engages in an offline master bounce",
+      tpDb <= -2.5,
+      `tp=${tpDb.toFixed(2)}dBTP ceiling=-3`
     );
   });
 }
@@ -1577,6 +1977,244 @@ async function testNestedGroupStemsAndPdc() {
       "live routing graph matches offline PDC alignment",
       ok,
       `live=${livePeak.index} offline=${offlinePeak.index} expected=${240 + plan.totalLatencySamples}`
+    );
+  });
+}
+async function testConvolutionImpulseResponse() {
+  await run("convolution node reproduces the bundled real IR", async () => {
+    const irId: IrId = "conner-plate";
+    const graph = fxGraph("convolution", {
+      space: irId,
+      length: 1,
+      predelay: 0,
+      damping: 0,
+      lowcut: 20,
+      mix: 1,
+      gain: 1,
+    });
+    const { buffer, ctx } = await renderFxGraph(graph, 3.4, (data) => {
+      data.fill(0);
+      data[0] = 1;
+    });
+    const ir = createIrAudioBuffer(ctx, irId, { lengthScale: 1 });
+    const out = buffer.getChannelData(0);
+    const expected = ir.getChannelData(0);
+    let dot = 0;
+    let aSq = 0;
+    let bSq = 0;
+    let outPeak = 0;
+    let outPeakIndex = 0;
+    let irPeak = 0;
+    let irPeakIndex = 0;
+    for (let i = 0; i < expected.length; i++) {
+      dot += out[i] * expected[i];
+      aSq += out[i] * out[i];
+      bSq += expected[i] * expected[i];
+      if (Math.abs(out[i]) > outPeak) {
+        outPeak = Math.abs(out[i]);
+        outPeakIndex = i;
+      }
+      if (Math.abs(expected[i]) > irPeak) {
+        irPeak = Math.abs(expected[i]);
+        irPeakIndex = i;
+      }
+    }
+    const correlation = dot / Math.sqrt(aSq * bSq);
+    const left = buffer.getChannelData(0);
+    const right = buffer.getChannelData(1);
+    let stereoDiff = 0;
+    for (let i = 0; i < left.length; i++) {
+      stereoDiff += (left[i] - right[i]) * (left[i] - right[i]);
+    }
+    const ok =
+      bufferFinite(buffer) &&
+      correlation > 0.98 &&
+      Math.abs(outPeakIndex - irPeakIndex) <= 3 &&
+      Math.abs(outPeak / irPeak - 1) < 0.12 &&
+      stereoDiff > 0.01;
+    record(
+      "convolution node reproduces the bundled real IR",
+      ok,
+      `corr=${correlation.toFixed(4)} peak@${outPeakIndex}/${irPeakIndex} amp=${(outPeak / irPeak).toFixed(3)} stereo=${stereoDiff.toFixed(2)}`
+    );
+  });
+}
+
+async function testCreativeWorkletEffects() {
+  const tone = (data: Float32Array) => {
+    for (let i = 0; i < data.length; i++) data[i] = 0.5 * Math.sin((2 * Math.PI * 440 * i) / SR);
+  };
+
+  const cases: Array<{
+    type: FxGraphState["nodes"][number]["type"];
+    params: Record<string, number | string | boolean>;
+    label: string;
+  }> = [
+    { type: "bitcrusher", label: "Bitcrusher", params: { bits: 6, downsample: 9, dither: 0, mix: 1 } },
+    { type: "vocoder", label: "Vocoder", params: { bands: "16", shift: 0, attack: 0.004, release: 0.07, mix: 1 } },
+    {
+      type: "pitchcorrect",
+      label: "Pitch Correction",
+      params: { key: "9", scale: "major", strength: 1, speed: 0.8, tolerance: 5, mix: 1 },
+    },
+    {
+      type: "granular",
+      label: "Granular",
+      params: { position: 0.7, size: 0.08, density: 22, pitch: 0, spray: 0.15, mix: 0.85 },
+    },
+    {
+      type: "spectral",
+      label: "Spectral",
+      params: { mode: "freeze", fftSize: "1024", freeze: 0.8, smear: 0.5, shift: 0, mix: 0.85 },
+    },
+  ];
+
+  for (const testCase of cases) {
+    await run(`${testCase.label} worklet renders real audio offline`, async () => {
+      const { buffer, engine } = await renderFxGraph(fxGraph(testCase.type, testCase.params), 1.4, tone);
+      const level = rmsOf(buffer, 0.1, 1.3);
+      let finite = bufferFinite(buffer);
+      let reportOk = true;
+      let reportDetail = "";
+      if (testCase.type === "pitchcorrect") {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        const report = engine.getPitchReport("fx");
+        const detectedCents = report ? 1200 * Math.log2(report.detectedHz / 440) : Infinity;
+        reportOk = Boolean(
+          report &&
+            Math.abs(detectedCents) < 80 &&
+            Math.abs(1200 * Math.log2(report.targetHz / 440)) < 2 &&
+            report.note === "A4"
+        );
+        reportDetail = report
+          ? ` report=${report.detectedHz.toFixed(1)}Hz/${report.note}/${report.targetHz.toFixed(1)}Hz`
+          : " report=missing";
+      }
+      const ok = finite && level > 0.002 && reportOk;
+      record(
+        `${testCase.label} worklet renders real audio offline`,
+        ok,
+        `rms=${level.toFixed(4)} finite=${finite}${reportDetail}`
+      );
+    });
+  }
+
+  await run("bitcrusher changes the waveform versus dry", async () => {
+    const { buffer: wet } = await renderFxGraph(
+      fxGraph("bitcrusher", { bits: 5, downsample: 12, dither: 0, mix: 1 }),
+      0.8,
+      tone
+    );
+    const { buffer: dry } = await renderFxGraph(
+      fxGraph("bitcrusher", { bits: 5, downsample: 12, dither: 0, mix: 0 }),
+      0.8,
+      tone
+    );
+    const diff = maxDiffInWindow(wet, dry, 0.1, 0.7);
+    record(
+      "bitcrusher changes the waveform versus dry",
+      diff > 0.01 && bufferFinite(wet),
+      `maxDiff=${diff.toFixed(4)}`
+    );
+  });
+}
+
+async function testCreativeAutomation() {
+  await run("offline FX automation moves wet mix over the timeline", async () => {
+    const tone = (data: Float32Array) => {
+      for (let i = 0; i < data.length; i++) data[i] = 0.45 * Math.sin((2 * Math.PI * 220 * i) / SR);
+    };
+    const automated = fxGraph("bitcrusher", { bits: 4, downsample: 16, dither: 0, mix: 0 });
+    automated.paramAutomation = [
+      {
+        id: "lane",
+        nodeId: "fx",
+        param: "mix",
+        enabled: true,
+        points: [
+          { id: "a", beat: 0, value: 0, curve: "linear" },
+          { id: "b", beat: 8, value: 1, curve: "linear" },
+        ],
+      },
+    ];
+    const { buffer: moving } = await renderFxGraph(automated, 4.4, tone);
+    const { buffer: dry } = await renderFxGraph(
+      fxGraph("bitcrusher", { bits: 4, downsample: 16, dither: 0, mix: 0 }),
+      4.4,
+      tone
+    );
+    const early = maxDiffInWindow(moving, dry, 0.02, 0.1);
+    const late = maxDiffInWindow(moving, dry, 3.2, 4.1);
+    record(
+      "offline FX automation moves wet mix over the timeline",
+      early < 0.01 && late > 0.02 && bufferFinite(moving),
+      `early=${early.toFixed(4)} late=${late.toFixed(4)}`
+    );
+  });
+}
+
+async function testCreativeDeterminism() {
+  await run("granular worklet renders deterministically across contexts", async () => {
+    const tone = (data: Float32Array) => {
+      for (let i = 0; i < data.length; i++) data[i] = 0.4 * Math.sin((2 * Math.PI * 330 * i) / SR);
+    };
+    const params = { position: 0.6, size: 0.07, density: 30, pitch: 7, spray: 0.25, mix: 0.8 };
+    const first = await renderFxGraph(fxGraph("granular", params), 1.0, tone);
+    const second = await renderFxGraph(fxGraph("granular", params), 1.0, tone);
+    const diff = maxDiffInWindow(first.buffer, second.buffer, 0.05, 0.95);
+    record(
+      "granular worklet renders deterministically across contexts",
+      diff < 1e-6 && bufferFinite(first.buffer),
+      `maxDiff=${diff.toExponential(2)}`
+    );
+  });
+}
+
+async function testCreativeOfflineMix() {
+  await run("arrangement bounce routes a real IR convolution bus", async () => {
+    const tracks = [
+      baseTrack({
+        id: "bass",
+        type: "synth",
+        synthVoice: "moog808",
+        sendToFx: true,
+        fxBusId: "fx-1",
+        synthSteps: [{ step: 0, midi: 41, velocity: 0.9, lengthSteps: 8 }],
+      }),
+    ];
+    const mix = ensureMixState(undefined, tracks);
+    const st = arrangement(tracks, mix, 2);
+    st.fxBuses![0].graph = fxGraph("convolution", {
+      space: "royal-ballroom",
+      length: 1,
+      predelay: 0.005,
+      damping: 0.2,
+      lowcut: 60,
+      mix: 0.6,
+      gain: 1,
+    });
+    const source = srBuffer(2);
+    const wet = await renderArrangementAudio(source, st.fxBuses![0].graph, st, {
+      applyMaster: true,
+      tailSeconds: 1,
+    });
+    st.fxBuses![0].graph = { nodes: [], connections: [] };
+    const dry = await renderArrangementAudio(source, st.fxBuses![0].graph, st, {
+      applyMaster: true,
+      tailSeconds: 1,
+    });
+    const wetLevel = rmsOf(wet.buffer, 0.2, wet.buffer.duration - 0.2);
+    const dryLevel = rmsOf(dry.buffer, 0.2, dry.buffer.duration - 0.2);
+    const tail = rmsOf(wet.buffer, wet.buffer.duration - 0.5, wet.buffer.duration);
+    const ok =
+      bufferFinite(wet.buffer) &&
+      wetLevel > 0.0008 &&
+      Math.abs(wetLevel - dryLevel) > 0.0002 &&
+      tail > 0.00005;
+    record(
+      "arrangement bounce routes a real IR convolution bus",
+      ok,
+      `wet=${wetLevel.toFixed(5)} dry=${dryLevel.toFixed(5)} tail=${tail.toFixed(5)}`
     );
   });
 }

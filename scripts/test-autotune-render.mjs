@@ -31,6 +31,7 @@ await esbuild.build({
   target: ["chrome114"],
   outfile: bundlePath,
   logLevel: "warning",
+  loader: { ".wav": "dataurl", ".css": "text" },
 });
 
 fs.writeFileSync(

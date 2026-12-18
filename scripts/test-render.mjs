@@ -30,6 +30,7 @@ await esbuild.build({
   target: ["firefox115"],
   outfile: bundlePath,
   logLevel: "warning",
+  loader: { ".wav": "dataurl", ".css": "text" },
 });
 
 fs.writeFileSync(

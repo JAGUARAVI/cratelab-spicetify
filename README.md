@@ -41,7 +41,7 @@ restored.*
 |---|---|
 | **Sample** | Spotify capture, AI vocal/instrumental isolation, transient/BPM/equal/manual slicing, varispeed and per-slice pitch, reverse, ADSR, choke groups, Web MIDI and QWERTY/MPC layouts |
 | **Arrange** | Unlimited sampler, drum and NovaSynth tracks; playlist-style bar clips; multi-select clip editing; 1–128 bars; MIDI import/export; piano roll; drawn automation; markers and meter changes |
-| **Mix** | Channel strips with EQ3, compressor, parallel mix, sidechain ducking and sends; master limiter, mono check, dim and LUFS/true-peak metering; A/B snapshots; multiple FX buses and send returns |
+| **Mix** | Channel strips with EQ3, compressor, parallel mix, sidechain ducking and sends; master limiter, true-peak limiter, mono check, dim and LUFS/true-peak metering; spectrum/phase/mid-side/dynamic-range meters; dynamics (dynamic EQ, multiband, transient, de-esser, gate, mastering) and creative FX (real-IR convolution, tape/console, amp, bitcrusher, vocoder, pitch, granular, spectral); A/B snapshots; multiple FX buses and send returns |
 | **Design** | Fusion-style node graph with 20 DSP nodes, eight studio chains, scopes, LFO/pump MOD controllers and per-track routing |
 | **Deliver** | Master bounce, range bounce with pre-roll, per-track and per-bus stems, 16/24-bit WAV, peak/LUFS normalisation and ZIP fallback |
 | **Perform** | Pre-master performance render cache with TCP-style adaptive render-ahead (1 → 2 → 4 chunks based on render-vs-playback throughput), Play-time caching, per-chunk ready map, live/performance playback switching, draft/studio quality, per-track freeze with live fader/pan/FX routing, and named-session versions with dated history, and filesystem-persisted sessions/audio in `~/CrateLabSessions` (survives Spotify updates/IndexedDB wipes) |
@@ -98,6 +98,8 @@ hub, **not** to Spotify's IndexedDB:
 ### Manuals
 
 - [FX Nodes manual](docs/FX-NODES.md) — graph routing, every node/parameter, parallel processing, recipes and troubleshooting
+- [Dynamics and metering](docs/DYNAMICS.md) — real AudioWorklet dynamics/mastering DSP, true-peak metering and GR meters
+- [Creative FX](docs/CREATIVE-FX.md) — real-IR convolution, tape/console, amp, bitcrusher, vocoder, pitch, granular and spectral processors
 - [MCP reference](docs/MCP.md) — agent tools and workflow notes
 - [Persistence and performance](docs/PERFORMANCE.md) — render cache, freeze and readiness details
 - [Arrangement, MIDI and automation](docs/ARRANGEMENT-MIDI-AUTOMATION.md) — piano roll, meters, sends and automation

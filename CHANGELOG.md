@@ -19,6 +19,24 @@ All notable changes to CrateLab are documented here. The project follows
   propagation and sample-accurate delay compensation for serial, parallel and
   nested paths. Routing and pattern state persist through sessions/project JSON
   and render identically in live playback, bounces, stems and group stems.
+- Dynamics, mastering and creative FX (C4):
+  - AudioWorklet dynamics processors: 3-band dynamic EQ, LR4 multiband
+    compressor, transient shaper, split/broadband de-esser, gate/downward
+    expander, 4× true-peak lookahead limiter and a complete mastering chain.
+  - Spectrum, true-peak, phase-correlation, mid/side, dynamic-range and per-band
+    metering, including an isolated master meter block and inspector gain
+    reduction readouts.
+  - Convolution reverb with five real, licensed impulse responses (four rooms/
+    plate/spring from the MIT itsmusician IR-Library and a CC0 4×12 Vintage-30
+    cabinet), plus tape, console, amp simulation, bitcrusher, channel vocoder,
+    pitch correction, granular and spectral-freeze nodes.
+  - Beat-based FX parameter automation for every numeric node parameter, with
+    live transport evaluation and sample-aware offline scheduling (including a
+    per-quantum timeline for the dynamics worklet).
+  - Node presets and three new chains (`tape_cathedral`, `vocal_android`,
+    `glitch_cloud`), master true-peak limiter controls, MCP catalog/report
+    integration, and live/offline parity tests. See `docs/DYNAMICS.md` and
+    `docs/CREATIVE-FX.md`.
 - Variable-BPM tempo maps: global step/ramp tempo points drive the live
   transport and offline renders (playhead, seek, loops, count-in, metronome,
   swing, sampler/drum/synth events and note gates), persist through sessions,

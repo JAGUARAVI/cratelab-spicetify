@@ -23,7 +23,7 @@ test("every FX node has in-app manual copy and a known category", () => {
 });
 
 test("manual categories and recipes stay present and ordered", () => {
-  assert.equal(FX_CATEGORY_ORDER.length, 5);
+  assert.equal(FX_CATEGORY_ORDER.length, 6);
   for (const category of FX_CATEGORY_ORDER) {
     assert.ok(FX_CATEGORY_LABELS[category], `missing label for ${category}`);
   }

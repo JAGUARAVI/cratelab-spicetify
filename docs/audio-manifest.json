@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-16",
+  "updatedAt": "2026-12-18",
   "note": "Audio files that are not part of a bundled sample pack. Bundled pack audio is declared by src/library/packs/*/manifest.ts and its generated asset table.",
   "files": [
     {
@@ -57,6 +57,41 @@
       "license": "original",
       "source": "src/library/packs/core/audio/vocals/riff-amin.wav, +40 cents via ffmpeg rubberband=pitch=1.023373892 (research fixture)",
       "author": "CrateLab",
+      "redistributable": true
+    },
+    {
+      "path": "src/assets/creative-fx/ir/royal-ballroom-hall.wav",
+      "license": "MIT",
+      "source": "Real impulse response: Conner IR-Library Rooms/Commercial/Hotels/Ballrooms/Royal Ballroom.wav, 48 kHz/16-bit, trimmed to 3.0 s with a 50 ms fade.",
+      "author": "Conner (itsmusician IR-Library)",
+      "redistributable": true
+    },
+    {
+      "path": "src/assets/creative-fx/ir/pantheon-cathedral.wav",
+      "license": "MIT",
+      "source": "Real impulse response: Conner IR-Library Rooms/Historical/Landmarks/The Pantheon (Rome)/The Pantheon Optimal.wav, 48 kHz/16-bit, trimmed to 4.5 s.",
+      "author": "Conner (itsmusician IR-Library)",
+      "redistributable": true
+    },
+    {
+      "path": "src/assets/creative-fx/ir/conner-plate.wav",
+      "license": "MIT",
+      "source": "Real impulse response: Conner IR-Library Plates/Conner Plate I/Conner Plate I Impacts/Conner Plate I Soft Mallet Medium.wav, resampled 192 kHz to 48 kHz/16-bit, trimmed to 2.8 s.",
+      "author": "Conner (itsmusician IR-Library)",
+      "redistributable": true
+    },
+    {
+      "path": "src/assets/creative-fx/ir/hg-spring-tank.wav",
+      "license": "MIT",
+      "source": "Real impulse response: Conner IR-Library Springs/HG Spring/HG Spring Stereo Soft.wav, resampled 96 kHz to 48 kHz/16-bit, trimmed to 3.4 s.",
+      "author": "Conner (itsmusician IR-Library)",
+      "redistributable": true
+    },
+    {
+      "path": "src/assets/creative-fx/ir/jester-4x12-v30.wav",
+      "license": "CC0-1.0",
+      "source": "Real 4x12 guitar-cabinet impulse response (SM57, Celestion V30): Jester's Brutal IR Pack 1.0, Impulses/48kHz/1_Cookie_Monster.wav.",
+      "author": "Jester Dyne Productions",
       "redistributable": true
     }
   ]

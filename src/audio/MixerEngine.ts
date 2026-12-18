@@ -29,10 +29,20 @@ import {
 import { DRUM_LANES, triggerDrumVoice, triggerSynthVoice } from "./DrumSynth";
 import { generateReverbIR } from "./ImpulseGen";
 import { NodeGraphEngine } from "./NodeGraphEngine";
+import { ensureCreativeWorklets, graphNeedsCreativeWorklets } from "./creative/worklets";
 import { pitchModFromStep, resetSynthGlideState } from "./ProSynthEngine";
 import { encodeWavForFormat } from "./WavExporter";
 import { extractSidechainHits, getSynthPatternSteps } from "./mixUtils";
 import { resolveTrackParams } from "../automation/automation";
+import {
+  createDynamicsNode,
+  DynamicsWorkletUnavailableError,
+  ensureDynamicsWorklet,
+  graphUsesDynamicsNodes,
+  isDynamicsWorkletReady,
+  updateDynamicsNode,
+} from "./dynamics/worklet";
+import type { DynamicsMeters } from "./dynamics/kernels";
 import { projectAssets } from "../samples/assetRegistry";
 import { resolveClipPlay } from "../samples/clipScheduler";
 import { triggerClipVoice } from "./ClipVoice";
@@ -196,6 +206,8 @@ export function defaultMasterStrip(): MasterStrip {
     dim: false,
     dimDb: 12,
     targetLufs: -14,
+    truePeakLimiter: false,
+    limiterLookaheadMs: 4,
   };
 }
 
@@ -306,6 +318,9 @@ export function normalizeMasterStrip(partial: Partial<MasterStrip> | undefined):
       typeof partial.limiterEnabled === "boolean" ? partial.limiterEnabled : d.limiterEnabled,
     mono: typeof partial.mono === "boolean" ? partial.mono : d.mono,
     dim: typeof partial.dim === "boolean" ? partial.dim : d.dim,
+    truePeakLimiter:
+      typeof partial.truePeakLimiter === "boolean" ? partial.truePeakLimiter : d.truePeakLimiter,
+    limiterLookaheadMs: clamp(numOr(partial.limiterLookaheadMs, d.limiterLookaheadMs ?? 4), 0.5, 10),
   };
 }
 
@@ -1117,6 +1132,12 @@ export interface MasterChain {
   input: GainNode;
   output: GainNode;
   update(strip: MasterStrip): void;
+  /** True-peak limiter meters (only when the TP limiter is active). */
+  getMeters?: () => DynamicsMeters | undefined;
+  /** Reported lookahead latency in samples (0 for the stock limiter). */
+  getLatencySamples?: () => number;
+  /** Typed worklet installation error, if the TP limiter could not run. */
+  getError?: () => Error | null;
   dispose(): void;
 }
 
@@ -1150,7 +1171,11 @@ function makeSoftClipCurve(ceiling: number): Float32Array<ArrayBuffer> {
   return curve;
 }
 
-export function createMasterChain(ctx: BaseAudioContext, strip: MasterStrip): MasterChain {
+export function createMasterChain(
+  ctx: BaseAudioContext,
+  strip: MasterStrip,
+  options: { allowAsyncWorklet?: boolean } = {}
+): MasterChain {
   const input = ctx.createGain();
   const trim = ctx.createGain();
   const dcBlock = ctx.createBiquadFilter();
@@ -1193,11 +1218,87 @@ export function createMasterChain(ctx: BaseAudioContext, strip: MasterStrip): Ma
   ];
 
   let lastCeilingKey = Number.NaN;
+  let tpNode: AudioWorkletNode | null = null;
+  let tpMeters: DynamicsMeters | undefined;
+  let tpWanted = false;
+  let tpAttaching = false;
+  let tpError: Error | null = null;
+  let latestStrip = normalizeMasterStrip(strip);
+
+  const tpParams = (m: MasterStrip) => ({
+    ceiling: m.ceilingDb,
+    release: clamp(m.limiterRelease, 0.005, 2),
+    lookahead: clamp(m.limiterLookaheadMs ?? 4, 0.5, 10),
+    inputGain: 0,
+    stereoLink: true,
+  });
+
+  const attachTruePeak = () => {
+    if (!tpWanted || tpNode) {
+      if (tpNode) updateDynamicsNode(tpNode, tpParams(latestStrip));
+      return;
+    }
+    if (!isDynamicsWorkletReady(ctx)) {
+      if (options.allowAsyncWorklet === false) {
+        throw new DynamicsWorkletUnavailableError(
+          "The master true-peak limiter requires the dynamics AudioWorklet, but it is not installed on this offline context."
+        );
+      }
+      if (!tpAttaching) {
+        tpAttaching = true;
+        void ensureDynamicsWorklet(ctx)
+          .then(() => {
+            tpAttaching = false;
+            if (tpWanted) attachTruePeak();
+          })
+          .catch((err) => {
+            tpAttaching = false;
+            tpError = err instanceof Error ? err : new Error(String(err));
+          });
+      }
+      return;
+    }
+    try {
+      const node = createDynamicsNode(ctx, { kind: "limiter", params: tpParams(latestStrip) });
+      node.port.onmessage = (event: MessageEvent) => {
+        const payload = event.data as { type?: string; meters?: DynamicsMeters };
+        if (payload?.type === "meters" && payload.meters) tpMeters = payload.meters;
+      };
+      merger.connect(node);
+      node.connect(dim);
+      try {
+        merger.disconnect(limiter);
+      } catch {}
+      tpNode = node;
+    } catch (err) {
+      tpError = err instanceof Error ? err : new Error(String(err));
+    }
+  };
+
+  const detachTruePeak = () => {
+    if (tpNode) {
+      try {
+        tpNode.port.onmessage = null;
+        tpNode.port.close();
+      } catch {}
+      try {
+        merger.disconnect(tpNode);
+        tpNode.disconnect();
+      } catch {}
+      tpNode = null;
+      tpMeters = undefined;
+      try {
+        merger.connect(limiter);
+      } catch {}
+    }
+  };
+
   const chain: MasterChain = {
     input,
     output,
     update(next: MasterStrip) {
       const m = normalizeMasterStrip(next);
+      latestStrip = m;
       setParam(ctx, trim.gain, dbToGain(m.inputTrimDb));
       // Mono check: L_out = R_out = (L + R) * 0.5.
       const same = m.mono ? 0.5 : 1;
@@ -1227,8 +1328,17 @@ export function createMasterChain(ctx: BaseAudioContext, strip: MasterStrip): Ma
         } catch {}
       }
       setParam(ctx, dim.gain, m.dim ? dbToGain(-clamp(m.dimDb, 0, 24)) : 1);
+
+      tpWanted = Boolean(m.truePeakLimiter && m.limiterEnabled);
+      if (tpWanted) attachTruePeak();
+      else detachTruePeak();
     },
+    getMeters: () => (tpNode ? tpMeters : undefined),
+    getLatencySamples: () =>
+      tpNode ? Math.max(1, Math.round(clamp(latestStrip.limiterLookaheadMs ?? 4, 0.5, 10) * 0.001 * ctx.sampleRate)) + 4 : 0,
+    getError: () => tpError,
     dispose() {
+      detachTruePeak();
       for (const n of nodes) {
         try {
           n.disconnect();
@@ -1805,6 +1915,20 @@ async function renderArrangementAudioSingle(
     sr
   );
 
+  // Dynamics nodes, the master true-peak limiter and creative time/pitch nodes
+  // all run as real AudioWorklets. Install the modules before compiling any
+  // graph; a missing worklet surfaces a typed render error instead of silently
+  // bypassing the processors or rendering the dry signal.
+  const needsDynamics =
+    (applyMaster && Boolean(mix.master.truePeakLimiter)) ||
+    graphUsesDynamicsNodes(fxGraph) ||
+    (state.fxBuses || []).some((bus) => graphUsesDynamicsNodes(bus.graph));
+  const needsCreative =
+    graphNeedsCreativeWorklets(fxGraph) ||
+    (state.fxBuses || []).some((bus) => graphNeedsCreativeWorklets(bus.graph));
+  if (needsDynamics) await ensureDynamicsWorklet(offline);
+  if (needsCreative) await ensureCreativeWorklets(offline);
+
   // Portamento state is module-level (shared with live playback). Reset it so a
   // render is deterministic instead of gliding the first note from the previous.
   resetSynthGlideState();
@@ -1813,7 +1937,7 @@ async function renderArrangementAudioSingle(
   const preRouting = Boolean(opts.preRouting);
   let masterChain: MasterChain | null = null;
   if (applyMaster) {
-    masterChain = createMasterChain(offline, mix.master);
+    masterChain = createMasterChain(offline, mix.master, { allowAsyncWorklet: false });
     masterIn.connect(masterChain.input);
     masterChain.output.connect(offline.destination);
   } else if (preRouting || opts.bypassOutputHighpass) {
@@ -1880,8 +2004,9 @@ async function renderArrangementAudioSingle(
   }
 
   const fxEngine = new NodeGraphEngine(offline);
+  const beatToSeconds = (beat: number) => scheduleSecondsAt(schedule, beat);
   if (needsMainFx) {
-    fxEngine.compile(fxGraph, bpm);
+    fxEngine.compile(fxGraph, bpm, { startBeat: renderStartBeat, beatToSeconds });
     fxEngine.output.connect(masterIn);
   }
 
@@ -1890,7 +2015,7 @@ async function renderArrangementAudioSingle(
     for (const b of state.fxBuses || []) {
       if (!usedBusIds.has(b.id)) continue;
       const eng = new NodeGraphEngine(offline);
-      eng.compile(b.graph, bpm);
+      eng.compile(b.graph, bpm, { startBeat: renderStartBeat, beatToSeconds });
       const bg = offline.createGain();
       bg.gain.value = b.muted ? 0 : Math.max(0, Math.min(1.4, b.volume ?? 1));
       eng.output.connect(bg).connect(masterIn);
@@ -2629,7 +2754,10 @@ async function renderMasterChainBuffer(
     Math.max(1, buffer.length),
     buffer.sampleRate
   );
-  const chain = createMasterChain(offline, strip);
+  if (normalizeMasterStrip(strip).truePeakLimiter) {
+    await ensureDynamicsWorklet(offline);
+  }
+  const chain = createMasterChain(offline, strip, { allowAsyncWorklet: false });
   const source = offline.createBufferSource();
   source.buffer = buffer;
   source.connect(chain.input);

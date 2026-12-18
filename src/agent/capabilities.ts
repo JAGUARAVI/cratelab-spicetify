@@ -70,6 +70,26 @@ export const AGENT_CAPABILITIES: Record<string, Capability> = {
     available: true,
     detail: "Master chain with DC blocker, limiter, LUFS metering, normalization and true-peak ceiling.",
   },
+  dynamicsDsp: {
+    available: true,
+    detail:
+      "Real AudioWorklet dynamics: dynamic EQ, 3-band compressor, transient shaper, de-esser, gate/expander, lookahead true-peak limiter and mastering chain. Requires an AudioWorklet-capable context; otherwise the call fails with DYNAMICS_WORKLET_UNAVAILABLE.",
+  },
+  dynamicsMetering: {
+    available: true,
+    detail:
+      "Spectrum, phase correlation, mid/side, dynamic range, per-band levels, true peak and per-node gain reduction; get_dynamics_report returns the rendered master analysis.",
+  },
+  creativeFx: {
+    available: true,
+    detail:
+      "IR convolution with five real licensed impulse responses, tape/console, amp simulation with a real 4x12 cabinet IR, bitcrusher, channel vocoder, pitch correction with live report, granular and spectral AudioWorklets. Requires an AudioWorklet-capable context; otherwise calls fail with CREATIVE_WORKLET_UNAVAILABLE.",
+  },
+  fxParamAutomation: {
+    available: true,
+    detail:
+      "Beat-based automation for every numeric FX-node parameter, evaluated live and scheduled for offline renders (native AudioParams plus a per-quantum timeline for the dynamics worklet).",
+  },
   stems: {
     available: true,
     detail: "Per-track and per-bus WAV stems, 16/24-bit, plus range bounces.",

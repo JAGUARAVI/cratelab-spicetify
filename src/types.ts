@@ -49,9 +49,31 @@ export type NodeType =
   | "tremolo"
   | "compressor"
   | "sidechain"
-  | "autotune";
+  | "autotune"
+  | "dyneq"
+  | "multiband"
+  | "transient"
+  | "deesser"
+  | "gate"
+  | "limiter"
+  | "mastering"
+  | "convolution"
+  | "tape"
+  | "console"
+  | "amp"
+  | "bitcrusher"
+  | "vocoder"
+  | "pitchcorrect"
+  | "granular"
+  | "spectral";
 
-export type NodeCategory = "routing" | "space" | "tone" | "character" | "dynamics";
+export type NodeCategory =
+  | "routing"
+  | "space"
+  | "tone"
+  | "character"
+  | "dynamics"
+  | "creative";
 
 export interface FxNodeData {
   id: string;
@@ -71,9 +93,30 @@ export interface FxConnection {
   toPort: number; // 0 = main in, 1 = secondary in (for mixer)
 }
 
+/**
+ * Drawn automation for a single FX-node parameter. Points are song beats and
+ * raw parameter values (the same range the inspector slider exposes).
+ */
+export interface FxParamAutomationPoint {
+  id: string;
+  beat: number;
+  value: number;
+  curve: "linear" | "hold";
+}
+
+export interface FxParamAutomationLane {
+  id: string;
+  nodeId: string;
+  param: string;
+  enabled: boolean;
+  points: FxParamAutomationPoint[];
+}
+
 export interface FxGraphState {
   nodes: FxNodeData[];
   connections: FxConnection[];
+  /** Optional per-node parameter automation; absent in older sessions. */
+  paramAutomation?: FxParamAutomationLane[];
 }
 
 export interface TrackMetadata {
@@ -613,6 +656,14 @@ export interface MasterStrip {
   dimDb: number; // 0..24
   /** Normalisation target for master export (-24..-6 LUFS). */
   targetLufs: number;
+  /**
+   * Replace the stock DynamicsCompressor limiter with the real lookahead
+   * true-peak limiter (AudioWorklet). Off by default so existing sessions keep
+   * their exact master sound until the user opts in.
+   */
+  truePeakLimiter?: boolean;
+  /** Lookahead in milliseconds for the true-peak limiter (0.5..10). */
+  limiterLookaheadMs?: number;
 }
 
 export interface MixSnapshotTrack {
