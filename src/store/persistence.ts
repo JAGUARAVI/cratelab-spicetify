@@ -11,6 +11,7 @@ import {
   ProjectMarker,
   SamplerProject,
   Slice,
+  TempoMap,
   TimeSignature,
   TrackMetadata,
 } from "../types";
@@ -53,6 +54,8 @@ export interface FullDawSession {
   previousVersionId?: string;
   track: TrackMetadata;
   projectBpm?: number;
+  /** Variable-BPM map (added with tempo-map support; optional for legacy). */
+  tempoMap?: TempoMap;
   playbackSpeed: number;
   bars: number;
   loopRegion: LoopRegion;

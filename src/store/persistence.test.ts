@@ -41,6 +41,10 @@ function session(): FullDawSession {
       bars: [],
     },
     projectBpm: 94,
+    tempoMap: [
+      { beat: 0, bpm: 94, curve: "step" },
+      { beat: 8, bpm: 120, curve: "linear" },
+    ],
     playbackSpeed: 1,
     bars: 8,
     loopRegion: { enabled: true, startBeat: 4, endBeat: 12 },
@@ -104,6 +108,7 @@ describe("session persistence (schema 4)", () => {
     assert.equal(loaded!.audioWav, null);
     assert.deepEqual(loaded!.automation, source.automation);
     assert.deepEqual(loaded!.markers, source.markers);
+    assert.deepEqual(loaded!.tempoMap, source.tempoMap);
     assert.deepEqual(loaded!.timeSignature, { numerator: 3, denominator: 4 });
     assert.equal(loaded!.countInBars, 2);
     assert.equal(loaded!.bars, 8);

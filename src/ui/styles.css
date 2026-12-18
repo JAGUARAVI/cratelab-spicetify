@@ -1813,6 +1813,8 @@
 .cl-ruler-spacer {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding: 0 10px;
   border-right: 1px solid var(--cl-border);
 }
@@ -5071,6 +5073,258 @@
 .cl-arr-template-hint {
   font-size: 9.5px;
   color: var(--cl-text-dim);
+}
+
+/* --- Global tempo map lane --- */
+.cl-tempo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 3px 0 4px;
+  container-type: inline-size;
+  container-name: tempo;
+}
+
+.cl-tempo-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cl-tempo-collapse {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--cl-border);
+  background: var(--cl-surface);
+  color: var(--cl-text);
+  cursor: pointer;
+  font-size: 10px;
+}
+
+.cl-tempo-collapse:hover {
+  background: var(--cl-surface-hover);
+}
+
+.cl-tempo-collapse:focus-visible {
+  outline: 2px solid var(--cl-accent);
+  outline-offset: 1px;
+}
+
+.cl-tempo-current {
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fde68a;
+  background: rgba(251, 191, 36, 0.1);
+  border: 1px solid rgba(251, 191, 36, 0.24);
+  border-radius: 5px;
+  padding: 1px 6px;
+}
+
+.cl-tempo-range,
+.cl-tempo-fixed-hint {
+  font-size: 9.5px;
+  color: var(--cl-text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cl-tempo-lane {
+  position: relative;
+  border-radius: 5px;
+  border: 1px solid var(--cl-border);
+  background:
+    linear-gradient(180deg, rgba(251, 191, 36, 0.04), rgba(8, 9, 14, 0.62));
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.cl-tempo-lane.is-dragging {
+  cursor: ns-resize;
+}
+
+.cl-tempo-lane:focus-within {
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.cl-tempo-grid,
+.cl-tempo-curve {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.cl-tempo-grid-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px dashed rgba(255, 255, 255, 0.055);
+  font-size: 8px;
+  color: rgba(255, 255, 255, 0.22);
+}
+
+.cl-tempo-grid-line > span {
+  position: absolute;
+  right: 4px;
+  top: -9px;
+  letter-spacing: 0.03em;
+}
+
+.cl-tempo-bar-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.cl-tempo-bar-line.is-major {
+  border-left-color: rgba(255, 255, 255, 0.11);
+}
+
+.cl-tempo-curve path {
+  fill: none;
+  stroke: #fbbf24;
+  stroke-width: 1.5;
+  filter: drop-shadow(0 0 3px rgba(251, 191, 36, 0.45));
+}
+
+.cl-tempo-point {
+  position: absolute;
+  transform: translate(-50%, 50%);
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1.5px solid #fbbf24;
+  background: #14151b;
+  color: #fde68a;
+  font-size: 7.5px;
+  font-weight: 700;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ns-resize;
+  z-index: 2;
+}
+
+.cl-tempo-point.is-step {
+  border-radius: 4px;
+}
+
+.cl-tempo-point.is-selected {
+  box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.24);
+  background: #2b2411;
+}
+
+.cl-tempo-point:hover {
+  filter: brightness(1.25);
+}
+
+.cl-tempo-point:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
+
+.cl-tempo-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 10px;
+}
+
+.cl-tempo-selected-info {
+  font-variant-numeric: tabular-nums;
+  color: var(--cl-text-muted);
+  min-width: 96px;
+}
+
+.cl-tempo-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--cl-text-muted);
+}
+
+.cl-tempo-number {
+  width: 66px;
+  font-size: 10.5px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  border: 1px solid var(--cl-border);
+  background: rgba(8, 9, 14, 0.75);
+  color: var(--cl-text);
+}
+
+.cl-tempo-number:focus {
+  outline: none;
+  border-color: rgba(251, 191, 36, 0.6);
+}
+
+.cl-tempo-note {
+  font-size: 9px;
+  color: var(--cl-text-dim);
+}
+
+.cl-transport-bpm,
+.cl-ruler-bpm {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: 10.5px;
+  color: #fde68a;
+  white-space: nowrap;
+}
+
+.cl-transport-bpm {
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(251, 191, 36, 0.08);
+  border: 1px solid rgba(251, 191, 36, 0.2);
+}
+
+.cl-transport-bpm-unit {
+  font-weight: 500;
+  font-size: 8.5px;
+  color: var(--cl-text-dim);
+}
+
+@container tempo (max-width: 560px) {
+  .cl-tempo-fixed-hint,
+  .cl-tempo-note {
+    display: none;
+  }
+  .cl-tempo-head {
+    gap: 5px;
+  }
+  .cl-tempo-controls {
+    gap: 4px;
+  }
+  .cl-tempo-number {
+    width: 54px;
+  }
+}
+
+@container tempo (max-width: 380px) {
+  .cl-tempo-range {
+    display: none;
+  }
+  .cl-tempo-selected-info {
+    min-width: 0;
+  }
+  .cl-tempo-controls .cl-chip,
+  .cl-tempo-controls .cl-btn {
+    font-size: 9px;
+    padding: 1px 5px;
+  }
 }
 
 /* --- Clip gain / fade inspector --- */

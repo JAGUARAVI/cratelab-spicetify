@@ -40,6 +40,14 @@ import {
 } from "./ParallelRender";
 import type { ArrangementState } from "./DawTransport";
 import type { RenderRange } from "./RenderCache";
+import {
+  TempoSchedule,
+  createTempoSchedule,
+  scheduleSecondsAt,
+  scheduleSecondsBetween,
+  swingOffsetSeconds,
+  tempoMapSignatureFull,
+} from "../arrangement/tempoScheduling";
 
 // ---------------------------------------------------------------------------
 // Small numeric helpers
@@ -71,6 +79,66 @@ function setParam(ctx: BaseAudioContext, param: AudioParam, value: number, tau =
     param.setTargetAtTime(value, ctx.currentTime, tau);
   } else {
     param.setValueAtTime(value, 0);
+  }
+}
+
+/** Metronome click used by opt-in offline renders (monitoring/stem previews). */
+function triggerOfflineMetronomeClick(
+  ctx: BaseAudioContext,
+  dest: AudioNode,
+  t: number,
+  isDownbeat: boolean
+) {
+  if (!Number.isFinite(t) || t < 0) return;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = "triangle";
+  osc.frequency.setValueAtTime(isDownbeat ? 1320 : 880, t);
+  gain.gain.setValueAtTime(isDownbeat ? 0.18 : 0.1, t);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.032);
+  osc.connect(gain).connect(dest);
+  osc.start(t);
+  osc.stop(t + 0.038);
+}
+
+/**
+ * Beat positions of metronome clicks (beat unit + bar downbeats) inside
+ * `[0, endBeat)`. Shared by the live metronome and opt-in offline click.
+ */
+export function metronomeClickBeats(
+  endBeat: number,
+  timeSignature: { numerator: number; denominator: number } | undefined
+): Array<{ beat: number; downbeat: boolean }> {
+  const numerator = Math.max(1, Math.round(timeSignature?.numerator || 4));
+  const denominator = Math.max(1, Math.round(timeSignature?.denominator || 4));
+  const beatUnit = 4 / denominator;
+  const barBeats = numerator * beatUnit;
+  const clicks: Array<{ beat: number; downbeat: boolean }> = [];
+  if (!(beatUnit > 0) || !(barBeats > 0)) return clicks;
+  for (let beat = 0; beat < endBeat - 1e-9; beat += beatUnit) {
+    clicks.push({ beat, downbeat: Math.abs(beat % barBeats) < 1e-6 });
+  }
+  return clicks;
+}
+
+/**
+ * Schedules metronome clicks through the tempo map. Used only when a caller
+ * explicitly asks for the click; delivery bounces and cache chunks omit it.
+ */
+export function scheduleOfflineMetronome(
+  ctx: BaseAudioContext,
+  dest: AudioNode,
+  schedule: TempoSchedule,
+  renderStartBeat: number,
+  renderStartSeconds: number,
+  endBeat: number,
+  timeSignature: { numerator: number; denominator: number } | undefined
+) {
+  for (const click of metronomeClickBeats(endBeat, timeSignature)) {
+    const { beat, downbeat } = click;
+    if (beat < renderStartBeat - 1e-9) continue;
+    const t = scheduleSecondsAt(schedule, beat) - renderStartSeconds;
+    triggerOfflineMetronomeClick(ctx, dest, t, downbeat);
   }
 }
 
@@ -1042,6 +1110,12 @@ export interface RenderArrangementOptions {
   bypassOutputHighpass?: boolean;
   /** Apply the master strip + limiter (default true). Stems usually disable this. */
   applyMaster?: boolean;
+  /**
+   * Render the metronome click into the output. Off by default: delivery
+   * bounces and performance caches must never contain the click. When enabled
+   * the clicks follow the same tempo map as live playback.
+   */
+  metronome?: boolean;
   includeReturns?: boolean;
   /** Ignore mute/solo (defaults to true for stems/bus renders). */
   ignoreMuteSolo?: boolean;
@@ -1135,6 +1209,9 @@ interface ResolvedRenderPlan {
   sr: number;
   bpm: number;
   secPerBeat: number;
+  tempoMap: ArrangementState["tempoMap"];
+  tempoSignature: string;
+  schedule: TempoSchedule;
   bars: number;
   totalBeats: number;
   startBeat: number;
@@ -1167,6 +1244,7 @@ function resolveRenderPlan(
   const secPerBeat = 60 / bpm;
   const bars = Number.isFinite(state.bars) ? Math.max(1, state.bars) : 4;
   const totalBeats = Math.max(4, bars * 4);
+  const schedule = createTempoSchedule(state.tempoMap, bpm, totalBeats);
   const requestedStart = Number.isFinite(opts.startBeat) ? (opts.startBeat as number) : 0;
   const requestedEnd = Number.isFinite(opts.endBeat) ? (opts.endBeat as number) : totalBeats;
   const startBeat = clamp(requestedStart, 0, totalBeats - 0.25);
@@ -1176,7 +1254,8 @@ function resolveRenderPlan(
     : 0;
   const renderStartBeat = Math.max(0, startBeat - preRollBeats);
   const rangeBeats = endBeat - renderStartBeat;
-  const durationSec = rangeBeats * secPerBeat;
+  const durationSec =
+    scheduleSecondsAt(schedule, endBeat) - scheduleSecondsAt(schedule, renderStartBeat);
   const mix = ensureMixState(opts.mix ?? state.mix, state.tracks);
   const tailSec = Math.max(0, opts.tailSeconds ?? estimateTailSeconds(state, mix));
   const totalSeconds = durationSec + tailSec;
@@ -1194,6 +1273,9 @@ function resolveRenderPlan(
     sr,
     bpm,
     secPerBeat,
+    tempoMap: state.tempoMap,
+    tempoSignature: tempoMapSignatureFull(state.tempoMap, bpm),
+    schedule,
     bars,
     totalBeats,
     startBeat,
@@ -1218,6 +1300,9 @@ function shouldRenderInParallel(
   opts: RenderArrangementOptions
 ): boolean {
   if (opts.parallel !== true || !plan.applyMaster || opts.preRouting) return false;
+  // The additional metronome pass is not chunk-stitchable without doubling
+  // clicks in overlapping tails; keep those renders sequential.
+  if (opts.metronome) return false;
   if ((opts.trackIds && opts.trackIds.length > 0) || opts.busId) return false;
   if (!isParallelRenderSupported()) return false;
   const minSeconds =
@@ -1255,6 +1340,7 @@ async function renderArrangementAudioSingle(
     sr,
     bpm,
     secPerBeat,
+    schedule,
     totalBeats,
     startBeat,
     endBeat,
@@ -1268,6 +1354,9 @@ async function renderArrangementAudioSingle(
     includeReturns,
     ignoreMuteSolo,
   } = plan;
+
+  const renderStartSeconds = scheduleSecondsAt(schedule, renderStartBeat);
+  const renderSecondsAt = (beat: number): number => scheduleSecondsAt(schedule, beat) - renderStartSeconds;
 
   const offline = new OfflineAudioContext(
     2,
@@ -1296,6 +1385,20 @@ async function renderArrangementAudioSingle(
     hp.frequency.value = 20;
     hp.Q.value = 0.707;
     masterIn.connect(hp).connect(offline.destination);
+  }
+
+  // Optional offline click: follows the same map as the live metronome. Off by
+  // default so bounces/stems/performance caches stay click-free.
+  if (opts.metronome) {
+    scheduleOfflineMetronome(
+      offline,
+      masterIn,
+      schedule,
+      renderStartBeat,
+      renderStartSeconds,
+      endBeat,
+      state.timeSignature
+    );
   }
 
   // Track selection (stems / bus / full mix).
@@ -1520,7 +1623,7 @@ async function renderArrangementAudioSingle(
         for (const beat of beats) {
           if (beat === prevBeat) continue;
           prevBeat = beat;
-          const t = spanBeats > 0 ? (beat - renderStartBeat) * secPerBeat : 0;
+          const t = spanBeats > 0 ? renderSecondsAt(beat) : 0;
           writeAtBeat(beat, t, first);
           first = false;
         }
@@ -1528,7 +1631,7 @@ async function renderArrangementAudioSingle(
         const samples = Math.max(2, Math.ceil((endBeat - renderStartBeat) * 32));
         for (let i = 0; i <= samples; i++) {
           const beat = renderStartBeat + (i / samples) * (endBeat - renderStartBeat);
-          const t = (beat - renderStartBeat) * secPerBeat;
+          const t = renderSecondsAt(beat);
           writeAtBeat(beat, t, i === 0);
         }
       }
@@ -1541,7 +1644,7 @@ async function renderArrangementAudioSingle(
         if (h < renderStartBeat || h >= endBeat) continue;
         scheduleDuck(
           chain.duck.gain,
-          (h - renderStartBeat) * secPerBeat,
+          renderSecondsAt(h),
           strip.comp.sidechainDepth,
           strip.comp.sidechainRelease
         );
@@ -1567,7 +1670,7 @@ async function renderArrangementAudioSingle(
         if (mutedBars.has(barIdx)) continue;
         const slice = trackSlices[ev.sliceIndex];
         if (!slice) continue;
-        const startTime = (ev.beatStart - renderStartBeat) * secPerBeat;
+        const startTime = renderSecondsAt(ev.beatStart);
         const startSample = Math.floor(slice.start * trackSr);
         const endSample = Math.min(trackBuffer.length, Math.floor(slice.end * trackSr));
         const sliceBuf = getSliceBuffer(offline, trackBuffer, startSample, endSample, slice.reverse);
@@ -1589,7 +1692,7 @@ async function renderArrangementAudioSingle(
             if (mutedBars.has(Math.floor(nextEv.beatStart / 4))) continue;
             const nextSlice = trackSlices[nextEv.sliceIndex];
             if (!nextSlice || nextSlice.chokeGroup !== slice.chokeGroup) continue;
-            cutTime = (nextEv.beatStart - renderStartBeat) * secPerBeat;
+            cutTime = renderSecondsAt(nextEv.beatStart);
             break;
           }
         }
@@ -1597,7 +1700,10 @@ async function renderArrangementAudioSingle(
         const env = offline.createGain();
         const peak = slice.gain * ev.velocity;
         const intrinsicSec = Math.max(0.02, (slice.end - slice.start) / rate);
-        const gateSec = ev.durationBeats > 0 ? ev.durationBeats * secPerBeat : Infinity;
+        const gateSec =
+          ev.durationBeats > 0
+            ? scheduleSecondsBetween(schedule, ev.beatStart, ev.beatStart + ev.durationBeats)
+            : Infinity;
         if (slice.triggerMode === "loop") srcNode.loop = true;
         const naturalSec =
           slice.triggerMode === "loop"
@@ -1640,13 +1746,15 @@ async function renderArrangementAudioSingle(
         const atBeat = Math.max(clip.startBeat, renderStartBeat);
         const play = resolveClipPlay(clip, {
           bpm,
+          tempoMap: plan.tempoMap,
+          totalBeats,
           playbackSpeed: state.playbackSpeed,
           assetDurationSec: clipBuffer.duration,
           atBeat,
         });
         if (!play || play.durationSec <= 0.001) continue;
         const sourceForClip = clip.reverse ? getReversedBuffer(offline, clipBuffer) : clipBuffer;
-        const when = (atBeat - renderStartBeat) * secPerBeat;
+        const when = renderSecondsAt(atBeat);
         triggerClipVoice(offline, sourceForClip, play, chain.input, when);
       }
     } else if (track.type === "drums" && track.drumGrid) {
@@ -1657,8 +1765,8 @@ async function renderArrangementAudioSingle(
         const beat = s * 0.25;
         const barIdx = Math.floor(beat / 4);
         if (mutedBars.has(barIdx)) continue;
-        const swingOffset = s % 2 === 1 ? swing * 0.125 * secPerBeat : 0;
-        const t = (beat - renderStartBeat) * secPerBeat + swingOffset;
+        const swingOffset = swingOffsetSeconds(schedule, beat, swing);
+        const t = renderSecondsAt(beat) + swingOffset;
         for (const lane of DRUM_LANES) {
           const arr = track.drumGrid[lane.id];
           if (!arr || arr.length === 0 || mutedSet.has(lane.id)) continue;
@@ -1677,8 +1785,8 @@ async function renderArrangementAudioSingle(
         const barIdx = Math.floor(beat / 4);
         if (mutedBars.has(barIdx)) continue;
         const patStep = s % patLen;
-        const swingOffset = s % 2 === 1 ? swing * 0.125 * secPerBeat : 0;
-        const t = (beat - renderStartBeat) * secPerBeat + swingOffset;
+        const swingOffset = swingOffsetSeconds(schedule, beat, swing);
+        const t = renderSecondsAt(beat) + swingOffset;
         const params =
           staticTrackParams ?? resolveTrackParams(track, beat, trackCtrls, trackLanes);
         const baseCutoff = track.synthPatch?.filterCutoff ?? 1200;
@@ -1691,7 +1799,11 @@ async function renderArrangementAudioSingle(
             : track.synthPatch;
         for (const note of track.synthSteps) {
           if (note.step === patStep) {
-            const durSec = Math.max(0.08, (note.lengthSteps || 2.5) * 0.25 * secPerBeat);
+            const lengthBeats = (note.lengthSteps || 2.5) * 0.25;
+            const durSec = Math.max(
+              0.08,
+              scheduleSecondsBetween(schedule, beat, beat + lengthBeats)
+            );
             triggerSynthVoice(
               offline,
               chain.input,
@@ -1724,11 +1836,11 @@ async function renderArrangementAudioSingle(
   // the selected beat, while still carrying overlapping tails into the first
   // sample.
   let outputBuffer = rendered;
-  const cropOffsetFrames = Math.round((startBeat - renderStartBeat) * secPerBeat * sr);
+  const cropOffsetFrames = Math.round(renderSecondsAt(startBeat) * sr);
   if (cropOffsetFrames > 0 && cropOffsetFrames < rendered.length) {
     const wantedFrames = Math.min(
       rendered.length - cropOffsetFrames,
-      Math.ceil(((endBeat - startBeat) * secPerBeat + tailSec) * sr)
+      Math.ceil((renderSecondsAt(endBeat) + tailSec) * sr)
     );
     const cropped = offline.createBuffer(2, wantedFrames, sr);
     for (let ch = 0; ch < 2; ch++) {
@@ -1842,6 +1954,7 @@ async function renderArrangementAudioParallel(
     { startBeat: plan.startBeat, endBeat: plan.endBeat },
     {
       bpm: plan.bpm,
+      tempoMap: plan.tempoMap,
       beatsPerBar: 4,
       chunkBars: 8,
       maxSeconds: requestedChunkSeconds,
@@ -1852,10 +1965,9 @@ async function renderArrangementAudioParallel(
     requested: opts.concurrency,
     playbackActive: opts.playbackActive,
   });
-  const secondsPerBeat = 60 / plan.bpm;
   const oversizedChunk = sections.find(
     (section) =>
-      (section.endBeat - section.startBeat) * secondsPerBeat >
+      scheduleSecondsBetween(plan.schedule, section.startBeat, section.endBeat) >
       Math.max(120, requestedChunkSeconds * 2)
   );
   if (sections.length < 2 || concurrency < 2 || oversizedChunk) {
@@ -1874,6 +1986,7 @@ async function renderArrangementAudioParallel(
   const stitcher = new SectionStitcher({
     totalBeats: plan.endBeat,
     bpm: plan.bpm,
+    tempoMap: plan.tempoMap,
     sampleRate: plan.sr,
     tailSeconds: plan.tailSec,
     originBeat: plan.startBeat,
@@ -2168,10 +2281,14 @@ export function describeMix(
 ): MixReport {
   const normalized = ensureMixState(mix ?? state.mix, state.tracks);
   const bpm = Math.max(40, Math.min(240, state.bpm || 94));
+  const totalBeats = state.bars * 4;
+  const schedule = createTempoSchedule(state.tempoMap, bpm, totalBeats);
   return {
     bpm,
     bars: state.bars,
-    projectDurationSec: Number((state.bars * 4 * (60 / bpm)).toFixed(2)),
+    projectDurationSec: Number(
+      (scheduleSecondsAt(schedule, totalBeats) - scheduleSecondsAt(schedule, 0)).toFixed(2)
+    ),
     tracks: state.tracks.map((t) => ({
       id: t.id,
       name: t.name,

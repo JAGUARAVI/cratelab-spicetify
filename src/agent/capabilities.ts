@@ -37,6 +37,11 @@ export const AGENT_CAPABILITIES: Record<string, Capability> = {
     available: true,
     detail: "Drawn volume/pan/filter/send automation lanes play live and in bounces.",
   },
+  tempoMap: {
+    available: true,
+    detail:
+      "Global variable-BPM tempo map (step/ramp points) drives live and offline beat-based scheduling, MIDI tempo export and render-cache invalidation. Audio clips are not auto-warped in this phase.",
+  },
   markers: {
     available: true,
     detail: "Named arrangement markers are stored in the project session and project JSON.",

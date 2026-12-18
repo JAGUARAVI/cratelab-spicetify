@@ -1455,7 +1455,7 @@ const TOOLS = [
 {
     name: "get_project_summary",
     description:
-      "Compact project overview: BPM, bars, audio duration, slice count, tracks (type/volume/mute/solo/bus/note counts), FX buses, controller and marker counts, drum kit.",
+      "Compact project overview: BPM, tempo map (points/range/fixed-vs-variable/duration), bars, audio duration, slice count, tracks (type/volume/mute/solo/bus/note counts), FX buses, controller and marker counts, drum kit.",
     inputSchema: { type: "object", properties: {} },
   },
 {
@@ -1468,6 +1468,35 @@ const TOOLS = [
     name: "get_automation",
     description: "List MOD-controller automation (track, param, wave, rate, depth, curve) and report whether drawn automation lanes are available.",
     inputSchema: { type: "object", properties: {} },
+  },
+{
+    name: "get_tempo_map",
+    description: "Read the project tempo map: points [{beat,bpm,curve}], base projectBpm, min/max BPM, fixed-vs-variable state, arrangement duration in seconds and the BPM at the current playhead.",
+    inputSchema: { type: "object", properties: {} },
+  },
+{
+    name: "set_tempo_map",
+    description: "Replace the global tempo map. Points are [{beat,bpm,curve:'step'|'linear'}] on the beat timeline; curve describes the transition from the previous point (linear = ramp, step = jump). `bpm` sets the project/base tempo. `clear:true` (or an empty points array) resets to a fixed tempo. Tempo edits apply through the same live/offline scheduling path as the Tempo lane and invalidate affected render caches.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        bpm: { type: "number", minimum: 40, maximum: 240, description: "Base/project tempo used as the fallback and for a fixed reset" },
+        points: {
+          type: "array",
+          description: "Tempo points on the song beat timeline (a point at beat 0 is guaranteed)",
+          items: {
+            type: "object",
+            properties: {
+              beat: { type: "number", minimum: 0 },
+              bpm: { type: "number", minimum: 40, maximum: 240 },
+              curve: { type: "string", enum: ["linear", "step"] },
+            },
+            required: ["beat", "bpm"],
+          },
+        },
+        clear: { type: "boolean", description: "Reset to a single fixed tempo at `bpm`" },
+      },
+    },
   },
 {
     name: "list_markers",
@@ -1847,6 +1876,7 @@ async function handleRequest(req) {
         "16. Capabilities & QA: call `get_capabilities` before planning. Features that are absent return `code: FEATURE_UNAVAILABLE` and never mutate state; do not retry them. Use `get_runtime_stats` after `stop_audio` to verify voices and graph nodes return to baseline, and `validate_project` before a bounce or hand-off. `get_project_summary`, `get_automation`, `list_markers` and `list_templates` are read-only.",
         "17. Sessions and project files: `list_saved_sessions` returns flat sessions plus version groups. `save_named_session({name})` saves a new version automatically when the name already exists (v1, v2, ...); `load_named_session({id})` or `{name, version?}` (latest by default) restores audio, tracks, clips, FX, mixer, automation and markers; `delete_named_session({id})` or `{name, version?|allVersions?}` deletes individual versions or a whole group. Saved sessions live on disk in the CrateLab session folder (default ~/CrateLabSessions) and survive Spotify updates/IndexedDB wipes; legacy same-name sessions are normalized into versions and legacy IndexedDB records are imported read-only on boot without touching their audio. `export_project_json({outputPath?, includeAudio?, includeData?})` writes/returns a `.cratelab.json` document; `load_project_json({filePath|json})` restores one.",
         "18. Performance & render cache: on a heavy arrangement run `render_performance_mix({mode:'full'|'sections', quality:'draft'|'studio', chunkBars, wait})`; cached sections are used automatically while uncached sections render live. Cached playback is pre-master and the live master strip still applies. `set_playback_mode` remains available for compatibility, but no manual mode switch is required. `get_render_status` shows live-vs-performance playback, render progress, per-beat-chunk cache readiness, quality, cache bytes, errors and frozen tracks. `freeze_track({trackId})` caches that track's source + channel strip pre-routing, so faders, pans and bus FX stay live; `unfreeze_track({trackId})` returns it to live synthesis. `clear_render_cache` stops cached playback and reclaims bytes. Any edit invalidates the affected cache.",
+        "19. Tempo map: `get_tempo_map` / `set_tempo_map({bpm, points:[{beat,bpm,curve:'step'|'linear'}], clear})` control the global variable-BPM map (one point at beat 0 = fixed tempo). Note timing stays beat-based; sampler/drum/synth events, metronome, swing and note gates follow the map, and MIDI export writes tempo events at map points. Audio clips are NOT automatically time-stretched in this phase: their playback rate never changes, so changing tempo does not warp the source audio (clip beat bounds gate how much audio is used).",
       ].join("\n");
       return reply(id, {
         contents: [{ uri, mimeType: "text/markdown", text: guideText }],

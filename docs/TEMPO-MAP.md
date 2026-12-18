@@ -1,7 +1,8 @@
 # Variable BPM / tempo map
 
-Status: implementation plan, Spotify-native Web Audio only. No custom backend, no
-app reload during development.
+Status: **implemented** (phase 1, Spotify-native Web Audio only). No custom
+backend and no app reload during development. Constant-BPM projects keep the
+legacy timing path and load unchanged.
 
 ## How modern DAWs do it
 
@@ -32,69 +33,123 @@ Common model:
 
 ## CrateLab implementation
 
-- `src/arrangement/tempoMap.ts` (already added): typed points, normalization,
-  tempo-at-beat, analytic beat↔seconds conversion, cumulative segments,
-  seconds-per-beat, duration and fingerprint.
+- `src/arrangement/tempoMap.ts`: typed points, normalization, tempo-at-beat,
+  analytic beat↔seconds conversion, cumulative segments, seconds-per-beat,
+  duration, range and fingerprints.
+- `src/arrangement/tempoScheduling.ts`: the shared scheduling layer used by
+  both the live transport and offline renders:
+  - `scheduleSecondsAt` / `beatAtSeconds` absolute conversions,
+  - `scheduleSecondsBetween` for note gates, fades and clip bounds,
+  - `elapsedSecondsForBeatDistance` / `beatAfterElapsedSeconds` for lookahead
+    windows, loop-brace wrapping and playhead updates,
+  - `swingOffsetSeconds` local-second swing,
+  - `tempoMapSignatureThrough` so a tempo edit only invalidates cache ranges
+    that can actually hear it.
 - `TempoPoint = { beat, bpm, curve: "linear" | "step" }`.
   - `linear` = BPM ramps between the previous point and this point.
   - `step` = BPM holds until this point, then jumps.
   - One point at beat 0 means constant tempo.
-- The existing project BPM remains the fallback/base tempo. An empty map is
-  constant BPM.
-- Song events remain beat-based. Audio is scheduled at the map-derived seconds.
-  Audio clips are not automatically time-stretched; this first implementation
-  changes musical timing for sampler/synth/drum events and scheduling. A future
-  clip warp mode can make audio content follow tempo.
+- Project BPM remains the fallback/base tempo. A project with no map, an empty
+  map or a one-point map at the base tempo is the historic fixed-tempo project.
+- Song events remain beat-based. Audio is scheduled at map-derived seconds.
 
 ### Engine integration
 
-- `ArrangementState` gets `tempoMap?: TempoMap`.
-- Live `DawTransport`: convert beat↔context time via the tempo map for:
-  - playhead updates, seeking, loop bounds, count-in,
-  - cached performance segments,
-  - frozen-track scheduling,
-  - sampler clips/events, synth/drum steps,
-  - metronome clicks and swing offsets,
-  - note gate/fade durations (use local seconds between beat positions).
-- `renderArrangementAudio` / `MixerEngine`: use the same map for offline event
-  scheduling, total duration, tails, metronome and master bounce range.
-- Render-cache fingerprints include the tempo-map signature; quality/chunk
-  changes still invalidate conservatively.
-- MIDI export: emit tempo events at map points; export note timing in beats.
-- MIDI import: optionally import tempo events into a tempo map; otherwise keep
-  project tempo and document.
-- Persistence: add `tempoMap` to `FullDawSession`, project JSON, autosave
-  mirror, session normalization/migration, undo/redo snapshots.
-- MCP: `get_tempo_map` / `set_tempo_map` (or equivalent) and project summary.
+- `ArrangementState.tempoMap?: TempoMap` is consumed by:
+  - live `DawTransport`: playhead updates, seek, loop wrap, count-in,
+    cached-performance segments, frozen tracks, sampler chop events and
+    multi-sample clips, drum/synth 16th steps, metronome, swing offsets and
+    note gate/fade lengths (local seconds between beat positions).
+  - `renderArrangementAudio` / `bounceArrangementToWav`: event scheduling,
+    automation breakpoints, sidechain hits, total range duration, crop
+    offsets, tails, master/stem bounces and an opt-in metronome
+    (`RenderArrangementOptions.metronome` / `BounceOptions.includeMetronome`)
+    that follows the same map. Delivery bounces and performance caches leave
+    it off so the click is never baked into a master or stem.
+  - `ParallelRender`: chunk planning uses the fastest map tempo so a chunk
+    never exceeds its seconds budget; `SectionStitcher` converts beats to
+    frames through the same map.
+  - Render-cache fingerprints: variable maps are part of performance, section
+    and track-freeze fingerprints. Section fingerprints include only points up
+    to the section end, so a tempo edit after a cached range leaves it valid
+    while every range that can hear the edit is invalidated.
+- A tempo-map edit while playing re-anchors the transport at the current
+  playhead on the next scheduler tick. Already-scheduled lookahead events keep
+  their times, so there is no audible jump or replayed 16th.
+- Constant/missing maps deliberately omit the tempo field from fingerprints,
+  so old projects keep their existing render cache instead of re-rendering.
+
+### Persistence
+
+- `FullDawSession.tempoMap` and project JSON `tempoMap` store the map.
+- `sanitizeLoadedArrangement` normalizes points, guarantees beat 0, clamps BPM
+  into 40–240 and drops points past the arrangement.
+- `migrateProjectSession` normalizes a map when present and leaves legacy
+  projects untouched (no map).
+- Undo/redo history, the localStorage autosave mirror, named sessions and the
+  MCP state snapshot all carry the map.
+
+### MIDI
+
+- Export writes tempo events at map points. A `linear` segment is written as
+  intermediate tempo events (16 per beat at most) so a receiving DAW
+  reproduces the ramp; `step` points are single jump events. Note timing stays
+  beat-based in every case.
+- Import keeps note timing in beats and imports multi-event tempo maps as
+  `step` points (MIDI tempo events are instantaneous jumps). `useFileTempo:
+  false` preserves the existing map.
+
+### MCP
+
+- `get_tempo_map` / `set_tempo_map({bpm, points, clear})`.
+- `get_project_summary` includes the map, fixed/variable state, range and
+  duration in seconds.
+- `validate_project` reports tempo-map ordering, range and out-of-song points.
 
 ### UI
 
-- A collapsible **Tempo** section in the Sequencer, above/below Sections.
-- One horizontal BPM lane over the same beat timeline:
-  - click to add a point,
-  - drag vertically to change BPM,
-  - drag horizontally to move it (snapped to beat/bar),
-  - right-click / button to delete,
-  - curve toggle per point (Ramp/Step),
+- A collapsible **Tempo** section in the Sequencer on the shared beat timeline:
+  - click to add a point (snapped to the 1/16 grid),
+  - drag vertically for BPM and horizontally for beat,
+  - per-point Ramp/Step toggle,
   - numeric BPM input for the selected point,
-  - min/max display range and a "Fixed tempo" reset.
-- Ruler/transport show current BPM while playing.
-- Tempo lane should not be confused with track parameter automation; it is a
-  global tempo track, matching Logic/Cubase/Ableton/FL.
+  - Delete point / Fixed tempo reset,
+  - min/max range and point-count readout,
+  - current BPM in the transport and ruler,
+  - keyboard controls on point buttons (Left/Right move beat, Up/Down change
+    BPM, Delete removes, Shift for coarse steps),
+  - ARIA labels and a container-query layout for narrow panels.
+- This is the **global tempo track**, not the per-track parameter automation
+  lanes (volume/pan/filter/send), matching Logic/Cubase/Ableton/FL.
 
-### Tests
+## Known limitation: no audio auto-warp
 
-- Core tempo math (already in `tests/unit/tempo-map.test.ts`).
-- Step and ramp beat↔seconds round-trips.
-- Live vs offline event scheduling parity under a ramp.
-- Loop/count-in/metronome under variable tempo.
-- Cache invalidation on tempo-map edit; persistence/undo.
-- MIDI export tempo events and import mapping.
-- UI: add/drag/edit points, fixed-tempo reset, accessible numeric inputs.
+**Audio clips are not automatically time-stretched in this phase.** Tempo-map
+changes alter *when* beat-based material plays (sampler chop events, drum
+steps, NovaSynth notes, metronome, swing, MIDI). Multi-sample clip bounds are
+converted through the map to decide how much audio is used, but the clip's
+`playbackRate` is never changed to fit a new tempo, so the source audio is not
+warped. A future clip warp/stretch mode is required for audio content to
+follow the tempo map. The Tempo lane states this in the UI, and the MCP guide
+repeats it.
 
-### Constraints
+## Tests
 
-- Monophonic/musical timing only; no automatic audio warping in this phase.
+- Core tempo math: `tests/unit/tempo-map.test.ts`.
+- Integration: `tests/unit/tempo-integration.test.ts` covers live cached
+  segment timing under step/ramp maps, playhead/re-anchor, count-in local
+  tempo, loop-path wrapping, live/offline scheduling parity, sanitize/migrate,
+  section fingerprint invalidation and MIDI tempo export.
+- Real browser render: `tests/render-harness.ts` checks rendered duration and
+  step-map event onset through `OfflineAudioContext`.
+- UI: `src/ui/arrangement.render.test.tsx` (SSR/ARIA) and
+  `scripts/test-tempo-ui.mjs` (real click-to-add, numeric BPM, curve toggle,
+  collapse and fixed-tempo reset in headless Firefox).
+- Persistence: `src/store/persistence.test.ts` mirrors a tempo map.
+
+## Constraints
+
+- Musical timing only; no automatic audio warping in this phase.
 - Tempo range 40–240 BPM per project clamp.
-- Very dense maps are normalized/deduped; UI should encourage bar/beat points.
+- Very dense maps are normalized/deduped; the UI encourages beat/bar points.
 - No native audio backend, no playback reload required for development.

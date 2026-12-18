@@ -7,10 +7,12 @@ import {
   ModController,
   SynthSlideCurve,
   SynthStep,
+  TempoMap,
   TimeSignature,
 } from "../types";
 import { MAX_BARS, MIN_BARS } from "../audio/timing";
 import { beatsPerBar, normalizeTimeSignature } from "./meter";
+import { normalizeTempoMap } from "./tempoMap";
 
 export const MIN_PROJECT_BPM = 40;
 export const MAX_PROJECT_BPM = 240;
@@ -73,6 +75,7 @@ export function clampBars(value: unknown, fallback = 4): number {
 
 export interface SanitizedArrangementFields {
   bpm: number;
+  tempoMap: TempoMap;
   playbackSpeed: number;
   bars: number;
   timeSignature: TimeSignature;
@@ -85,6 +88,7 @@ export interface SanitizedArrangementFields {
 
 export interface LoadedArrangementInput {
   bpm?: unknown;
+  tempoMap?: unknown;
   playbackSpeed?: unknown;
   bars?: unknown;
   timeSignature?: TimeSignature;
@@ -108,6 +112,11 @@ export function sanitizeLoadedArrangement(input: LoadedArrangementInput): Saniti
   const bars = clampBars(input.bars, 4);
   const timeSignature = normalizeTimeSignature(input.timeSignature);
   const totalBeats = bars * beatsPerBar(timeSignature);
+  const tempoMap = normalizeTempoMap(
+    Array.isArray(input.tempoMap) ? (input.tempoMap as TempoMap) : [],
+    bpm,
+    totalBeats
+  );
   const tracks = Array.isArray(input.tracks) ? input.tracks : [];
   const trackIds = new Set(tracks.map((t) => t.id));
   const buses = Array.isArray(input.fxBuses) ? input.fxBuses : [];
@@ -186,6 +195,7 @@ export function sanitizeLoadedArrangement(input: LoadedArrangementInput): Saniti
 
   return {
     bpm,
+    tempoMap,
     playbackSpeed,
     bars,
     timeSignature,

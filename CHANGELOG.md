@@ -7,6 +7,14 @@ All notable changes to CrateLab are documented here. The project follows
 
 ### Added
 
+- Variable-BPM tempo maps: global step/ramp tempo points drive the live
+  transport and offline renders (playhead, seek, loops, count-in, metronome,
+  swing, sampler/drum/synth events and note gates), persist through sessions,
+  project JSON, undo/redo and MCP (`get_tempo_map` / `set_tempo_map`), export
+  to MIDI tempo events and invalidate only the render-cache ranges they can
+  affect. A collapsible Tempo lane in the Sequencer adds/drags points, toggles
+  Ramp/Step and resets to a fixed tempo. Audio clips are not auto-warped in
+  this phase. See `docs/TEMPO-MAP.md`.
 - Auto-Tune across the Spotify-native workflow:
   - live monophonic FX node with YIN tracking, pitch-synchronous delay-line
     shifter, retune/transition/humanize/vibrato, key/scale targeting, correction
