@@ -110,51 +110,48 @@ function openTargetDb(name: string, version: number, schema: StoreSchema[]): Pro
   });
 }
 
-function copyStore(source: IDBDatabase, target: IDBDatabase, storeName: string): Promise<void> {
+function readStoreRecords(
+  source: IDBDatabase,
+  storeName: string
+): Promise<{ values: unknown[]; keys: IDBValidKey[] }> {
   return new Promise((resolve, reject) => {
-    const readTx = source.transaction(storeName, "readonly");
-    const writeTx = target.transaction(storeName, "readwrite");
-    const src = readTx.objectStore(storeName);
-    const dst = writeTx.objectStore(storeName);
-    let readDone = false;
-    let writeDone = false;
-    let settled = false;
-    const finish = () => {
-      if (settled || !readDone || !writeDone) return;
-      settled = true;
-      resolve();
+    const tx = source.transaction(storeName, "readonly");
+    const store = tx.objectStore(storeName);
+    const valuesReq = store.getAll();
+    const keysReq = store.getAllKeys();
+    let values: unknown[] = [];
+    let keys: IDBValidKey[] = [];
+    tx.oncomplete = () => resolve({ values, keys });
+    tx.onerror = () => reject(tx.error);
+    valuesReq.onsuccess = () => {
+      values = valuesReq.result;
     };
-    readTx.oncomplete = () => {
-      readDone = true;
-      finish();
-    };
-    writeTx.oncomplete = () => {
-      writeDone = true;
-      finish();
-    };
-    readTx.onerror = () => {
-      if (settled) return;
-      settled = true;
-      reject(readTx.error);
-    };
-    writeTx.onerror = () => {
-      if (settled) return;
-      settled = true;
-      reject(writeTx.error);
-    };
-    const cursorReq = src.openCursor();
-    cursorReq.onsuccess = () => {
-      const cursor = cursorReq.result;
-      if (!cursor) return;
-      dst.put(cursor.value);
-      cursor.continue();
-    };
-    cursorReq.onerror = () => {
-      if (settled) return;
-      settled = true;
-      reject(cursorReq.error);
+    keysReq.onsuccess = () => {
+      keys = keysReq.result;
     };
   });
+}
+
+async function writeStoreRecords(
+  target: IDBDatabase,
+  storeName: string,
+  values: unknown[],
+  keys: IDBValidKey[],
+  inlineKey: boolean
+): Promise<void> {
+  const BATCH = 100;
+  for (let offset = 0; offset < values.length; offset += BATCH) {
+    await new Promise<void>((resolve, reject) => {
+      const tx = target.transaction(storeName, "readwrite");
+      const store = tx.objectStore(storeName);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      for (let i = offset; i < Math.min(values.length, offset + BATCH); i++) {
+        if (inlineKey) store.put(values[i]);
+        else store.put(values[i], keys[i]);
+      }
+    });
+  }
 }
 
 async function copyDatabase(legacyName: string, targetName: string): Promise<void> {
@@ -165,7 +162,8 @@ async function copyDatabase(legacyName: string, targetName: string): Promise<voi
     const target = await openTargetDb(targetName, source.version, schema);
     try {
       for (const store of schema) {
-        await copyStore(source, target, store.name);
+        const { values, keys } = await readStoreRecords(source, store.name);
+        await writeStoreRecords(target, store.name, values, keys, store.keyPath !== null);
       }
     } finally {
       target.close();

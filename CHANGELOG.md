@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased — C6 sample intelligence & delivery
+## Unreleased — DAWgify rename & C6 sample intelligence
+
+- Project renamed from its previous working name to **DAWgify**. The GitHub
+  repository is now `JAGUARAVI/dawgify`, the package is `dawgify`, the
+  Spicetify app route is `/dawgify`, and the MCP server/resources use the
+  `dawgify` namespace. Existing sessions, localStorage preferences, IndexedDB
+  library/loop data and the session folder are migrated automatically
+  (`~/DAWgifySessions`). See `src/store/brandMigration.ts`.
 
 - Sample intelligence: BPM/beat-grid (downbeat, meter, confidence,
   alternatives), key detection (Krumhansl–Kessler + tuning + mode ambiguity),
