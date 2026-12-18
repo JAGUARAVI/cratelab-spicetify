@@ -19,8 +19,10 @@ import {
   importCustomDrumKitFiles,
   loadCustomDrumSample,
   loadDrumKitFromHub,
+  triggerDrumVoice,
 } from "../audio/DrumSynth";
 import { createDefaultParams, FX_PRESETS, NODE_DEFINITIONS } from "../audio/NodeDefinitions";
+import { getDefaultSynthPatch } from "../audio/ProSynthEngine";
 import { applySlicePatch } from "../audio/sliceEdits";
 import { applyCorrectedAssetToTrack, autotuneAssetLabel } from "../autotune/apply";
 import type { PsolaRegion } from "../autotune/psola";
@@ -98,6 +100,8 @@ import { AgentBridgeClient } from "../bridge/agentBridge";
 import { libraryClient } from "../library/libraryClient";
 import { SampleBrowser } from "../library/SampleBrowser";
 import type { SampleAsset } from "../library/types";
+import type { LoopEntry } from "../library/loopLibrary";
+import { getLoopBlob, listLoops, allLoopTags } from "../library/loopLibrary";
 import type { ProjectAsset, ProjectAssetKind } from "../samples/assetContract";
 import { makeAssetId, projectAssets, referencedAssetIds } from "../samples/assetRegistry";
 import {
@@ -193,6 +197,7 @@ import { beatsPerBar, normalizeTimeSignature, stepInBar, totalBeats as meterTota
 import {
   isConstantTempoMap,
   normalizeTempoMap,
+  secondsAtBeat,
   tempoAtBeat,
   tempoMapDurationSeconds,
   tempoMapRange,
@@ -206,7 +211,53 @@ import {
 } from "../automation/automation";
 import { parseSmf, writeSmf } from "../midi/smf";
 import { buildArrangementSmf, planMidiImport } from "../midi/arrangementMidi";
-import { base64ToBytes, bytesToBase64, saveMidiViaBridge } from "../midi/midiBridge";
+import { base64ToBytes, bytesToBase64, saveFileViaBridge, saveMidiViaBridge } from "../midi/midiBridge";
+import {
+  CONTROLLER_PRESETS,
+  ControllerSettings,
+  DEFAULT_CONTROLLER_SETTINGS,
+  ParsedMidiEvent,
+  bindingsForPreset,
+  getControllerPreset,
+  learnBinding,
+  loadControllerSettings,
+  matchControllerPreset,
+  midiControllerService,
+  resolveMidiEvent,
+  saveControllerSettings,
+} from "../midi/controllerPresets";
+import {
+  Score,
+  buildScoreFromArrangement,
+  keySignatureFromString,
+  scoreToSmf,
+} from "../notation/scoreModel";
+import { applyScoreToTracks, summarizeScore } from "../notation/scoreEdit";
+import { musicXmlStats, scoreToMusicXml } from "../notation/musicxml";
+import { scoreToSvg } from "../notation/scoreSvg";
+import { printScoreSvg } from "../notation/printScore";
+import {
+  VideoClip,
+  VideoSessionState,
+  createVideoClip,
+  deleteVideoBlob,
+  sanitizeVideoSession,
+  saveVideoBlob,
+  videoDurationLabel,
+} from "../video/videoModel";
+import {
+  buildVideoSyncPlan,
+  buildVideoExportPackage,
+} from "../video/videoExport";
+import { detectVideoPlayback, probeVideoFile, snapFrameRate } from "../video/videoSync";
+import {
+  CHANNEL_LAYOUTS,
+  AMBISONIC_NOTE,
+  encodeMultichannelWav,
+  getChannelLayout,
+  upmixStereoToLayout,
+} from "../audio/multichannelWav";
+import { featureUnavailable } from "../agent/errors";
 import { ARRANGEMENT_TEMPLATES, findTemplate } from "../arrangement/templates";
 import {
   clampBars,
@@ -217,6 +268,12 @@ import {
 } from "../arrangement/sanitize";
 import { EmptyState, LoadingOverlay } from "./EmptyState";
 import { HelpPanel } from "./HelpPanel";
+import { ScoreEditor } from "./ScoreEditor";
+import { VideoPanel } from "./VideoPanel";
+import { MultichannelPanel, MultichannelExportInfo } from "./MultichannelPanel";
+import { LoopLibraryPanel } from "./LoopLibraryPanel";
+import { ControllerPanel } from "./ControllerPanel";
+import { ProWorkspace, ProTab } from "./ProWorkspace";
 import {
   IconChevron,
   IconCommand,
@@ -239,6 +296,8 @@ import {
   IconUnlock,
   IconUpload,
   IconWave,
+  IconScore,
+  IconVideo,
 } from "./Icons";
 import { EditableNumber } from "./EditableNumber";
 import { Mixer, MixerExportOptions } from "./Mixer";
@@ -268,7 +327,15 @@ import {
 } from "./uiPreferences";
 import { WaveformCanvas } from "./WaveformCanvas";
 
-type WorkspaceTab = "sampler" | "library" | "sequencer" | "fusion" | "split" | "mixer";
+type WorkspaceTab =
+  | "sampler"
+  | "library"
+  | "sequencer"
+  | "score"
+  | "pro"
+  | "fusion"
+  | "split"
+  | "mixer";
 
 /** Fresh default FX return buses (also used when applying a template). */
 function createDefaultFxBuses(): FxBus[] {
@@ -368,7 +435,16 @@ export const AppShell: React.FC = () => {
   );
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(() => {
     const q = new URLSearchParams(window.location.search).get("tab");
-    if (q === "sequencer" || q === "fusion" || q === "sampler" || q === "split" || q === "library" || q === "mixer") {
+    if (
+      q === "sequencer" ||
+      q === "fusion" ||
+      q === "sampler" ||
+      q === "split" ||
+      q === "library" ||
+      q === "mixer" ||
+      q === "score" ||
+      q === "pro"
+    ) {
       return q;
     }
     return "sampler";
@@ -400,7 +476,12 @@ export const AppShell: React.FC = () => {
   const samplePanelCollapsed = prefs.collapsed["sample.panel"] ?? false;
   const cachePanelOpen = prefs.collapsed["sequencer.cachePanel"] === false;
   const [autoSampleHidden, setAutoSampleHidden] = useState(
-    () => activeTab === "sequencer" || activeTab === "mixer" || activeTab === "fusion"
+    () =>
+      activeTab === "sequencer" ||
+      activeTab === "mixer" ||
+      activeTab === "fusion" ||
+      activeTab === "score" ||
+      activeTab === "pro"
   );
   const prevWorkspaceTabRef = useRef<WorkspaceTab>(activeTab);
   const samplePanelHidden = samplePanelCollapsed || autoSampleHidden;
@@ -660,6 +741,11 @@ export const AppShell: React.FC = () => {
     }
     return normalizeTempoMap(tempoMap, projectBpm, tempoTotalBeats);
   }, [tempoMap, projectBpm, tempoTotalBeats]);
+  /** True song duration under the tempo map, shared by pro delivery panels. */
+  const proSongDurationSec = useMemo(
+    () => secondsAtBeat(effectiveTempoMap, tempoTotalBeats, tempoTotalBeats, projectBpm),
+    [effectiveTempoMap, tempoTotalBeats, projectBpm]
+  );
   /** Store only genuinely variable maps; a fixed map is represented by `null`. */
   const applyTempoMap = useCallback(
     (
@@ -677,6 +763,30 @@ export const AppShell: React.FC = () => {
     },
     [projectBpm, dawBars, timeSignature]
   );
+
+  // --- Pro extras: notation, video sync, multichannel, loops, controllers ---
+  const [scoreDraft, setScoreDraft] = useState<Score | null>(null);
+  const [scoreDirty, setScoreDirty] = useState(false);
+  const [scoreStatus, setScoreStatus] = useState<string>("");
+  const [video, setVideo] = useState<VideoSessionState>({ clip: null });
+  const [videoStatus, setVideoStatus] = useState<string>("");
+  const [proTab, setProTab] = useState<ProTab>("video");
+  const [multichannelLast, setMultichannelLast] = useState<MultichannelExportInfo | null>(null);
+  const [multichannelStatus, setMultichannelStatus] = useState<string>("");
+  const [controllerSettings, setControllerSettings] = useState<ControllerSettings>(() =>
+    loadControllerSettings()
+  );
+  const [midiDevices, setMidiDevices] = useState<Array<{ id: string; name: string }>>([]);
+  const [midiConnected, setMidiConnected] = useState(false);
+  const [midiError, setMidiError] = useState<string | null>(null);
+  const [midiLearningBindingId, setMidiLearningBindingId] = useState<string | null>(null);
+  const [midiLastMessage, setMidiLastMessage] = useState<{
+    type: "cc" | "note";
+    number: number;
+    channel: number;
+    value: number;
+    deviceName: string;
+  } | null>(null);
 
   // --- Render cache / performance playback descriptors -------------------
   const renderFingerprintState = useMemo<RenderFingerprintState>(
@@ -1969,6 +2079,7 @@ export const AppShell: React.FC = () => {
         timeSignature: d.timeSignature,
         countInBars: d.countInBars,
         mix: d.mix,
+        video: video.clip ? { clip: video.clip } : undefined,
         assets,
         assetAudio,
       };
@@ -1980,7 +2091,7 @@ export const AppShell: React.FC = () => {
     } catch (err) {
       flashStatus(`Could not export project: ${String(err)}`);
     }
-  }, [track, fxGraph, flashStatus]);
+  }, [track, fxGraph, flashStatus, video.clip]);
 
   const handleLoadProjectJson = useCallback(
     async (file: File) => {
@@ -2112,6 +2223,7 @@ export const AppShell: React.FC = () => {
             ? Math.max(0, Math.min(2, data.countInBars))
             : 0
         );
+        setVideo(sanitizeVideoSession(data.video));
         if (Array.isArray(data.fxBuses) && data.fxBuses.length > 0) {
           setFxBuses(loadedBuses);
           const activeId =
@@ -2240,10 +2352,21 @@ export const AppShell: React.FC = () => {
         countInBars: d.countInBars,
 
         mix: d.mix,
+        video: video.clip ? { clip: video.clip } : undefined,
         audioWav,
       };
     },
-    [buffer, track, projectBpm, effectiveTempoMap, drumKit, fxGraph, activeFxBusId, projectAssetList]
+    [
+      buffer,
+      track,
+      projectBpm,
+      effectiveTempoMap,
+      drumKit,
+      fxGraph,
+      activeFxBusId,
+      projectAssetList,
+      video.clip,
+    ]
   );
 
   const applyFullSession = useCallback(
@@ -2359,6 +2482,7 @@ export const AppShell: React.FC = () => {
       setCountInBars(
         typeof sess.countInBars === "number" ? Math.max(0, Math.min(2, sess.countInBars)) : 0
       );
+      setVideo(sanitizeVideoSession(sess.video));
 
       if (sess.mix) {
         setMix(ensureMixState(sess.mix, restoredTracks));
@@ -2579,7 +2703,7 @@ export const AppShell: React.FC = () => {
       if (saved) hasSavedSinceBootRef.current = true;
     }, 1800);
     return () => window.clearTimeout(timer);
-  }, [persistenceReady, track, projectBpm, effectiveTempoMap, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, automation, markers, timeSignature, countInBars, mix, buildFullSession, flashStatus]);
+  }, [persistenceReady, track, projectBpm, effectiveTempoMap, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, automation, markers, timeSignature, countInBars, mix, video.clip, buildFullSession, flashStatus]);
 
   // Keep the loaded-session identity in sync with persistent browser storage.
   useEffect(() => {
@@ -2592,7 +2716,7 @@ export const AppShell: React.FC = () => {
   useEffect(() => {
     if (!persistenceReady || suppressSessionDirtyRef.current) return;
     setSessionDirty(true);
-  }, [track, projectBpm, effectiveTempoMap, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, automation, markers, timeSignature, countInBars, mix]);
+  }, [track, projectBpm, effectiveTempoMap, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, automation, markers, timeSignature, countInBars, mix, video.clip]);
 
   const handleSaveNamedSession = useCallback(async () => {
     const defaultName = `${track.name} (${projectBpm} BPM)`;
@@ -3401,6 +3525,441 @@ export const AppShell: React.FC = () => {
     [importMidiBytes, flashStatus]
   );
 
+  // --- Notation / score view (real MIDI + MusicXML round-trip) -------------
+  const buildScoreNow = useCallback(() => {
+    const d = dawRef.current;
+    return buildScoreFromArrangement(
+      {
+        bpm: d.bpm,
+        bars: d.bars,
+        slices: d.slices,
+        tracks: d.tracks,
+        timeSignature: d.timeSignature,
+        markers: d.markers,
+        tempoMap: d.tempoMap,
+      },
+      {
+        title: track.name || "CrateLab Score",
+        key: track.key,
+      }
+    );
+  }, [track.name, track.key]);
+
+  useEffect(() => {
+    if (activeTab !== "score" || scoreDirty) return;
+    setScoreDraft(buildScoreNow());
+  }, [
+    activeTab,
+    scoreDirty,
+    dawTracks,
+    projectBpm,
+    dawBars,
+    markers,
+    timeSignature,
+    effectiveTempoMap,
+    buildScoreNow,
+  ]);
+
+  const handleScoreChange = useCallback((next: Score) => {
+    setScoreDraft(next);
+    setScoreDirty(true);
+  }, []);
+
+  const handleScoreRefresh = useCallback(() => {
+    setScoreDraft(buildScoreNow());
+    setScoreDirty(false);
+    setScoreStatus("Rebuilt from the arrangement");
+    flashStatus("Score refreshed from the arrangement");
+  }, [buildScoreNow, flashStatus]);
+
+  const handleScoreApply = useCallback(() => {
+    if (!scoreDraft) return;
+    pushUndoSnapshot();
+    const result = applyScoreToTracks(scoreDraft, dawRef.current.tracks);
+    setDawTracks(result.tracks);
+    setScoreDirty(false);
+    setScoreStatus(
+      `Applied ${result.updated} updated / ${result.created} new part(s)${
+        result.warnings.length ? ` · ${result.warnings[0]}` : ""
+      }`
+    );
+    flashStatus(
+      `Score applied to arrangement (${result.updated} updated, ${result.created} created)${
+        result.warnings.length ? ` · ${result.warnings[0]}` : ""
+      }`
+    );
+  }, [flashStatus, pushUndoSnapshot, scoreDraft]);
+
+  const handleScoreExport = useCallback(
+    async (
+      format: "musicxml" | "midi" | "svg",
+      opts: { download?: boolean; includeData?: boolean; filename?: string } = {}
+    ) => {
+      const score = scoreDraft || buildScoreNow();
+      const base = (track.name || "cratelab_score").replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "");
+      let bytes: Uint8Array;
+      let filename: string;
+      let mime: string;
+      let stats: Record<string, unknown> = {};
+      const requested = typeof opts.filename === "string" ? opts.filename.trim().replace(/[\\/]+/g, "_") : "";
+      if (format === "midi") {
+        bytes = writeSmf(scoreToSmf(score));
+        filename = requested || `${base}_score.mid`;
+        mime = "audio/midi";
+        stats = { notes: summarizeScore(score).noteCount, ppq: score.ppq };
+      } else if (format === "svg") {
+        bytes = new TextEncoder().encode(scoreToSvg(score));
+        filename = requested || `${base}_score.svg`;
+        mime = "image/svg+xml";
+        stats = { parts: score.parts.length };
+      } else {
+        const xml = scoreToMusicXml(score, { composer: track.artist || "CrateLab" });
+        bytes = new TextEncoder().encode(xml);
+        filename = requested || `${base}_score.musicxml`;
+        mime = "application/vnd.recordare.musicxml+xml";
+        stats = musicXmlStats(score);
+      }
+      if (opts.download !== false) {
+        triggerDownload(new Blob([bytes as unknown as BlobPart], { type: mime }), filename);
+      }
+      const savedPath = await saveFileViaBridge(bytes, filename, mime);
+      setScoreStatus(`Exported ${filename}${savedPath ? ` → ${savedPath}` : ""}`);
+      return {
+        filename,
+        format,
+        savedPath,
+        mime,
+        bytes: bytes.byteLength,
+        stats,
+        warnings: score.warnings,
+        ...(opts.includeData === false ? {} : { dataBase64: bytesToBase64(bytes) }),
+      };
+    },
+    [buildScoreNow, scoreDraft, track.artist, track.name]
+  );
+
+  const handleScorePrint = useCallback(() => {
+    const score = scoreDraft || buildScoreNow();
+    try {
+      printScoreSvg(scoreToSvg(score), track.name || "CrateLab Score");
+      setScoreStatus("Opened the print dialog");
+    } catch (err: any) {
+      flashStatus(`Print failed: ${err?.message || err}`);
+    }
+  }, [buildScoreNow, flashStatus, scoreDraft, track.name]);
+
+  // --- Video sync ----------------------------------------------------------
+  const handleVideoImport = useCallback(
+    async (file: File) => {
+      setVideoStatus(`Reading ${file.name}…`);
+      try {
+        const probe = await probeVideoFile(file);
+        let playback: { fps: number | null; hasAudio: boolean | null } = { fps: null, hasAudio: null };
+        try {
+          playback = await detectVideoPlayback(probe.url);
+        } catch {}
+        const clip = createVideoClip(file, {
+          name: file.name,
+          fileName: file.name,
+          durationSec: probe.durationSec,
+          width: probe.width,
+          height: probe.height,
+          fps: playback.fps || 30,
+          hasAudio: playback.hasAudio === true,
+          sizeBytes: file.size,
+        });
+        URL.revokeObjectURL(probe.url);
+        await saveVideoBlob(clip.id, file);
+        const previous = video.clip;
+        setVideo({ clip });
+        if (previous && previous.id !== clip.id) {
+          deleteVideoBlob(previous.id).catch(() => {});
+        }
+        const audioLabel =
+          playback.hasAudio === null
+            ? "audio track not detectable"
+            : playback.hasAudio
+              ? "audio track detected"
+              : "no audio track";
+        const message = `Loaded "${clip.name}" · ${videoDurationLabel(clip)} · ${clip.width}×${clip.height} · ${
+          clip.fps
+        } fps${playback.fps ? " (measured)" : " (default — set fps if needed)"} · ${audioLabel}`;
+        setVideoStatus(message);
+        flashStatus(message);
+      } catch (err: any) {
+        setVideoStatus(`Video import failed: ${err?.message || err}`);
+        flashStatus(`⚠ Video import failed: ${err?.message || err}`);
+      }
+    },
+    [flashStatus, video.clip]
+  );
+
+  const handleVideoUpdate = useCallback((patch: Partial<VideoClip>) => {
+    setVideo((prev) => {
+      if (!prev.clip) return prev;
+      const next = sanitizeVideoSession({ clip: { ...prev.clip, ...patch } });
+      return next.clip ? next : prev;
+    });
+  }, []);
+
+  const handleVideoRemove = useCallback(() => {
+    const current = video.clip;
+    setVideo({ clip: null });
+    setVideoStatus("Video removed");
+    if (current) deleteVideoBlob(current.id).catch(() => {});
+  }, [video.clip]);
+
+  const handleVideoExportAudio = useCallback(
+    async (opts: { download?: boolean; includeData?: boolean; filename?: string } = {}) => {
+      const clip = video.clip;
+      if (!clip) throw new Error("No video is loaded. Import a video before exporting audio for picture.");
+      setVideoStatus("Rendering audio for video…");
+      const d = dawRef.current;
+      const sourceBuffer = projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer;
+      const rendered = await queueHeavyRender(() =>
+        renderArrangementAudio(sourceBuffer, fxGraph, d, {
+          applyMaster: true,
+          includeReturns: true,
+          parallel: true,
+        })
+      );
+      const left = rendered.buffer.getChannelData(0);
+      const right =
+        rendered.buffer.numberOfChannels > 1 ? rendered.buffer.getChannelData(1) : left;
+      const plan = buildVideoSyncPlan({
+        bpm: d.bpm,
+        bars: d.bars,
+        timeSignature: d.timeSignature,
+        markers: d.markers,
+        fps: clip.fps,
+        offsetSec: clip.offsetSec,
+        videoDurationSec: clip.durationSec,
+        videoName: clip.name,
+        tempoMap: d.tempoMap,
+      });
+      const requested =
+        typeof opts.filename === "string" ? opts.filename.trim().replace(/[\\/]+/g, "_") : "";
+      const requestedBase = requested.replace(/\.[a-z0-9]+$/i, "");
+      const pkg = buildVideoExportPackage({
+        left,
+        right,
+        sampleRate: rendered.buffer.sampleRate,
+        plan,
+        bitDepth: 24,
+        fileNameBase: requestedBase || `${track.name}_${clip.name}`,
+      });
+      const customWavName = requested
+        ? /\.[a-z0-9]+$/i.test(requested)
+          ? requested
+          : `${requested}.wav`
+        : "";
+      const wavFilename = customWavName || `${pkg.fileNameBase}_video_audio.wav`;
+      const csvFilename = `${pkg.fileNameBase}_sync.csv`;
+      const jsonFilename = `${pkg.fileNameBase}_sync.json`;
+      if (opts.download !== false) {
+        triggerDownload(
+          new Blob([pkg.wav as unknown as BlobPart], { type: "audio/wav" }),
+          wavFilename
+        );
+        triggerDownload(new Blob([pkg.csv], { type: "text/csv" }), csvFilename);
+        triggerDownload(new Blob([pkg.json], { type: "application/json" }), jsonFilename);
+      }
+      const [wavPath, csvPath, jsonPath] = await Promise.all([
+        saveFileViaBridge(pkg.wav, wavFilename, "audio/wav"),
+        saveFileViaBridge(new TextEncoder().encode(pkg.csv), csvFilename, "text/csv"),
+        saveFileViaBridge(new TextEncoder().encode(pkg.json), jsonFilename, "application/json"),
+      ]);
+      const message = `Video audio exported · ${plan.markers.length} cue point(s) · ${plan.startTimecode} → ${
+        plan.endTimecode
+      }${wavPath ? ` → ${wavPath}` : ""}`;
+      setVideoStatus(message);
+      flashStatus(message);
+      return {
+        filename: wavFilename,
+        savedPath: wavPath,
+        csvPath,
+        jsonPath,
+        sampleRate: rendered.buffer.sampleRate,
+        channels: 2,
+        durationSec: plan.durationSec,
+        fps: plan.fps,
+        offsetSec: plan.offsetSec,
+        startTimecode: plan.startTimecode,
+        endTimecode: plan.endTimecode,
+        markers: plan.markers.length,
+        warnings: pkg.warnings,
+        plan,
+        ...(opts.includeData === false
+          ? {}
+          : { dataBase64: bytesToBase64(pkg.wav) }),
+      };
+    },
+    [buffer, flashStatus, fxGraph, track.name, video.clip]
+  );
+
+  // --- Multichannel / ambisonic export ------------------------------------
+  const handleExportMultichannel = useCallback(
+    async (
+      layoutId: string,
+      bitDepth: 16 | 24 | 32 = 24,
+      opts: { download?: boolean; includeData?: boolean; filename?: string } = {}
+    ) => {
+      const layout = getChannelLayout(layoutId);
+      setMultichannelStatus(`Rendering ${layout.label}…`);
+      const d = dawRef.current;
+      const sourceBuffer = projectAssets.getBuffer(LEGACY_ASSET_ID) || buffer;
+      try {
+        const rendered = await queueHeavyRender(() =>
+          renderArrangementAudio(sourceBuffer, fxGraph, d, {
+            applyMaster: true,
+            includeReturns: true,
+            parallel: true,
+          })
+        );
+        const left = rendered.buffer.getChannelData(0);
+        const right =
+          rendered.buffer.numberOfChannels > 1 ? rendered.buffer.getChannelData(1) : left;
+        const channels = upmixStereoToLayout(left, right, layout, rendered.buffer.sampleRate);
+        const bytes = encodeMultichannelWav({
+          channels,
+          sampleRate: rendered.buffer.sampleRate,
+          layout,
+          bitDepth,
+          metadata: {
+            description: `${track.name || "CrateLab"} — ${layout.label}`,
+            originator: "CrateLab",
+            originatorReference: `cratelab-${layout.id}`,
+            markers: d.markers
+              .filter((marker) => marker.beat >= 0)
+              .map((marker) => ({
+                name: marker.name,
+                sample: Math.round(
+                  secondsAtBeat(
+                    d.tempoMap,
+                    marker.beat,
+                    meterTotalBeats(d.bars, d.timeSignature),
+                    d.bpm
+                  ) * rendered.buffer.sampleRate
+                ),
+              })),
+          },
+        });
+        const base = (track.name || "cratelab").replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "");
+        const requested =
+          typeof opts.filename === "string" ? opts.filename.trim().replace(/[\\/]+/g, "_") : "";
+        const filename =
+          requested ||
+          `${base}_${layout.id.replace(/[^a-z0-9]+/gi, "_")}_${bitDepth === 32 ? "32f" : bitDepth}.wav`;
+        if (opts.download !== false) {
+          triggerDownload(new Blob([bytes as unknown as BlobPart], { type: "audio/wav" }), filename);
+        }
+        const savedPath = await saveFileViaBridge(bytes, filename, "audio/wav");
+        const warnings: string[] = [];
+        if (layout.ambisonic) warnings.push("Open AmbiX (ACN/SN3D); Dolby Atmos object authoring is not available.");
+        else if (layout.channels > 2) warnings.push("Matrix upmix from the stereo master, not a discrete object mix.");
+        const info: MultichannelExportInfo = {
+          layoutId: layout.id,
+          label: layout.label,
+          channels: layout.channels,
+          mask: layout.mask,
+          bitDepth,
+          bytes: bytes.byteLength,
+          sampleRate: rendered.buffer.sampleRate,
+          durationSec: rendered.buffer.duration,
+          warnings,
+        };
+        setMultichannelLast(info);
+        setMultichannelStatus(
+          `Exported ${filename} · ${layout.channels} ch · mask 0x${layout.mask.toString(16)}${
+            savedPath ? ` → ${savedPath}` : ""
+          }`
+        );
+        flashStatus(`Multichannel export: ${layout.label} (${layout.channels} ch)`);
+        return {
+          ...info,
+          filename,
+          savedPath,
+          ...(opts.includeData === false ? {} : { dataBase64: bytesToBase64(bytes) }),
+        };
+      } catch (err: any) {
+        setMultichannelStatus(`Multichannel export failed: ${err?.message || err}`);
+        throw err;
+      }
+    },
+    [buffer, flashStatus, fxGraph, track.name]
+  );
+
+  const handleLoopToProject = useCallback(
+    (entry: LoopEntry, decoded: AudioBuffer) => {
+      const assetId = `loop-${entry.id}`;
+      const bpm =
+        entry.bpm && entry.bpm >= 40 && entry.bpm <= 300 ? entry.bpm : projectBpm;
+      projectAssets.registerBuffer(
+        {
+          assetId,
+          name: entry.name,
+          kind: "import",
+          type: "loop",
+          license: "user-import",
+          createdAt: Date.now(),
+        },
+        decoded
+      );
+      refreshAssetList();
+      const next = sliceByBpm(decoded.duration, bpm, 4, layout);
+      const targetId = samplerTargetId();
+      commitSlices(next, targetId);
+      assignSampleToTrack(targetId, assetId, next);
+      setSelectedSliceId(next[0]?.id || null);
+      if (targetId) setActiveSamplerTrackId(targetId);
+      if (entry.bpm && entry.bpm >= 40 && entry.bpm <= 300) {
+        setProjectBpm(clampProjectBpm(entry.bpm, projectBpm));
+      }
+      setTrack((prev) => ({
+        ...prev,
+        uri: `cratelab:loop:${entry.id}`,
+        name: entry.name,
+        artist: "Local loop library",
+        bpm,
+        key: entry.key || prev.key,
+        durationSec: decoded.duration,
+        beats: [],
+        bars: [],
+      }));
+      flashStatus(`Added local loop "${entry.name}" (${decoded.duration.toFixed(2)}s, ${next.length} slices)`);
+    },
+    [
+      assignSampleToTrack,
+      commitSlices,
+      flashStatus,
+      layout,
+      projectBpm,
+      refreshAssetList,
+    ]
+  );
+
+  // Refs keep the long-lived agent bridge closure on the newest pro-extras
+  // state without forcing the bridge to reconnect on every score/video edit.
+  const scoreDraftRef = useRef<Score | null>(scoreDraft);
+  scoreDraftRef.current = scoreDraft;
+  const scoreDirtyRef = useRef(scoreDirty);
+  scoreDirtyRef.current = scoreDirty;
+  const buildScoreNowRef = useRef(buildScoreNow);
+  buildScoreNowRef.current = buildScoreNow;
+  const handleScoreExportRef = useRef(handleScoreExport);
+  handleScoreExportRef.current = handleScoreExport;
+  const videoStateRef = useRef<VideoSessionState>(video);
+  videoStateRef.current = video;
+  const handleVideoUpdateRef = useRef(handleVideoUpdate);
+  handleVideoUpdateRef.current = handleVideoUpdate;
+  const handleVideoExportAudioRef = useRef(handleVideoExportAudio);
+  handleVideoExportAudioRef.current = handleVideoExportAudio;
+  const handleExportMultichannelRef = useRef(handleExportMultichannel);
+  handleExportMultichannelRef.current = handleExportMultichannel;
+  const handleLoopToProjectRef = useRef(handleLoopToProject);
+  handleLoopToProjectRef.current = handleLoopToProject;
+  const controllerSettingsRef = useRef(controllerSettings);
+  controllerSettingsRef.current = controllerSettings;
 
   // --- Mix console: strips, snapshots, delivery ---
   const sanitizeFileName = useCallback(
@@ -4661,6 +5220,269 @@ export const AppShell: React.FC = () => {
 
   const selectedSlice = slices.find((s) => s.id === selectedSliceId) || slices[0] || null;
 
+  // --- MIDI controller presets, learn and hardware actions -----------------
+  const controllerRuntimeRef = useRef({
+    settings: controllerSettings,
+    learning: midiLearningBindingId,
+  });
+  controllerRuntimeRef.current = {
+    settings: controllerSettings,
+    learning: midiLearningBindingId,
+  };
+
+  const applyControllerAction = useCallback(
+    (action: ReturnType<typeof resolveMidiEvent>) => {
+      if (!action) return;
+      const target = action.target;
+      if (target.kind === "transport") {
+        if (target.action === "play") handleToggleDawPlay();
+        else if (target.action === "stop" || target.action === "rewind") handleStopRewind();
+        else if (target.action === "record") handleToggleRecordPattern();
+        return;
+      }
+      if (target.kind === "slice") {
+        const slice = slicesRef.current[target.index];
+        if (slice) triggerSlice(slice, 0, Math.max(0.2, Math.min(1, action.normalized || 1)));
+        return;
+      }
+      if (target.kind === "drum") {
+        try {
+          const ctx = audioEngine.ensureContext();
+          const master = audioEngine.getMasterOutput();
+          if (master) triggerDrumVoice(ctx, master, target.lane, ctx.currentTime, Math.max(0.2, action.normalized));
+        } catch {}
+        return;
+      }
+      if (target.kind === "master") {
+        if (target.param === "dim") {
+          setMix((prev) => ({
+            ...prev,
+            master: { ...prev.master, dim: action.normalized >= 0.5 },
+          }));
+          return;
+        }
+        const db = Math.max(-24, Math.min(12, 20 * Math.log10(Math.max(0.001, action.value))));
+        setMix((prev) => ({
+          ...prev,
+          master: { ...prev.master, inputTrimDb: Math.round(db * 10) / 10 },
+        }));
+        return;
+      }
+      const applyTrackParam = (track: DawTrack, param: "volume" | "pan" | "send" | "filterCutoff") => {
+        if (param === "volume") return { ...track, volume: Math.max(0, Math.min(1.4, action.value)) };
+        if (param === "pan") return { ...track, pan: Math.max(-1, Math.min(1, action.value)) };
+        if (param === "send") {
+          return { ...track, fxSendLevel: Math.max(0, Math.min(1, action.value)) };
+        }
+        if (track.type === "synth") {
+          const patch = track.synthPatch || { ...getDefaultSynthPatch(track.synthVoice || "junoPad") };
+          return {
+            ...track,
+            synthPatch: {
+              ...patch,
+              filterCutoff: Math.max(40, Math.min(18000, Math.round(action.value))),
+            },
+          };
+        }
+        // Non-synth tracks have no per-voice filter; use the channel EQ mid band
+        // as the real tonal control and keep it inside the musical range.
+        setMix((prev) => {
+          const strip = prev.strips[track.id];
+          if (!strip) return prev;
+          return {
+            ...prev,
+            strips: {
+              ...prev.strips,
+              [track.id]: {
+                ...strip,
+                eq: {
+                  ...strip.eq,
+                  midFreq: Math.max(200, Math.min(6000, Math.round(action.value))),
+                },
+              },
+            },
+          };
+        });
+        return track;
+      };
+      if (target.kind === "track") {
+        const trackId = dawRef.current.selectedTrackId;
+        setDawTracks((prev) =>
+          prev.map((track) => (track.id === trackId ? applyTrackParam(track, target.param) : track))
+        );
+        return;
+      }
+      if (target.kind === "trackIndex") {
+        const track = dawRef.current.tracks[target.index];
+        if (!track) return;
+        setDawTracks((prev) =>
+          prev.map((entry) => (entry.id === track.id ? applyTrackParam(entry, target.param) : entry))
+        );
+      }
+    },
+    [handleStopRewind, handleToggleDawPlay, handleToggleRecordPattern, triggerSlice]
+  );
+
+  const handleHardwareNote = useCallback(
+    (event: ParsedMidiEvent) => {
+      if (event.type !== "note") return;
+      const voiceKey = `midi:${activeSamplerIdRef.current || "main"}:${event.number}`;
+      if (event.value === 0) {
+        audioEngine.releaseVoice(voiceKey, "gate");
+        return;
+      }
+      const velocity = Math.max(0.01, Math.min(1, event.value / 127));
+      let slice: Slice | null = null;
+      let chromaticOffset = 0;
+      if (playMode === "chromatic" && selectedSlice) {
+        slice = selectedSlice;
+        chromaticOffset = event.number - 60;
+      } else if (slices.length > 0) {
+        const index = (event.number - 36 + 128) % slices.length;
+        slice = slices[index] || null;
+      }
+      if (!slice) return;
+      audioEngine.triggerSlice(slice, {
+        chromaticOffset,
+        velocity,
+        voiceKey,
+        buffer: activeBufferRef.current ?? undefined,
+      });
+    },
+    [playMode, selectedSlice, slices]
+  );
+
+  const handleControllerMidi = useCallback(
+    (event: ParsedMidiEvent, deviceName: string) => {
+      setMidiLastMessage({
+        type: event.type,
+        number: event.number,
+        channel: event.channel,
+        value: event.value,
+        deviceName,
+      });
+      const runtime = controllerRuntimeRef.current;
+      if (runtime.learning) {
+        if (event.type === "note" && event.value === 0) return;
+        const next = learnBinding(runtime.settings, runtime.learning, {
+          type: event.type,
+          number: event.number,
+          channel: event.channel,
+        });
+        setControllerSettings(next);
+        saveControllerSettings(next);
+        setMidiLearningBindingId(null);
+        setMidiError(null);
+        flashStatus(
+          `MIDI learned ${event.type.toUpperCase()} ${event.number}${
+            event.channel !== undefined ? ` ch${event.channel + 1}` : ""
+          }`
+        );
+        return;
+      }
+      const preset = getControllerPreset(runtime.settings.presetId);
+      const bindings = bindingsForPreset(preset, runtime.settings.overrides);
+      const action = resolveMidiEvent(bindings, event);
+      if (action) {
+        applyControllerAction(action);
+        return;
+      }
+      // Unmapped notes still play the sampler; mapped pads are handled above so
+      // a preset never double-triggers the same slice.
+      handleHardwareNote(event);
+    },
+    [applyControllerAction, flashStatus, handleHardwareNote]
+  );
+  const controllerMidiHandlerRef = useRef(handleControllerMidi);
+  controllerMidiHandlerRef.current = handleControllerMidi;
+
+  useEffect(() => {
+    const service = midiControllerService;
+    service.onDevices((devices) => {
+      setMidiDevices(devices);
+      setMidiConnected(service.isConnected());
+    });
+    service.onMessage((event, deviceName) => controllerMidiHandlerRef.current(event, deviceName));
+    return () => {
+      service.close();
+    };
+  }, []);
+
+  const handleRequestMidiAccess = useCallback(async () => {
+    try {
+      setMidiError(null);
+      const devices = await midiControllerService.requestAccess();
+      setMidiDevices(devices);
+      setMidiConnected(true);
+      const matched = devices
+        .map((device) => matchControllerPreset(device.name))
+        .find((preset) => Boolean(preset));
+      const current = controllerRuntimeRef.current.settings;
+      const currentPreset = getControllerPreset(current.presetId);
+      if (matched && currentPreset.id === "generic-8") {
+        const next: ControllerSettings = {
+          ...current,
+          presetId: matched.id,
+          deviceId: devices[0]?.id || null,
+          deviceName: devices[0]?.name || null,
+          overrides: current.overrides.filter((override) =>
+            matched.bindings.some((binding) => binding.id === override.bindingId)
+          ),
+        };
+        setControllerSettings(next);
+        saveControllerSettings(next);
+        flashStatus(`MIDI connected · matched preset "${matched.name}"`);
+      } else {
+        const next = {
+          ...current,
+          deviceId: devices[0]?.id || null,
+          deviceName: devices[0]?.name || null,
+        };
+        setControllerSettings(next);
+        saveControllerSettings(next);
+        flashStatus(
+          devices.length > 0
+            ? `MIDI connected · ${devices.length} input${devices.length === 1 ? "" : "s"}`
+            : "MIDI connected · no inputs detected"
+        );
+      }
+    } catch (err: any) {
+      setMidiError(String(err?.message || err));
+      flashStatus(`⚠ ${String(err?.message || err)}`);
+    }
+  }, [flashStatus]);
+
+  const handleControllerPresetChange = useCallback((presetId: string) => {
+    const preset = getControllerPreset(presetId);
+    setControllerSettings((prev) => {
+      const next: ControllerSettings = {
+        ...prev,
+        presetId: preset.id,
+        overrides: prev.overrides.filter((override) =>
+          preset.bindings.some((binding) => binding.id === override.bindingId)
+        ),
+      };
+      saveControllerSettings(next);
+      return next;
+    });
+    setMidiLearningBindingId(null);
+  }, []);
+
+  const handleControllerLearn = useCallback((bindingId: string | null) => {
+    setMidiLearningBindingId(bindingId);
+  }, []);
+
+  const handleControllerResetMappings = useCallback(() => {
+    setControllerSettings((prev) => {
+      const next = { ...prev, overrides: [] };
+      saveControllerSettings(next);
+      return next;
+    });
+    setMidiLearningBindingId(null);
+    flashStatus("Controller mappings reset to the preset");
+  }, [flashStatus]);
+
+
   // Suspend Spotify's built-in Mousetrap keyboard shortcuts while CrateLab is mounted
   useEffect(() => {
     if (!lockSpotifyKeys) return;
@@ -5036,7 +5858,11 @@ export const AppShell: React.FC = () => {
     prevWorkspaceTabRef.current = activeTab;
     const sampleTab = (tab: WorkspaceTab) => tab === "sampler" || tab === "split";
     const arrangementTab = (tab: WorkspaceTab) =>
-      tab === "sequencer" || tab === "mixer" || tab === "fusion";
+      tab === "sequencer" ||
+      tab === "mixer" ||
+      tab === "fusion" ||
+      tab === "score" ||
+      tab === "pro";
     if (sampleTab(previous) && arrangementTab(activeTab)) {
       if (!(prefs.collapsed["sample.panel"] ?? false)) setAutoSampleHidden(true);
     } else if (sampleTab(activeTab)) {
@@ -5060,56 +5886,13 @@ export const AppShell: React.FC = () => {
     return () => document.removeEventListener("click", onClick);
   }, []);
 
-  // Web MIDI Support
+  // Web MIDI: one shared access/service owns input handlers so controller
+  // presets and note playing never overwrite each other. Access is requested on
+  // mount (as before) and again from the Pro → Controllers button gesture.
   useEffect(() => {
-    if (!navigator.requestMIDIAccess) return;
-    let midiAccess: MIDIAccess | null = null;
-
-    const onMessage = (ev: MIDIMessageEvent) => {
-      const data = ev.data;
-      if (!data || data.length < 3) return;
-      const [status, note, vel] = data;
-      const cmd = status & 0xf0;
-      if (cmd === 0x90 && vel > 0) {
-        if (playMode === "chromatic" && selectedSlice) {
-          audioEngine.triggerSlice(selectedSlice, {
-            chromaticOffset: note - 60,
-            velocity: vel / 127,
-            voiceKey: `midi:${activeSamplerIdRef.current || "main"}:${note}`,
-            buffer: activeBufferRef.current ?? undefined,
-          });
-        } else {
-          const idx = (note - 36 + 128) % Math.max(1, slices.length);
-          const s = slices[idx];
-          if (s) audioEngine.triggerSlice(s, {
-            velocity: vel / 127,
-            voiceKey: `midi:${activeSamplerIdRef.current || "main"}:${note}`,
-            buffer: activeBufferRef.current ?? undefined,
-          });
-        }
-      } else if (cmd === 0x80 || (cmd === 0x90 && vel === 0)) {
-        audioEngine.releaseVoice(`midi:${note}`, "gate");
-      }
-    };
-
-    navigator
-      .requestMIDIAccess()
-      .then((access) => {
-        midiAccess = access;
-        for (const input of access.inputs.values()) {
-          input.onmidimessage = onMessage;
-        }
-      })
-      .catch(() => {});
-
-    return () => {
-      if (midiAccess) {
-        for (const input of midiAccess.inputs.values()) {
-          input.onmidimessage = null;
-        }
-      }
-    };
-  }, [playMode, slices, selectedSlice]);
+    if (!midiControllerService.isSupported()) return;
+    void midiControllerService.requestAccess().catch(() => {});
+  }, []);
 
   // Slice operations
   const insertSliceAt = (timeSec: number) => {
@@ -6994,6 +7777,204 @@ export const AppShell: React.FC = () => {
               mimeType: "audio/midi",
               dataBase64:
                 args.includeData === false ? undefined : bytesToBase64(result.bytes),
+            };
+          }
+
+          case "get_score": {
+            const score = scoreDraftRef.current || buildScoreNowRef.current();
+            const summary = summarizeScore(score);
+            return {
+              ...summary,
+              keyLabel: `${score.key.fifths}:${score.key.mode}`,
+              tempoMap: score.tempoMap || null,
+              dirty: scoreDirtyRef.current,
+              markers: score.markers,
+              ...(args.includeNotes === true
+                ? {
+                    parts: score.parts.map((part) => ({
+                      id: part.id,
+                      name: part.name,
+                      trackId: part.trackId,
+                      clef: part.clef,
+                      percussion: part.percussion,
+                      channel: part.channel,
+                      notes: part.notes.map((note) => ({
+                        id: note.id,
+                        pitch: note.pitch,
+                        beat: note.beat,
+                        durationBeats: note.durationBeats,
+                        velocity: note.velocity,
+                        voice: note.voice,
+                      })),
+                    })),
+                  }
+                : {}),
+            };
+          }
+
+          case "export_score": {
+            const format = args.format === "midi" || args.format === "svg" ? args.format : "musicxml";
+            return await handleScoreExportRef.current(format, {
+              download: args.download !== false,
+              includeData: args.includeData !== false,
+              filename: typeof args.filename === "string" ? args.filename : undefined,
+            });
+          }
+
+          case "get_channel_layouts":
+            return {
+              layouts: CHANNEL_LAYOUTS.map((layout) => ({
+                id: layout.id,
+                label: layout.label,
+                channels: layout.channels,
+                mask: layout.mask,
+                maskHex: `0x${layout.mask.toString(16)}`,
+                speakers: layout.speakers,
+                ambisonic: layout.ambisonic || null,
+                note: layout.note || null,
+              })),
+              note: AMBISONIC_NOTE,
+              dolbyAtmos: false,
+            };
+
+          case "export_multichannel": {
+            const layoutId = String(args.layout || "5.1");
+            const layout = getChannelLayout(layoutId);
+            const bitDepth = args.bitDepth === 16 || args.bitDepth === 32 ? args.bitDepth : 24;
+            if (!CHANNEL_LAYOUTS.some((entry) => entry.id === layout.id)) {
+              throw new Error(`Unknown channel layout '${layoutId}'.`);
+            }
+            return await handleExportMultichannelRef.current(layout.id, bitDepth, {
+              download: args.download !== false,
+              includeData: args.includeData === true,
+              filename: typeof args.filename === "string" ? args.filename : undefined,
+            });
+          }
+
+          case "get_video_state": {
+            const clip = videoStateRef.current.clip;
+            if (!clip) return { clip: null, settings: null, markers: [], warnings: [] };
+            const l = latestRef.current;
+            const plan = buildVideoSyncPlan({
+              bpm: l.projectBpm,
+              bars: l.dawBars,
+              timeSignature: l.timeSignature,
+              markers: l.markers,
+              fps: clip.fps,
+              offsetSec: clip.offsetSec,
+              videoDurationSec: clip.durationSec,
+              videoName: clip.name,
+              tempoMap: l.tempoMap,
+            });
+            return {
+              clip,
+              settings: {
+                fps: clip.fps,
+                offsetSec: clip.offsetSec,
+                dropFrame: plan.dropFrame,
+                muted: clip.muted,
+                volume: clip.volume,
+              },
+              plan,
+              warnings: plan.warnings,
+            };
+          }
+
+          case "set_video_sync": {
+            const clip = videoStateRef.current.clip;
+            if (!clip) {
+              featureUnavailable(
+                "Video sync",
+                "Import a video in Pro → Video before setting an offset or frame rate."
+              );
+            }
+            const patch: Partial<VideoClip> = {};
+            if (typeof args.offsetSec === "number") {
+              const limit = clip.durationSec > 0 ? clip.durationSec : 24 * 3600;
+              patch.offsetSec = Math.max(-limit, Math.min(limit, args.offsetSec));
+            }
+            if (typeof args.fps === "number") {
+              if (!(args.fps >= 1 && args.fps <= 240)) throw new Error("fps must be between 1 and 240.");
+              patch.fps = snapFrameRate(args.fps);
+            }
+            if (typeof args.muted === "boolean") patch.muted = args.muted;
+            if (typeof args.volume === "number") {
+              patch.volume = Math.max(0, Math.min(1, args.volume));
+            }
+            handleVideoUpdateRef.current(patch);
+            return {
+              clip: { ...clip, ...patch },
+              settings: {
+                fps: patch.fps ?? clip.fps,
+                offsetSec: patch.offsetSec ?? clip.offsetSec,
+              },
+            };
+          }
+
+          case "export_video_audio": {
+            if (!videoStateRef.current.clip) {
+              featureUnavailable(
+                "Video export",
+                "Import a video in Pro → Video; the export needs the clip offset and duration."
+              );
+            }
+            return await handleVideoExportAudioRef.current({
+              download: args.download !== false,
+              includeData: args.includeData === true,
+              filename: typeof args.filename === "string" ? args.filename : undefined,
+            });
+          }
+
+          case "list_loops": {
+            const entries = await listLoops();
+            return {
+              count: entries.length,
+              entries,
+              tags: allLoopTags(entries),
+              storage: typeof indexedDB !== "undefined" ? "indexeddb" : "unavailable",
+              note: "Local loop library only; no cloud marketplace.",
+            };
+          }
+
+          case "load_loop": {
+            const id = String(args.id || args.loopId || "");
+            const entries = await listLoops();
+            const entry = entries.find((row) => row.id === id || row.name.toLowerCase() === id.toLowerCase());
+            if (!entry) throw new Error(`Loop '${id}' was not found in the local library.`);
+            const blob = await getLoopBlob(entry.id);
+            if (!blob) throw new Error(`Loop audio for '${entry.name}' is missing from local storage.`);
+            const ctx = audioEngine.ensureContext();
+            const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
+            handleLoopToProjectRef.current(entry, decoded);
+            return {
+              loaded: true,
+              id: entry.id,
+              name: entry.name,
+              bpm: entry.bpm,
+              key: entry.key,
+              durationSec: decoded.duration,
+            };
+          }
+
+          case "list_controller_presets": {
+            const settings = controllerSettingsRef.current;
+            return {
+              presets: CONTROLLER_PRESETS.map((preset) => ({
+                id: preset.id,
+                name: preset.name,
+                vendor: preset.vendor,
+                description: preset.description,
+                match: preset.match,
+                bindings: preset.bindings.map((binding) => ({
+                  id: binding.id,
+                  label: binding.label,
+                  message: binding.message,
+                  mode: binding.mode,
+                  target: binding.target,
+                })),
+              })),
+              current: settings,
+              note: "Web MIDI requires a user gesture in the Pro → Controllers tab.",
             };
           }
 
@@ -9271,6 +10252,32 @@ export const AppShell: React.FC = () => {
           </button>
           <button
             role="tab"
+            id="cl-tab-score"
+            data-tab="score"
+            aria-selected={activeTab === "score"}
+            aria-controls="cl-workspace-panel"
+            tabIndex={activeTab === "score" ? 0 : -1}
+            className={`cl-tab ${activeTab === "score" ? "active" : ""}`}
+            onClick={() => setActiveTab("score")}
+            title="Score / notation editor with MIDI and MusicXML round-trip"
+          >
+            <IconScore size={13} /> Score
+          </button>
+          <button
+            role="tab"
+            id="cl-tab-pro"
+            data-tab="pro"
+            aria-selected={activeTab === "pro"}
+            aria-controls="cl-workspace-panel"
+            tabIndex={activeTab === "pro" ? 0 : -1}
+            className={`cl-tab ${activeTab === "pro" ? "active" : ""}`}
+            onClick={() => setActiveTab("pro")}
+            title="Video sync, surround/ambisonic export, local loops and MIDI controllers"
+          >
+            <IconVideo size={13} /> Pro
+          </button>
+          <button
+            role="tab"
             id="cl-tab-mixer"
             data-tab="mixer"
             aria-selected={activeTab === "mixer"}
@@ -9361,6 +10368,88 @@ export const AppShell: React.FC = () => {
         )}
 
 
+        {activeTab === "score" && (
+          <ScoreEditor
+            score={scoreDraft || buildScoreNow()}
+            currentBeat={playheadStore.getSnapshot().beat}
+            isPlaying={isDawPlaying}
+            dirty={scoreDirty}
+            onChangeScore={handleScoreChange}
+            onBeginEdit={pushAutoUndo}
+            onSeekBeat={handleSeekBeat}
+            onApplyToArrangement={handleScoreApply}
+            onRefreshFromArrangement={handleScoreRefresh}
+            onExport={(format) => {
+              void handleScoreExport(format).catch((err) =>
+                flashStatus(`Score export failed: ${err?.message || err}`)
+              );
+            }}
+            onPrint={handleScorePrint}
+            statusMessage={scoreStatus}
+          />
+        )}
+        {activeTab === "pro" && (
+          <ProWorkspace
+            active={proTab}
+            onTab={setProTab}
+            video={
+              <VideoPanel
+                video={video.clip}
+                currentBeat={playheadStore.getSnapshot().beat}
+                isPlaying={isDawPlaying}
+                bpm={projectBpm}
+                bars={dawBars}
+                timeSignature={timeSignature}
+                tempoMap={effectiveTempoMap}
+                markers={markers}
+                onImportFile={handleVideoImport}
+                onUpdateVideo={handleVideoUpdate}
+                onRemoveVideo={handleVideoRemove}
+                onExportAudio={handleVideoExportAudio}
+                onSeekBeat={handleSeekBeat}
+                onStatus={setVideoStatus}
+              />
+            }
+            surround={
+              <MultichannelPanel
+                bpm={projectBpm}
+                bars={dawBars}
+                timeSignature={timeSignature}
+                durationSec={proSongDurationSec}
+                sampleRate={renderSampleRate}
+                onExport={(layoutId, bitDepth) =>
+                  handleExportMultichannel(layoutId, bitDepth, { download: true })
+                }
+                lastExport={multichannelLast}
+                statusMessage={multichannelStatus}
+              />
+            }
+            loops={
+              <LoopLibraryPanel
+                projectBpm={projectBpm}
+                getAudioContext={() => audioEngine.ensureContext()}
+                onAddToProject={handleLoopToProject}
+                onStatus={flashStatus}
+              />
+            }
+            controllers={
+              <ControllerPanel
+                settings={controllerSettings}
+                devices={midiDevices}
+                supported={midiControllerService.isSupported()}
+                connected={midiConnected}
+                lastMessage={midiLastMessage}
+                learningBindingId={midiLearningBindingId}
+                error={midiError}
+                onPresetChange={handleControllerPresetChange}
+                onRequestAccess={handleRequestMidiAccess}
+                onLearn={handleControllerLearn}
+                onResetOverrides={handleControllerResetMappings}
+                onStatus={flashStatus}
+              />
+            }
+          />
+        )}
         {activeTab === "mixer" && (
           <Mixer
             tracks={dawTracks}

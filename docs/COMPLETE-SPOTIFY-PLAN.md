@@ -79,6 +79,7 @@ Worktree `pro-extras`, branch `feature/complete-pro-extras`.
   video import/sync, multichannel/ambisonic WAV export, local loop library.
 - Controller integration presets and remaining pro workflow gaps.
 - Document no proprietary Atmos certification.
+- Status: landed on `feature/complete-pro-extras`; see `docs/PRO-EXTRAS.md`.
 
 ## Rules
 

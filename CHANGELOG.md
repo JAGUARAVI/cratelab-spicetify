@@ -7,6 +7,39 @@ All notable changes to CrateLab are documented here. The project follows
 
 ### Added
 
+- Pro extras workstream:
+  - **Score / notation** tab with an engraved SVG staff editor, note hit
+    targets, inspector editing, transpose/quantize, and apply-back to synth,
+    drum and new tracks. MIDI round-trip preserves key, meter, markers and the
+    variable tempo map; MusicXML 4.0 and printable SVG export are real
+    interchange documents. Sampler parts are explicitly read-only when applying
+    notation because their source is the slice bank.
+  - **Video** tab with local import (Blob in IndexedDB), measured frame rate,
+    real audio-track detection, frame-accurate rAF sync through seek/play and
+    the tempo map, per-frame offset nudging and an audio-for-video delivery of
+    24-bit Broadcast-WAVE with BWF time reference, cue points and CSV/JSON
+    frame sheets. Picture is not re-encoded.
+  - **Surround / Ambisonic** tab exporting WAVE_FORMAT_EXTENSIBLE 5.1, 7.1,
+    5.1.4, 7.1.4, quad and open AmbiX (ACN/SN3D) 1st–3rd order with correct
+    masks, `bext` coding history and cue markers; real decode/downmix for
+    verification. Dolby Atmos authoring/certification remains unavailable and
+    is stated in the UI, docs and MCP.
+  - **Loop Library** tab with local-only folder/file import, SHA-256 duplicate
+    skipping, BPM/key/tag metadata, search/favourites, looped preview and
+    add-to-project through the sampler path.
+  - **Controllers** tab with real Web MIDI access, five editable controller
+    presets, per-control learn, persisted overrides and a live message monitor
+    driving transport/track/master/slice/drum targets. A single shared Web MIDI
+    service now owns input handlers so controller presets and sampler note
+    playing no longer overwrite each other's MIDI callbacks.
+  - MCP tools `get_score`, `export_score`, `get_video_state`, `set_video_sync`,
+    `export_video_audio`, `get_channel_layouts`, `export_multichannel`,
+    `list_loops`, `load_loop` and `list_controller_presets`, with filename/
+    outputPath support and variable-tempo video/MIDI timing.
+  - Pro panel layout styles and narrow-container responsive rules; repaired a
+    leading `+` diff-marker artefact that had been committed into the Auto-Tune
+    CSS block.
+  - See `docs/PRO-EXTRAS.md`.
 - Variable-BPM tempo maps: global step/ramp tempo points drive the live
   transport and offline renders (playhead, seek, loops, count-in, metronome,
   swing, sampler/drum/synth events and note gates), persist through sessions,
