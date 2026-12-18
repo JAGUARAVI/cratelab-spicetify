@@ -19,11 +19,16 @@
 import type { ProjectAsset } from "./assetContract";
 import { LEGACY_ASSET_ID, sanitizeSampleClip } from "./clipModel";
 import { sanitizeProjectAsset } from "./assetRegistry";
+import {
+  sanitizeTrackCrossfades,
+  sanitizeTrackFolders,
+  sanitizeTrackTakeLanes,
+} from "../arrangement/takes";
 import { beatsPerBar, normalizeTimeSignature } from "../arrangement/meter";
 import { normalizeTempoMap } from "../arrangement/tempoMap";
-import type { TempoMap } from "../types";
+import type { TempoMap, TrackFolder } from "../types";
 
-export const SAMPLE_SCHEMA_VERSION = 4;
+export const SAMPLE_SCHEMA_VERSION = 5;
 
 export interface LegacySessionLike {
   schemaVersion?: number;
@@ -101,15 +106,16 @@ export function migrateProjectSession(
           }
         }
 
+        const trackId = typeof track.id === "string" ? track.id : "";
+
         if (Array.isArray(track.clips)) {
-          const clipTrackId = typeof track.id === "string" ? track.id : "";
           const clips = track.clips
-            .map((rawClip) => sanitizeSampleClip(rawClip, clipTrackId))
+            .map((rawClip) => sanitizeSampleClip(rawClip, trackId))
             .filter((clip): clip is NonNullable<typeof clip> => clip !== null);
           if (clips.length !== track.clips.length) {
             notes.push(
               `Dropped ${track.clips.length - clips.length} unusable sample clip(s) on track ${
-                clipTrackId || "(unnamed)"
+                trackId || "(unnamed)"
               }`
             );
           }
@@ -128,12 +134,61 @@ export function migrateProjectSession(
           track.clips = clips;
           tracksChanged = true;
         }
+
+        if (Array.isArray(track.takeLanes)) {
+          const lanes = sanitizeTrackTakeLanes(track.takeLanes, trackId) || [];
+          if (lanes.length !== track.takeLanes.length) {
+            notes.push(
+              `Dropped ${track.takeLanes.length - lanes.length} unusable take lane(s) on track ${
+                trackId || "(unnamed)"
+              }`
+            );
+          }
+          for (const lane of lanes) {
+            for (const take of lane.takes) {
+              if (!assets.has(take.assetId)) {
+                assets.set(take.assetId, {
+                  assetId: take.assetId,
+                  name: take.name || take.assetId,
+                  kind: take.source === "recorded" || take.source === "captured" ? "capture" : "import",
+                  license: "user-import",
+                  createdAt: take.recordedAt || Date.now(),
+                });
+                notes.push(`Created placeholder metadata for take asset ${take.assetId}`);
+              }
+            }
+          }
+          track.takeLanes = lanes;
+          tracksChanged = true;
+        }
+
+        if (Array.isArray(track.crossfades)) {
+          const crossfades = sanitizeTrackCrossfades(track.crossfades, trackId) || [];
+          track.crossfades = crossfades;
+          tracksChanged = true;
+        }
         return track;
       })
     : undefined;
 
   const session: LegacySessionLike = { ...source };
   if (tracks) session.tracks = tracks;
+  const folders: TrackFolder[] = sanitizeTrackFolders(source.folders);
+  if (folders.length > 0) {
+    const folderIds = new Set(folders.map((folder) => folder.id));
+    if (tracks) {
+      session.tracks = tracks.map((rawTrack) => {
+        if (!rawTrack || typeof rawTrack !== "object") return rawTrack;
+        const track = rawTrack as Record<string, unknown>;
+        if (typeof track.folderId !== "string") return track;
+        return folderIds.has(track.folderId) ? track : { ...track, folderId: null };
+      });
+    }
+    session.folders = folders;
+    notes.push(`Restored ${folders.length} arrangement folder(s)`);
+  } else if (source.folders !== undefined) {
+    session.folders = [];
+  }
   // Tempo maps are optional. When a (newer) project carries one, normalize it
   // against this project's base tempo and length so old readers and the live
   // engine see the same, deduped point list.

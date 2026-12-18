@@ -9944,3 +9944,403 @@
 +    font-size: 20px;
 +  }
 +}
+
+/* ------------------------------------------------------------------------- */
+/* Arrangement depth: folders, take lanes, comping, envelopes, crossfades     */
+/* ------------------------------------------------------------------------- */
+
+.cl-arrangement-tools {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  padding: 4px 2px 6px;
+}
+
+.cl-arrangement-tools .cl-btn.active {
+  background: rgba(56, 189, 248, 0.24);
+  border-color: rgba(56, 189, 248, 0.62);
+  color: #e0f2fe;
+}
+
+.cl-folder-row {
+  display: grid;
+  grid-template-columns: var(--cl-track-gutter, 395px) minmax(0, 1fr);
+  align-items: stretch;
+  min-height: 30px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(56, 189, 248, 0.055);
+  overflow: hidden;
+}
+
+.cl-folder-row.collapsed {
+  background: rgba(56, 189, 248, 0.09);
+}
+
+.cl-folder-hdr {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border-right: 1px solid var(--cl-border);
+  background: rgba(10, 11, 16, 0.42);
+  min-width: 0;
+}
+
+.cl-folder-hdr .cl-track-info {
+  max-width: 120px;
+}
+
+.cl-folder-lane {
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  font-size: 9.5px;
+  color: var(--cl-text-dim);
+  letter-spacing: 0.04em;
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.02),
+    rgba(255, 255, 255, 0.02) 6px,
+    transparent 6px,
+    transparent 12px
+  );
+}
+
+.cl-take-panel {
+  display: grid;
+  grid-template-columns: var(--cl-track-gutter, 395px) minmax(0, 1fr);
+  gap: 0;
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  border-top: none;
+  border-radius: 0 0 7px 7px;
+  background: rgba(56, 189, 248, 0.035);
+  margin-top: -1px;
+}
+
+.cl-take-panel-gutter {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 8px;
+  border-right: 1px solid var(--cl-border);
+  min-width: 0;
+}
+
+.cl-take-panel-track {
+  font-size: 10px;
+  color: var(--cl-text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cl-take-panel-main {
+  min-width: 0;
+  padding: 4px 5px 5px;
+}
+
+.cl-take-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  padding-bottom: 3px;
+}
+
+.cl-take-hint,
+.cl-take-panel-help {
+  font-size: 9.5px;
+  color: var(--cl-text-dim);
+  opacity: 0.8;
+}
+
+.cl-take-recording {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #f87171;
+  animation: cl-take-rec-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes cl-take-rec-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+.cl-take-lane {
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  padding-top: 3px;
+  margin-top: 3px;
+}
+
+.cl-take-lane-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 2px;
+}
+
+.cl-take-lane-name {
+  background: transparent;
+  border: none;
+  color: var(--cl-text);
+  font-size: 10px;
+  font-weight: 600;
+  outline: none;
+  min-width: 60px;
+  max-width: 180px;
+}
+
+.cl-take-lane-btns {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.cl-take-comp-active {
+  background: rgba(56, 189, 248, 0.28) !important;
+  color: #e0f2fe !important;
+}
+
+.cl-take-lane-track {
+  position: relative;
+  height: 24px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.24);
+  overflow: hidden;
+}
+
+.cl-take-bar {
+  position: absolute;
+  height: 19px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 3px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  min-width: 3px;
+}
+
+.cl-take-bar.active {
+  outline: 1px solid #ffffff;
+  outline-offset: 0;
+  z-index: 3;
+}
+
+.cl-take-wave {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  opacity: 0.7;
+}
+
+.cl-take-bar-name {
+  position: relative;
+  z-index: 2;
+  font-size: 8.5px;
+  font-weight: 600;
+  padding: 0 12px 0 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+}
+
+.cl-take-bar-del {
+  position: absolute;
+  right: 1px;
+  top: 0;
+  z-index: 4;
+  border: none;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fca5a5;
+  font-size: 9px;
+  line-height: 10px;
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.cl-take-comp-segment {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border: 1.5px solid;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.06);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.cl-take-drag-range {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(56, 189, 248, 0.32);
+  border: 1px solid rgba(56, 189, 248, 0.7);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.cl-take-empty {
+  position: absolute;
+  left: 6px;
+  top: 5px;
+  font-size: 9px;
+  color: var(--cl-text-dim);
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.cl-take-lane-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 9px;
+  color: var(--cl-text-dim);
+  padding: 2px 0 1px;
+}
+
+.cl-take-xfade {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.cl-take-xfade input {
+  width: 46px;
+  background: var(--cl-surface);
+  color: var(--cl-text);
+  border: 1px solid var(--cl-border);
+  border-radius: 3px;
+  font-size: 9px;
+  padding: 0 2px;
+}
+
+.cl-track-folder-select {
+  max-width: 56px;
+}
+
+/* Clip envelope */
+.cl-clip-envelope {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  cursor: crosshair;
+}
+
+.cl-clip-envelope-line {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.cl-clip-env-point {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.7);
+  background: #fde047;
+  transform: translate(-50%, -50%);
+  padding: 0;
+  cursor: move;
+  z-index: 2;
+}
+
+.cl-clip-env-toggle {
+  position: absolute;
+  top: 1px;
+  right: 26px;
+  z-index: 9;
+  height: 12px;
+  padding: 0 3px;
+  font-size: 7.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(0, 0, 0, 0.55);
+  color: var(--cl-text-dim);
+  cursor: pointer;
+}
+
+.cl-clip-env-toggle.active {
+  background: rgba(253, 224, 71, 0.28);
+  border-color: rgba(253, 224, 71, 0.7);
+  color: #fef9c3;
+}
+
+/* Crossfades */
+.cl-clip-crossfade {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  z-index: 8;
+  pointer-events: none;
+  border-left: 1px dashed rgba(255, 255, 255, 0.35);
+  border-right: 1px dashed rgba(255, 255, 255, 0.35);
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.08),
+    rgba(255, 255, 255, 0.08) 3px,
+    transparent 3px,
+    transparent 6px
+  );
+}
+
+.cl-clip-crossfade.auto {
+  opacity: 0.55;
+}
+
+.cl-clip-crossfade.explicit {
+  opacity: 0.95;
+}
+
+.cl-clip-crossfade-x {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.8);
+  pointer-events: none;
+}
+
+.cl-clip-crossfade-handle {
+  position: absolute;
+  right: -3px;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  pointer-events: auto;
+  cursor: ew-resize;
+  background: rgba(255, 255, 255, 0.25);
+  border-radius: 2px;
+}
+
+.cl-clip-envelope-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 0 0;
+  border-top: 1px dashed var(--cl-border);
+  margin-top: 4px;
+}
+
+.cl-clip-envelope-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}

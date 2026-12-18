@@ -26,6 +26,7 @@ import {
 import { resolveTrackParams } from "../automation/automation";
 import { projectAssets } from "../samples/assetRegistry";
 import { resolveClipPlay } from "../samples/clipScheduler";
+import { effectiveClips } from "../arrangement/takes";
 import { triggerClipVoice } from "./ClipVoice";
 import { getReversedBuffer, getSliceBuffer } from "./bufferUtils";
 import {
@@ -1410,7 +1411,7 @@ async function renderArrangementAudioSingle(
   if (opts.busId) {
     renderTracks = renderTracks.filter((t) => resolveTrackBusId(t, state) === opts.busId);
   }
-  if (!ignoreMuteSolo) renderTracks = getActiveTracks(renderTracks);
+  if (!ignoreMuteSolo) renderTracks = getActiveTracks(renderTracks, state.folders);
 
   // Master FX graph (legacy single graph) is only needed when a track falls
   // back to it; compiling every bus for a one-track stem wastes CPU/time.
@@ -1737,7 +1738,7 @@ async function renderArrangementAudioSingle(
       // Multi-sample clips: each clip resolves its own asset and uses the same
       // ClipVoice envelope as live playback, so stems and master bounces carry
       // imported samples and timeline clips, not just the legacy chop buffer.
-      for (const clip of track.clips || []) {
+      for (const clip of effectiveClips(track, bpm, state.playbackSpeed ?? 1)) {
         if (clip.endBeat <= clip.startBeat + 0.0001) continue;
         if (clip.endBeat <= renderStartBeat || clip.startBeat >= endBeat) continue;
         if (mutedBars.has(Math.floor(clip.startBeat / 4))) continue;
@@ -1941,10 +1942,10 @@ async function renderArrangementAudioParallel(
   // Multi-sample clips are re-triggered at a chunk start when they cross a
   // boundary. Keep boundaries out of clips so a clip is rendered by exactly one
   // chunk and its tail is not duplicated during stitching.
-  const activeTracks = plan.ignoreMuteSolo ? state.tracks : getActiveTracks(state.tracks);
+  const activeTracks = plan.ignoreMuteSolo ? state.tracks : getActiveTracks(state.tracks, state.folders);
   const clipRanges: RenderRange[] = [];
   for (const track of activeTracks) {
-    for (const clip of track.clips || []) {
+    for (const clip of effectiveClips(track, plan.bpm, state.playbackSpeed ?? 1)) {
       if (clip.endBeat > plan.startBeat + 1e-6 && clip.startBeat < plan.endBeat - 1e-6) {
         clipRanges.push({ startBeat: clip.startBeat, endBeat: clip.endBeat });
       }

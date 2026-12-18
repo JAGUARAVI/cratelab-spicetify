@@ -18,6 +18,10 @@ import {
   SynthStep,
   TempoMap,
   TimeSignature,
+  TrackFolder,
+  TakeLane,
+  Take,
+  Crossfade,
 } from "../types";
 import { SavedSessionMeta } from "../store/persistence";
 import { evalModController } from "../audio/DawTransport";
@@ -37,6 +41,8 @@ import {
   IconTrash,
 } from "./Icons";
 import { SampleClipInspector, SampleClipLane } from "./SampleClipLane";
+import { TakeLaneEditor } from "./TakeLaneEditor";
+import { buildTrackRows, folderTrackCount } from "../arrangement/folders";
 import { SynthStudio } from "./SynthStudio";
 import { beatsPerBar, stepsPerBar } from "../arrangement/meter";
 import { SectionStrip, ArrangementSettings } from "./ArrangementExtras";
@@ -170,6 +176,44 @@ interface DawSequencerProps {
     beatStart?: number
   ) => void;
   onAssignTrackAsset: (trackId: string, assetId: string) => void;
+  /** Arrangement folders. */
+  folders: TrackFolder[];
+  onAddTrackFolder: () => void;
+  onUpdateTrackFolder: (folderId: string, patch: Partial<TrackFolder>) => void;
+  onRemoveTrackFolder: (folderId: string) => void;
+  onAssignTrackFolder: (trackId: string, folderId: string | null) => void;
+  /** Ripple editing. */
+  rippleEnabled: boolean;
+  onToggleRipple: () => void;
+  onRippleDeleteRange: (startBeat: number, endBeat: number) => void;
+  onRippleInsertBars: (count?: number) => void;
+  /** Take lanes / comping. */
+  recordingTakeTrackId: string | null;
+  recordingTakeStatus: string;
+  onStartTakeRecording: (trackId: string) => void;
+  onStopTakeRecording: () => void;
+  onImportTakeFile: (trackId: string, file: File) => void;
+  onSetActiveTake: (trackId: string, laneId: string, takeId: string) => void;
+  onCompRange: (
+    trackId: string,
+    laneId: string,
+    takeId: string,
+    startBeat: number,
+    endBeat: number
+  ) => void;
+  onClearComp: (trackId: string, laneId: string) => void;
+  onUpdateTake: (trackId: string, laneId: string, takeId: string, patch: Partial<Take>) => void;
+  onRemoveTake: (trackId: string, laneId: string, takeId: string) => void;
+  onUpdateTakeLane: (trackId: string, laneId: string, patch: Partial<TakeLane>) => void;
+  onRemoveTakeLane: (trackId: string, laneId: string) => void;
+  onSetCrossfade: (
+    trackId: string,
+    leftClipId: string,
+    rightClipId: string,
+    lengthBeats: number,
+    curve?: Crossfade["curve"]
+  ) => void;
+  onRemoveCrossfade: (trackId: string, leftClipId: string, rightClipId: string) => void;
   onUndoSamplerEvent: (trackId: string) => void;
   onClearSamplerEvents: (trackId: string) => void;
   onToggleDrumStep: (trackId: string, lane: DrumLaneId, step: number) => void;
@@ -501,6 +545,29 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
   onRemoveSampleClip,
   onDropSampleOnTrack,
   onAssignTrackAsset,
+  folders = [],
+  onAddTrackFolder,
+  onUpdateTrackFolder,
+  onRemoveTrackFolder,
+  onAssignTrackFolder,
+  rippleEnabled,
+  onToggleRipple,
+  onRippleDeleteRange,
+  onRippleInsertBars,
+  recordingTakeTrackId,
+  recordingTakeStatus,
+  onStartTakeRecording,
+  onStopTakeRecording,
+  onImportTakeFile,
+  onSetActiveTake,
+  onCompRange,
+  onClearComp,
+  onUpdateTake,
+  onRemoveTake,
+  onUpdateTakeLane,
+  onRemoveTakeLane,
+  onSetCrossfade,
+  onRemoveCrossfade,
   onUndoSamplerEvent,
   onClearSamplerEvents,
   onToggleDrumStep,
@@ -527,6 +594,23 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
     () => normalizeTempoMap(tempoMap, bpm, totalBeats),
     [tempoMap, bpm, totalBeats]
   );
+  const trackRows = useMemo(() => buildTrackRows(tracks, folders), [tracks, folders]);
+  const [takeLanesHidden, setTakeLanesHidden] = useState<Set<string>>(() => new Set());
+  const [takeLanesForced, setTakeLanesForced] = useState<Set<string>>(() => new Set());
+  const toggleTakeLanes = (trackId: string, open: boolean) => {
+    setTakeLanesHidden((prev) => {
+      const next = new Set(prev);
+      if (open) next.delete(trackId);
+      else next.add(trackId);
+      return next;
+    });
+    setTakeLanesForced((prev) => {
+      const next = new Set(prev);
+      if (open) next.add(trackId);
+      else next.delete(trackId);
+      return next;
+    });
+  };
   const handleTempoMapChange = onTempoMapChange ?? (() => {});
   const [timelineZoom, setTimelineZoom] = useState(1);
   // Finer multiplicative steps + a much deeper range for sample-level editing.
@@ -1523,6 +1607,42 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
           </div>
         </div>
 
+        <div className="cl-arrangement-tools">
+          <button
+            className="cl-btn cl-btn-xs"
+            onClick={onAddTrackFolder}
+            title="Create an arrangement folder and move the selected track into it"
+          >
+            + Folder
+          </button>
+          <button
+            className={`cl-btn cl-btn-xs ${rippleEnabled ? "active" : ""}`}
+            aria-pressed={rippleEnabled}
+            onClick={onToggleRipple}
+            title="Ripple editing: deleting a clip closes the gap and shifts later material"
+          >
+            Ripple {rippleEnabled ? "ON" : "OFF"}
+          </button>
+          <button
+            className="cl-btn cl-btn-xs"
+            disabled={!loopRegion.enabled}
+            onClick={() => onRippleDeleteRange(loopRegion.startBeat, loopRegion.endBeat)}
+            title="Ripple-delete the loop range on every track"
+          >
+            Ripple delete loop
+          </button>
+          <button
+            className="cl-btn cl-btn-xs"
+            onClick={() => onRippleInsertBars(1)}
+            title="Insert one bar at the playhead on every track"
+          >
+            Insert bar
+          </button>
+          <span className="cl-daw-sec-hint">
+            {folders.length} folder{folders.length === 1 ? "" : "s"} · {tracks.length} tracks
+          </span>
+        </div>
+
         {!arrangementCollapsed && (
           <>
         {!arrangementSetupCollapsed && (
@@ -1663,16 +1783,86 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
         </div>
 
         <div className="cl-track-stack" role="list" aria-label="Arrangement tracks">
-          {tracks.map((trk) => {
+          {trackRows.map((row) => {
+            if (row.kind === "folder") {
+              const folder = row.folder;
+              return (
+                <div
+                  key={`folder-${folder.id}`}
+                  className={`cl-folder-row ${folder.collapsed ? "collapsed" : ""}`}
+                  role="listitem"
+                  style={{ marginLeft: row.depth * 10 }}
+                  data-folder-id={folder.id}
+                >
+                  <div className="cl-folder-hdr">
+                    <button
+                      className="cl-icon-mini cl-folder-collapse"
+                      title={folder.collapsed ? "Expand folder" : "Collapse folder"}
+                      aria-expanded={!folder.collapsed}
+                      onClick={() => onUpdateTrackFolder(folder.id, { collapsed: !folder.collapsed })}
+                    >
+                      {folder.collapsed ? "▸" : "▾"}
+                    </button>
+                    <span className="cl-track-color" style={{ background: folder.color }} aria-hidden="true" />
+                    <div className="cl-track-info">
+                      <input
+                        className="cl-track-name-input"
+                        value={folder.name}
+                        aria-label="Rename folder"
+                        onChange={(e) => onUpdateTrackFolder(folder.id, { name: e.target.value })}
+                      />
+                      <span className="cl-track-type-lbl">
+                        {folderTrackCount(tracks, folders, folder.id)} tracks
+                      </span>
+                    </div>
+                    <div className="cl-mixer-btns">
+                      <button
+                        className={`cl-mute-btn ${folder.muted ? "active" : ""}`}
+                        aria-pressed={folder.muted}
+                        title="Mute all tracks in this folder"
+                        onClick={() => onUpdateTrackFolder(folder.id, { muted: !folder.muted })}
+                      >
+                        M
+                      </button>
+                      <button
+                        className={`cl-solo-btn ${folder.solo ? "active" : ""}`}
+                        aria-pressed={folder.solo}
+                        title="Solo all tracks in this folder"
+                        onClick={() => onUpdateTrackFolder(folder.id, { solo: !folder.solo })}
+                      >
+                        S
+                      </button>
+                      <button
+                        className="cl-icon-mini danger"
+                        title="Remove folder (tracks are kept)"
+                        onClick={() => onRemoveTrackFolder(folder.id)}
+                      >
+                        <IconTrash size={11} />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="cl-folder-lane">
+                    <span>{folder.collapsed ? `${folderTrackCount(tracks, folders, folder.id)} tracks hidden` : "Folder"}</span>
+                  </div>
+                </div>
+              );
+            }
+            const trk = row.track;
+            const rowDepth = row.depth;
             const isSel = trk.id === selectedTrack?.id;
             const mutedBarsSet = new Set(trk.mutedBars || []);
+            const takeOpen =
+              !takeLanesHidden.has(trk.id) &&
+              ((trk.takeLanes?.length || 0) > 0 || takeLanesForced.has(trk.id));
             return (
+              <React.Fragment key={trk.id}>
               <div
                 key={trk.id}
                 role="listitem"
                 aria-current={isSel ? "true" : undefined}
                 aria-label={`${trk.name}, ${trk.type} track${trk.muted ? ", muted" : ""}${trk.solo ? ", soloed" : ""}`}
                 tabIndex={isSel ? 0 : -1}
+                style={{ marginLeft: rowDepth * 10 }}
                 className={`cl-track-row ${isSel ? "selected" : ""} ${trk.muted ? "muted" : ""} ${
                   trk.type === "sampler" && dropTrackId === trk.id ? "drop-target" : ""
                 }`}
@@ -1809,6 +1999,21 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                         </option>
                       ))}
                     </select>
+                    <select
+                      className="cl-select cl-select-xs cl-track-folder-select"
+                      style={{ width: 56, padding: "1px 3px" }}
+                      value={trk.folderId || ""}
+                      aria-label={`Folder for ${trk.name}`}
+                      title="Move this track into an arrangement folder"
+                      onChange={(e) => onAssignTrackFolder(trk.id, e.target.value || null)}
+                    >
+                      <option value="">Root</option>
+                      {folders.map((folder) => (
+                        <option key={folder.id} value={folder.id}>
+                          {folder.name}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
                   <div className="cl-mixer-sliders" onClick={(e) => e.stopPropagation()}>
@@ -1858,6 +2063,16 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                   </div>
 
                   <div className="cl-track-row-actions" onClick={(e) => e.stopPropagation()}>
+                    {trk.type === "sampler" && (
+                      <button
+                        className={`cl-icon-mini ${takeOpen ? "active" : ""}`}
+                        title="Show or hide take lanes"
+                        aria-pressed={takeOpen}
+                        onClick={() => toggleTakeLanes(trk.id, !takeOpen)}
+                      >
+                        T
+                      </button>
+                    )}
                     {(onFreezeTrack || onUnfreezeTrack) && (() => {
                       const freeze = trackFreezeStates[trk.id];
                       const state = freeze?.state || "live";
@@ -1933,6 +2148,9 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                       onUpdateClip={onUpdateSampleClip}
                       onRemoveClip={onRemoveSampleClip}
                       onDropSample={onDropSampleOnTrack}
+                      crossfades={trk.crossfades || []}
+                      onSetCrossfade={onSetCrossfade}
+                      onRemoveCrossfade={onRemoveCrossfade}
                     />
                   )}
 
@@ -2072,6 +2290,27 @@ export const DawSequencer: React.FC<DawSequencerProps> = ({
                   </div>
                 </div>
               </div>
+              {trk.type === "sampler" && takeOpen && (
+                <TakeLaneEditor
+                  track={trk}
+                  lanes={trk.takeLanes || []}
+                  totalBeats={totalBeats}
+                  bpm={bpm}
+                  recording={recordingTakeTrackId === trk.id}
+                  recordingStatus={recordingTakeStatus}
+                  onRecord={onStartTakeRecording}
+                  onStopRecord={onStopTakeRecording}
+                  onImport={onImportTakeFile}
+                  onSetActiveTake={onSetActiveTake}
+                  onCompRange={onCompRange}
+                  onClearComp={onClearComp}
+                  onUpdateTake={onUpdateTake}
+                  onRemoveTake={onRemoveTake}
+                  onUpdateLane={onUpdateTakeLane}
+                  onRemoveLane={onRemoveTakeLane}
+                />
+              )}
+              </React.Fragment>
             );
           })}
         </div>

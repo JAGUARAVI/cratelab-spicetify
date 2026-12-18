@@ -1,6 +1,7 @@
 import type { SampleClip } from "./samples/clipModel";
 
 export type { SampleClip } from "./samples/clipModel";
+export type { ClipEnvelopePoint, ClipFadeCurve } from "./samples/clipModel";
 export type { TempoCurve, TempoMap, TempoPoint } from "./arrangement/tempoMap";
 
 export type TriggerMode = "oneshot" | "gate" | "loop";
@@ -284,6 +285,84 @@ export interface ModController {
 
 export type DawTrackType = "sampler" | "drums" | "synth";
 
+/** One recordable/importable take inside a take lane. */
+export interface Take {
+  id: string;
+  laneId: string;
+  assetId: string;
+  /** Display name (defaults to the asset name). */
+  name?: string;
+  /** Absolute arrangement beat where this take begins. */
+  startBeat: number;
+  /** Absolute arrangement beat where the take's source content ends. */
+  endBeat: number;
+  /** Start position inside the asset, seconds. */
+  offsetSec: number;
+  /** Take gain multiplier, 0..2. */
+  gain: number;
+  /** Optional transpose/rate multiplier, semitones. */
+  pitchSemitones?: number;
+  /** Play source backwards. */
+  reverse?: boolean;
+  /** Where the audio came from (both are fully editable after import). */
+  source?: "recorded" | "imported" | "captured";
+  recordedAt?: number;
+}
+
+/**
+ * One selected slice of a take in the comp. Multiple segments form the comped
+ * performance; gaps are intentionally silent.
+ */
+export interface CompSegment {
+  id: string;
+  takeId: string;
+  startBeat: number;
+  endBeat: number;
+  /** Equal-power crossfade into the next segment, seconds (0 = hard cut). */
+  crossfadeSec?: number;
+  /** Optional segment gain multiplier. */
+  gain?: number;
+}
+
+/** A take lane (a "comping" lane) on a sampler track. */
+export interface TakeLane {
+  id: string;
+  trackId: string;
+  name: string;
+  color?: string;
+  /** Take played when no comp segments exist. */
+  activeTakeId: string | null;
+  takes: Take[];
+  /** Explicit comp selection, sorted by startBeat. */
+  comp: CompSegment[];
+  muted?: boolean;
+  /** Default crossfade between adjacent comp segments, seconds. */
+  crossfadeSec?: number;
+}
+
+/** An explicit crossfade between two adjacent clips that overlap on a track. */
+export interface Crossfade {
+  id: string;
+  trackId: string;
+  leftClipId: string;
+  rightClipId: string;
+  /** Crossfade length in beats (never longer than the overlap). */
+  lengthBeats: number;
+  curve: "linear" | "equalPower" | "sCurve";
+}
+
+/** A collapsible arrangement folder. Tracks reference it via `folderId`. */
+export interface TrackFolder {
+  id: string;
+  name: string;
+  color: string;
+  collapsed: boolean;
+  muted: boolean;
+  solo: boolean;
+  /** Optional parent folder for nesting. */
+  parentId?: string | null;
+}
+
 export type RenderQuality = "draft" | "studio";
 
 /** Metadata for a cached/frozen render. Audio lives in the in-memory render cache. */
@@ -325,6 +404,12 @@ export interface DawTrack {
   freeze?: TrackFreezeState;
   /** Multi-sample timeline clips. Independent of the slice `events` timeline. */
   clips?: SampleClip[];
+  /** Take lanes used for recording/comping audio. */
+  takeLanes?: TakeLane[];
+  /** Explicit crossfades between overlapping clips on this track. */
+  crossfades?: Crossfade[];
+  /** Arrangement folder this track belongs to (undefined/null = root). */
+  folderId?: string | null;
   /**
    * Per-sampler-track chop definitions. When present, this track's events
    * index into its own slices and play from its own `assetId` buffer. Older

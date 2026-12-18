@@ -13,6 +13,7 @@ import {
   Slice,
   TempoMap,
   TimeSignature,
+  TrackFolder,
   TrackMetadata,
 } from "../types";
 
@@ -28,11 +29,11 @@ export interface SavedFxChain {
 }
 
 /**
- * v4 adds the project asset registry + multi-sample clips, drawn automation,
- * arrangement markers, meter, count-in and the mix console. v3 and older
- * sessions load unchanged through `migrateProjectSession`.
+ * v5 adds arrangement folders, take lanes/comping and clip envelopes/crossfades.
+ * v4 added assets/clips/automation/meter/mix; v3 and older sessions still load
+ * unchanged through `migrateProjectSession`.
  */
-export const SESSION_SCHEMA_VERSION = 4;
+export const SESSION_SCHEMA_VERSION = 5;
 
 export interface FullDawSession {
   /** Schema version of the serialized session (4 adds assets/clips/automation/meter). */
@@ -86,6 +87,8 @@ export interface FullDawSession {
   countInBars?: number;
   /** Mix console state (channel strips, master strip, returns, A/B snapshots). */
   mix?: MixState;
+  /** Arrangement folders (added in schema 5). */
+  folders?: TrackFolder[];
   audioWav?: ArrayBuffer | null; // Full captured / AI-isolated WAV recording!
 }
 

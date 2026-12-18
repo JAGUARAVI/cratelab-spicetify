@@ -7,6 +7,14 @@ All notable changes to CrateLab are documented here. The project follows
 
 ### Added
 
+- Arrangement depth (workstream C7): track folders with collapse and
+  mute/solo propagation, take lanes with drag-to-comp editing, equal-power
+  comp/overlap crossfades, drawn clip envelopes, per-clip region gain, and
+  ripple delete/insert across clips, takes and comps. Recorded/imported audio
+  becomes an editable take (microphone via `getUserMedia` + `MediaRecorder`, or
+  file import), with real project assets, undo and v5 session persistence.
+  Live playback, bounces, stems, freezes and the render cache all resolve
+  through the same `effectiveClips` path. See `docs/TAKES-COMPING.md`.
 - Variable-BPM tempo maps: global step/ramp tempo points drive the live
   transport and offline renders (playhead, seek, loops, count-in, metronome,
   swing, sampler/drum/synth events and note gates), persist through sessions,
