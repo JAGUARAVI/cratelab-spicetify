@@ -151,17 +151,26 @@ import {
   saveSessionMirror,
 } from "../store/persistence";
 import {
+  AutomationClip,
+  AutomationMode,
   ChannelStrip,
+  ChordEvent,
+  ChordTrackState,
   DawTrack,
   DawTrackType,
   DrumLaneId,
   DrumPattern,
+  DrumStepDynamics,
   FxBus,
   FxGraphState,
   FxNodeData,
+  GrooveTemplate,
   KeyboardLayout,
   LoopRegion,
+  MacroKnob,
   Marker,
+  ModRoute,
+  ParameterLink,
 
   MasterStrip,
   MixExportOptions,
@@ -189,7 +198,13 @@ import { buildCommands, CommandDef } from "./commands";
 import { CommandPalette } from "./CommandPalette";
 import { DawSequencer } from "./DawSequencer";
 import { playheadStore } from "./playheadStore";
-import { beatsPerBar, normalizeTimeSignature, stepInBar, totalBeats as meterTotalBeats } from "../arrangement/meter";
+import {
+  beatsPerBar,
+  normalizeTimeSignature,
+  stepInBar,
+  stepsPerBar,
+  totalBeats as meterTotalBeats,
+} from "../arrangement/meter";
 import {
   isConstantTempoMap,
   normalizeTempoMap,
@@ -201,9 +216,56 @@ import {
 import {
   defaultParamValue,
   isAutomationParam,
+  makeAutomationClip,
   makeAutomationPoint,
+  makeMacroKnob,
+  makeModRoute,
+  makeParameterLink,
   setAutomationLane,
 } from "../automation/automation";
+import { AutomationRecorder } from "../automation/recording";
+import {
+  isAutomationMode,
+  sanitizeAutomationClips,
+  sanitizeAutomationMode,
+  sanitizeMacros,
+  sanitizeModRoutes,
+  sanitizeParameterLinks,
+} from "../automation/schema";
+import {
+  chordEventSymbol,
+  chordEventsToSteps,
+  chordTrackDefaults,
+  dedupeSteps,
+  detectChordsFromSteps,
+  generateProgression,
+  padChords,
+  PROGRESSION_PRESETS,
+  sanitizeChordTrack,
+} from "../composition/chords";
+import type { ChordRhythm } from "../composition/chords";
+import {
+  applyGroove,
+  applyGrooveToDrums,
+  applyNoteSwing,
+  extractGroove,
+  findGroovePreset,
+  GROOVE_PRESETS,
+  humanizeSteps,
+  quantizeSteps,
+  setNoteFlam,
+  setNoteProbability,
+  setNoteRatchet,
+} from "../composition/groove";
+import {
+  arpeggiate,
+  fitStepsToScale,
+  repeatSteps,
+  setStepVelocity,
+  strumSteps,
+} from "../composition/transform";
+import { parseChordSymbol } from "../composition/theory";
+import { getDefaultSynthPatch, triggerProSynthVoice } from "../audio/ProSynthEngine";
 import { parseSmf, writeSmf } from "../midi/smf";
 import { buildArrangementSmf, planMidiImport } from "../midi/arrangementMidi";
 import { base64ToBytes, bytesToBase64, saveMidiViaBridge } from "../midi/midiBridge";
@@ -645,9 +707,17 @@ export const AppShell: React.FC = () => {
 
   // Arrangement structure & drawn automation (workstream C)
   const [automation, setAutomation] = useState<AutomationLane[]>([]);
+  const [automationMode, setAutomationMode] = useState<AutomationMode>("read");
+  const [automationClips, setAutomationClips] = useState<AutomationClip[]>([]);
+  const [macros, setMacros] = useState<MacroKnob[]>([]);
+  const [modRoutes, setModRoutes] = useState<ModRoute[]>([]);
+  const [parameterLinks, setParameterLinks] = useState<ParameterLink[]>([]);
   const [markers, setMarkers] = useState<Marker[]>([]);
   const [timeSignature, setTimeSignature] = useState<TimeSignature>({ numerator: 4, denominator: 4 });
   const [countInBars, setCountInBars] = useState<number>(0);
+  // Composition tools: chord track + reusable groove templates.
+  const [chordTrack, setChordTrack] = useState<ChordTrackState>(() => chordTrackDefaults());
+  const [grooveTemplates, setGrooveTemplates] = useState<GrooveTemplate[]>([]);
 
   const tempoTotalBeats = useMemo(
     () => meterTotalBeats(dawBars, timeSignature),
@@ -694,6 +764,10 @@ export const AppShell: React.FC = () => {
       mix,
       controllers,
       automation,
+      automationClips,
+      macros,
+      modRoutes,
+      parameterLinks,
       drumKit,
     }),
     [
@@ -710,6 +784,10 @@ export const AppShell: React.FC = () => {
       mix,
       controllers,
       automation,
+      automationClips,
+      macros,
+      modRoutes,
+      parameterLinks,
       drumKit,
     ]
   );
@@ -895,6 +973,13 @@ export const AppShell: React.FC = () => {
     drumKit: string;
     selectedTrackId: string;
     automation: AutomationLane[];
+    automationMode: AutomationMode;
+    automationClips: AutomationClip[];
+    macros: MacroKnob[];
+    modRoutes: ModRoute[];
+    parameterLinks: ParameterLink[];
+    chordTrack: ChordTrackState;
+    grooveTemplates: GrooveTemplate[];
     markers: Marker[];
     timeSignature: TimeSignature;
     countInBars: number;
@@ -1479,6 +1564,13 @@ export const AppShell: React.FC = () => {
       setTimeSignature(timeSignature);
       setMarkers(markers);
       setAutomation([]);
+      setAutomationMode("read");
+      setAutomationClips([]);
+      setMacros([]);
+      setModRoutes([]);
+      setParameterLinks([]);
+      setChordTrack(chordTrackDefaults());
+      setGrooveTemplates([]);
       setControllers([]);
       setCountInBars(0);
       setLoopRegion({ enabled: false, startBeat: 0, endBeat: Math.min(totalBeats, 16) });
@@ -1535,6 +1627,13 @@ export const AppShell: React.FC = () => {
     drumKit,
     timeSignature,
     automation,
+    automationMode,
+    automationClips,
+    macros,
+    modRoutes,
+    parameterLinks,
+    chordTrack,
+    grooveTemplates,
     markers,
     countInBars,
 
@@ -1559,6 +1658,13 @@ export const AppShell: React.FC = () => {
     drumKit,
     timeSignature,
     automation,
+    automationMode,
+    automationClips,
+    macros,
+    modRoutes,
+    parameterLinks,
+    chordTrack,
+    grooveTemplates,
     markers,
     countInBars,
 
@@ -1715,6 +1821,13 @@ export const AppShell: React.FC = () => {
       drumKit: d.drumKit,
       selectedTrackId: d.selectedTrackId,
       automation: JSON.parse(JSON.stringify(d.automation)) as AutomationLane[],
+      automationMode: d.automationMode,
+      automationClips: JSON.parse(JSON.stringify(d.automationClips)) as AutomationClip[],
+      macros: JSON.parse(JSON.stringify(d.macros)) as MacroKnob[],
+      modRoutes: JSON.parse(JSON.stringify(d.modRoutes)) as ModRoute[],
+      parameterLinks: JSON.parse(JSON.stringify(d.parameterLinks)) as ParameterLink[],
+      chordTrack: JSON.parse(JSON.stringify(d.chordTrack)) as ChordTrackState,
+      grooveTemplates: JSON.parse(JSON.stringify(d.grooveTemplates)) as GrooveTemplate[],
       markers: JSON.parse(JSON.stringify(d.markers)) as Marker[],
       timeSignature: { ...d.timeSignature },
       countInBars: d.countInBars,
@@ -1738,6 +1851,13 @@ export const AppShell: React.FC = () => {
     setActiveFxBusId(snap.activeFxBusId);
     setControllers(snap.controllers);
     setAutomation(snap.automation || []);
+    setAutomationMode(sanitizeAutomationMode(snap.automationMode));
+    setAutomationClips(snap.automationClips || []);
+    setMacros(snap.macros || []);
+    setModRoutes(snap.modRoutes || []);
+    setParameterLinks(snap.parameterLinks || []);
+    setChordTrack(sanitizeChordTrack(snap.chordTrack));
+    setGrooveTemplates(snap.grooveTemplates || []);
     setMarkers(snap.markers || []);
     setTimeSignature(snap.timeSignature || { numerator: 4, denominator: 4 });
     setCountInBars(snap.countInBars ?? 0);
@@ -1800,6 +1920,108 @@ export const AppShell: React.FC = () => {
     flashStatus("Redo");
   }, [redoStack, captureHistorySnapshot, applyHistorySnapshot, flashStatus]);
 
+  const automationLanesRef = useRef(automation);
+  automationLanesRef.current = automation;
+  const automationModeRef = useRef(automationMode);
+  automationModeRef.current = automationMode;
+  const automationRecorderRef = useRef<AutomationRecorder | null>(null);
+  const automationTouchTimersRef = useRef(new Map<string, number>());
+  const automationWasRunningRef = useRef(false);
+
+  /**
+   * Records a live control movement into the drawn envelope according to the
+   * selected automation mode. Returns the beat that was written so the UI can
+   * show a readout. Read mode is a strict no-op.
+   */
+  const recordLiveAutomation = useCallback(
+    (
+      trackId: string,
+      param: AutomationLane["param"],
+      value: number,
+      phase: "begin" | "move" | "end" = "move"
+    ): { recorded: boolean; beat: number } => {
+      const mode = automationModeRef.current;
+      const transport = dawTransportRef.current;
+      if (mode === "read" || !transport?.isRunning() || transport.isCountingIn()) {
+        return { recorded: false, beat: 0 };
+      }
+      const beat = transport.getCurrentBeat();
+      let recorder = automationRecorderRef.current;
+      if (!recorder || recorder.getMode() !== mode) {
+        recorder = new AutomationRecorder(automationLanesRef.current, mode, {
+          quantizeBeats: 0.25,
+        });
+        automationRecorderRef.current = recorder;
+      }
+      if (phase === "begin") recorder.beginTouch(trackId, param, beat, value);
+      else if (phase === "end") recorder.endTouch(trackId, param, beat);
+      else recorder.write(trackId, param, beat, value);
+      setAutomation(recorder.getLanes());
+      return { recorded: true, beat };
+    },
+    []
+  );
+
+  /** Starts a recording pass when the transport starts in a write mode. */
+  const beginAutomationPass = useCallback(() => {
+    const mode = automationModeRef.current;
+    if (mode === "read") return;
+    automationRecorderRef.current = new AutomationRecorder(automationLanesRef.current, mode, {
+      quantizeBeats: 0.25,
+    });
+  }, []);
+
+  /** Finalizes the pass and commits the recorded lanes (one undo step). */
+  const finishAutomationPass = useCallback(() => {
+    const recorder = automationRecorderRef.current;
+    if (!recorder) return;
+    const lanes = recorder.stop();
+    automationRecorderRef.current = null;
+    if (recorder.getMode() !== "read") {
+      setAutomation(lanes);
+    }
+  }, []);
+
+  /** Touch-mode release helper: end the gesture 220 ms after the last move. */
+  const scheduleAutomationRelease = useCallback(
+    (trackId: string, param: AutomationLane["param"]) => {
+      if (automationModeRef.current !== "touch") return;
+      const key = `${trackId}:${param}`;
+      const timers = automationTouchTimersRef.current;
+      const existing = timers.get(key);
+      if (existing !== undefined) window.clearTimeout(existing);
+      timers.set(
+        key,
+        window.setTimeout(() => {
+          timers.delete(key);
+          recordLiveAutomation(trackId, param, 0, "end");
+        }, 220)
+      );
+    },
+    [recordLiveAutomation]
+  );
+
+  useEffect(() => {
+    // Latch mode needs the clock to keep writing after the control is released.
+    if (automationMode !== "latch") return;
+    const timer = window.setInterval(() => {
+      const recorder = automationRecorderRef.current;
+      const transport = dawTransportRef.current;
+      if (!recorder || !transport?.isRunning()) return;
+      recorder.tick(transport.getCurrentBeat());
+      setAutomation(recorder.getLanes());
+    }, 60);
+    return () => window.clearInterval(timer);
+  }, [automationMode]);
+
+  // If the transport stops from anywhere (loop disabled end-of-song, external
+  // stop, unmount), commit the recorded pass exactly once.
+  useEffect(() => {
+    const running = isDawPlaying;
+    if (automationWasRunningRef.current && !running) finishAutomationPass();
+    automationWasRunningRef.current = running;
+  }, [isDawPlaying, finishAutomationPass]);
+
   useEffect(() => {
     const transport = new DawTransport(
       () => dawRef.current,
@@ -1856,6 +2078,7 @@ export const AppShell: React.FC = () => {
     if (!t) return;
     if (t.isRunning()) {
       t.pause();
+      finishAutomationPass();
       // The 30 fps UI throttle can swallow the transport's final emit, which
       // left the playhead visually ahead of the actual paused position.
       lastDawUiRef.current = 0;
@@ -1865,6 +2088,10 @@ export const AppShell: React.FC = () => {
       audioEngine.stopAllVoices();
       flashStatus("Paused");
     } else {
+      if (automationModeRef.current !== "read") {
+        pushUndoSnapshot();
+        beginAutomationPass();
+      }
       t.start();
       setIsDawPlaying(true);
       const countIn = dawRef.current.countInBars;
@@ -1878,12 +2105,13 @@ export const AppShell: React.FC = () => {
       // caching immediately in the background instead of waiting for a click.
       autoRenderKickRef.current(true);
     }
-  }, [flashStatus]);
+  }, [flashStatus, finishAutomationPass, beginAutomationPass, pushUndoSnapshot]);
 
   const handleStopRewind = useCallback(() => {
     const t = dawTransportRef.current;
     if (!t) return;
     t.stop();
+    finishAutomationPass();
     // Transport rewinds to the loop start and emits once, but the throttled
     // callback may drop that emit — force the UI playhead back explicitly.
     lastDawUiRef.current = 0;
@@ -1892,7 +2120,7 @@ export const AppShell: React.FC = () => {
     setIsRecordingPattern(false);
     audioEngine.stopAllVoices();
     flashStatus("Stopped & rewound");
-  }, [flashStatus]);
+  }, [flashStatus, finishAutomationPass]);
 
   const handleSeekBeat = useCallback((beat: number) => {
     dawTransportRef.current?.seekToBeat(beat);
@@ -1901,9 +2129,21 @@ export const AppShell: React.FC = () => {
 
   // Stable so memoized mixer channel strips don't re-render on shell updates.
   const handleMixerUpdateTrack = useCallback((id: string, patch: Partial<DawTrack>) => {
+    if (typeof patch.volume === "number") {
+      recordLiveAutomation(id, "volume", patch.volume, "move");
+      scheduleAutomationRelease(id, "volume");
+    }
+    if (typeof patch.pan === "number") {
+      recordLiveAutomation(id, "pan", patch.pan, "move");
+      scheduleAutomationRelease(id, "pan");
+    }
+    if (typeof patch.fxSendLevel === "number") {
+      recordLiveAutomation(id, "send", patch.fxSendLevel, "move");
+      scheduleAutomationRelease(id, "send");
+    }
     setDawTracks((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
     setMix((prev) => (prev.activeSnapshotId ? { ...prev, activeSnapshotId: null } : prev));
-  }, []);
+  }, [recordLiveAutomation, scheduleAutomationRelease]);
 
   const handleTapTempo = useCallback(() => {
     const now = performance.now();
@@ -1965,6 +2205,13 @@ export const AppShell: React.FC = () => {
         activeFxBusId: d.activeFxBusId,
         controllers: d.controllers,
         automation: d.automation,
+        automationMode: d.automationMode,
+        automationClips: d.automationClips,
+        macros: d.macros,
+        modRoutes: d.modRoutes,
+        parameterLinks: d.parameterLinks,
+        chordTrack: d.chordTrack,
+        grooveTemplates: d.grooveTemplates,
         markers: d.markers,
         timeSignature: d.timeSignature,
         countInBars: d.countInBars,
@@ -2065,6 +2312,13 @@ export const AppShell: React.FC = () => {
             data.loopRegion && typeof data.loopRegion === "object"
               ? (data.loopRegion as LoopRegion)
               : undefined,
+          automationMode: data.automationMode,
+          automationClips: data.automationClips,
+          macros: data.macros,
+          modRoutes: data.modRoutes,
+          parameterLinks: data.parameterLinks,
+          chordTrack: data.chordTrack,
+          grooveTemplates: data.grooveTemplates,
         });
         const tracks = sanitized.tracks;
         if (data.track && typeof data.track === "object") {
@@ -2106,6 +2360,13 @@ export const AppShell: React.FC = () => {
         });
         setControllers(sanitized.controllers);
         setAutomation(sanitized.automation);
+        setAutomationMode(sanitized.automationMode);
+        setAutomationClips(sanitized.automationClips);
+        setMacros(sanitized.macros);
+        setModRoutes(sanitized.modRoutes);
+        setParameterLinks(sanitized.parameterLinks);
+        setChordTrack(sanitized.chordTrack);
+        setGrooveTemplates(sanitized.grooveTemplates);
         setMarkers(sanitized.markers);
         setCountInBars(
           typeof data.countInBars === "number"
@@ -2235,6 +2496,13 @@ export const AppShell: React.FC = () => {
         assets: projectAssets.list(),
         assetAudio,
         automation: d.automation,
+        automationMode: d.automationMode,
+        automationClips: d.automationClips,
+        macros: d.macros,
+        modRoutes: d.modRoutes,
+        parameterLinks: d.parameterLinks,
+        chordTrack: d.chordTrack,
+        grooveTemplates: d.grooveTemplates,
         markers: d.markers,
         timeSignature: d.timeSignature,
         countInBars: d.countInBars,
@@ -2273,6 +2541,13 @@ export const AppShell: React.FC = () => {
         controllers: Array.isArray(sess.controllers) ? sess.controllers : [],
         markers: Array.isArray(sess.markers) ? sess.markers : [],
         loopRegion: sess.loopRegion,
+        automationMode: sess.automationMode,
+        automationClips: sess.automationClips,
+        macros: sess.macros,
+        modRoutes: sess.modRoutes,
+        parameterLinks: sess.parameterLinks,
+        chordTrack: sess.chordTrack,
+        grooveTemplates: sess.grooveTemplates,
       });
       const restoredTracks = sanitized.tracks;
       const restoredBuses = restoredBusesRaw;
@@ -2354,6 +2629,13 @@ export const AppShell: React.FC = () => {
       if (Array.isArray(sess.fxBuses) && sess.fxBuses.length > 0) setFxBuses(restoredBuses);
       setControllers(sanitized.controllers);
       setAutomation(sanitized.automation);
+      setAutomationMode(sanitized.automationMode);
+      setAutomationClips(sanitized.automationClips);
+      setMacros(sanitized.macros);
+      setModRoutes(sanitized.modRoutes);
+      setParameterLinks(sanitized.parameterLinks);
+      setChordTrack(sanitized.chordTrack);
+      setGrooveTemplates(sanitized.grooveTemplates);
       setMarkers(sanitized.markers);
       setTimeSignature(sanitized.timeSignature);
       setCountInBars(
@@ -2579,7 +2861,7 @@ export const AppShell: React.FC = () => {
       if (saved) hasSavedSinceBootRef.current = true;
     }, 1800);
     return () => window.clearTimeout(timer);
-  }, [persistenceReady, track, projectBpm, effectiveTempoMap, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, automation, markers, timeSignature, countInBars, mix, buildFullSession, flashStatus]);
+  }, [persistenceReady, track, projectBpm, effectiveTempoMap, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, automation, automationMode, automationClips, macros, modRoutes, parameterLinks, chordTrack, grooveTemplates, markers, timeSignature, countInBars, mix, buildFullSession, flashStatus]);
 
   // Keep the loaded-session identity in sync with persistent browser storage.
   useEffect(() => {
@@ -2592,7 +2874,7 @@ export const AppShell: React.FC = () => {
   useEffect(() => {
     if (!persistenceReady || suppressSessionDirtyRef.current) return;
     setSessionDirty(true);
-  }, [track, projectBpm, effectiveTempoMap, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, automation, markers, timeSignature, countInBars, mix]);
+  }, [track, projectBpm, effectiveTempoMap, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, automation, automationMode, automationClips, macros, modRoutes, parameterLinks, chordTrack, grooveTemplates, markers, timeSignature, countInBars, mix]);
 
   const handleSaveNamedSession = useCallback(async () => {
     const defaultName = `${track.name} (${projectBpm} BPM)`;
@@ -3064,6 +3346,744 @@ export const AppShell: React.FC = () => {
   const handleUpdateAutomation = useCallback((lanes: AutomationLane[]) => {
     setAutomation(lanes);
   }, []);
+
+  const handleChangeAutomationMode = useCallback(
+    (mode: AutomationMode) => {
+      pushUndoSnapshot();
+      finishAutomationPass();
+      setAutomationMode(mode);
+      flashStatus(`Automation mode: ${mode}`);
+    },
+    [flashStatus, finishAutomationPass, pushUndoSnapshot]
+  );
+
+  // ---------------------------------------------------------------------------
+  // Composition tools: chord track, generation, detection, note transforms,
+  // groove templates and per-step drum dynamics.
+  // ---------------------------------------------------------------------------
+  const resolveCompositionTrack = useCallback(
+    (trackId: string | undefined, type: DawTrackType): DawTrack | null => {
+      const tracks = dawRef.current.tracks;
+      if (trackId) {
+        const found = tracks.find((t) => t.id === trackId);
+        if (!found) throw new Error(`Track '${trackId}' not found.`);
+        if (found.type !== type) {
+          throw new Error(`Track '${found.name}' is ${found.type}; this tool needs a ${type} track.`);
+        }
+        return found;
+      }
+      return (
+        tracks.find((t) => t.id === dawRef.current.selectedTrackId && t.type === type) ||
+        tracks.find((t) => t.type === type) ||
+        null
+      );
+    },
+    []
+  );
+
+  const handleUpdateChordTrack = useCallback(
+    (patch: Partial<ChordTrackState>) => {
+      pushUndoSnapshot();
+      setChordTrack((prev) => sanitizeChordTrack({ ...prev, ...patch }));
+    },
+    [pushUndoSnapshot]
+  );
+
+  const handleSaveChordSet = useCallback(
+    (name?: string): { setId: string; name: string; chordCount: number } => {
+      const current = dawRef.current.chordTrack;
+      if (current.events.length === 0) {
+        throw new Error("The chord track has no chords to save. Generate or detect a progression first.");
+      }
+      pushUndoSnapshot();
+      const base = (name && name.trim()) || `Chord set ${current.sets.length + 1}`;
+      const setId = `set-${Date.now().toString(36)}`;
+      const chordSet = {
+        id: setId,
+        name: base.slice(0, 80),
+        key: current.key,
+        scale: current.scale,
+        events: JSON.parse(JSON.stringify(current.events)) as ChordEvent[],
+      };
+      setChordTrack((prev) => ({
+        ...prev,
+        sets: [...prev.sets, chordSet],
+        activeSetId: setId,
+        padMode: "set",
+      }));
+      flashStatus(`Saved chord set "${base}" (${chordSet.events.length} chords)`);
+      return { setId, name: base, chordCount: chordSet.events.length };
+    },
+    [flashStatus, pushUndoSnapshot]
+  );
+
+  const handleGenerateChords = useCallback(
+    (args: {
+      trackId?: string;
+      key?: number | string;
+      scale?: string;
+      presetId?: string;
+      degrees?: number[];
+      qualityOverrides?: ChordEvent["quality"][];
+      seventh?: boolean;
+      barsPerChord?: number;
+      bars?: number;
+      startBeat?: number;
+      octave?: number;
+      inversionStrategy?: "root" | "voiceLead" | "seeded";
+      seed?: number | string;
+      rhythm?: ChordRhythm;
+      pulseSteps?: number;
+      gateSteps?: number;
+      velocity?: number;
+      bass?: boolean;
+      replace?: boolean;
+      writeSteps?: boolean;
+    }): {
+      trackId: string;
+      presetId: string | null;
+      chordCount: number;
+      noteCount: number;
+      chords: string[];
+      events: ChordEvent[];
+    } => {
+      const current = dawRef.current;
+      const keyArg = args.key;
+      const key =
+        typeof keyArg === "string"
+          ? (() => {
+              const parsed = parseChordSymbol(keyArg);
+              return parsed ? parsed.root : current.chordTrack.key;
+            })()
+          : typeof keyArg === "number" && Number.isFinite(keyArg)
+            ? ((Math.round(keyArg) % 12) + 12) % 12
+            : current.chordTrack.key;
+      const scale = args.scale || current.chordTrack.scale;
+      const bars = args.bars ?? current.bars;
+      const generated = generateProgression({
+        key,
+        scale,
+        presetId: args.presetId,
+        degrees: args.degrees,
+        qualityOverrides: args.qualityOverrides,
+        seventh: args.seventh,
+        barsPerChord: args.barsPerChord,
+        bars,
+        startBeat: args.startBeat,
+        octave: args.octave,
+        inversionStrategy: args.inversionStrategy,
+        seed: args.seed,
+      });
+      const sig = current.timeSignature;
+      const totalSteps = current.bars * stepsPerBar(sig);
+      const steps = chordEventsToSteps(generated.events, {
+        rhythm: args.rhythm || "hold",
+        pulseSteps: args.pulseSteps,
+        gateSteps: args.gateSteps,
+        velocity: args.velocity,
+        bass: args.bass,
+        totalSteps,
+        startStep: args.startBeat ? Math.round(args.startBeat * 4) : 0,
+      });
+
+      pushUndoSnapshot();
+      const shouldWrite = args.writeSteps !== false;
+      if (shouldWrite) {
+        let target = resolveCompositionTrack(args.trackId, "synth");
+        let created = false;
+        if (!target) {
+          target = createNewDawTrack("synth", current.tracks.length, "Chords");
+          created = true;
+        }
+        const targetId = target.id;
+        const replace = args.replace !== false && !created;
+        const nextSteps = replace
+          ? steps
+          : dedupeSteps([...(target.synthSteps || []), ...steps]);
+        setDawTracks((prev) => {
+          if (created) {
+            return [...prev, { ...target!, synthSteps: nextSteps }];
+          }
+          return prev.map((t) => (t.id === targetId ? { ...t, synthSteps: nextSteps } : t));
+        });
+        if (created) setSelectedTrackId(targetId);
+        setChordTrack((prev) => ({
+          ...prev,
+          key: generated.key,
+          scale: generated.scale,
+          events: generated.events,
+        }));
+        const symbols = generated.events.map((event) => chordEventSymbol(event));
+        flashStatus(
+          `Generated ${generated.events.length} chords (${symbols.join(" – ")}) on ${
+            created ? "new synth track" : target.name
+          }`
+        );
+        return {
+          trackId: targetId,
+          presetId: generated.presetId,
+          chordCount: generated.events.length,
+          noteCount: nextSteps.length,
+          chords: symbols,
+          events: generated.events,
+        };
+      }
+      setChordTrack((prev) => ({
+        ...prev,
+        key: generated.key,
+        scale: generated.scale,
+        events: generated.events,
+      }));
+      return {
+        trackId: args.trackId || "",
+        presetId: generated.presetId,
+        chordCount: generated.events.length,
+        noteCount: 0,
+        chords: generated.events.map((event) => chordEventSymbol(event)),
+        events: generated.events,
+      };
+    },
+    [flashStatus, pushUndoSnapshot, resolveCompositionTrack]
+  );
+
+  const handleSetChordTrack = useCallback(
+    (args: {
+      key?: number | string;
+      scale?: string;
+      enabled?: boolean;
+      padMode?: "set" | "degrees";
+      activeSetId?: string;
+      clear?: boolean;
+      events?: Array<{
+        beat?: number;
+        durationBeats?: number;
+        chord?: string;
+        root?: number;
+        quality?: ChordEvent["quality"];
+        inversion?: number;
+        octave?: number;
+      }>;
+      sets?: ChordTrackState["sets"];
+    }): ChordTrackState => {
+      const current = dawRef.current.chordTrack;
+      let key = current.key;
+      if (typeof args.key === "number" && Number.isFinite(args.key)) {
+        key = ((Math.round(args.key) % 12) + 12) % 12;
+      } else if (typeof args.key === "string") {
+        const parsed = parseChordSymbol(args.key);
+        if (parsed) key = parsed.root;
+      }
+      const events = args.clear
+        ? []
+        : Array.isArray(args.events)
+          ? args.events.map((item, index) => {
+              const parsed = item.chord ? parseChordSymbol(item.chord) : null;
+              const root =
+                parsed?.root ??
+                (typeof item.root === "number" ? ((Math.round(item.root) % 12) + 12) % 12 : 0);
+              const quality = (parsed?.quality || item.quality || "maj") as ChordEvent["quality"];
+              return {
+                id: `chord-agent-${index}-${root}`,
+                beat: Math.max(0, Number(item.beat ?? index * 4)),
+                durationBeats: Math.max(0.25, Number(item.durationBeats ?? 4)),
+                root,
+                quality,
+                inversion: Math.max(
+                  0,
+                  Math.min(3, Math.round(Number(item.inversion ?? parsed?.inversion ?? 0)))
+                ),
+                octave: Math.max(0, Math.min(7, Math.round(Number(item.octave ?? 3)))),
+              };
+            })
+          : current.events;
+      pushUndoSnapshot();
+      const next = sanitizeChordTrack({
+        ...current,
+        key,
+        scale: args.scale || current.scale,
+        enabled: args.enabled ?? current.enabled,
+        padMode: args.padMode || current.padMode,
+        activeSetId: args.activeSetId || current.activeSetId,
+        sets: Array.isArray(args.sets) ? args.sets : current.sets,
+        events,
+      });
+      setChordTrack(next);
+      flashStatus(
+        `Chord track: ${next.events.length} chord(s) in ${next.scale} — pad mode ${next.padMode}`
+      );
+      return next;
+    },
+    [flashStatus, pushUndoSnapshot]
+  );
+
+  const handleDetectChords = useCallback(
+    (args: {
+      trackId?: string;
+      startBeat?: number;
+      endBeat?: number;
+      windowBeats?: number;
+      minConfidence?: number;
+      octave?: number;
+      append?: boolean;
+    }): { trackId: string; chordCount: number; chords: string[]; events: ChordEvent[] } => {
+      const target = resolveCompositionTrack(args.trackId, "synth");
+      if (!target) throw new Error("No synth track to detect chords from.");
+      const events = detectChordsFromSteps(target.synthSteps || [], {
+        startBeat: args.startBeat,
+        endBeat: args.endBeat,
+        windowBeats: args.windowBeats,
+        minConfidence: args.minConfidence,
+        octave: args.octave,
+      });
+      if (events.length === 0) {
+        throw new Error(
+          "No confident chords found in that range. Add sustained chord notes (2+ simultaneous pitches) first."
+        );
+      }
+      pushUndoSnapshot();
+      const existing = args.append ? dawRef.current.chordTrack.events : [];
+      const merged = [...existing, ...events].sort((a, b) => a.beat - b.beat);
+      setChordTrack((prev) => sanitizeChordTrack({ ...prev, events: merged }));
+      const chords = events.map((event) => chordEventSymbol(event));
+      flashStatus(`Detected ${events.length} chords on ${target.name}: ${chords.join(" – ")}`);
+      return { trackId: target.id, chordCount: events.length, chords, events };
+    },
+    [flashStatus, pushUndoSnapshot, resolveCompositionTrack]
+  );
+
+  const handleComposeTransform = useCallback(
+    (args: {
+      trackId?: string;
+      op:
+        | "arp"
+        | "strum"
+        | "repeat"
+        | "quantize"
+        | "humanize"
+        | "probability"
+        | "ratchet"
+        | "flam"
+        | "swing"
+        | "fitScale"
+        | "velocity";
+      startBeat?: number;
+      endBeat?: number;
+      pattern?: "up" | "down" | "updown" | "downup" | "asPlayed" | "random";
+      rateSteps?: number;
+      octaves?: number;
+      gate?: number;
+      spreadSteps?: number;
+      order?: "up" | "down" | "random";
+      velocitySpread?: number;
+      divisionSteps?: number;
+      repeats?: number;
+      velocityDecay?: number;
+      grid?: number;
+      strength?: number;
+      swing?: number;
+      timingSteps?: number;
+      velocity?: number;
+      probability?: number;
+      ratchet?: number;
+      flam?: number;
+      root?: number;
+      scale?: string;
+      fitMode?: "nearest" | "up" | "down";
+      seed?: number | string;
+    }): { trackId: string; op: string; before: number; after: number } => {
+      const target = resolveCompositionTrack(args.trackId, "synth");
+      if (!target) throw new Error("No synth track to edit.");
+      const steps = target.synthSteps || [];
+      if (steps.length === 0) throw new Error(`Track '${target.name}' has no notes to edit.`);
+      const startStep = args.startBeat === undefined ? 0 : Math.round(args.startBeat * 4);
+      const endStep = args.endBeat === undefined ? undefined : Math.round(args.endBeat * 4);
+      const range = { fromStep: startStep, toStep: endStep };
+      let next = steps;
+      switch (args.op) {
+        case "arp": {
+          const result = arpeggiate(steps, {
+            pattern: args.pattern,
+            rateSteps: args.rateSteps,
+            octaves: args.octaves,
+            gate: args.gate,
+            startStep,
+            endStep,
+            seed: args.seed,
+            velocity: args.velocity,
+          });
+          next = result.steps;
+          break;
+        }
+        case "strum":
+          next = strumSteps(steps, {
+            spreadSteps: args.spreadSteps,
+            order: args.order,
+            velocitySpread: args.velocitySpread,
+            seed: args.seed,
+            fromStep: startStep,
+            toStep: endStep,
+          });
+          break;
+        case "repeat":
+          next = repeatSteps(steps, {
+            divisionSteps: args.divisionSteps,
+            repeats: args.repeats,
+            velocityDecay: args.velocityDecay,
+            fromStep: startStep,
+            toStep: endStep,
+          });
+          break;
+        case "quantize":
+          next = quantizeSteps(steps, {
+            gridSteps: args.grid,
+            strength: args.strength,
+            swing: args.swing,
+            ...range,
+          });
+          break;
+        case "humanize":
+          next = humanizeSteps(steps, {
+            timingSteps: args.timingSteps,
+            velocity: args.velocity,
+            seed: args.seed ?? "humanize",
+            ...range,
+          });
+          break;
+        case "probability":
+          next = setNoteProbability(steps, args.probability ?? 0.5, range);
+          break;
+        case "ratchet":
+          next = setNoteRatchet(steps, args.ratchet ?? 2, range);
+          break;
+        case "flam":
+          next = setNoteFlam(steps, args.flam ?? 0.2, range);
+          break;
+        case "swing":
+          next = applyNoteSwing(steps, args.swing ?? 0.25, range);
+          break;
+        case "fitScale":
+          next = fitStepsToScale(steps, {
+            root: args.root ?? dawRef.current.chordTrack.key,
+            scale: (args.scale || dawRef.current.chordTrack.scale) as any,
+            mode: args.fitMode,
+            ...range,
+          });
+          break;
+        case "velocity":
+          next = setStepVelocity(steps, args.velocity ?? 0.8, range);
+          break;
+        default:
+          throw new Error(`Unknown composition op '${args.op}'.`);
+      }
+      pushUndoSnapshot();
+      setDawTracks((prev) =>
+        prev.map((t) => (t.id === target.id ? { ...t, synthSteps: next } : t))
+      );
+      flashStatus(
+        `Composition: ${args.op} on ${target.name} (${steps.length} → ${next.length} notes)`
+      );
+      return { trackId: target.id, op: args.op, before: steps.length, after: next.length };
+    },
+    [flashStatus, pushUndoSnapshot, resolveCompositionTrack]
+  );
+
+  const handleApplyGroove = useCallback(
+    (args: {
+      trackId?: string;
+      templateId?: string;
+      template?: GrooveTemplate;
+      strength?: number;
+      timingAmount?: number;
+      velocityAmount?: number;
+      kind?: "synth" | "drums";
+    }): { trackId: string; applied: boolean; templateId: string; templateName: string } => {
+      const requested = args.trackId
+        ? dawRef.current.tracks.find((t) => t.id === args.trackId)
+        : null;
+      const selected = dawRef.current.tracks.find(
+        (t) => t.id === dawRef.current.selectedTrackId
+      );
+      const kind =
+        args.kind ||
+        (requested
+          ? requested.type === "drums"
+            ? "drums"
+            : "synth"
+          : selected
+            ? selected.type === "drums"
+              ? "drums"
+              : "synth"
+            : dawRef.current.tracks.some((t) => t.type === "drums")
+              ? "drums"
+              : "synth");
+      const template =
+        (args.template && Array.isArray(args.template.cells) ? args.template : null) ||
+        findGroovePreset(args.templateId || "") ||
+        grooveTemplates.find((g) => g.id === args.templateId);
+      if (!template || !Array.isArray(template.cells) || template.cells.length === 0) {
+        throw new Error(`Groove template '${args.templateId || ""}' not found.`);
+      }
+      pushUndoSnapshot();
+      if (kind === "drums") {
+        const target = resolveCompositionTrack(args.trackId, "drums");
+        if (!target || !target.drumGrid) throw new Error("No drum grid to apply the groove to.");
+        const dynamics = applyGrooveToDrums(target.drumGrid, template, target.drumDynamics || {}, {
+          strength: args.strength,
+          timingAmount: args.timingAmount,
+          velocityAmount: args.velocityAmount,
+        });
+        setDawTracks((prev) =>
+          prev.map((t) => (t.id === target.id ? { ...t, drumDynamics: dynamics } : t))
+        );
+        flashStatus(`Applied groove "${template.name}" to ${target.name}`);
+        return { trackId: target.id, applied: true, templateId: template.id, templateName: template.name };
+      }
+      const target = resolveCompositionTrack(args.trackId, "synth");
+      if (!target) throw new Error("No synth track to apply the groove to.");
+      const next = applyGroove(target.synthSteps || [], template, {
+        strength: args.strength,
+        timingAmount: args.timingAmount,
+        velocityAmount: args.velocityAmount,
+      });
+      setDawTracks((prev) =>
+        prev.map((t) => (t.id === target.id ? { ...t, synthSteps: next } : t))
+      );
+      flashStatus(`Applied groove "${template.name}" to ${target.name}`);
+      return { trackId: target.id, applied: true, templateId: template.id, templateName: template.name };
+    },
+    [flashStatus, grooveTemplates, pushUndoSnapshot, resolveCompositionTrack]
+  );
+
+  const handleExtractGroove = useCallback(
+    (args: {
+      trackId?: string;
+      kind?: "synth" | "drums";
+      sizeCells?: number;
+      name?: string;
+      save?: boolean;
+      fromBeat?: number;
+      toBeat?: number;
+    }): GrooveTemplate => {
+      const requested = args.trackId
+        ? dawRef.current.tracks.find((t) => t.id === args.trackId)
+        : null;
+      const selected = dawRef.current.tracks.find(
+        (t) => t.id === dawRef.current.selectedTrackId
+      );
+      const kind =
+        args.kind ||
+        (requested
+          ? requested.type === "drums"
+            ? "drums"
+            : "synth"
+          : selected
+            ? selected.type === "drums"
+              ? "drums"
+              : "synth"
+            : dawRef.current.tracks.some((t) => t.type === "drums")
+              ? "drums"
+              : "synth");
+      let steps: Array<{ step: number; midi: number; velocity: number; offsetSteps?: number }> = [];
+      let sourceName = "Groove";
+      if (kind === "drums") {
+        const target = resolveCompositionTrack(args.trackId, "drums");
+        if (!target || !target.drumGrid) throw new Error("No drum grid to extract from.");
+        sourceName = target.name;
+        const maxLen = Math.max(
+          1,
+          ...Object.values(target.drumGrid).map((lane) => lane?.length || 0)
+        );
+        for (const [laneId, lane] of Object.entries(target.drumGrid)) {
+          if (!lane) continue;
+          const dyn = target.drumDynamics?.[laneId as DrumLaneId];
+          for (let step = 0; step < maxLen; step++) {
+            if (!lane[step % lane.length]) continue;
+            steps.push({
+              step,
+              midi: 36,
+              velocity:
+                dyn?.velocity && dyn.velocity.length > 0
+                  ? dyn.velocity[step % dyn.velocity.length]
+                  : 0.9,
+              offsetSteps:
+                dyn?.offsetSteps && dyn.offsetSteps.length > 0
+                  ? dyn.offsetSteps[step % dyn.offsetSteps.length]
+                  : 0,
+            });
+          }
+        }
+      } else {
+        const target = resolveCompositionTrack(args.trackId, "synth");
+        if (!target) throw new Error("No synth track to extract from.");
+        sourceName = target.name;
+        steps = target.synthSteps || [];
+      }
+      if (steps.length === 0) throw new Error("The selected track has no notes/hits to extract.");
+      const fromStep = args.fromBeat === undefined ? undefined : Math.round(args.fromBeat * 4);
+      const toStep = args.toBeat === undefined ? undefined : Math.round(args.toBeat * 4);
+      const template = extractGroove(steps, {
+        sizeCells: args.sizeCells ?? 16,
+        name: args.name || `${sourceName} groove`,
+        fromStep,
+        toStep,
+      });
+      const save = args.save !== false;
+      if (save) {
+        pushUndoSnapshot();
+        setGrooveTemplates((prev) => [
+          ...prev.filter((g) => g.id !== template.id),
+          template,
+        ]);
+      }
+      flashStatus(`Extracted groove "${template.name}" from ${sourceName}`);
+      return template;
+    },
+    [flashStatus, pushUndoSnapshot, resolveCompositionTrack]
+  );
+
+  const handleSaveGroove = useCallback(
+    (template: GrooveTemplate) => {
+      pushUndoSnapshot();
+      setGrooveTemplates((prev) => [...prev.filter((g) => g.id !== template.id), template]);
+      flashStatus(`Saved groove "${template.name}"`);
+    },
+    [flashStatus, pushUndoSnapshot]
+  );
+
+  const handleSetDrumDynamics = useCallback(
+    (args: {
+      trackId?: string;
+      lane: DrumLaneId;
+      step?: number;
+      velocity?: number | number[];
+      probability?: number | number[];
+      offsetSteps?: number | number[];
+    }): { trackId: string; lane: DrumLaneId; updated: boolean } => {
+      const target = resolveCompositionTrack(args.trackId, "drums");
+      if (!target || !target.drumGrid) throw new Error("No drum track found.");
+      if (!(args.lane in target.drumGrid)) throw new Error(`Unknown drum lane '${args.lane}'.`);
+      const laneSteps = target.drumGrid[args.lane] || [];
+      const length = Math.max(1, laneSteps.length);
+      const current = target.drumDynamics?.[args.lane] || {};
+      const applyValue = (
+        existing: number[] | undefined,
+        value: number | number[] | undefined,
+        clamp: (v: number) => number,
+        fallback: number
+      ): number[] | undefined => {
+        if (value === undefined) return existing;
+        if (Array.isArray(value)) {
+          const next = Array.from({ length }, (_, i) => clamp(Number(value[i] ?? value[value.length - 1] ?? fallback)));
+          return next;
+        }
+        const next = Array.from({ length }, (_, i) => existing?.[i] ?? clamp(fallback));
+        if (args.step !== undefined) {
+          const index = ((Math.round(args.step) % length) + length) % length;
+          next[index] = clamp(Number(value));
+        } else {
+          for (let i = 0; i < next.length; i++) next[i] = clamp(Number(value));
+        }
+        return next;
+      };
+      const velocity = applyValue(current.velocity, args.velocity, (v) => Math.max(0.02, Math.min(1, v)), 0.9);
+      const probability = applyValue(current.probability, args.probability, (v) => Math.max(0, Math.min(1, v)), 1);
+      const offsets = applyValue(current.offsetSteps, args.offsetSteps, (v) => Math.max(-1, Math.min(1, v)), 0);
+      // Pointer painting emits many updates in one gesture; coalesce them into
+      // one undo entry like the piano roll's drag edits.
+      pushAutoUndo();
+      setDawTracks((prev) =>
+        prev.map((t) =>
+          t.id === target.id
+            ? {
+                ...t,
+                drumDynamics: {
+                  ...(t.drumDynamics || {}),
+                  [args.lane]: { velocity, probability, offsetSteps: offsets },
+                },
+              }
+            : t
+        )
+      );
+      return { trackId: target.id, lane: args.lane, updated: true };
+    },
+    [pushAutoUndo, resolveCompositionTrack]
+  );
+
+  const handleAuditionChord = useCallback((notes: number[], velocity = 0.78): boolean => {
+    if (notes.length === 0) return false;
+    const target = resolveCompositionTrack(undefined, "synth");
+    const voice = target?.synthVoice || "junoPad";
+    const patch = target?.synthPatch || getDefaultSynthPatch(voice);
+    try {
+      const ctx = audioEngine.ensureContext();
+      const dest =
+        target?.sendToFx && audioEngine.getFxInput()
+          ? audioEngine.getFxInput()!
+          : audioEngine.getMasterOutput();
+      if (!dest) return false;
+      const now = ctx.currentTime + 0.01;
+      notes.forEach((midi) => {
+        triggerProSynthVoice(
+          ctx,
+          dest,
+          midi,
+          voice,
+          0.9,
+          now,
+          velocity,
+          patch,
+          `chord-pad:${target?.id || "preview"}`
+        );
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }, [resolveCompositionTrack]);
+
+  const handleAuditionChordConfigured = useCallback(
+    (notes: number[]) => {
+      const ok = handleAuditionChord(notes);
+      if (!ok) flashStatus("Could not audition the chord — audio context unavailable.");
+    },
+    [flashStatus, handleAuditionChord]
+  );
+
+  const handleStampChordPad = useCallback(
+    (notes: number[], beat: number): { trackId: string; notes: number; step: number } | null => {
+      const target = resolveCompositionTrack(undefined, "synth");
+      if (!target) {
+        flashStatus("Add a synth track before writing chord pads.");
+        return null;
+      }
+      const current = dawRef.current;
+      const totalSteps = current.bars * stepsPerBar(current.timeSignature);
+      const start = Math.max(0, Math.min(totalSteps - 1, Math.round(beat * 4)));
+      const length = Math.max(1, Math.min(16, totalSteps - start));
+      const stamped = notes.map((midi) => ({
+        step: start,
+        midi,
+        velocity: 0.8,
+        lengthSteps: length,
+      }));
+      pushUndoSnapshot();
+      const next = dedupeSteps([...(target.synthSteps || []), ...stamped]);
+      setDawTracks((prev) =>
+        prev.map((t) => (t.id === target.id ? { ...t, synthSteps: next } : t))
+      );
+      return { trackId: target.id, notes: stamped.length, step: start };
+    },
+    [flashStatus, pushUndoSnapshot, resolveCompositionTrack]
+  );
+
+  const handleDeleteGroove = useCallback(
+    (id: string) => {
+      pushUndoSnapshot();
+      setGrooveTemplates((prev) => prev.filter((g) => g.id !== id));
+      flashStatus("Deleted groove template");
+    },
+    [flashStatus, pushUndoSnapshot]
+  );
 
   const handleAddMarker = useCallback(
     (kind: Marker["kind"], beatOverride?: number, nameOverride?: string) => {
@@ -5400,6 +6420,13 @@ export const AppShell: React.FC = () => {
     tempoMap: effectiveTempoMap,
     timeSignature,
     automation,
+    automationMode,
+    automationClips,
+    macros,
+    modRoutes,
+    parameterLinks,
+    chordTrack,
+    grooveTemplates,
     markers,
     countInBars,
     selectedTrackId,
@@ -5433,6 +6460,13 @@ export const AppShell: React.FC = () => {
     tempoMap: effectiveTempoMap,
     timeSignature,
     automation,
+    automationMode,
+    automationClips,
+    macros,
+    modRoutes,
+    parameterLinks,
+    chordTrack,
+    grooveTemplates,
     markers,
     countInBars,
     selectedTrackId,
@@ -5686,6 +6720,24 @@ export const AppShell: React.FC = () => {
         })),
         controllers: s.controllers,
         automation: s.automation,
+        automationMode: s.automationMode,
+        automationClips: s.automationClips,
+        macros: s.macros,
+        modRoutes: s.modRoutes,
+        parameterLinks: s.parameterLinks,
+        chordTrack: {
+          enabled: s.chordTrack.enabled,
+          key: s.chordTrack.key,
+          scale: s.chordTrack.scale,
+          padMode: s.chordTrack.padMode,
+          events: s.chordTrack.events,
+          sets: s.chordTrack.sets.map((set) => ({
+            id: set.id,
+            name: set.name,
+            chordCount: set.events.length,
+          })),
+        },
+        grooveTemplates: s.grooveTemplates,
         markers: s.markers,
         timeSignature: s.timeSignature,
         countInBars: s.countInBars,
@@ -5712,7 +6764,7 @@ export const AppShell: React.FC = () => {
       agentClientRef.current?.pushState(buildStateSnapshot());
     }, 150);
     return () => window.clearTimeout(t);
-  }, [agentConnected, track, buffer, slices, fxGraph, activeTab, playMode, layout, drumPattern, drumVol, dawTracks, dawBars, swing, loopRegion, fxBuses, controllers, playbackSpeed, effectiveTempoMap, projectAssetList, automation, markers, timeSignature, countInBars, buildStateSnapshot]);
+  }, [agentConnected, track, buffer, slices, fxGraph, activeTab, playMode, layout, drumPattern, drumVol, dawTracks, dawBars, swing, loopRegion, fxBuses, controllers, playbackSpeed, effectiveTempoMap, projectAssetList, automation, automationMode, automationClips, macros, modRoutes, parameterLinks, chordTrack, grooveTemplates, markers, timeSignature, countInBars, buildStateSnapshot]);
 
   // Latest session/project callbacks for the long-lived agent bridge closure.
   const buildFullSessionRef = useRef(buildFullSession);
@@ -7064,6 +8116,209 @@ export const AppShell: React.FC = () => {
             };
           }
 
+          case "set_automation_mode": {
+            const mode = args.mode ?? args.automationMode;
+            if (!isAutomationMode(mode)) {
+              throw new Error("set_automation_mode requires mode read|write|latch|touch|trim.");
+            }
+            pushUndoSnapshot();
+            finishAutomationPass();
+            setAutomationMode(mode);
+            return { automationMode: mode };
+          }
+
+          case "set_automation_clip": {
+            const trackId = String(args.trackId || cur.selectedTrackId || "");
+            const track = cur.dawTracks.find((t) => t.id === trackId);
+            if (!track) throw new Error(`Track '${trackId}' not found.`);
+            if (!isAutomationParam(args.param)) {
+              throw new Error("set_automation_clip requires param volume|pan|filterCutoff|send.");
+            }
+            pushUndoSnapshot();
+            if (args.clear) {
+              const clearId = args.id ? String(args.id) : "";
+              setAutomationClips((prev) =>
+                prev.filter((clip) =>
+                  clearId
+                    ? clip.id !== clearId
+                    : !(clip.trackId === trackId && clip.param === args.param)
+                )
+              );
+              return { cleared: true, id: clearId || null, trackId, param: args.param };
+            }
+            const startBeat = Math.max(0, Number(args.startBeat ?? 0));
+            const lengthBeats = Math.max(0.25, Number(args.lengthBeats ?? 4));
+            const points = (Array.isArray(args.points) ? args.points : []).map((p: any) =>
+              makeAutomationPoint(
+                Math.max(0, Math.min(lengthBeats, Number(p?.beat ?? 0))),
+                Number(p?.value ?? defaultParamValue(args.param, track)),
+                args.param,
+                p?.curve === "ease" || p?.curve === "hold" ? p.curve : "linear"
+              )
+            );
+            if (points.length === 0) {
+              throw new Error("set_automation_clip requires at least one point.");
+            }
+            const clip = makeAutomationClip(trackId, args.param, startBeat, lengthBeats, points);
+            clip.repeats = Math.max(1, Math.min(64, Math.round(Number(args.repeats ?? 1))));
+            clip.enabled = args.enabled !== false;
+            if (args.id) clip.id = String(args.id);
+            setAutomationClips((prev) => {
+              const exists = prev.some((c) => c.id === clip.id);
+              return exists ? prev.map((c) => (c.id === clip.id ? clip : c)) : [...prev, clip];
+            });
+            flashStatus(`MCP: automation clip ${args.param} on ${track.name}`);
+            return { clip };
+          }
+
+          case "create_macro": {
+            const name = String(args.name || `Macro ${cur.macros.length + 1}`);
+            const macro = makeMacroKnob(name, []);
+            if (typeof args.value === "number") {
+              macro.value = Math.max(0, Math.min(1, args.value));
+            }
+            pushUndoSnapshot();
+            setMacros((prev) => [...prev, macro]);
+            return { macro };
+          }
+
+          case "set_macro": {
+            const ref = String(args.id || args.name || "");
+            const target = cur.macros.find((m) => m.id === ref || m.name === ref);
+            if (!target) throw new Error(`Macro '${ref}' not found.`);
+            const patch: Partial<MacroKnob> = {};
+            if (typeof args.value === "number" && Number.isFinite(args.value)) {
+              patch.value = Math.max(0, Math.min(1, args.value));
+            }
+            if (typeof args.name === "string" && args.name.trim()) patch.name = args.name.trim();
+            if (Array.isArray(args.targets)) {
+              patch.targets = args.targets
+                .filter(
+                  (t: any) =>
+                    t &&
+                    cur.dawTracks.some((track) => track.id === t.trackId) &&
+                    isAutomationParam(t.param)
+                )
+                .map((t: any) => ({
+                  trackId: String(t.trackId),
+                  param: t.param,
+                  min: Number(t.min ?? 0),
+                  max: Number(t.max ?? 1),
+                  curve: t.curve === "log" ? "log" : "linear",
+                }));
+            }
+            pushUndoSnapshot();
+            setMacros((prev) => prev.map((m) => (m.id === target.id ? { ...m, ...patch } : m)));
+            return { macro: { ...target, ...patch } };
+          }
+
+          case "remove_macro": {
+            const ref = String(args.id || args.name || "");
+            const target = cur.macros.find((m) => m.id === ref || m.name === ref);
+            if (!target) throw new Error(`Macro '${ref}' not found.`);
+            pushUndoSnapshot();
+            setMacros((prev) => prev.filter((m) => m.id !== target.id));
+            setModRoutes((prev) =>
+              prev.filter((r) => !(r.source.type === "macro" && r.source.macroId === target.id))
+            );
+            return { removed: target.id };
+          }
+
+          case "set_mod_route": {
+            if (!Array.isArray(cur.dawTracks) || cur.dawTracks.length === 0) {
+              throw new Error("No tracks available for a modulation route.");
+            }
+            const targetTrackId = String(args.targetTrackId || cur.selectedTrackId || "");
+            if (!cur.dawTracks.some((t) => t.id === targetTrackId)) {
+              throw new Error(`Target track '${targetTrackId}' not found.`);
+            }
+            if (!isAutomationParam(args.targetParam)) {
+              throw new Error("set_mod_route requires targetParam volume|pan|filterCutoff|send.");
+            }
+            let source: ModRoute["source"];
+            if (args.source && typeof args.source === "object") {
+              if (args.source.type === "macro" && typeof args.source.macroId === "string") {
+                source = { type: "macro", macroId: args.source.macroId };
+              } else {
+                source = {
+                  type: "lfo",
+                  wave: args.source.wave || "sine",
+                  rateBeats: Math.max(0.25, Number(args.source.rateBeats) || 4),
+                  phase: Math.max(0, Math.min(1, Number(args.source.phase) || 0)),
+                };
+              }
+            } else if (typeof args.macroId === "string") {
+              source = { type: "macro", macroId: args.macroId };
+            } else {
+              source = {
+                type: "lfo",
+                wave: args.wave || "sine",
+                rateBeats: Math.max(0.25, Number(args.rateBeats) || 4),
+              };
+            }
+            if (source.type === "macro" && !cur.macros.some((m) => m.id === source.macroId)) {
+              throw new Error(`Macro '${source.macroId}' not found.`);
+            }
+            const route = makeModRoute(
+              source,
+              targetTrackId,
+              args.targetParam,
+              Number(args.amount ?? 0.5),
+              args.mode === "multiply" || args.mode === "replace" ? args.mode : "add"
+            );
+            if (args.id) route.id = String(args.id);
+            pushUndoSnapshot();
+            setModRoutes((prev) => {
+              const exists = prev.some((r) => r.id === route.id);
+              return exists ? prev.map((r) => (r.id === route.id ? route : r)) : [...prev, route];
+            });
+            return { route };
+          }
+
+          case "remove_mod_route": {
+            const id = String(args.id || "");
+            if (!id) throw new Error("remove_mod_route requires id.");
+            pushUndoSnapshot();
+            setModRoutes((prev) => prev.filter((r) => r.id !== id));
+            return { removed: id };
+          }
+
+          case "link_parameter": {
+            const sourceTrackId = String(args.sourceTrackId || cur.selectedTrackId || "");
+            const targetTrackId = String(args.targetTrackId || sourceTrackId);
+            if (!cur.dawTracks.some((t) => t.id === sourceTrackId)) {
+              throw new Error(`Source track '${sourceTrackId}' not found.`);
+            }
+            if (!cur.dawTracks.some((t) => t.id === targetTrackId)) {
+              throw new Error(`Target track '${targetTrackId}' not found.`);
+            }
+            if (!isAutomationParam(args.sourceParam) || !isAutomationParam(args.targetParam)) {
+              throw new Error("link_parameter requires sourceParam and targetParam.");
+            }
+            const link = makeParameterLink(
+              sourceTrackId,
+              args.sourceParam,
+              targetTrackId,
+              args.targetParam,
+              Number(args.amount ?? 0.5)
+            );
+            if (args.id) link.id = String(args.id);
+            pushUndoSnapshot();
+            setParameterLinks((prev) => {
+              const exists = prev.some((l) => l.id === link.id);
+              return exists ? prev.map((l) => (l.id === link.id ? link : l)) : [...prev, link];
+            });
+            return { link };
+          }
+
+          case "remove_parameter_link": {
+            const id = String(args.id || "");
+            if (!id) throw new Error("remove_parameter_link requires id.");
+            pushUndoSnapshot();
+            setParameterLinks((prev) => prev.filter((l) => l.id !== id));
+            return { removed: id };
+          }
+
           case "add_marker": {
             const kind = args.kind === "section" ? "section" : "marker";
             const marker = handleAddMarker(
@@ -7825,6 +9080,196 @@ export const AppShell: React.FC = () => {
           }
 
 
+          // --- Composition tools: chord track, transforms, grooves, drums ---
+          case "get_chord_track": {
+            return {
+              chordTrack: cur.chordTrack,
+              padMode: cur.chordTrack.padMode,
+              pads: padChords(cur.chordTrack).map((pad) => ({
+                index: pad.index,
+                label: pad.label,
+                symbol: pad.symbol,
+                notes: pad.notes,
+              })),
+              progressions: PROGRESSION_PRESETS.map((p) => ({
+                id: p.id,
+                name: p.name,
+                scale: p.scale,
+                degrees: p.degrees,
+                seventh: Boolean(p.seventh),
+                description: p.description,
+              })),
+              chordSets: cur.chordTrack.sets.map((set) => ({
+                id: set.id,
+                name: set.name,
+                key: set.key,
+                scale: set.scale,
+                chordCount: set.events.length,
+              })),
+            };
+          }
+
+          case "set_chord_track": {
+            const next = handleSetChordTrack(args as any);
+            return {
+              key: next.key,
+              scale: next.scale,
+              enabled: next.enabled,
+              padMode: next.padMode,
+              chordCount: next.events.length,
+              events: next.events,
+            };
+          }
+
+          case "generate_chords": {
+            const result = handleGenerateChords({
+              ...(args as any),
+              presetId:
+                (args.presetId ? String(args.presetId) : undefined) ||
+                (args.progression ? String(args.progression) : undefined),
+            } as any);
+            return result;
+          }
+
+          case "detect_chords": {
+            const result = handleDetectChords(args as any);
+            return result;
+          }
+
+          case "save_chord_set": {
+            return handleSaveChordSet(args.name ? String(args.name) : undefined);
+          }
+
+          case "arpeggiate": {
+            return handleComposeTransform({
+              ...(args as any),
+              op: "arp",
+              trackId: args.trackId ? String(args.trackId) : undefined,
+              startBeat: finiteArg(args.startBeat, NaN) || undefined,
+              endBeat: finiteArg(args.endBeat, NaN) || undefined,
+            });
+          }
+
+          case "strum_notes": {
+            return handleComposeTransform({
+              ...(args as any),
+              op: "strum",
+              trackId: args.trackId ? String(args.trackId) : undefined,
+              startBeat: finiteArg(args.startBeat, NaN) || undefined,
+              endBeat: finiteArg(args.endBeat, NaN) || undefined,
+            });
+          }
+
+          case "note_repeat": {
+            return handleComposeTransform({
+              ...(args as any),
+              op: "repeat",
+              trackId: args.trackId ? String(args.trackId) : undefined,
+              startBeat: finiteArg(args.startBeat, NaN) || undefined,
+              endBeat: finiteArg(args.endBeat, NaN) || undefined,
+            });
+          }
+
+          case "quantize_notes": {
+            return handleComposeTransform({
+              ...(args as any),
+              op: "quantize",
+              trackId: args.trackId ? String(args.trackId) : undefined,
+              startBeat: finiteArg(args.startBeat, NaN) || undefined,
+              endBeat: finiteArg(args.endBeat, NaN) || undefined,
+            });
+          }
+
+          case "humanize_notes": {
+            return handleComposeTransform({
+              ...(args as any),
+              op: "humanize",
+              trackId: args.trackId ? String(args.trackId) : undefined,
+              startBeat: finiteArg(args.startBeat, NaN) || undefined,
+              endBeat: finiteArg(args.endBeat, NaN) || undefined,
+            });
+          }
+
+          case "set_note_expression": {
+            const field = String(args.field || "probability");
+            const op =
+              field === "ratchet"
+                ? "ratchet"
+                : field === "flam"
+                  ? "flam"
+                  : field === "swing"
+                    ? "swing"
+                    : "probability";
+            return handleComposeTransform({
+              ...(args as any),
+              op,
+              trackId: args.trackId ? String(args.trackId) : undefined,
+              startBeat: finiteArg(args.startBeat, NaN) || undefined,
+              endBeat: finiteArg(args.endBeat, NaN) || undefined,
+            });
+          }
+
+          case "fit_notes_to_scale": {
+            return handleComposeTransform({
+              ...(args as any),
+              op: "fitScale",
+              trackId: args.trackId ? String(args.trackId) : undefined,
+              startBeat: finiteArg(args.startBeat, NaN) || undefined,
+              endBeat: finiteArg(args.endBeat, NaN) || undefined,
+              root: finiteArg(args.root, cur.chordTrack.key),
+              scale: args.scale ? String(args.scale) : cur.chordTrack.scale,
+            });
+          }
+
+          case "extract_groove": {
+            const template = handleExtractGroove({
+              trackId: args.trackId ? String(args.trackId) : undefined,
+              kind: args.kind === "drums" ? "drums" : args.kind === "synth" ? "synth" : undefined,
+              sizeCells: finiteArg(args.sizeCells, 16),
+              name: args.name ? String(args.name) : undefined,
+              save: args.save !== false,
+              fromBeat: finiteArg(args.fromBeat, NaN) || undefined,
+              toBeat: finiteArg(args.toBeat, NaN) || undefined,
+            });
+            return { template, saved: args.save !== false };
+          }
+
+          case "apply_groove": {
+            return handleApplyGroove({
+              trackId: args.trackId ? String(args.trackId) : undefined,
+              templateId: args.templateId ? String(args.templateId) : undefined,
+              template: args.template && typeof args.template === "object" ? args.template : undefined,
+              strength: typeof args.strength === "number" ? args.strength : undefined,
+              timingAmount: typeof args.timingAmount === "number" ? args.timingAmount : undefined,
+              velocityAmount:
+                typeof args.velocityAmount === "number" ? args.velocityAmount : undefined,
+              kind: args.kind === "drums" || args.kind === "synth" ? args.kind : undefined,
+            });
+          }
+
+          case "list_grooves": {
+            return {
+              presets: GROOVE_PRESETS.map((preset) => ({
+                id: preset.id,
+                name: preset.name,
+                sizeCells: preset.sizeCells,
+                cells: preset.cells,
+              })),
+              saved: cur.grooveTemplates,
+            };
+          }
+
+          case "set_drum_dynamics": {
+            return handleSetDrumDynamics({
+              trackId: args.trackId ? String(args.trackId) : undefined,
+              lane: String(args.lane) as DrumLaneId,
+              step: typeof args.step === "number" ? args.step : undefined,
+              velocity: args.velocity as number | number[] | undefined,
+              probability: args.probability as number | number[] | undefined,
+              offsetSteps: args.offsetSteps as number | number[] | undefined,
+            });
+          }
+
           case "get_capabilities": {
             await libraryClient.init();
             return {
@@ -7887,6 +9332,21 @@ export const AppShell: React.FC = () => {
               fxBuses: cur.fxBuses.map((b) => ({ id: b.id, name: b.name, muted: b.muted, nodes: b.graph.nodes.length })),
               controllers: cur.controllers.length,
               automationLanes: cur.automation.length,
+              automationMode: cur.automationMode,
+              automationClips: cur.automationClips.length,
+              macros: cur.macros.length,
+              modRoutes: cur.modRoutes.length,
+              parameterLinks: cur.parameterLinks.length,
+              chordTrack: {
+                enabled: cur.chordTrack.enabled,
+                key: cur.chordTrack.key,
+                scale: cur.chordTrack.scale,
+                chords: cur.chordTrack.events.length,
+                padMode: cur.chordTrack.padMode,
+              },
+              chordSets: cur.chordTrack.sets.length,
+              grooveTemplates: cur.grooveTemplates.length,
+              drumDynamicsTracks: cur.dawTracks.filter((t) => t.drumDynamics).length,
               markers: cur.markers.length,
               templates: ARRANGEMENT_TEMPLATES.length,
             };
@@ -7902,6 +9362,11 @@ export const AppShell: React.FC = () => {
               fxBuses: cur.fxBuses,
               controllers: cur.controllers,
               automation: cur.automation,
+              automationClips: cur.automationClips,
+              macros: cur.macros,
+              modRoutes: cur.modRoutes,
+              parameterLinks: cur.parameterLinks,
+              chordTrack: cur.chordTrack,
               markers: cur.markers,
               loopRegion: cur.loopRegion,
               quantize: cur.quantize,
@@ -7912,6 +9377,11 @@ export const AppShell: React.FC = () => {
             return {
               controllers: cur.controllers,
               automation: cur.automation,
+              automationMode: cur.automationMode,
+              automationClips: cur.automationClips,
+              macros: cur.macros,
+              modRoutes: cur.modRoutes,
+              parameterLinks: cur.parameterLinks,
               lanesAvailable: true,
               params: ["volume", "pan", "filterCutoff", "send"],
             };
@@ -9402,8 +10872,73 @@ export const AppShell: React.FC = () => {
             timeSignature={timeSignature}
             markers={markers}
             automation={automation}
+            automationMode={automationMode}
+            automationClips={automationClips}
+            macros={macros}
+            modRoutes={modRoutes}
+            parameterLinks={parameterLinks}
+            chordTrack={chordTrack}
+            grooveTemplates={grooveTemplates}
             countInBars={countInBars}
             onUpdateAutomation={handleUpdateAutomation}
+            onChangeAutomationMode={handleChangeAutomationMode}
+            onChangeAutomationClips={setAutomationClips}
+            onChangeMacros={setMacros}
+            onChangeModRoutes={setModRoutes}
+            onChangeParameterLinks={setParameterLinks}
+            onUpdateChordTrack={handleUpdateChordTrack}
+            onGenerateChords={(options) => {
+              const cur = dawRef.current;
+              handleGenerateChords({
+                ...options,
+                key: cur.chordTrack.key,
+                scale: cur.chordTrack.scale,
+                bars: Math.max(options.bars, 1),
+              });
+            }}
+            onDetectChords={() => {
+              try {
+                handleDetectChords({});
+              } catch (err) {
+                flashStatus(String((err as Error)?.message || err));
+              }
+            }}
+            onSaveChordSet={() => {
+              try {
+                const saved = handleSaveChordSet();
+                pushToast({ kind: "success", message: `Chord set saved: ${saved.name}` });
+              } catch (err) {
+                flashStatus(String((err as Error)?.message || err));
+              }
+            }}
+            onAuditionChordNote={(midi) => handleAuditionChordConfigured([midi])}
+            onStampChordPad={handleStampChordPad}
+            onSaveGroove={handleSaveGroove}
+            onSetDrumDynamics={(trackId, lane, patch) => {
+              handleSetDrumDynamics({
+                trackId,
+                lane,
+                step: patch.step,
+                velocity: patch.velocity,
+                probability: patch.probability,
+                offsetSteps: patch.offsetSteps,
+              });
+            }}
+            onApplyGrooveToTrack={(trackId, templateId, strength) => {
+              try {
+                handleApplyGroove({ trackId, templateId, strength });
+              } catch (err) {
+                flashStatus(String((err as Error)?.message || err));
+              }
+            }}
+            onExtractGrooveFromTrack={(trackId) => {
+              try {
+                handleExtractGroove({ trackId, save: true });
+                pushToast({ kind: "success", message: "Groove extracted from the selected track" });
+              } catch (err) {
+                flashStatus(String((err as Error)?.message || err));
+              }
+            }}
             onUpdateMarkers={(next) => setMarkers(next)}
             onAddMarker={(kind) => handleAddMarker(kind)}
             onChangeTimeSignature={handleChangeTimeSignature}
@@ -9535,7 +11070,15 @@ export const AppShell: React.FC = () => {
                 );
               }
               setAutomation((prev) => prev.filter((l) => l.trackId !== id));
+              setAutomationClips((prev) => prev.filter((c) => c.trackId !== id));
               setControllers((prev) => prev.filter((c) => c.targetTrackId !== id));
+              setMacros((prev) =>
+                prev.map((m) => ({ ...m, targets: m.targets.filter((t) => t.trackId !== id) }))
+              );
+              setModRoutes((prev) => prev.filter((r) => r.targetTrackId !== id));
+              setParameterLinks((prev) =>
+                prev.filter((l) => l.sourceTrackId !== id && l.targetTrackId !== id)
+              );
               setMix((prev) => {
                 const strips = { ...prev.strips };
                 delete strips[id];
@@ -9545,6 +11088,22 @@ export const AppShell: React.FC = () => {
             onUpdateTrack={(id, patch) => {
               if ("events" in patch || "synthSteps" in patch || "mutedBars" in patch || "drumGrid" in patch) {
                 pushAutoUndo();
+              }
+              if (typeof patch.volume === "number") {
+                recordLiveAutomation(id, "volume", patch.volume, "move");
+                scheduleAutomationRelease(id, "volume");
+              }
+              if (typeof patch.pan === "number") {
+                recordLiveAutomation(id, "pan", patch.pan, "move");
+                scheduleAutomationRelease(id, "pan");
+              }
+              if (typeof patch.fxSendLevel === "number") {
+                recordLiveAutomation(id, "send", patch.fxSendLevel, "move");
+                scheduleAutomationRelease(id, "send");
+              }
+              if (patch.synthPatch && typeof patch.synthPatch.filterCutoff === "number") {
+                recordLiveAutomation(id, "filterCutoff", patch.synthPatch.filterCutoff, "move");
+                scheduleAutomationRelease(id, "filterCutoff");
               }
               setDawTracks((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
             }}

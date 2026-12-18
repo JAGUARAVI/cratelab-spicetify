@@ -15,7 +15,8 @@ single connected UI surface (Spotify Desktop or the standalone popout).
 | Arrangement | `add_daw_track`, `select_track`, `update_daw_track`, `remove_daw_track`, `assign_sample_to_track`, `add_sample_clip`, `list_track_samples`, `create_test_sample`, `verify_multisample_engine`, `set_arrangement`, `set_drum_pattern`, `set_synth_pattern`, `set_groove` |
 | Sessions and project files | `list_saved_sessions`, `save_named_session`, `load_named_session`, `delete_named_session`, `export_project_json`, `load_project_json` |
 | MIDI | `import_midi`, `export_midi` |
-| Automation and markers | `set_automation`, `get_automation`, `add_marker`, `list_markers`, `remove_marker`, `set_time_signature`, `set_count_in`, `set_clip_fades` |
+| Automation and markers | `set_automation`, `get_automation`, `set_automation_mode`, `set_automation_clip`, `create_macro`, `set_macro`, `remove_macro`, `set_mod_route`, `remove_mod_route`, `link_parameter`, `remove_parameter_link`, `add_marker`, `list_markers`, `remove_marker`, `set_time_signature`, `set_count_in`, `set_clip_fades` |
+| Composition | `get_chord_track`, `set_chord_track`, `generate_chords`, `detect_chords`, `save_chord_set`, `arpeggiate`, `strum_notes`, `note_repeat`, `quantize_notes`, `humanize_notes`, `set_note_expression`, `fit_notes_to_scale`, `list_grooves`, `extract_groove`, `apply_groove`, `set_drum_dynamics` |
 | Mixer and delivery | `set_channel_strip`, `set_master_strip`, `set_send_return`, `get_mix_report`, `export_stems`, `bounce_master`, `bounce_selection`, `create_mix_snapshot`, `recall_mix_snapshot`, `bounce_beat_wav` |
 | Performance and render cache | `get_render_status`, `render_performance_mix`, `set_playback_mode`, `clear_render_cache`, `freeze_track`, `unfreeze_track` |
 | Templates | `list_templates`, `apply_template` |

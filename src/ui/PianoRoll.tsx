@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EditableNumber } from "./EditableNumber";
-import { DawTrack, SynthStep } from "../types";
+import { ChordTrackState, DawTrack, GrooveTemplate, SynthStep } from "../types";
 import { sanitizeSynthStep } from "../arrangement/sanitize";
 import {
   SCALES,
@@ -11,6 +11,9 @@ import {
   midiName,
   snapToScale,
 } from "../arrangement/scales";
+import { chordAtBeat, dedupeSteps } from "../composition/chords";
+import { chordEventSymbol, chordMidiNotes, chordPitchClasses } from "../composition/theory";
+import { CompositionBar } from "./CompositionBar";
 import { AutotuneMidiPanel, AutotuneMidiPreview } from "./AutotuneMidiPanel";
 import {
   AutotuneMidiSnapSettings,
@@ -91,6 +94,9 @@ interface PianoRollProps {
   onBeginEdit?: () => void;
   ghostSteps?: SynthStep[];
   onSeekBeat?: (beat: number) => void;
+  chordTrack?: ChordTrackState;
+  grooves?: GrooveTemplate[];
+  onSaveGroove?: (template: GrooveTemplate) => void;
 }
 
 export const PianoRoll: React.FC<PianoRollProps> = ({
@@ -104,6 +110,9 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   onBeginEdit,
   ghostSteps,
   onSeekBeat,
+  chordTrack,
+  grooves = [],
+  onSaveGroove,
 }) => {
   const totalSteps = Math.max(1, bars * stepsPerBar);
   const steps: SynthStep[] = track.synthSteps || [];
@@ -126,6 +135,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   const [clipboard, setClipboard] = useState<SynthStep[]>([]);
   const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const [status, setStatus] = useState<string>("");
+  const [stampChordId, setStampChordId] = useState<string>("");
 
   // Auto-Tune MIDI: scale-snap and MIDI-follow controls. Settings stay in sync
   // with the existing Key/Scale toolbar selects, so the panel never edits a
@@ -873,6 +883,38 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       ? selectedNotes.reduce((acc, n) => acc + n.velocity, 0) / selectedNotes.length
       : 0;
 
+  const chordEvents = chordTrack?.enabled ? chordTrack.events : [];
+  const visibleChords = chordEvents.filter(
+    (event) =>
+      event.beat + event.durationBeats > viewStartStep / 4 &&
+      event.beat < (viewStartStep + viewSteps) / 4
+  );
+  const viewChord = chordEvents.length > 0 ? chordAtBeat(chordEvents, viewStartStep / 4) : null;
+  const viewChordTones = viewChord ? chordPitchClasses(viewChord) : [];
+  const selectedStampEvent =
+    chordEvents.find((event) => event.id === stampChordId) || viewChord || chordEvents[0] || null;
+  const transformFrom = targetNotes.length
+    ? Math.min(...targetNotes.map((n) => n.step))
+    : 0;
+  const transformTo = targetNotes.length
+    ? Math.max(...targetNotes.map((n) => n.step + (n.lengthSteps ?? 1)))
+    : totalSteps;
+
+  const stampChord = () => {
+    if (!selectedStampEvent) return;
+    onBeginEdit?.();
+    const start = clamp(snapStepDown(Math.round(currentBeat * 4)), 0, totalSteps - 1);
+    const notes: SynthStep[] = chordMidiNotes(selectedStampEvent).map((midi) => ({
+      step: start,
+      midi,
+      velocity: 0.8,
+      lengthSteps: clamp(noteLen, 1, totalSteps - start),
+    }));
+    const next = dedupeSteps([...steps, ...notes]);
+    commit(next, new Set(notes.map(keyOf)));
+    flash(`Stamped ${chordEventSymbol(selectedStampEvent)} at step ${start + 1}`);
+  };
+
   return (
     <div
       className="cl-pr"
@@ -1026,6 +1068,36 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
             Auto-Tune MIDI
           </button>
         </div>
+
+        {chordEvents.length > 0 && (
+          <div className="cl-pr-group">
+            <span className="cl-pr-tool-lbl">Chord</span>
+            <select
+              className="cl-select cl-select-xs"
+              value={selectedStampEvent?.id || ""}
+              aria-label="Chord to stamp"
+              onChange={(e) => setStampChordId(e.target.value)}
+            >
+              {chordEvents.map((event) => (
+                <option key={event.id} value={event.id}>
+                  {chordEventSymbol(event)}
+                </option>
+              ))}
+            </select>
+            <button
+              className="cl-btn cl-btn-xs"
+              onClick={stampChord}
+              title="Insert the selected chord at the playhead"
+            >
+              Stamp
+            </button>
+            {viewChord && (
+              <span className="cl-pr-badge" title="Chord sounding at the current view">
+                {chordEventSymbol(viewChord)}
+              </span>
+            )}
+          </div>
+        )}
 
         <div className="cl-pr-group">
           <button className="cl-btn cl-btn-xs" onClick={quantizeSelection} title="Quantize selected (or all) notes to the snap grid">
@@ -1186,6 +1258,31 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         </div>
 
         <div className="cl-pr-main">
+          {visibleChords.length > 0 && (
+            <div className="cl-pr-chord-strip" role="group" aria-label="Chord track ruler">
+              {visibleChords.map((event) => {
+                const start = (event.beat * 4 - viewStartStep) / viewSteps;
+                const width = (event.durationBeats * 4) / viewSteps;
+                return (
+                  <div
+                    key={`chord-${event.id}`}
+                    className={`cl-pr-chord-chip ${
+                      currentBeat >= event.beat && currentBeat < event.beat + event.durationBeats
+                        ? "now"
+                        : ""
+                    }`}
+                    style={{
+                      left: `${Math.max(0, start) * 100}%`,
+                      width: `${Math.max(0.5, Math.min(1 - Math.max(0, start), width) * 100)}%`,
+                    }}
+                    title={`${chordEventSymbol(event)} — ${event.durationBeats} beats`}
+                  >
+                    {chordEventSymbol(event)}
+                  </div>
+                );
+              })}
+            </div>
+          )}
           <div
             className={`cl-pr-grid tool-${tool}`}
             ref={gridRef}
@@ -1198,7 +1295,9 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
               return (
                 <div
                   key={midi}
-                  className={`cl-pr-row ${black ? "black" : "white"} ${inScale ? "in-scale" : "out-scale"}`}
+                  className={`cl-pr-row ${black ? "black" : "white"} ${inScale ? "in-scale" : "out-scale"} ${
+                    viewChordTones.includes(((midi % 12) + 12) % 12) ? "chord-tone" : ""
+                  }`}
                   style={{ height: ROW_H }}
                 />
               );

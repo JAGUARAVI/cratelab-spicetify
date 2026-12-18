@@ -1,10 +1,39 @@
 import {
+  AutomationClip,
   AutomationLane,
   AutomationParam,
   AutomationPoint,
   DawTrack,
+  MacroKnob,
   ModController,
+  ModRoute,
+  ModSource,
+  ParameterLink,
 } from "../types";
+import {
+  AUTOMATION_PARAMS,
+  AUTOMATION_PARAM_LIST,
+  clampParamValue,
+  defaultParamValue,
+  formatParamValue,
+  isAutomationParam,
+  normToParamValue,
+  paramSpan,
+  paramValueToNorm,
+} from "./paramSpec";
+
+export {
+  AUTOMATION_PARAMS,
+  AUTOMATION_PARAM_LIST,
+  clampParamValue,
+  defaultParamValue,
+  formatParamValue,
+  isAutomationParam,
+  normToParamValue,
+  paramSpan,
+  paramValueToNorm,
+};
+export type { AutomationParamSpec } from "./paramSpec";
 
 /**
  * Drawn automation (per-track/parameter breakpoint envelopes).
@@ -20,82 +49,6 @@ import {
  * takes precedence per parameter; LFO/pump controllers keep modulating any
  * parameter that has no active envelope, so existing projects sound the same.
  */
-
-export interface AutomationParamSpec {
-  id: AutomationParam;
-  label: string;
-  min: number;
-  max: number;
-  /** Log scaling for frequency-style parameters (filter cutoff). */
-  scale: "linear" | "log";
-  unit: string;
-  decimals: number;
-}
-
-export const AUTOMATION_PARAMS: Record<AutomationParam, AutomationParamSpec> = {
-  volume: { id: "volume", label: "Volume", min: 0, max: 1.4, scale: "linear", unit: "", decimals: 2 },
-  pan: { id: "pan", label: "Pan", min: -1, max: 1, scale: "linear", unit: "", decimals: 2 },
-  filterCutoff: {
-    id: "filterCutoff",
-    label: "Filter Cutoff",
-    min: 40,
-    max: 18000,
-    scale: "log",
-    unit: "Hz",
-    decimals: 0,
-  },
-  send: { id: "send", label: "FX Send", min: 0, max: 1, scale: "linear", unit: "", decimals: 2 },
-};
-
-export const AUTOMATION_PARAM_LIST: AutomationParam[] = ["volume", "pan", "filterCutoff", "send"];
-
-export function isAutomationParam(value: unknown): value is AutomationParam {
-  return value === "volume" || value === "pan" || value === "filterCutoff" || value === "send";
-}
-
-export function clampParamValue(param: AutomationParam, value: number): number {
-  const spec = AUTOMATION_PARAMS[param];
-  if (!Number.isFinite(value)) return spec.min;
-  return Math.max(spec.min, Math.min(spec.max, value));
-}
-
-export function paramValueToNorm(param: AutomationParam, value: number): number {
-  const spec = AUTOMATION_PARAMS[param];
-  const v = clampParamValue(param, value);
-  if (spec.scale === "log") {
-    return Math.log(v / spec.min) / Math.log(spec.max / spec.min);
-  }
-  return (v - spec.min) / (spec.max - spec.min);
-}
-
-export function normToParamValue(param: AutomationParam, norm: number): number {
-  const spec = AUTOMATION_PARAMS[param];
-  const n = Math.max(0, Math.min(1, norm));
-  if (spec.scale === "log") {
-    return spec.min * Math.pow(spec.max / spec.min, n);
-  }
-  return spec.min + n * (spec.max - spec.min);
-}
-
-export function formatParamValue(param: AutomationParam, value: number): string {
-  const spec = AUTOMATION_PARAMS[param];
-  const v = clampParamValue(param, value);
-  if (param === "pan") {
-    if (Math.abs(v) < 0.02) return "C";
-    return v < 0 ? `L${Math.round(Math.abs(v) * 100)}` : `R${Math.round(v * 100)}`;
-  }
-  if (param === "volume") return `${Math.round(v * 100)}%`;
-  if (param === "send") return `${Math.round(v * 100)}%`;
-  return `${Math.round(v)} Hz`;
-}
-
-export function defaultParamValue(param: AutomationParam, track?: DawTrack | null): number {
-  if (!track) return param === "filterCutoff" ? 1200 : param === "pan" ? 0 : 1;
-  if (param === "volume") return track.volume;
-  if (param === "pan") return track.pan;
-  if (param === "send") return track.fxSendLevel ?? 1;
-  return track.synthPatch?.filterCutoff ?? 1200;
-}
 
 /** Legacy LFO/pump evaluation, kept here so automation and transport share it. */
 export function evalModController(ctrl: ModController, beat: number): number {
@@ -172,6 +125,107 @@ export function activeAutomationLane(
   return null;
 }
 
+/**
+ * Value of the last matching automation clip at `beat`, or null when no clip
+ * covers the position. Clip points are local beats and repeat for `repeats`
+ * passes from `startBeat`.
+ */
+export function evalAutomationClip(clip: AutomationClip, beat: number): number | null {
+  if (!clip.enabled || !clip.points || clip.points.length === 0) return null;
+  const length = Number.isFinite(clip.lengthBeats) ? clip.lengthBeats : 0;
+  const repeats = Math.max(1, Math.round(Number.isFinite(clip.repeats) ? clip.repeats : 1));
+  if (!(length > 0)) return null;
+  if (beat < clip.startBeat || beat >= clip.startBeat + length * repeats) return null;
+  const local = (beat - clip.startBeat) % length;
+  const synthetic: AutomationLane = {
+    id: clip.id,
+    trackId: clip.trackId,
+    param: clip.param,
+    enabled: true,
+    points: clip.points,
+  };
+  return evalAutomationLane(synthetic, local);
+}
+
+export function evalAutomationClips(
+  clips: AutomationClip[] | undefined,
+  trackId: string,
+  param: AutomationParam,
+  beat: number
+): number | null {
+  if (!clips || clips.length === 0) return null;
+  let result: number | null = null;
+  for (const clip of clips) {
+    if (clip.trackId !== trackId || clip.param !== param) continue;
+    const value = evalAutomationClip(clip, beat);
+    if (value !== null) result = value;
+  }
+  return result;
+}
+
+export function evalModSource(source: ModSource | undefined, macros: MacroKnob[] | undefined, beat: number): number {
+  if (!source) return 0;
+  if (source.type === "macro") {
+    const macro = (macros || []).find((m) => m.id === source.macroId);
+    return macro ? Math.max(0, Math.min(1, macro.value)) : 0;
+  }
+  const rate = Math.max(0.25, Number(source.rateBeats) || 4);
+  const phase = ((((beat / rate) + (Number(source.phase) || 0)) % 1) + 1) % 1;
+  switch (source.wave) {
+    case "triangle":
+      return phase < 0.5 ? phase * 2 : 2 - phase * 2;
+    case "saw":
+      return phase;
+    case "square":
+      return phase < 0.5 ? 1 : 0;
+    case "pump":
+      return Math.pow(phase, 0.55);
+    case "custom":
+    case "sine":
+    default:
+      return 0.5 + 0.5 * Math.sin(phase * Math.PI * 2);
+  }
+}
+
+/** Raw value a macro knob contributes to a parameter, or null if untargeted. */
+export function macroValueForParam(
+  macros: MacroKnob[] | undefined,
+  trackId: string,
+  param: AutomationParam
+): number | null {
+  if (!macros || macros.length === 0) return null;
+  let result: number | null = null;
+  for (const macro of macros) {
+    for (const target of macro.targets || []) {
+      if (target.trackId !== trackId || target.param !== param) continue;
+      const knob = Math.max(0, Math.min(1, macro.value));
+      const min = Number.isFinite(target.min) ? target.min : AUTOMATION_PARAMS[param].min;
+      const max = Number.isFinite(target.max) ? target.max : AUTOMATION_PARAMS[param].max;
+      let value: number;
+      if (target.curve === "log" && min > 0 && max > 0) {
+        value = min * Math.pow(max / min, knob);
+      } else {
+        value = min + (max - min) * knob;
+      }
+      result = clampParamValue(param, value);
+    }
+  }
+  return result;
+}
+
+export interface ModulationContext {
+  /** Automation clips (blocks) for this project. */
+  clips?: AutomationClip[];
+  /** Macro knobs and their targets. */
+  macros?: MacroKnob[];
+  /** Modulation-matrix routes. */
+  routes?: ModRoute[];
+  /** Parameter links (one parameter follows another). */
+  links?: ParameterLink[];
+  /** All project tracks, required to evaluate cross-track links. */
+  tracks?: DawTrack[];
+}
+
 export interface TrackParamValues {
   volume: number;
   pan: number;
@@ -186,54 +240,174 @@ export interface TrackParamValues {
   panAutomated: boolean;
 }
 
+function baseRawParam(track: DawTrack, param: AutomationParam): number {
+  if (param === "volume") return track.volume;
+  if (param === "pan") return track.pan;
+  if (param === "send") return track.fxSendLevel ?? 1;
+  return track.synthPatch?.filterCutoff ?? 1200;
+}
+
+interface BaseParamResult {
+  value: number;
+  automated: boolean;
+  /** True when a macro knob supplied the value. */
+  macro: boolean;
+  /** Raw base before macro contribution (for modulation routing). */
+  base: number;
+}
+
+function resolveBaseParam(
+  track: DawTrack,
+  param: AutomationParam,
+  beat: number,
+  lanes: AutomationLane[] | undefined,
+  ctx?: ModulationContext
+): BaseParamResult {
+  const base = baseRawParam(track, param);
+  const clipValue = evalAutomationClips(ctx?.clips, track.id, param, beat);
+  if (clipValue !== null) return { value: clipValue, automated: true, macro: false, base };
+  const lane = activeAutomationLane(lanes, track.id, param);
+  if (lane) {
+    const value = evalAutomationLane(lane, beat);
+    if (value !== null) {
+      const trimmed = lane.trim ? value + lane.trim * paramSpan(param) : value;
+      return { value: clampParamValue(param, trimmed), automated: true, macro: false, base };
+    }
+  }
+  const macro = macroValueForParam(ctx?.macros, track.id, param);
+  return { value: macro ?? base, automated: false, macro: macro !== null, base };
+}
+
+/** Applies parameter links in normalized space (source 0..1 → target offset). */
+function applyParameterLinks(
+  track: DawTrack,
+  param: AutomationParam,
+  value: number,
+  beat: number,
+  lanes: AutomationLane[] | undefined,
+  ctx?: ModulationContext
+): number {
+  const links = ctx?.links;
+  if (!links || links.length === 0) return value;
+  let norm = paramValueToNorm(param, value);
+  for (const link of links) {
+    if (!link.enabled || link.targetTrackId !== track.id || link.targetParam !== param) continue;
+    const sourceTrack = (ctx?.tracks || []).find((t) => t.id === link.sourceTrackId);
+    if (!sourceTrack) continue;
+    // Source links are evaluated one level deep (no recursive link chains),
+    // which keeps the resolver deterministic and cycle-free.
+    const source = resolveBaseParam(sourceTrack, link.sourceParam, beat, lanes, {
+      clips: ctx?.clips,
+      macros: ctx?.macros,
+      tracks: ctx?.tracks,
+    });
+    const sourceNorm = paramValueToNorm(link.sourceParam, source.value);
+    const amount = Math.max(-1, Math.min(1, Number(link.amount) || 0));
+    norm += (sourceNorm * 2 - 1) * amount;
+  }
+  return normToParamValue(param, Math.max(0, Math.min(1, norm)));
+}
+
+function applyModRoutes(
+  track: DawTrack,
+  param: AutomationParam,
+  value: number,
+  beat: number,
+  ctx?: ModulationContext
+): number {
+  const routes = ctx?.routes;
+  if (!routes || routes.length === 0) return value;
+  let norm = paramValueToNorm(param, value);
+  for (const route of routes) {
+    if (!route.enabled || route.targetTrackId !== track.id || route.targetParam !== param) continue;
+    const amount = Math.max(0, Math.min(1, Number(route.amount) || 0));
+    if (amount <= 0.0001) continue;
+    const source = Math.max(0, Math.min(1, evalModSource(route.source, ctx?.macros, beat)));
+    if (route.mode === "add") {
+      norm += (source * 2 - 1) * amount;
+    } else if (route.mode === "multiply") {
+      norm *= 1 - amount + amount * source;
+    } else {
+      norm = norm * (1 - amount) + source * amount;
+    }
+    norm = Math.max(0, Math.min(1, norm));
+  }
+  return normToParamValue(param, norm);
+}
+
 /**
  * Effective per-track parameters at `beat`.
- * Drawn automation replaces the static value for that parameter; ModControllers
- * are only applied to parameters without an active envelope.
+ * Drawn automation replaces the static value for that parameter; ModControllers,
+ * macros and links are only applied to parameters without an active envelope.
+ * The modulation matrix is applied last, on top of whatever the track plays.
  */
 export function resolveTrackParams(
   track: DawTrack,
   beat: number,
   controllers?: ModController[],
-  lanes?: AutomationLane[]
+  lanes?: AutomationLane[],
+  modulation?: ModulationContext
 ): TrackParamValues {
-  const volumeLane = activeAutomationLane(lanes, track.id, "volume");
-  const panLane = activeAutomationLane(lanes, track.id, "pan");
-  const cutoffLane = activeAutomationLane(lanes, track.id, "filterCutoff");
-  const sendLane = activeAutomationLane(lanes, track.id, "send");
+  const volumeBase = resolveBaseParam(track, "volume", beat, lanes, modulation);
+  const panBase = resolveBaseParam(track, "pan", beat, lanes, modulation);
+  const cutoffBase = resolveBaseParam(track, "filterCutoff", beat, lanes, modulation);
+  const sendBase = resolveBaseParam(track, "send", beat, lanes, modulation);
 
-  let volume = track.volume;
-  let pan = track.pan;
+  let volume = volumeBase.value;
+  let pan = panBase.value;
   let filterCutoffMult = 1;
-  let filterCutoffHz: number | undefined;
-
-  if (volumeLane) {
-    volume = evalAutomationLane(volumeLane, beat) ?? track.volume;
-  }
-  if (panLane) {
-    pan = evalAutomationLane(panLane, beat) ?? track.pan;
-  }
-  if (cutoffLane) {
-    filterCutoffHz = evalAutomationLane(cutoffLane, beat) ?? track.synthPatch?.filterCutoff ?? 1200;
-    filterCutoffMult = 1;
-  }
+  let filterCutoffHz: number | undefined =
+    cutoffBase.automated || cutoffBase.macro ? cutoffBase.value : undefined;
+  let send = sendBase.value;
 
   if (controllers && controllers.length > 0) {
     for (const c of controllers) {
       if (!c.enabled || c.targetTrackId !== track.id || c.depth <= 0.005) continue;
       const val = evalModController(c, beat); // 0 .. 1
-      if (c.targetParam === "volume" && !volumeLane) {
+      if (c.targetParam === "volume" && !volumeBase.automated) {
         volume *= 1 - c.depth + c.depth * val;
-      } else if (c.targetParam === "pan" && !panLane) {
+      } else if (c.targetParam === "pan" && !panBase.automated) {
         pan = Math.max(-1, Math.min(1, pan + (val * 2 - 1) * c.depth));
-      } else if (c.targetParam === "filterCutoff" && !cutoffLane) {
+      } else if (c.targetParam === "filterCutoff" && !cutoffBase.automated) {
         filterCutoffMult *= 1 - c.depth * 0.75 + val * c.depth * 1.8;
       }
     }
   }
 
-  const sendBase = track.fxSendLevel ?? 1;
-  const send = sendLane ? evalAutomationLane(sendLane, beat) ?? sendBase : sendBase;
+  volume = applyParameterLinks(track, "volume", volume, beat, lanes, modulation);
+  pan = applyParameterLinks(track, "pan", pan, beat, lanes, modulation);
+  send = applyParameterLinks(track, "send", send, beat, lanes, modulation);
+
+  // Cutoff links/routes work on the effective absolute Hz value, so log scaling
+  // stays musical even when the patch cutoff itself is modulated by an LFO.
+  const cutoffAbs =
+    cutoffBase.automated || cutoffBase.macro
+      ? cutoffBase.value
+      : Math.max(60, Math.min(18000, (track.synthPatch?.filterCutoff ?? 1200) * filterCutoffMult));
+  const routedCutoff = applyParameterLinks(
+    track,
+    "filterCutoff",
+    cutoffAbs,
+    beat,
+    lanes,
+    modulation
+  );
+  if (routedCutoff !== cutoffAbs) {
+    filterCutoffHz = routedCutoff;
+    filterCutoffMult = 1;
+  }
+
+  volume = applyModRoutes(track, "volume", volume, beat, modulation);
+  pan = applyModRoutes(track, "pan", pan, beat, modulation);
+  send = applyModRoutes(track, "send", send, beat, modulation);
+  if (filterCutoffHz !== undefined) {
+    filterCutoffHz = applyModRoutes(track, "filterCutoff", filterCutoffHz, beat, modulation);
+  } else if ((modulation?.routes || []).some(
+    (r) => r.enabled && r.targetTrackId === track.id && r.targetParam === "filterCutoff"
+  )) {
+    filterCutoffHz = applyModRoutes(track, "filterCutoff", cutoffAbs, beat, modulation);
+    filterCutoffMult = 1;
+  }
 
   return {
     volume: Math.max(0, Math.min(1.5, volume)),
@@ -241,8 +415,8 @@ export function resolveTrackParams(
     filterCutoffHz,
     filterCutoffMult,
     send: Math.max(0, Math.min(1, send)),
-    volumeAutomated: Boolean(volumeLane),
-    panAutomated: Boolean(panLane),
+    volumeAutomated: volumeBase.automated,
+    panAutomated: panBase.automated,
   };
 }
 
@@ -368,4 +542,78 @@ export function findAutomationLane(
   laneId: string
 ): AutomationLane | null {
   return lanes.find((l) => l.id === laneId) ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// Clips, macros, links and matrix factories
+// ---------------------------------------------------------------------------
+
+export function makeAutomationClip(
+  trackId: string,
+  param: AutomationParam,
+  startBeat: number,
+  lengthBeats: number,
+  points: AutomationPoint[] = []
+): AutomationClip {
+  pointSeq += 1;
+  return {
+    id: `aclip-${Date.now().toString(36)}-${pointSeq.toString(36)}`,
+    trackId,
+    param,
+    startBeat: Math.max(0, Number.isFinite(startBeat) ? startBeat : 0),
+    lengthBeats: Math.max(0.25, Number.isFinite(lengthBeats) ? lengthBeats : 4),
+    repeats: 1,
+    enabled: true,
+    points: sortPoints(
+      points.map((p) => ({ ...p, value: clampParamValue(param, p.value), beat: Math.max(0, p.beat) }))
+    ),
+  };
+}
+
+export function makeMacroKnob(name: string, targets: MacroKnob["targets"] = []): MacroKnob {
+  pointSeq += 1;
+  return {
+    id: `macro-${Date.now().toString(36)}-${pointSeq.toString(36)}`,
+    name: name || "Macro",
+    value: 0,
+    targets: targets.map((t) => ({ ...t })),
+  };
+}
+
+export function makeModRoute(
+  source: ModSource,
+  targetTrackId: string,
+  targetParam: AutomationParam,
+  amount = 0.5,
+  mode: ModRoute["mode"] = "add"
+): ModRoute {
+  pointSeq += 1;
+  return {
+    id: `route-${Date.now().toString(36)}-${pointSeq.toString(36)}`,
+    enabled: true,
+    source: { ...source },
+    targetTrackId,
+    targetParam,
+    amount: Math.max(0, Math.min(1, amount)),
+    mode,
+  };
+}
+
+export function makeParameterLink(
+  sourceTrackId: string,
+  sourceParam: AutomationParam,
+  targetTrackId: string,
+  targetParam: AutomationParam,
+  amount = 0.5
+): ParameterLink {
+  pointSeq += 1;
+  return {
+    id: `link-${Date.now().toString(36)}-${pointSeq.toString(36)}`,
+    enabled: true,
+    sourceTrackId,
+    sourceParam,
+    targetTrackId,
+    targetParam,
+    amount: Math.max(-1, Math.min(1, amount)),
+  };
 }

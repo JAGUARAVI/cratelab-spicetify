@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from "react";
 import { EditableNumber } from "./EditableNumber";
-import { DawTrack, SynthLfoTarget, SynthOscWave, SynthPatch, SynthStep, SynthVoiceType } from "../types";
+import { ChordTrackState, DawTrack, GrooveTemplate, SynthLfoTarget, SynthOscWave, SynthPatch, SynthStep, SynthVoiceType } from "../types";
 import {
   getDefaultSynthPatch,
   SYNTH_PRESET_LIST,
@@ -24,6 +24,9 @@ interface SynthStudioProps {
   onBeginEdit?: () => void;
   ghostSteps?: SynthStep[];
   onSeekBeat?: (beat: number) => void;
+  chordTrack?: ChordTrackState;
+  grooves?: GrooveTemplate[];
+  onSaveGroove?: (template: GrooveTemplate) => void;
 }
 
 const SynthStudioInner: React.FC<SynthStudioProps> = ({
@@ -38,6 +41,9 @@ const SynthStudioInner: React.FC<SynthStudioProps> = ({
   onBeginEdit,
   ghostSteps,
   onSeekBeat,
+  chordTrack,
+  grooves,
+  onSaveGroove,
 }) => {
   const [subTab, setSubTab] = useState<"roll" | "osc" | "filter" | "mod">("roll");
   const [baseOctave, setBaseOctave] = useState<number>(() => {
@@ -163,6 +169,9 @@ const SynthStudioInner: React.FC<SynthStudioProps> = ({
                 onBeginEdit={onBeginEdit}
                 ghostSteps={ghostSteps}
                 onSeekBeat={onSeekBeat}
+                chordTrack={chordTrack}
+                grooves={grooves}
+                onSaveGroove={onSaveGroove}
               />
             </div>
 

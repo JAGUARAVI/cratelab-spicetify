@@ -9944,3 +9944,455 @@
 +    font-size: 20px;
 +  }
 +}
+
+/* --- Tempo / meter lanes, automation modes, macros and mod matrix (W8) --- */
+
+
+
+
+
+
+
+.cl-auto-mod-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 10px;
+  padding: 6px 2px 2px;
+}
+
+.cl-auto-mod-col {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.cl-macro-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.cl-macro-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cl-macro-name {
+  min-width: 90px;
+  max-width: 140px;
+}
+
+.cl-macro-head input[type="range"] {
+  flex: 1;
+  min-width: 60px;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Composition tools (W9): chord track, compose bar, drum dynamics            */
+/* -------------------------------------------------------------------------- */
+
+.cl-chord-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cl-chord-lane {
+  position: relative;
+  height: 34px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--cl-border);
+  overflow: hidden;
+}
+
+.cl-chord-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding-left: 12px;
+  font-size: 11px;
+  color: var(--cl-text-dim);
+}
+
+.cl-chord-chip {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  display: flex;
+  align-items: stretch;
+  min-width: 34px;
+  border-radius: 6px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #e2f3ff;
+  overflow: hidden;
+}
+
+.cl-chord-chip.now {
+  background: rgba(167, 139, 250, 0.32);
+  border-color: rgba(196, 181, 253, 0.8);
+}
+
+.cl-chord-chip-face {
+  flex: 1;
+  min-width: 0;
+  padding: 0 6px;
+  background: transparent;
+  border: none;
+  color: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cl-chord-chip-del {
+  width: 16px;
+  flex: 0 0 16px;
+  border: none;
+  background: rgba(0, 0, 0, 0.22);
+  color: rgba(255, 255, 255, 0.7);
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.cl-chord-chip-del:hover {
+  color: #fff;
+  background: rgba(239, 68, 68, 0.55);
+}
+
+.cl-chord-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cl-chord-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  color: var(--cl-text-dim);
+}
+
+.cl-chord-pads {
+  border: 1px solid var(--cl-border);
+  border-radius: 8px;
+  padding: 8px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.cl-chord-pads-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--cl-text-dim);
+  margin-bottom: 6px;
+}
+
+.cl-chord-pad-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(74px, 1fr));
+  gap: 6px;
+}
+
+.cl-chord-pad {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 6px;
+  border-radius: 7px;
+  border: 1px solid var(--cl-border);
+  background: linear-gradient(180deg, rgba(56, 189, 248, 0.14), rgba(255, 255, 255, 0.03));
+  color: var(--cl-text);
+  cursor: pointer;
+  min-height: 48px;
+}
+
+.cl-chord-pad:hover {
+  border-color: rgba(56, 189, 248, 0.65);
+  background: linear-gradient(180deg, rgba(56, 189, 248, 0.3), rgba(255, 255, 255, 0.05));
+}
+
+.cl-chord-pad-symbol {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.cl-chord-pad-notes {
+  font-size: 9px;
+  color: var(--cl-text-dim);
+  letter-spacing: 0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cl-chord-status {
+  font-size: 10px;
+  color: var(--cl-accent, #38bdf8);
+}
+
+/* Compose bar in the piano roll */
+.cl-compose {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--cl-border);
+  border-bottom: 1px solid var(--cl-border);
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.cl-compose-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cl-compose-hint,
+.cl-compose-status {
+  font-size: 10px;
+  color: var(--cl-text-dim);
+}
+
+.cl-compose-status {
+  color: var(--cl-accent, #38bdf8);
+}
+
+.cl-compose-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 6px;
+}
+
+.cl-compose-card {
+  border: 1px solid var(--cl-border);
+  border-radius: 7px;
+  padding: 6px 8px;
+  background: rgba(0, 0, 0, 0.16);
+}
+
+.cl-compose-title {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--cl-text-dim);
+  margin-bottom: 4px;
+}
+
+.cl-compose-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+}
+
+.cl-compose-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  color: var(--cl-text-dim);
+}
+
+.cl-compose-field input[type="range"] {
+  width: 62px;
+}
+
+/* Chord ruler inside the piano roll grid */
+.cl-pr-chord-strip {
+  position: relative;
+  height: 20px;
+  margin-left: 0;
+  border-bottom: 1px solid var(--cl-border);
+  background: rgba(0, 0, 0, 0.2);
+  overflow: hidden;
+}
+
+.cl-pr-chord-chip {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  display: flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  color: #dbeafe;
+  background: rgba(56, 189, 248, 0.2);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cl-pr-chord-chip.now {
+  background: rgba(167, 139, 250, 0.4);
+  border-color: rgba(196, 181, 253, 0.8);
+}
+
+.cl-pr .cl-pr-row.chord-tone.white {
+  background: rgba(56, 189, 248, 0.11);
+}
+
+.cl-pr .cl-pr-row.chord-tone.black {
+  background: rgba(56, 189, 248, 0.075);
+}
+
+/* Drum step dynamics */
+.cl-drum-dyn {
+  margin-top: 8px;
+  border: 1px solid var(--cl-border);
+  border-radius: 8px;
+  padding: 8px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.cl-drum-dyn-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.cl-drum-dyn-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--cl-text-dim);
+}
+
+.cl-drum-dyn-hint {
+  font-size: 10px;
+  color: var(--cl-text-dim);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cl-drum-dyn-hint input[type="range"] {
+  width: 64px;
+}
+
+.cl-drum-dyn-lane {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(16, 1fr);
+  gap: 3px;
+  height: 64px;
+  padding: 4px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.28);
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.cl-drum-dyn-slot {
+  position: relative;
+  height: 100%;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.03);
+  overflow: hidden;
+}
+
+.cl-drum-dyn-slot.head {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.cl-drum-dyn-slot.on {
+  background: rgba(56, 189, 248, 0.1);
+}
+
+.cl-drum-dyn-bar {
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  bottom: 0;
+  border-radius: 2px;
+  background: rgba(56, 189, 248, 0.7);
+  pointer-events: none;
+}
+
+.cl-drum-dyn-bar.negative {
+  background: rgba(248, 113, 113, 0.75);
+}
+
+.cl-drum-dyn-centre {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.22);
+  pointer-events: none;
+}
+
+.cl-drum-dyn-value {
+  position: absolute;
+  bottom: 1px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 8px;
+  color: rgba(255, 255, 255, 0.65);
+  pointer-events: none;
+}
+
+/* Automation clip point editor */
+.cl-auto-clip-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.cl-auto-clip-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cl-auto-clip-points {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-left: 8px;
+  border-left: 2px solid rgba(56, 189, 248, 0.35);
+}
+
+.cl-auto-clip-point {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.16);
+}
+
+.cl-auto-clip-point .cl-num-edit {
+  min-width: 50px;
+}

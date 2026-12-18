@@ -198,6 +198,105 @@ export interface SynthStep {
   slideCurve?: SynthSlideCurve;
   /** Optional array of 2..32 semitone offsets from `midi` interpolated across the note's duration. */
   pitchCurve?: number[];
+  /**
+   * Playback probability (0..1). Resolved deterministically from note identity +
+   * absolute song step, so a pass/skip decision is identical in live playback
+   * and in offline bounces.
+   */
+  probability?: number;
+  /** Number of rhythmic subdivisions the note is retriggered in (1..8). */
+  ratchet?: number;
+  /** Grace-note flam distance in 16th steps (0..0.75); a quieter hit lands before the note. */
+  flam?: number;
+  /** Micro-timing offset in 16th steps (-1..1) written by groove/humanize/swing tools. */
+  offsetSteps?: number;
+}
+
+// --- Composition: chords, grooves, note transforms ---
+
+export type ChordQuality =
+  | "maj"
+  | "min"
+  | "dim"
+  | "aug"
+  | "sus2"
+  | "sus4"
+  | "power"
+  | "maj7"
+  | "min7"
+  | "dom7"
+  | "m7b5"
+  | "dim7"
+  | "minMaj7"
+  | "maj6"
+  | "min6"
+  | "dom9"
+  | "maj9"
+  | "min9"
+  | "add9";
+
+export interface ChordEvent {
+  id: string;
+  /** Absolute song beat (bar 1 beat 0 = 0). */
+  beat: number;
+  durationBeats: number;
+  /** Root pitch class 0..11 (0 = C). */
+  root: number;
+  quality: ChordQuality;
+  /** 0 = root position, 1..3 = successive inversions (bass moves up chord tones). */
+  inversion: number;
+  /** Root octave used for voicing (C3 = octave 3). */
+  octave: number;
+}
+
+/** A reusable chord set / progression (persisted with the project). */
+export interface ChordSet {
+  id: string;
+  name: string;
+  scale: string;
+  key: number;
+  /** Absolute chord entries relative to beat 0, used by pad perform + generation. */
+  events: ChordEvent[];
+}
+
+export interface ChordTrackState {
+  enabled: boolean;
+  /** Key pitch class 0..11. */
+  key: number;
+  /** Scale id from arrangement/scales (validated by composition theory). */
+  scale: string;
+  events: ChordEvent[];
+  sets: ChordSet[];
+  activeSetId: string;
+  /** Pad performance layout: the active set's chords or the scale's diatonic degrees. */
+  padMode: "set" | "degrees";
+}
+
+export interface GrooveCell {
+  /** Timing deviation from the 16th grid, in 16th steps. */
+  offsetSteps: number;
+  /** Target velocity (0..1) for hits landing on this cell. */
+  velocity: number;
+  /** Number of extracted hits that landed on this cell (0 = cell untouched). */
+  hits: number;
+}
+
+export interface GrooveTemplate {
+  id: string;
+  name: string;
+  /** Pattern length in 16th steps (16, 32, 48 or 64). */
+  sizeCells: number;
+  cells: GrooveCell[];
+  /** Built-in preset or user extraction. */
+  source: "preset" | "extract";
+  createdAt: number;
+}
+
+/** Optional per-lane step dynamics layered over the boolean drum grid. */
+export interface DrumStepDynamics {
+  velocity?: number[];
+  probability?: number[];
+  offsetSteps?: number[];
 }
 
 export interface LoopRegion {
@@ -226,6 +325,9 @@ export interface FxBus {
 export type ModControllerWave = "sine" | "triangle" | "saw" | "square" | "pump" | "custom";
 export type ModControllerParam = "volume" | "pan" | "filterCutoff";
 
+/** Read/write behaviour used when moving a control during playback. */
+export type AutomationMode = "read" | "write" | "latch" | "touch" | "trim";
+
 // --- Drawn (point) automation: complements LFO/pump ModControllers ---
 export type AutomationParam = "volume" | "pan" | "filterCutoff" | "send";
 export type AutomationCurve = "linear" | "ease" | "hold";
@@ -246,6 +348,86 @@ export interface AutomationLane {
   param: AutomationParam;
   enabled: boolean;
   points: AutomationPoint[];
+  /**
+   * Trim-mode offset in normalized (0..1) parameter units. Added on top of the
+   * envelope so a trim gesture shifts an existing performance without
+   * destroying the recorded points.
+   */
+  trim?: number;
+}
+
+/**
+ * Self-contained automation block. Points are stored in local beats
+ * (`0..lengthBeats`) and the block repeats `repeats` times from `startBeat`.
+ */
+export interface AutomationClip {
+  id: string;
+  trackId: string;
+  param: AutomationParam;
+  startBeat: number;
+  lengthBeats: number;
+  /** Number of passes (1 = play once). */
+  repeats: number;
+  enabled: boolean;
+  points: AutomationPoint[];
+}
+
+// --- Macros, parameter links and the modulation matrix ---
+export interface MacroTarget {
+  trackId: string;
+  param: AutomationParam;
+  /** Raw value at macro 0 / macro 1. */
+  min: number;
+  max: number;
+  curve?: "linear" | "log";
+}
+
+export interface MacroKnob {
+  id: string;
+  name: string;
+  /** Normalized knob position 0..1. */
+  value: number;
+  targets: MacroTarget[];
+}
+
+/** Continuous 0..1 modulation source shared by the matrix. */
+export type ModSourceType = "lfo" | "macro";
+
+export interface ModSource {
+  type: ModSourceType;
+  /** For type="macro": which knob drives the source. */
+  macroId?: string;
+  /** For type="lfo". */
+  wave?: ModControllerWave;
+  /** For type="lfo": cycle length in beats. */
+  rateBeats?: number;
+  /** For type="lfo": cycle phase offset 0..1. */
+  phase?: number;
+}
+
+export type ModRouteMode = "add" | "multiply" | "replace";
+
+export interface ModRoute {
+  id: string;
+  enabled: boolean;
+  source: ModSource;
+  targetTrackId: string;
+  targetParam: AutomationParam;
+  /** Route amount 0..1 (replace uses it as a crossfade from base to target). */
+  amount: number;
+  mode: ModRouteMode;
+}
+
+/** A one-way link that makes one parameter follow another. */
+export interface ParameterLink {
+  id: string;
+  enabled: boolean;
+  sourceTrackId: string;
+  sourceParam: AutomationParam;
+  targetTrackId: string;
+  targetParam: AutomationParam;
+  /** Bipolar amount -1..1: how strongly the source moves the target. */
+  amount: number;
 }
 
 // --- Arrangement structure ---
@@ -332,6 +514,8 @@ export interface DawTrack {
    */
   slices?: Slice[];
   drumGrid?: DrumStepGrid;
+  /** Per-lane velocity/probability/micro-timing layered over the drum grid. */
+  drumDynamics?: Partial<Record<DrumLaneId, DrumStepDynamics>>;
   mutedDrums?: DrumLaneId[];
   drumKitId?: string;
   synthVoice?: SynthVoiceType;
