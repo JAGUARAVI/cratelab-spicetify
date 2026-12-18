@@ -1,6 +1,13 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { EditableNumber } from "./EditableNumber";
 import { PianoRoll } from "./PianoRoll";
+import {
+  chordNotesFor,
+  isTypingTarget,
+  PLAY_CHORD_OPTIONS,
+  playableOffsetFor,
+  type PlayChordMode,
+} from "./playableKeyboard";
 import { audioEngine } from "../audio/AudioEngine";
 import { midiName } from "../arrangement/scales";
 import { instrumentContent, INSTRUMENT_CONTENT_FILES } from "../instruments/content";
@@ -169,6 +176,9 @@ const InstrumentStudio: React.FC<InstrumentStudioProps> = (props) => {
   const [status, setStatus] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [baseOctave, setBaseOctave] = useState(3);
+  const [chordMode, setChordMode] = useState<PlayChordMode>("single");
+  const playRootRef = useRef<HTMLDivElement | null>(null);
+  const heldKeyboardKeysRef = useRef(new Set<string>());
   const contentTick = useContentTick();
 
   const resolved = useMemo(() => {
@@ -256,6 +266,30 @@ const InstrumentStudio: React.FC<InstrumentStudioProps> = (props) => {
     }
   };
 
+  const playChord = (midi: number, velocity = 0.82, mode: PlayChordMode = chordMode) => {
+    for (const note of chordNotesFor(midi, mode)) audition(note, velocity);
+  };
+
+  const onPlayableKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+    if (isTypingTarget(event.target)) return;
+    const offset = playableOffsetFor(event.key);
+    if (offset === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const key = event.key.toLowerCase();
+    if (heldKeyboardKeysRef.current.has(key)) return;
+    heldKeyboardKeysRef.current.add(key);
+    playChord((baseOctave + 1) * 12 + offset);
+  };
+
+  const onPlayableKeyUp = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (isTypingTarget(event.target)) return;
+    const key = event.key.toLowerCase();
+    if (!heldKeyboardKeysRef.current.has(key)) return;
+    heldKeyboardKeysRef.current.delete(key);
+  };
+
   const savePreset = () => {
     const name = typeof window !== "undefined" ? window.prompt("Preset name", `${preset.name} Custom`) : null;
     if (!name || !name.trim()) return;
@@ -285,7 +319,14 @@ const InstrumentStudio: React.FC<InstrumentStudioProps> = (props) => {
   const isFm = instrument.engine === "fm";
 
   return (
-    <div className="cl-instrument-studio">
+    <div
+      className="cl-instrument-studio cl-playable-surface"
+      ref={playRootRef}
+      tabIndex={0}
+      onKeyDown={onPlayableKeyDown}
+      onKeyUp={onPlayableKeyUp}
+      aria-label={`${instrument.name} playable instrument studio`}
+    >
       <div className="cl-synth-header cl-instrument-header">
         <div className="cl-synth-title-group">
           <span className="cl-synth-brand">INSTRUMENT</span>
@@ -552,6 +593,24 @@ const InstrumentStudio: React.FC<InstrumentStudioProps> = (props) => {
         </div>
       )}
 
+      <div className="cl-play-kbd-bar">
+        <label>
+          <span>Chord</span>
+          <select
+            className="cl-select cl-select-xs"
+            value={chordMode}
+            onChange={(e) => setChordMode(e.target.value as PlayChordMode)}
+            aria-label="Play chord mode"
+          >
+            {PLAY_CHORD_OPTIONS.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className="cl-play-kbd-hint">Play with Z–M / Q–P · octave {baseOctave}</span>
+      </div>
       <div className="cl-mini-kbd">
         {Array.from({ length: 13 }, (_, i) => {
           const midi = (baseOctave + 1) * 12 + i;
@@ -560,8 +619,8 @@ const InstrumentStudio: React.FC<InstrumentStudioProps> = (props) => {
             <button
               key={midi}
               className={`cl-kbd-key ${isBlack ? "black" : "white"}`}
-              onMouseDown={() => audition(midi, 0.86)}
-              title={`Play ${midiName(midi)}`}
+              onMouseDown={() => playChord(midi, 0.86)}
+              title={`Play ${midiName(midi)}${chordMode === "single" ? "" : ` (${chordMode})`}`}
             >
               <span>{midiName(midi)}</span>
             </button>

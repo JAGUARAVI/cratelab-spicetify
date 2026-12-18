@@ -3,6 +3,7 @@ import {
   AutomationLane,
   AutomationPoint,
   DawTrack,
+  DrumLaneId,
   FxBus,
   FxGraphState,
   MixRouting,
@@ -41,6 +42,8 @@ export interface RenderFingerprintState {
   modRoutes?: ModRoute[];
   parameterLinks?: ParameterLink[];
   drumKit: string;
+  /** Per-lane library assets for custom drum kits (invalidates renders). */
+  drumKitLanes?: Partial<Record<DrumLaneId, string>>;
   /** Arrangement folders (mute/solo change what a performance render contains). */
   folders?: TrackFolder[];
 }
@@ -118,6 +121,9 @@ export function performanceRenderFingerprint(state: RenderFingerprintState): str
     swing: state.swing,
     playbackSpeed: state.playbackSpeed,
     drumKit: state.drumKit,
+    ...(state.drumKitLanes && Object.keys(state.drumKitLanes).length > 0
+      ? { drumKitLanes: state.drumKitLanes }
+      : {}),
     projectSlices: state.slices,
     tracks: state.tracks.map((track) => withInstrumentVersion({ ...track, freeze: undefined })),
     fxBuses: state.fxBuses,
@@ -183,6 +189,9 @@ export function trackFreezeFingerprint(
     swing: state.swing,
     playbackSpeed: state.playbackSpeed,
     drumKit: state.drumKit,
+    ...(state.drumKitLanes && Object.keys(state.drumKitLanes).length > 0
+      ? { drumKitLanes: state.drumKitLanes }
+      : {}),
     track: sourceTrack(track),
     projectSlices: state.slices,
     strip: strip
@@ -439,6 +448,9 @@ export function performanceSectionFingerprint(
     swing: state.swing,
     playbackSpeed: state.playbackSpeed,
     drumKit: state.drumKit,
+    ...(state.drumKitLanes && Object.keys(state.drumKitLanes).length > 0
+      ? { drumKitLanes: state.drumKitLanes }
+      : {}),
     startBeat: start,
     endBeat: rawEnd,
     lookBehindBeats: lookBehind,

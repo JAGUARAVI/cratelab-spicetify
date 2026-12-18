@@ -788,7 +788,6 @@ export const SampleBrowser: React.FC<SampleBrowserProps> = ({
             );
           })}
         </div>
-        </div>
 
         {collections.length > 0 && (
           <div className="cl-lib-side-section">
@@ -816,6 +815,7 @@ export const SampleBrowser: React.FC<SampleBrowserProps> = ({
             ))}
           </div>
         )}
+        </div>
 
         <div className="cl-lib-side-actions">
           <button className="cl-lib-btn cl-lib-btn-primary" onClick={() => fileInputRef.current?.click()}>

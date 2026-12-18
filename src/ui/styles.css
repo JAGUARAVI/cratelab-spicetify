@@ -2257,6 +2257,41 @@
 }
 
 /* Mini Audition Keyboard */
+.cl-play-kbd-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  padding: 5px 7px;
+  border: 1px solid var(--cl-border);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.cl-play-kbd-bar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--cl-text-muted);
+}
+
+.cl-play-kbd-hint {
+  font-size: 9.5px;
+  color: var(--cl-text-dim);
+}
+
+.cl-playable-surface:focus {
+  outline: none;
+}
+
+.cl-playable-surface:focus-visible {
+  outline: 1px solid var(--cl-accent);
+  outline-offset: -1px;
+}
+
 .cl-mini-kbd {
   display: grid;
   grid-template-columns: repeat(13, minmax(0, 1fr));
@@ -11693,6 +11728,13 @@
 .cl-instrument-header {
   border-bottom: 1px solid #1e293b;
   padding-bottom: 8px;
+}
+
+.cl-instrument-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .cl-instrument-name-btn {

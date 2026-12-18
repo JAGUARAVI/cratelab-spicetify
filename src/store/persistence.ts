@@ -7,6 +7,7 @@ import {
   AutomationMode,
   ChordTrackState,
   DawTrack,
+  DrumLaneId,
   FxBus,
   FxGraphState,
   GrooveTemplate,
@@ -76,6 +77,8 @@ export interface FullDawSession {
   loopRegion: LoopRegion;
   swing: number;
   drumKit: string;
+  /** Library asset ids for custom per-lane drum kits ("custom" only). */
+  drumKitLanes?: Partial<Record<DrumLaneId, string>>;
   slices: Slice[];
   tracks: DawTrack[];
   selectedTrackId?: string;

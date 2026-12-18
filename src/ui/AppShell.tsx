@@ -16,10 +16,13 @@ import {
   type LiveMidiNoteHandle,
 } from "../audio/DawTransport";
 import {
+  clearDrumSampleBank,
+  DRUM_LANES,
   getDrumPresetGrid,
   importCustomDrumKitFiles,
   loadCustomDrumSample,
   loadDrumKitFromHub,
+  setDrumLaneSample,
   triggerDrumVoice,
 } from "../audio/DrumSynth";
 import { createDefaultParams, FX_PRESETS, NODE_DEFINITIONS } from "../audio/NodeDefinitions";
@@ -255,6 +258,7 @@ import {
 } from "../types";
 import { announce, looksLikeError } from "./a11y";
 import { buildCommands, CommandDef } from "./commands";
+import { isPlayableKeyboardKey, isPlayableSurfaceTarget } from "./playableKeyboard";
 import { CommandPalette } from "./CommandPalette";
 import { DawSequencer } from "./DawSequencer";
 import { playheadStore, readPlayheadBeat } from "./playheadStore";
@@ -710,6 +714,7 @@ export const AppShell: React.FC = () => {
   const [midiStatus, setMidiStatus] = useState("MIDI input is off");
   const [midiClockState, setMidiClockState] = useState<MidiClockState | null>(null);
   const [drumKit, setDrumKit] = useState<string>("trap-808");
+  const [drumKitLanes, setDrumKitLanes] = useState<Partial<Record<DrumLaneId, string>>>({});
   const [isIsolating, setIsIsolating] = useState(false);
   const [loopRegion, setLoopRegion] = useState<LoopRegion>({ enabled: false, startBeat: 0, endBeat: 16 });
   const [swing, setSwing] = useState<number>(0);
@@ -1029,6 +1034,7 @@ export const AppShell: React.FC = () => {
       modRoutes,
       parameterLinks,
       drumKit,
+      drumKitLanes,
       folders: trackFolders,
     }),
     [
@@ -1050,6 +1056,7 @@ export const AppShell: React.FC = () => {
       modRoutes,
       parameterLinks,
       drumKit,
+      drumKitLanes,
       trackFolders,
     ]
   );
@@ -1233,6 +1240,7 @@ export const AppShell: React.FC = () => {
     activeFxBusId: string;
     controllers: ModController[];
     drumKit: string;
+    drumKitLanes: Partial<Record<DrumLaneId, string>>;
     selectedTrackId: string;
     automation: AutomationLane[];
     automationMode: AutomationMode;
@@ -1342,6 +1350,43 @@ export const AppShell: React.FC = () => {
     const ctx = audioEngine.ensureContext();
     return loadDrumKitFromHub(ctx, BRIDGE_URL, kitName);
   }, []);
+
+  /**
+   * Restores a custom per-lane drum setup from library asset ids. The individual
+   * lane assets are not a Hub kit folder, so `restoreDrumKit("custom")` cannot
+   * resolve them; loading each referenced asset explicitly keeps custom kits
+   * (including mixed library lanes) across session reloads.
+   */
+  const restoreDrumKitState = useCallback(
+    async (
+      kitName: string,
+      lanes?: Partial<Record<DrumLaneId, string>>
+    ): Promise<number> => {
+      if (kitName !== "custom" || !lanes || Object.keys(lanes).length === 0) {
+        return restoreDrumKit(kitName);
+      }
+      await libraryClient.init();
+      const ctx = audioEngine.ensureContext();
+      clearDrumSampleBank();
+      let loaded = 0;
+      for (const lane of DRUM_LANES) {
+        const assetId = lanes[lane.id];
+        if (!assetId) continue;
+        const asset = libraryClient.getAsset(assetId);
+        if (!asset) continue;
+        try {
+          const buffer = await libraryClient.getAudioBuffer(assetId);
+          setDrumLaneSample(lane.id, buffer, `${asset.name}.wav`);
+          loaded++;
+        } catch {
+          // A missing/deleted library asset must not silently substitute a
+          // different drum; leave that lane empty and keep the rest intact.
+        }
+      }
+      return loaded;
+    },
+    [restoreDrumKit]
+  );
 
   // Preload the library catalog (metadata only) so the Library tab, drag/drop
   // and MCP tools are ready even before the tab is first opened.
@@ -1923,6 +1968,7 @@ export const AppShell: React.FC = () => {
 
       const kit = template.drumKit || "trap-808";
       setDrumKit(kit);
+      setDrumKitLanes({});
       const ctx = audioEngine.ensureContext();
       loadDrumKitFromHub(ctx, BRIDGE_URL, kit).catch(() => {});
 
@@ -1960,6 +2006,7 @@ export const AppShell: React.FC = () => {
     controllers,
     activeFxBusId,
     drumKit,
+    drumKitLanes,
     timeSignature,
     automation,
     automationMode,
@@ -2001,6 +2048,7 @@ export const AppShell: React.FC = () => {
     controllers,
     activeFxBusId,
     drumKit,
+    drumKitLanes,
     timeSignature,
     automation,
     automationMode,
@@ -2216,6 +2264,7 @@ export const AppShell: React.FC = () => {
       activeFxBusId: d.activeFxBusId,
       controllers: JSON.parse(JSON.stringify(d.controllers)) as ModController[],
       drumKit: d.drumKit,
+      drumKitLanes: { ...d.drumKitLanes },
       selectedTrackId: d.selectedTrackId,
       automation: JSON.parse(JSON.stringify(d.automation)) as AutomationLane[],
       automationMode: d.automationMode,
@@ -2251,6 +2300,7 @@ export const AppShell: React.FC = () => {
     setFxBuses(snap.fxBuses);
     setActiveFxBusId(snap.activeFxBusId);
     setControllers(snap.controllers);
+    setDrumKitLanes(snap.drumKitLanes || {});
     setAutomation(snap.automation || []);
     setAutomationMode(sanitizeAutomationMode(snap.automationMode));
     setAutomationClips(snap.automationClips || []);
@@ -2273,9 +2323,13 @@ export const AppShell: React.FC = () => {
     setTrackFolders(snap.folders || []);
     setPlaybackSpeed(clampPlaybackSpeed(snap.playbackSpeed));
     audioEngine.setPlaybackSpeed(clampPlaybackSpeed(snap.playbackSpeed));
-    if (snap.drumKit && snap.drumKit !== dawRef.current.drumKit) {
+    if (
+      snap.drumKit &&
+      (snap.drumKit !== dawRef.current.drumKit ||
+        JSON.stringify(snap.drumKitLanes || {}) !== JSON.stringify(dawRef.current.drumKitLanes || {}))
+    ) {
       setDrumKit(snap.drumKit);
-      restoreDrumKit(snap.drumKit).catch(() => {});
+      restoreDrumKitState(snap.drumKit, snap.drumKitLanes).catch(() => {});
     }
     const activeGraph =
       snap.fxBuses.find((b) => b.id === snap.activeFxBusId)?.graph ?? snap.fxBuses[0]?.graph;
@@ -3042,6 +3096,7 @@ export const AppShell: React.FC = () => {
         loopRegion: d.loopRegion,
         swing: d.swing,
         drumKit: d.drumKit,
+        drumKitLanes: d.drumKitLanes,
         slices: d.slices,
         tracks: d.tracks,
         selectedTrackId: d.selectedTrackId,
@@ -3275,8 +3330,13 @@ export const AppShell: React.FC = () => {
           setMix(createDefaultMixState(tracks));
         }
         if (typeof data.drumKit === "string" && data.drumKit) {
+          const lanes =
+            data.drumKitLanes && typeof data.drumKitLanes === "object"
+              ? (data.drumKitLanes as Partial<Record<DrumLaneId, string>>)
+              : {};
           setDrumKit(data.drumKit);
-          restoreDrumKit(data.drumKit).catch(() => {});
+          setDrumKitLanes(lanes);
+          restoreDrumKitState(data.drumKit, lanes).catch(() => {});
         }
         const clipCount = (data.tracks || []).reduce(
           (n: number, t: DawTrack) => n + (t.clips?.length || 0),
@@ -3359,6 +3419,7 @@ export const AppShell: React.FC = () => {
         loopRegion: d.loopRegion,
         swing: d.swing,
         drumKit,
+        drumKitLanes,
         slices: d.slices,
         tracks: d.tracks,
         selectedTrackId: d.selectedTrackId,
@@ -3397,6 +3458,7 @@ export const AppShell: React.FC = () => {
       projectBpm,
       effectiveTempoMap,
       drumKit,
+      drumKitLanes,
       fxGraph,
       activeFxBusId,
       projectAssetList,
@@ -3610,8 +3672,10 @@ export const AppShell: React.FC = () => {
         restoredBuses[0]?.graph;
       if (mainGraph) audioEngine.setBpm(sanitized.bpm, mainGraph);
       if (sess.drumKit) {
+        const lanes = sess.drumKitLanes && typeof sess.drumKitLanes === "object" ? sess.drumKitLanes : {};
         setDrumKit(sess.drumKit);
-        restoreDrumKit(sess.drumKit).catch(() => {});
+        setDrumKitLanes(lanes);
+        restoreDrumKitState(sess.drumKit, lanes).catch(() => {});
       }
       if (sess.audioWav && sess.audioWav.byteLength > 44) {
         try {
@@ -3807,7 +3871,7 @@ export const AppShell: React.FC = () => {
       if (saved) hasSavedSinceBootRef.current = true;
     }, 1800);
     return () => window.clearTimeout(timer);
-  }, [persistenceReady, track, projectBpm, effectiveTempoMap, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, automation, automationMode, automationClips, macros, modRoutes, parameterLinks, chordTrack, grooveTemplates, markers, timeSignature, countInBars, mix, video.clip, buildFullSession, flashStatus]);
+  }, [persistenceReady, track, projectBpm, effectiveTempoMap, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, drumKitLanes, fxGraph, fxBuses, controllers, automation, automationMode, automationClips, macros, modRoutes, parameterLinks, chordTrack, grooveTemplates, markers, timeSignature, countInBars, mix, video.clip, buildFullSession, flashStatus]);
 
   // Keep the loaded-session identity in sync with persistent browser storage.
   useEffect(() => {
@@ -3820,7 +3884,7 @@ export const AppShell: React.FC = () => {
   useEffect(() => {
     if (!persistenceReady || suppressSessionDirtyRef.current) return;
     setSessionDirty(true);
-  }, [track, projectBpm, effectiveTempoMap, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, fxGraph, fxBuses, controllers, automation, automationMode, automationClips, macros, modRoutes, parameterLinks, chordTrack, grooveTemplates, markers, timeSignature, countInBars, mix, video.clip]);
+  }, [track, projectBpm, effectiveTempoMap, buffer, slices, dawTracks, dawBars, loopRegion, swing, playbackSpeed, drumKit, drumKitLanes, fxGraph, fxBuses, controllers, automation, automationMode, automationClips, macros, modRoutes, parameterLinks, chordTrack, grooveTemplates, markers, timeSignature, countInBars, mix, video.clip]);
 
   const handleSaveNamedSession = useCallback(async () => {
     const defaultName = `${track.name} (${projectBpm} BPM)`;
@@ -3963,6 +4027,7 @@ export const AppShell: React.FC = () => {
       const res = await importCustomDrumKitFiles(ctx, files);
       if (res.loaded > 0) {
         setDrumKit(res.kitName);
+        setDrumKitLanes({});
         flashStatus(`Imported custom kit "${res.kitName}" (${res.loaded}/6 lanes mapped)`);
       } else {
         flashStatus("No decodable audio files found in selection", {
@@ -8280,6 +8345,10 @@ export const AppShell: React.FC = () => {
         return;
       }
 
+      // Synth/instrument surfaces own musical QWERTY notes and chord audition.
+      // Do not let the global sampler-pad handler consume those letters first.
+      if (isPlayableSurfaceTarget(e.target) && isPlayableKeyboardKey(e.key)) return;
+
       // A modal surface owns the keyboard while it is open.
       if (isOverlayOpen()) return;
 
@@ -9357,6 +9426,7 @@ export const AppShell: React.FC = () => {
     (asset: SampleAsset, kitName: string, loaded: number) => {
       pushUndoSnapshot();
       setDrumKit(kitName);
+      setDrumKitLanes({});
       flashStatus(`Library: loaded drum kit "${asset.name}" (${loaded}/6 lanes)`);
     },
     [pushUndoSnapshot, flashStatus]
@@ -9365,6 +9435,7 @@ export const AppShell: React.FC = () => {
   const handleLibraryLaneLoaded = useCallback(
     (asset: SampleAsset, lane: DrumLaneId) => {
       setDrumKit("custom");
+      setDrumKitLanes((prev) => ({ ...prev, [lane]: asset.id }));
       flashStatus(`Library: "${asset.name}" → ${lane} lane`);
     },
     [flashStatus]
@@ -11596,6 +11667,7 @@ export const AppShell: React.FC = () => {
             const ctx = audioEngine.ensureContext();
             const count = await loadDrumKitFromHub(ctx, BRIDGE_URL, kitName);
             setDrumKit(kitName);
+            setDrumKitLanes({});
             flashStatus(kitName === "synth" ? "MCP: switched to synth drums" : `MCP: loaded ${kitName} WAV kit (${count} samples)`);
             return { kitName, loadedSamples: count };
           }
@@ -14283,6 +14355,7 @@ export const AppShell: React.FC = () => {
       const ctx = audioEngine.ensureContext();
       const count = await loadDrumKitFromHub(ctx, BRIDGE_URL, kitName);
       setDrumKit(kitName);
+      setDrumKitLanes({});
       flashStatus(
         kitName === "synth" ? "Switched to built-in synth drums" : `Loaded ${kitName} WAV kit (${count} samples)`
       );
@@ -16042,12 +16115,14 @@ export const AppShell: React.FC = () => {
               const ctx = audioEngine.ensureContext();
               const count = await loadDrumKitFromHub(ctx, BRIDGE_URL, kitName);
               setDrumKit(kitName);
+              setDrumKitLanes({});
               flashStatus(kitName === "synth" ? "Switched to built-in synth drums" : `Loaded ${kitName} WAV kit (${count} samples)`);
             }}
             onLoadCustomDrumSample={async (lane, file) => {
               const ctx = audioEngine.ensureContext();
               const name = await loadCustomDrumSample(ctx, lane, file);
               setDrumKit("custom");
+              setDrumKitLanes({});
               flashStatus(`Loaded ${name} onto ${lane}`);
             }}
             onImportDrumKitFiles={handleImportDrumKitFiles}

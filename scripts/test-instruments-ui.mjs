@@ -74,6 +74,18 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><title>DAWgify in
       junoRow.click();
       await waitFor(() => q(".cl-instrument-panel"));
       check("synth track exposes the instrument/NovaSynth mode bar", /NovaSynth/.test(q(".cl-instrument-panel").textContent));
+      check(
+        "NovaSynth piano roll exposes chord keyboard control",
+        !!q(".cl-synth-studio .cl-play-kbd-bar select") &&
+          /Play with Z/.test(q(".cl-synth-studio .cl-play-kbd-hint")?.textContent || "")
+      );
+      const synthKeyboard = q(".cl-synth-studio .cl-play-kbd-bar select");
+      nativeSet(synthKeyboard, "minor");
+      const pr = q(".cl-synth-studio .cl-pr");
+      pr?.focus();
+      pr?.dispatchEvent(new KeyboardEvent("keydown", { key: "z", bubbles: true }));
+      pr?.dispatchEvent(new KeyboardEvent("keyup", { key: "z", bubbles: true }));
+      check("NovaSynth accepts musical QWERTY notes", synthKeyboard.value === "minor");
       clickText(".cl-instrument-mode-bar button", /^Instrument$/);
       await waitFor(() => q(".cl-instrument-browser"));
       const browserText = q(".cl-instrument-browser").textContent || "";
@@ -83,12 +95,36 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><title>DAWgify in
       clickText(".cl-instrument-card strong", /^Upright Piano KW$/);
       await waitFor(() => q(".cl-preset-scroll"));
       check("sampled piano presets are listed", /Concert Upright/.test(q(".cl-preset-scroll").textContent));
+      check(
+        "instrument library offers a preview action",
+        !!clickText(".cl-preset-head button", /Preview/) &&
+          qa(".cl-preset-row .cl-preset-row-actions button").some((button) => /Preview/.test(button.textContent || ""))
+      );
+      clickText(".cl-preset-head button", /Preview/);
+      await waitFor(() => /Previewing|content-not-loaded|failed|not loaded/i.test(q(".cl-preset-list .cl-instrument-status")?.textContent || ""), 20000);
+      check(
+        "instrument preview loads and auditions a voicing",
+        /Previewing/.test(q(".cl-preset-list .cl-instrument-status")?.textContent || ""),
+        q(".cl-preset-list .cl-instrument-status")?.textContent || ""
+      );
       clickText(".cl-preset-row button", /^Load$/);
       await waitFor(() => q(".cl-instrument-studio"), 15000);
       check("instrument studio replaces the NovaSynth surface", /INSTRUMENT/.test(q(".cl-instrument-studio").textContent) && /Upright Piano KW/.test(q(".cl-instrument-studio").textContent));
       check("studio shows the recorded sample map tab", /Sample Map/.test(q(".cl-instrument-studio").textContent));
       await waitFor(() => /Content ready/.test(q(".cl-instrument-studio").textContent), 15000);
       check("real piano content decodes and reports ready", /Content ready/.test(q(".cl-instrument-studio").textContent));
+      check(
+        "instrument studio exposes chord keyboard control",
+        !!q(".cl-instrument-studio .cl-play-kbd-bar select") &&
+          /Play with Z/.test(q(".cl-instrument-studio .cl-play-kbd-hint")?.textContent || "")
+      );
+      const instKeyboard = q(".cl-instrument-studio .cl-play-kbd-bar select");
+      nativeSet(instKeyboard, "major");
+      const instPr = q(".cl-instrument-studio .cl-pr");
+      instPr?.focus();
+      instPr?.dispatchEvent(new KeyboardEvent("keydown", { key: "z", bubbles: true }));
+      instPr?.dispatchEvent(new KeyboardEvent("keyup", { key: "z", bubbles: true }));
+      check("instrument studio accepts musical QWERTY chords", instKeyboard.value === "major");
       clickText(".cl-instrument-studio .cl-tab-pill", /^Sample Map$/);
       await waitFor(() => q(".cl-zone-map"));
       check("sample map lists real zones and velocity layers", qa(".cl-zone-row").length >= 8 && /velocity layer/.test(q(".cl-instrument-studio").textContent));

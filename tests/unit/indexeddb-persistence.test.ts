@@ -398,6 +398,27 @@ test("legacy records without version fields list as v1 and plan the next version
   await deleteSessionRecord("legacy-1");
 });
 
+test("custom drum lane asset ids survive session save and reload", async () => {
+  const id = "drum-lanes-roundtrip";
+  const drumKitLanes = {
+    kick: "asset-kick",
+    snare: "asset-snare",
+    hatClosed: "asset-hat",
+  };
+  assert.equal(
+    await saveSessionRecord({
+      ...session(id, 9_000, "Drum Lanes"),
+      drumKit: "custom",
+      drumKitLanes,
+    }),
+    true
+  );
+  const loaded = await loadSessionRecord(id);
+  assert.equal(loaded?.drumKit, "custom");
+  assert.deepEqual(loaded?.drumKitLanes, drumKitLanes);
+  await deleteSessionRecord(id);
+});
+
 test("session listing sorts by savedAt desc, then version desc, across names", async () => {
   const records = [
     { id: "sort-v1", name: "Sort Test", version: 1, savedAt: 5_000 },

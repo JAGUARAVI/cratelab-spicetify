@@ -9,6 +9,13 @@ import {
 import { audioEngine } from "../audio/AudioEngine";
 import { BLACK_KEY_PITCH_CLASSES, midiName } from "../arrangement/scales";
 import { PianoRoll } from "./PianoRoll";
+import {
+  chordNotesFor,
+  isTypingTarget,
+  PLAY_CHORD_OPTIONS,
+  playableOffsetFor,
+  type PlayChordMode,
+} from "./playableKeyboard";
 
 const BLACK_KEYS = BLACK_KEY_PITCH_CLASSES;
 
@@ -50,6 +57,9 @@ const SynthStudioInner: React.FC<SynthStudioProps> = ({
     const v = track.synthVoice || "junoPad";
     return v === "moog808" || v === "donSub" || v === "acidBass" ? 1 : 3;
   });
+  const [chordMode, setChordMode] = useState<PlayChordMode>("single");
+  const playRootRef = useRef<HTMLDivElement | null>(null);
+  const heldKeyboardKeysRef = useRef(new Set<string>());
 
   const xyRef = useRef<HTMLDivElement | null>(null);
   const xyDragging = useRef(false);
@@ -69,6 +79,30 @@ const SynthStudioInner: React.FC<SynthStudioProps> = ({
     const dest = track.sendToFx ? audioEngine.getFxInput() || audioEngine.getMasterOutput() : audioEngine.getMasterOutput();
     if (!dest) return;
     triggerProSynthVoice(ctx, dest, midi, voice, 0.45, ctx.currentTime, velocity, patch, `preview:${track.id}`);
+  };
+
+  const playChord = (midi: number, velocity = 0.8, mode: PlayChordMode = chordMode) => {
+    for (const note of chordNotesFor(midi, mode)) auditionNote(note, velocity);
+  };
+
+  const onPlayableKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+    if (isTypingTarget(event.target)) return;
+    const offset = playableOffsetFor(event.key);
+    if (offset === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const key = event.key.toLowerCase();
+    if (heldKeyboardKeysRef.current.has(key)) return;
+    heldKeyboardKeysRef.current.add(key);
+    playChord((baseOctave + 1) * 12 + offset);
+  };
+
+  const onPlayableKeyUp = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (isTypingTarget(event.target)) return;
+    const key = event.key.toLowerCase();
+    if (!heldKeyboardKeysRef.current.has(key)) return;
+    heldKeyboardKeysRef.current.delete(key);
   };
 
   const handlePresetChange = (nextVoice: SynthVoiceType) => {
@@ -100,7 +134,14 @@ const SynthStudioInner: React.FC<SynthStudioProps> = ({
   const xyNormY = Math.max(0, Math.min(1, (patch.filterRes - 0.4) / 11.6));
 
   return (
-    <div className="cl-synth-studio">
+    <div
+      className="cl-synth-studio cl-playable-surface"
+      ref={playRootRef}
+      tabIndex={0}
+      onKeyDown={onPlayableKeyDown}
+      onKeyUp={onPlayableKeyUp}
+      aria-label={`${voice} playable synth studio`}
+    >
       {/* Header Bar */}
       <div className="cl-synth-header">
         <div className="cl-synth-title-group">
@@ -355,6 +396,24 @@ const SynthStudioInner: React.FC<SynthStudioProps> = ({
       )}
 
       {/* Playable Mini Audition Keyboard */}
+      <div className="cl-play-kbd-bar">
+        <label>
+          <span>Chord</span>
+          <select
+            className="cl-select cl-select-xs"
+            value={chordMode}
+            onChange={(e) => setChordMode(e.target.value as PlayChordMode)}
+            aria-label="Play chord mode"
+          >
+            {PLAY_CHORD_OPTIONS.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className="cl-play-kbd-hint">Play with Z–M / Q–P · octave {baseOctave}</span>
+      </div>
       <div className="cl-mini-kbd">
         {Array.from({ length: 13 }, (_, i) => {
           const midi = (baseOctave + 1) * 12 + i;
@@ -363,8 +422,8 @@ const SynthStudioInner: React.FC<SynthStudioProps> = ({
             <button
               key={midi}
               className={`cl-kbd-key ${isBlack ? "black" : "white"}`}
-              onMouseDown={() => auditionNote(midi, 0.82)}
-              title={`Play ${midiName(midi)}`}
+              onMouseDown={() => playChord(midi, 0.82)}
+              title={`Play ${midiName(midi)}${chordMode === "single" ? "" : ` (${chordMode})`}`}
             >
               <span>{midiName(midi)}</span>
             </button>

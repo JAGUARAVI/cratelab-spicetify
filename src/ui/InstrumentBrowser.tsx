@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   INSTRUMENT_FAMILIES,
   INSTRUMENT_ENGINES,
@@ -17,7 +17,14 @@ import { instrumentContent } from "../instruments/content";
 import { getPreset } from "../instruments/presets";
 import { presetsForInstrument } from "../instruments/presets";
 import type { InstrumentDefinition, InstrumentPreset, TrackInstrumentState } from "../instruments/types";
-import { instrumentReadyCount } from "../instruments/engine";
+import {
+  instrumentReadyCount,
+  prepareInstrumentState,
+  triggerInstrumentNote,
+} from "../instruments/engine";
+import { defaultTrackInstrument } from "../instruments/resolve";
+import { formatInstrumentError } from "../instruments/errors";
+import { audioEngine } from "../audio/AudioEngine";
 
 interface InstrumentBrowserProps {
   current?: TrackInstrumentState;
@@ -45,6 +52,9 @@ const InstrumentBrowser: React.FC<InstrumentBrowserProps> = ({
   const [engine, setEngine] = useState<InstrumentDefinition["engine"] | "all">("all");
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(current?.instrumentId || null);
+  const [previewStatus, setPreviewStatus] = useState<string | null>(null);
+  const previewControlsRef = useRef<Array<{ release: (atTime: number, releaseSec?: number) => void }>>([]);
+  const previewTokenRef = useRef(0);
   useContentTick();
 
   const instruments = useMemo(
@@ -58,6 +68,68 @@ const InstrumentBrowser: React.FC<InstrumentBrowserProps> = ({
   useEffect(() => {
     if (!selected && instruments.length > 0) setSelectedId(instruments[0].id);
   }, [instruments, selected]);
+
+  const stopPreview = useCallback(() => {
+    const controls = previewControlsRef.current;
+    previewControlsRef.current = [];
+    for (const control of controls) {
+      try {
+        control.release(audioEngine.getContext()?.currentTime ?? 0, 0.06);
+      } catch {}
+    }
+  }, []);
+
+  useEffect(() => {
+    stopPreview();
+    setPreviewStatus(null);
+  }, [selectedId, stopPreview]);
+
+  useEffect(() => () => stopPreview(), [stopPreview]);
+
+  const previewPreset = useCallback(
+    async (presetId: string | undefined) => {
+      if (!selected || !presetId) return;
+      const token = ++previewTokenRef.current;
+      stopPreview();
+      const preset = getPreset(presetId);
+      setPreviewStatus(`Loading “${preset?.name || presetId}”…`);
+      try {
+        const ctx = audioEngine.ensureContext();
+        const dest = audioEngine.getMasterOutput();
+        if (!dest) throw new Error("Audio output is unavailable.");
+        const state = defaultTrackInstrument(selected.id, presetId);
+        const ready = await prepareInstrumentState(ctx, state, { pin: false });
+        if (token !== previewTokenRef.current) return;
+        if (ready.error) throw new Error(ready.error);
+        const start = ctx.currentTime + 0.04;
+        const notes = [60, 64, 67, 72];
+        const controls = notes.map((midi, index) =>
+          triggerInstrumentNote(ctx, dest, state, {
+            midi,
+            velocity: 0.72,
+            durationSec: 1.35,
+            startTime: start + index * 0.045,
+            trackKey: "instrument-browser-preview",
+          }).control
+        );
+        if (token !== previewTokenRef.current) {
+          for (const control of controls) {
+            try { control.release(ctx.currentTime, 0.05); } catch {}
+          }
+          return;
+        }
+        previewControlsRef.current = controls;
+        const releaseAt = start + 1.25;
+        for (const control of controls) control.release(releaseAt, 0.35);
+        setPreviewStatus(`Previewing “${preset?.name || presetId}”`);
+      } catch (err) {
+        if (token === previewTokenRef.current) {
+          setPreviewStatus(formatInstrumentError(err));
+        }
+      }
+    },
+    [selected, stopPreview]
+  );
 
   const handleFavorite = (id: string, event: React.MouseEvent) => {
     event.stopPropagation();
@@ -192,20 +264,36 @@ const InstrumentBrowser: React.FC<InstrumentBrowserProps> = ({
                   <strong>{selected.name}</strong>
                   <div className="cl-instrument-sub">{licenseLabelForInstrument(selected)}</div>
                 </div>
-                <button
-                  className="cl-btn cl-btn-xs cl-btn-accent"
-                  onClick={() => onSelect(selected.id, selected.presetIds[0] || presets[0]?.id)}
-                  disabled={presets.length === 0}
-                >
-                  Load instrument
-                </button>
+                <div className="cl-instrument-head-actions">
+                  <button
+                    className="cl-btn cl-btn-xs"
+                    onClick={() => void previewPreset(selected.presetIds[0] || presets[0]?.id)}
+                    disabled={presets.length === 0}
+                    title="Audition a C-major voicing without loading the instrument"
+                  >
+                    ▶ Preview
+                  </button>
+                  <button
+                    className="cl-btn cl-btn-xs cl-btn-accent"
+                    onClick={() => onSelect(selected.id, selected.presetIds[0] || presets[0]?.id)}
+                    disabled={presets.length === 0}
+                  >
+                    Load instrument
+                  </button>
+                </div>
               </div>
+              {previewStatus && (
+                <div className="cl-instrument-status" role="status" aria-live="polite">
+                  {previewStatus}
+                </div>
+              )}
               <div className="cl-preset-scroll">
                 {presets.map((preset) => (
                   <PresetRow
                     key={preset.id}
                     preset={preset}
                     active={current?.presetId === preset.id}
+                    onPreview={() => void previewPreset(preset.id)}
                     onLoad={() => {
                       onSelect(selected.id, preset.id);
                     }}
@@ -252,9 +340,10 @@ const InstrumentBrowser: React.FC<InstrumentBrowserProps> = ({
 const PresetRow: React.FC<{
   preset: InstrumentPreset;
   active: boolean;
+  onPreview: () => void;
   onLoad: () => void;
   onSelect?: () => void;
-}> = ({ preset, active, onLoad, onSelect }) => (
+}> = ({ preset, active, onPreview, onLoad, onSelect }) => (
   <div className={`cl-preset-row ${active ? "active" : ""}`}>
     <div className="cl-preset-row-main">
       <div>
@@ -274,6 +363,9 @@ const PresetRow: React.FC<{
       </div>
     </div>
     <div className="cl-preset-row-actions">
+      <button className="cl-btn cl-btn-xs" onClick={onPreview} title="Preview this preset">
+        ▶ Preview
+      </button>
       <button className="cl-btn cl-btn-xs" onClick={onLoad}>
         {active ? "Reload" : "Load"}
       </button>
