@@ -1,6 +1,8 @@
 # Dynamics, mastering and metering (W10)
 
-Status: implemented in `feature/production-dynamics`.
+Status: complete in `feature/complete-dynamics-fx` (C4), merged with the
+creative FX workstream. See `docs/CREATIVE-FX.md` for convolution, tape/console,
+amp, bitcrusher, vocoder, pitch, granular and spectral processors.
 
 This workstream adds real dynamics/mastering DSP and a metering layer to the
 existing Web Audio engine. It does not depend on the Rust bridge: the

@@ -252,7 +252,7 @@ export function createDspNode(
       if (payload?.type === "meters" && payload.meters) latestMeters = payload.meters;
     };
     const latency = dynamicsLatencySamples(dynamicsKind, data.params as DynamicsParams, ctx.sampleRate);
-    return {
+    const instance: DspNodeInstance = {
       id: data.id,
       type: data.type,
       inputs: [node],
@@ -261,7 +261,9 @@ export function createDspNode(
       latencySamples: latency,
       getMeters: () => latestMeters,
       updateParams: (params) => {
-        updateDynamicsNode(node, params as DynamicsParams);
+        const next = params as DynamicsParams;
+        updateDynamicsNode(node, next);
+        instance.latencySamples = dynamicsLatencySamples(dynamicsKind, next, ctx.sampleRate);
       },
       dispose: () => {
         try {
@@ -273,6 +275,7 @@ export function createDspNode(
         } catch {}
       },
     };
+    return instance;
   }
 
   switch (data.type) {

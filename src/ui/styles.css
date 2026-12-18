@@ -1339,6 +1339,22 @@
   gap: 6px;
 }
 
+.cl-node-automation {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--cl-border);
+}
+
+.cl-node-automation .cl-strip-group {
+  margin: 0;
+}
+
+.cl-node-automation .cl-btn-sm {
+  min-height: 22px;
+}
+
 .cl-param-toggle {
   display: flex;
   justify-content: space-between;

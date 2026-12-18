@@ -208,8 +208,13 @@ export class AudioEngine {
             st!.bpm = bpm;
             st!.graphRef = graph;
           } catch (err) {
-            this.dynamicsError = err instanceof Error ? err : new Error(String(err));
-            this.onDynamicsError?.(this.dynamicsError);
+            const error = err instanceof Error ? err : new Error(String(err));
+            if ((error as { code?: string }).code === "CREATIVE_WORKLET_UNAVAILABLE") {
+              this.reportCreativeError(error);
+            } else {
+              this.dynamicsError = error;
+              this.onDynamicsError?.(error);
+            }
           }
         };
         if (graphUsesDynamicsNodes(graph) && !isDynamicsWorkletReady(ctx)) {
@@ -425,8 +430,13 @@ export class AudioEngine {
       try {
         this.graph?.compile(fxGraph, bpm);
       } catch (err) {
-        this.dynamicsError = err instanceof Error ? err : new Error(String(err));
-        this.onDynamicsError?.(this.dynamicsError);
+        const error = err instanceof Error ? err : new Error(String(err));
+        if ((error as { code?: string }).code === "CREATIVE_WORKLET_UNAVAILABLE") {
+          this.reportCreativeError(error);
+        } else {
+          this.dynamicsError = error;
+          this.onDynamicsError?.(error);
+        }
       }
     };
     const needsDynamics =
